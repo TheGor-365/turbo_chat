@@ -46,6 +46,8 @@ module AiWorkspace
         raise Errors::Unauthorized, "Conversation unavailable."
       end
 
+      PersonalEnablement.authorize!(actor: actor)
+
       if request.mode == "beautify"
         prepare_beautify(request, actor, room)
       else
