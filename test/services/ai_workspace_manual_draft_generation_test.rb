@@ -218,6 +218,42 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  test "contextual edit rejects new commercial amounts even when mentioned in history and records actual cost" do
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    @room.messages.create!(user: @bob, body: "Orders quantity investigation proposed at $1200.")
+    draft = "orders quantity investigation. budget not approved."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+      draft_text: draft, preset_id: "polish_clarity", approved_preview: true)
+    snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: @alice, room: @room, prepared: prepared)
+    Dir.mktmpdir("contextual_output_guard") do |dir|
+      path = File.join(dir, "ledger.json")
+      fake = Object.new
+      fake.define_singleton_method(:generate_contextual_draft!) do |*args, **kwargs|
+        AiWorkspace::Providers::XaiResponses::Result.new(
+          text: "The orders quantity investigation is approved at $1200.",
+          model: "grok-4.3", cost_in_usd_ticks: 500_000)
+      end
+      service = AiWorkspace::ManualDraftGeneration.new(
+        ledger: AiWorkspace::LocalBudgetLedger.new(path: path), provider_factory: ->(_key) { fake })
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+          ENV.stub(:fetch, "xai-test-only-no-real-key") do
+            assert_no_difference "Message.count" do
+              assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+                service.call(actor: @alice, room: @room, draft_text: draft,
+                  preset_id: "polish_clarity", request_id: SecureRandom.uuid,
+                  confirmed: "1", context_snapshot: snapshot)
+              end
+            end
+          end
+        end
+      end
+      entries = JSON.parse(File.read(path)).fetch("entries").values
+      assert_equal [500_000], entries.map { |entry| entry.fetch("charged_ticks") }
+      assert_equal ["settled"], entries.map { |entry| entry.fetch("state") }
+    end
+  end
+
   test "provider stays blocked in test and production even with a secret present" do
     assert_not AiWorkspace::ManualDraftGeneration.enabled?
   end
