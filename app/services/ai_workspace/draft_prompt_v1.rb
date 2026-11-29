@@ -28,7 +28,10 @@ module AiWorkspace
       "punctuation, and obvious typos. Correct sentence-start capitalization, " \
       "and unambiguous conventional technology names (for example, Ruby on Rails) " \
       "when they are clearly referenced; never invent or substitute technology. " \
-      "Make the smallest necessary edits, " \
+      "Produce a visibly edited, complete message whenever the draft has clear errors. " \
+      "For telegraphic notes, expand fragments into grammatical sentences and organize related ideas into paragraphs. " \
+      "For example, lowercase sentence starts and missing articles are clear errors, not a reason to echo the input. " \
+      "Make only necessary edits for clarity, " \
       "but do not return an unchanged copy when it contains clear errors. " \
       "If the draft is already correct, return it unchanged. " \
       "Preserve meaning, facts, names, tone, URLs, Markdown, and code.".freeze
