@@ -62,7 +62,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     calls = []
     fake.define_singleton_method(:call) { |**args| calls << args; result }
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
-      AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, -> { fake }) do
         assert_no_difference "Message.count" do
           post generate_room_ai_draft_path(@room), params: original
         end
@@ -84,7 +84,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     calls = []
     fake.define_singleton_method(:call) { |**args| calls << args; result }
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
-      AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, -> { fake }) do
         assert_no_difference "Message.count" do
           post generate_room_ai_draft_path(@room), params: params_for
         end
