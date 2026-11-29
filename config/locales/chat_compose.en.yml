@@ -283,3 +283,8 @@ en:
         sameSettings: "Same settings: regeneration is disabled."
         staleSettings: "Settings changed during the request. Result not applied; billing may still occur."
         proofUnavailable: "AI version cannot be verified; generate again before sending."
+        contextChecking: "Checking permitted history — no charge."
+        contextEmpty: "No relevant permitted history. No paid request was made."
+        contextReady: "Permitted sources: {count}. Preview is free; generation is a separate paid request."
+        contextConfirm: "Generate with context"
+        contextStale: "Preview expired or changed. Review again."
