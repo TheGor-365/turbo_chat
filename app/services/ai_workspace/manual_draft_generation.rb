@@ -76,6 +76,8 @@ module AiWorkspace
         provider.generate!(prepared)
       end
       @ledger.settle!(reservation: reservation, cost_ticks: output.cost_in_usd_ticks)
+      # Reference history must not introduce new commercial commitments into an edit.
+      ReplyOutputGuard.validate!(text: output.text, bundle: prepared, hint: "") if context_snapshot
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       if context_snapshot
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
