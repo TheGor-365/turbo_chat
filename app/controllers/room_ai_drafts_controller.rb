@@ -13,19 +13,35 @@ class RoomAiDraftsController < ApplicationController
     room = Room.find_by(id: params[:room_id])
     return head :not_found unless room
     return head :forbidden unless room.accessible_to?(current_user)
-    draft = params.require(:draft).permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone)
+    draft = params.require(:draft).permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token)
+    context_snapshot = nil
+    if draft.key?(:context_token)
+      raise AiWorkspace::Errors::ProviderUnavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
+      prepared = AiWorkspace::OwnDraftPreflight.new.prepare(
+        actor: current_user, room: room, draft_text: draft[:text],
+        preset_id: draft[:preset_id], target_locale: draft[:target_locale],
+        writing_language: draft[:writing_language], writing_tone: draft[:writing_tone],
+        approved_preview: true)
+      context_snapshot = AiWorkspace::ContextualDraftPreflight.new.verify_token!(
+        token: draft[:context_token], actor: current_user, room: room, prepared: prepared)
+    end
     result = AiWorkspace::ManualDraftGeneration.new.call(
       actor: current_user, room: room, draft_text: draft[:text],
       preset_id: draft[:preset_id], request_id: draft[:request_id],
       confirmed: draft[:consent], target_locale: draft[:target_locale],
-      writing_language: draft[:writing_language], writing_tone: draft[:writing_tone]
+      writing_language: draft[:writing_language], writing_tone: draft[:writing_tone],
+      context_snapshot: context_snapshot
     )
     unchanged = result.text == draft[:text]
+    receipt = result.context_receipt
+    raise AiWorkspace::Errors::InvalidSelection if context_snapshot && !receipt
     render json: { text: result.text, model: result.model,
       outcome: unchanged ? "unchanged" : "changed",
+      source_ids: result.source_ids || [],
       cost_usd: format("%.6f", result.cost_ticks / 10_000_000_000.0),
       provenance_token: unchanged ? nil : AiWorkspace::DraftProvenance.issue(
-        actor: current_user, room: room, source_text: result.text, workflow: "own_draft_edit"
+        actor: current_user, room: room, source_text: result.text, draft_context: receipt,
+        workflow: receipt ? "contextual_draft_edit" : "own_draft_edit"
       ) }
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
