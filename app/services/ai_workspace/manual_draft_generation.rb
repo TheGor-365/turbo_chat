@@ -4,13 +4,13 @@ require "json"
 require "openssl"
 
 module AiWorkspace
-  # Explicit development-only paid call gate. Contextual edits require
+  # Explicit development or restricted production pilot paid call gate. Contextual edits require
   # separate activation, an approved snapshot and current author grants.
   class ManualDraftGeneration
     Result = Struct.new(:text, :model, :cost_ticks, :source_ids, :context_receipt, keyword_init: true)
 
     def self.enabled?
-      Rails.env.development? && ENV["XAI_DRAFT_GENERATION_ENABLED"] == "1" &&
+      (Rails.env.development? || ProductionPilot.enabled?) && ENV["XAI_DRAFT_GENERATION_ENABLED"] == "1" &&
         ENV["XAI_API_KEY"].to_s.start_with?("xai-")
     end
 
@@ -29,6 +29,8 @@ module AiWorkspace
     def call(actor:, room:, draft_text:, preset_id:, request_id:, confirmed:, target_locale: nil,
       writing_language: nil, writing_tone: nil, context_snapshot: nil)
       raise Errors::ProviderUnavailable, "AI generation is disabled." unless self.class.enabled?
+      ProductionPilot.authorize!(actor: actor)
+      raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       raise Errors::ConsentRequired, "Confirm this single external request." unless confirmed == "1"
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
       prepared = @preflight.prepare(actor: actor, room: room, draft_text: draft_text,
@@ -73,6 +75,8 @@ module AiWorkspace
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
         raise
       end
+      ProductionPilot.authorize!(actor: actor)
+      raise Errors::ProviderUnavailable unless self.class.enabled? && (!context_snapshot || self.class.contextual_enabled?)
       provider = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
       provider_started = true
       output = if context_snapshot
