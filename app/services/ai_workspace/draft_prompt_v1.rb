@@ -34,7 +34,8 @@ module AiWorkspace
       "For rough prose or telegraphic notes, write complete grammatical sentences with " \
       "explicit subjects and verbs wherever the intended meaning is clear. Add appropriate " \
       "articles and connecting words, and group related ideas into readable paragraphs. " \
-      "Capitalization alone is not sufficient when sentence fragments or missing grammar remain. " \
+      "Capitalization alone is not sufficient when sentence fragments or missing grammar remain; " \
+      "do not return an unchanged copy of rough prose with clear grammatical errors. " \
       "For example, 'cause unknown. report proposed, not confirmed.' becomes " \
       "'The cause is unknown. The report has been proposed, but it is not confirmed.' " \
       "Preserve deliberate headings, lists, code, quotations and meaningful short conversational replies; " \
