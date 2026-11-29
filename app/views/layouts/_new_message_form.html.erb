@@ -4,7 +4,8 @@
 <% writing_resolution = AiWorkspace::WritingPreferenceResolver.for(user: current_user, room: @single_room) %>
 <% writing_room_label = writing_room_peer&.chat_label || (@single_room.direct_message? ? t("ui.conversation.direct_conversation") : @single_room.name) %>
 <% personal_ai_enabled = AiWorkspace::PersonalEnablement.read(actor: current_user).enabled %>
-<% manual_ai_available = personal_ai_enabled && AiWorkspace::ManualDraftGeneration.enabled? %>
+<% pilot_access = !Rails.env.production? || AiWorkspace::ProductionPilot.allowed?(actor: current_user) %>
+<% manual_ai_available = pilot_access && personal_ai_enabled && AiWorkspace::ManualDraftGeneration.enabled? %>
 <% contextual_ai_available = personal_ai_enabled && AiWorkspace::ContextReplyGeneration.enabled? && @single_room.is_private? %>
 <% context_tasks_available = AiWorkspace::ContextTaskGeneration.enabled? && contextual_ai_available %>
 <% ai_style_icons = {
@@ -50,7 +51,7 @@
        }
      }.to_json %>"
      data-ai-answer-entry-synthetic-value="<%= AiWorkspace::AnswerGeneration.synthetic_enabled? ? 'true' : 'false' %>"
-     <% if personal_ai_enabled && AiWorkspace::AnswerGeneration.enabled? %>data-ai-answer-entry-generate-url-value="<%= generate_room_ai_answer_path(@single_room) %>"<% end %>
+     <% if pilot_access && personal_ai_enabled && AiWorkspace::AnswerGeneration.enabled? %>data-ai-answer-entry-generate-url-value="<%= generate_room_ai_answer_path(@single_room) %>"<% end %>
      data-personal-ai-enabled="<%= personal_ai_enabled %>"
      data-personal-ai-readiness-url-value="<%= account_ai_enablement_path %>"
      data-personal-ai-readiness-initial-enabled-value="<%= personal_ai_enabled %>"
