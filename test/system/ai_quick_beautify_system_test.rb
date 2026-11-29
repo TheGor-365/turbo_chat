@@ -47,6 +47,58 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
   end
 
+  test "contextual Beautify previews for free and requires a separate paid confirmation" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(users(:one))
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: "Orders quantity needs review."
+        page.execute_script(<<~JS)
+          window.__previewCalls = 0
+          window.__paidCalls = 0
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
+              window.__previewCalls++
+              return Promise.resolve({ok:true,json:async()=>({
+                context_status:"ready", context_token:"synthetic-preview-token",
+                source_ids:[123]
+              })})
+            }
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__paidCalls++
+              window.__paidPayload = JSON.parse(options.body)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:"The orders quantity needs review.", outcome:"changed",
+                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only"
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        beautify
+        assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Permitted sources: 1/
+        assert_equal 1, page.evaluate_script("window.__previewCalls")
+        assert_equal 0, page.evaluate_script("window.__paidCalls")
+        fill_in "chat-text", with: "Orders quantity needs further review."
+        assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+        assert_equal 0, page.evaluate_script("window.__paidCalls")
+        beautify
+        assert_button "Generate with context", disabled: false
+        click_button "Generate with context"
+        assert_selector "#quick-ai-text", visible: true
+        assert_equal 2, page.evaluate_script("window.__previewCalls")
+        assert_equal 1, page.evaluate_script("window.__paidCalls")
+        assert_equal "synthetic-preview-token", page.evaluate_script("window.__paidPayload.draft.context_token")
+        assert_equal "Orders quantity needs further review.", page.evaluate_script("window.__paidPayload.draft.text")
+        assert_field "chat-text", with: "Orders quantity needs further review."
+        assert_equal 0, room.messages.count
+        assert_equal 0, AiUsageReservation.count
+      end
+    end
+  end
+
   test "AI arrow sends edited candidate, stamps provenance, and keeps two arrows separate" do
     original = "I has received document and will answer tomorow."
     improved = "I have received the document and will answer tomorrow."
