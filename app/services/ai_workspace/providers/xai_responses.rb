@@ -29,6 +29,7 @@ module AiWorkspace
 
       def generate!(prepared)
         draft, prompt = validate_prepared!(prepared)
+        effort = prepared.preset_snapshot.fetch("id") == "polish_clarity" ? "low" : "none"
         request = Net::HTTP::Post.new(ENDPOINT.request_uri)
         request["Authorization"] = "Bearer #{@api_key}"
         request["Content-Type"] = "application/json"
@@ -40,7 +41,7 @@ module AiWorkspace
             { role: "user", content: draft }
           ],
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
-          reasoning: { effort: "none" }
+          reasoning: { effort: effort }
         )
 
         response = @transport ? @transport.call(request) : send_request(request)
@@ -48,7 +49,16 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body))
+        result = parse_response(JSON.parse(body))
+        if Rails.env.development?
+          Rails.logger.info({ event: "ai_own_draft_result", model: MODEL,
+            preset: prepared.preset_snapshot.fetch("id"), reasoning_effort: effort,
+            unchanged: result.text == draft, input_characters: draft.length,
+            output_characters: result.text.length, input_tokens: result.input_tokens,
+            output_tokens: result.output_tokens, cost_ticks: result.cost_in_usd_ticks,
+            source_count: 0 }.to_json)
+        end
+        result
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."

@@ -43,7 +43,7 @@ module AiWorkspace
       "Preserve explicit negations, uncertainty, conditional requirements, pending approvals, " \
       "scope exclusions and the distinction between proposed and confirmed commitments. " \
       "Do not add recommendations, explanations, greetings, sign-offs or new facts. " \
-      "If the draft is already clear and grammatical, return it unchanged. " \
+      "If the draft is already correct, clear and grammatical, return it unchanged. " \
       "Preserve meaning, facts, names, tone, URLs, Markdown, and code.".freeze
 
     # Preset ID => [operation, code-owned task]. The validated preset snapshot

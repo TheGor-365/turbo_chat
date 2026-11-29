@@ -37,6 +37,7 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_equal false, payload["store"]
     assert_equal [], payload["tools"]
     assert_equal 800, payload["max_output_tokens"]
+    assert_equal({ "effort" => "low" }, payload["reasoning"])
     assert_equal "system", payload["input"][0]["role"]
     assert_equal "user", payload["input"][1]["role"]
     assert_equal "Please check my draft.", payload["input"][1]["content"]
@@ -81,6 +82,7 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       assert_equal false, sent.fetch("store")
       assert_equal [], sent.fetch("tools")
       assert_equal 2, sent.fetch("input").size
+      assert_equal({ "effort" => (preset_id == "polish_clarity" ? "low" : "none") }, sent.fetch("reasoning"))
     end
   end
 
