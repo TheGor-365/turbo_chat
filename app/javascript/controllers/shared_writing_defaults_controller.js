@@ -28,9 +28,17 @@ export default class extends Controller {
     if (!selected?.value) return
     this.styleTarget.value = selected.dataset.style
     this.toneTarget.value = selected.dataset.tone
+    this.syncControls()
   }
 
-  styleChanged() { this.profileTarget.value = "" }
+  styleChanged() {
+    this.profileTarget.value = ""
+    this.syncControls()
+  }
+
+  syncControls() {
+    this.controls.forEach(control => control.dispatchEvent(new Event("ui-select:sync")))
+  }
 
   get controls() { return [this.profileTarget, this.styleTarget, this.languageTarget, this.toneTarget] }
 
@@ -77,7 +85,7 @@ export default class extends Controller {
       this.controls.forEach((control, index) => control.value = selected[index])
       this.fieldsTarget.hidden = !snapshot.configured && !snapshot.editable
       this.saveTarget.hidden = !snapshot.editable
-      this.statusTarget.textContent = this.messagesValue[feedback || (snapshot.configured ? "configured" : "unconfigured")]
+      this.statusTarget.textContent = feedback ? this.messagesValue[feedback] : ""
       if (snapshot.configured) this.element.dispatchEvent(new CustomEvent(
         "shared-writing-defaults:confirmed", { bubbles: true, detail: { revision: snapshot.revision } }))
     } catch (error) {
@@ -91,6 +99,7 @@ export default class extends Controller {
         this.request = null
         this.controls.forEach(control => control.disabled = !this.snapshot?.editable)
         this.saveTarget.disabled = !this.snapshot?.editable
+        this.syncControls()
       }
     }
   }
