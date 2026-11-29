@@ -7,7 +7,7 @@ module AiWorkspace
   # Explicit development-only paid call gate. Contextual edits require
   # separate activation, an approved snapshot and current author grants.
   class ManualDraftGeneration
-    Result = Struct.new(:text, :model, :cost_ticks, :source_ids, keyword_init: true)
+    Result = Struct.new(:text, :model, :cost_ticks, :source_ids, :context_receipt, keyword_init: true)
 
     def self.enabled?
       Rails.env.development? && ENV["XAI_DRAFT_GENERATION_ENABLED"] == "1" &&
@@ -40,6 +40,9 @@ module AiWorkspace
         raise Errors::ProviderUnavailable, "Contextual draft editing is disabled." unless self.class.contextual_enabled?
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
         raise Errors::InvalidSelection, "No relevant authorized context." unless context_snapshot.input
+        context_receipt = ContextualDraftReceipt.capture!(actor: actor, room: room,
+          source_ids: context_snapshot.bundle.source_ids)
+        @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       # Keyed fingerprint: never persist the draft or an unkeyed text hash.
@@ -58,6 +61,8 @@ module AiWorkspace
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
         if context_snapshot
           @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
+          raise Errors::InvalidSelection, "Context sources changed." unless ContextualDraftReceipt.valid?(
+            receipt: context_receipt, actor: actor, room: room)
         end
       rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
@@ -74,10 +79,13 @@ module AiWorkspace
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       if context_snapshot
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
+        raise Errors::InvalidSelection, "Context sources changed." unless ContextualDraftReceipt.valid?(
+          receipt: context_receipt, actor: actor, room: room)
       end
       Result.new(text: output.text, model: output.model,
         cost_ticks: output.cost_in_usd_ticks,
-        source_ids: (context_snapshot ? context_snapshot.bundle.source_ids : [].freeze)).freeze
+        source_ids: (context_snapshot ? context_snapshot.bundle.source_ids : [].freeze),
+        context_receipt: context_receipt).freeze
     rescue Providers::XaiResponses::ProviderUnavailable
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."
