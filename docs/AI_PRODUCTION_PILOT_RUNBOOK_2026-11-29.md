@@ -26,3 +26,14 @@ Disable XAI_PRODUCTION_ENABLED first; disable individual generation flags, resta
 
 ## Remaining blockers
 Exact latest CI not confirmed at this checkpoint. Production HTTP negative-path tests, provider terms, real hosting configuration, backups, pilot IDs and deployment authorization remain to be verified. No deployment, migration against live DB or paid inference performed.
+
+
+## Railway read-only infrastructure checkpoint — 2026-11-29
+- Project turbo-chat-production / production, three live services, no staged changes.
+- Web deployment 9bd66a21-a419-429d-b55e-704ada550e76: SUCCESS, 2026-11-23, commit 577a919a8a5d5b17d87db33851d9e4b1648c8117, branch feat/g2-d32-single-draft-2026-11-23; Railway reports rollback available. Release candidate remains on separate branch.
+- PostgreSQL 18, Redis 8.2 and web: one replica each, same region. Three 5000 MB mounted volumes: PostgreSQL /var/lib/postgresql/data, Redis /data, web media /data.
+- Dockerfile builder; start command runs bin/rails db:prepare before Puma; /up healthcheck, 120-second timeout. Thus branch changes can trigger migrations and must not be applied before backup verification.
+- Variable names observed only: existing draft/answer/legacy AI flags, SECRET_KEY_BASE, Redis and PostgreSQL config, TURBO_CHAT_STORAGE_ROOT. XAI_API_KEY, XAI_PRODUCTION_ENABLED, XAI_PRODUCTION_USER_IDS and XAI_CONTEXTUAL_DRAFT_ENABLED not listed. Values not inspected; no secrets read. Tracing disabled per service metadata.
+- Backup inventory for both Postgres and media unavailable: Railway connector reports database tools not enabled for account. Backup existence and restore readiness unverified. Operator must verify in dashboard or use separately approved backup path.
+- Candidate 7ec5bcef CI still pending at inspection. No deployment, branch change, migration, variable mutation or paid inference performed.
+- Next: verify backup/restore evidence, confirm candidate CI and migration upgrade path from deployed SHA, test direct HTTP denials, review provider terms, then separately approve dark release.
