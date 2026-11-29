@@ -138,6 +138,36 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  test "identical operations with fresh request IDs cannot cause repeat spending in the cooldown" do
+    Dir.mktmpdir("draft_duplicate") do |dir|
+      path = File.join(dir, "ledger.json")
+      now = Time.utc(2026, 11, 29, 12, 0, 0)
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path, clock: -> { now })
+      calls = 0
+      fake = FakeXai.new
+      service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger,
+        provider_factory: ->(_key) { calls += 1; fake })
+      args = {actor: @alice, room: @room, draft_text: "Safe synthetic draft.",
+        preset_id: "polish_clarity", confirmed: "1"}
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        ENV.stub(:fetch, "xai-test-only-no-real-key") do
+          service.call(**args, request_id: SecureRandom.uuid)
+          assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+            service.call(**args, request_id: SecureRandom.uuid)
+          end
+          assert_equal 1, calls
+          assert_equal 1, JSON.parse(File.read(path)).fetch("entries").size
+          service.call(**args.merge(writing_tone: "professional"), request_id: SecureRandom.uuid)
+          assert_equal 2, calls
+          now += 61
+          service.call(**args, request_id: SecureRandom.uuid)
+          assert_equal 3, calls
+          assert_not_includes File.read(path), args.fetch(:draft_text)
+        end
+      end
+    end
+  end
+
   test "provider stays blocked in test and production even with a secret present" do
     assert_not AiWorkspace::ManualDraftGeneration.enabled?
   end
