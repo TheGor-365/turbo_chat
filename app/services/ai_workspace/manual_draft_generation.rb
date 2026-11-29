@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module AiWorkspace
   # H3c: explicit, own-draft-only, development-only paid call gate.
   # This does not permit room history, automatic correction or production use.
@@ -29,13 +32,18 @@ module AiWorkspace
       raise Errors::InvalidSelection, "Remove sensitive data from this draft." unless prepared.rows.first.warnings.empty?
 
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
-      reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id)
+      # Keyed fingerprint: never persist the draft or an unkeyed text hash.
+      fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
+        JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
+          prepared.target_locale, prepared.writing_language, prepared.writing_tone]))
+      reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id,
+        operation_fingerprint: fingerprint)
       # Always recheck current membership immediately before dispatch. The
       # single-host local ledger is not sufficient for production revocation
       # semantics and is intentionally not enabled beyond development.
-      room.reload
-      raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
       begin
+        room.reload
+        raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
