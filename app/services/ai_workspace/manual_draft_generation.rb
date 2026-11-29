@@ -4,25 +4,30 @@ require "json"
 require "openssl"
 
 module AiWorkspace
-  # H3c: explicit, own-draft-only, development-only paid call gate.
-  # This does not permit room history, automatic correction or production use.
+  # Explicit development-only paid call gate. Contextual edits require
+  # separate activation, an approved snapshot and current author grants.
   class ManualDraftGeneration
-    Result = Struct.new(:text, :model, :cost_ticks, keyword_init: true)
+    Result = Struct.new(:text, :model, :cost_ticks, :source_ids, keyword_init: true)
 
     def self.enabled?
       Rails.env.development? && ENV["XAI_DRAFT_GENERATION_ENABLED"] == "1" &&
         ENV["XAI_API_KEY"].to_s.start_with?("xai-")
     end
 
-    def initialize(ledger: LocalBudgetLedger.new, preflight: OwnDraftPreflight.new,
+    def self.contextual_enabled?
+      enabled? && ENV["XAI_CONTEXTUAL_DRAFT_ENABLED"] == "1"
+    end
+
+    def initialize(contextual_preflight: ContextualDraftPreflight.new, ledger: LocalBudgetLedger.new, preflight: OwnDraftPreflight.new,
       provider_factory: ->(key) { Providers::XaiResponses.new(api_key: key) })
+      @contextual_preflight = contextual_preflight
       @ledger = ledger
       @preflight = preflight
       @provider_factory = provider_factory
     end
 
     def call(actor:, room:, draft_text:, preset_id:, request_id:, confirmed:, target_locale: nil,
-      writing_language: nil, writing_tone: nil)
+      writing_language: nil, writing_tone: nil, context_snapshot: nil)
       raise Errors::ProviderUnavailable, "AI generation is disabled." unless self.class.enabled?
       raise Errors::ConsentRequired, "Confirm this single external request." unless confirmed == "1"
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
@@ -31,11 +36,17 @@ module AiWorkspace
         writing_language: writing_language, writing_tone: writing_tone)
       raise Errors::InvalidSelection, "Remove sensitive data from this draft." unless prepared.rows.first.warnings.empty?
 
+      if context_snapshot
+        raise Errors::ProviderUnavailable, "Contextual draft editing is disabled." unless self.class.contextual_enabled?
+        @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
+        raise Errors::InvalidSelection, "No relevant authorized context." unless context_snapshot.input
+      end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       # Keyed fingerprint: never persist the draft or an unkeyed text hash.
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
-          prepared.target_locale, prepared.writing_language, prepared.writing_tone]))
+          prepared.target_locale, prepared.writing_language, prepared.writing_tone,
+          context_snapshot&.input, context_snapshot&.grant_fingerprint]))
       reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id,
         operation_fingerprint: fingerprint)
       # Always recheck current membership immediately before dispatch. The
@@ -45,16 +56,28 @@ module AiWorkspace
         room.reload
         raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        if context_snapshot
+          @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
+        end
       rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
         raise
       end
       provider = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
-      output = provider.generate!(prepared)
+      output = if context_snapshot
+        provider.generate_contextual_draft!(prepared, bundle: context_snapshot.bundle,
+          room_id: room.id, actor_id: actor.id)
+      else
+        provider.generate!(prepared)
+      end
       @ledger.settle!(reservation: reservation, cost_ticks: output.cost_in_usd_ticks)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      if context_snapshot
+        @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
+      end
       Result.new(text: output.text, model: output.model,
-        cost_ticks: output.cost_in_usd_ticks).freeze
+        cost_ticks: output.cost_in_usd_ticks,
+        source_ids: (context_snapshot ? context_snapshot.bundle.source_ids : [].freeze)).freeze
     rescue Providers::XaiResponses::ProviderUnavailable
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."
