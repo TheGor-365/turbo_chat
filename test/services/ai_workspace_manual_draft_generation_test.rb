@@ -168,6 +168,56 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  test "contextual dispatch requires enabled flag and fresh approved sources and settles measured cost" do
+    grant = AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob)
+    grant.grant!
+    source = @room.messages.create!(user: @bob, body: "Orders quantity filtering needs investigation.")
+    draft = "orders quantity filtering review."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+      draft_text: draft, preset_id: "polish_clarity", approved_preview: true)
+    snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: @alice, room: @room, prepared: prepared)
+    Dir.mktmpdir("contextual_dispatch") do |dir|
+      path = File.join(dir, "ledger.json")
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path)
+      calls = []
+      fake = Object.new
+      fake.define_singleton_method(:generate_contextual_draft!) do |input, bundle:, room_id:, actor_id:|
+        calls << [input.rows.first.text, bundle.source_ids, room_id, actor_id]
+        AiWorkspace::Providers::XaiResponses::Result.new(
+          text: "Review the orders quantity filtering.", model: "grok-4.3",
+          cost_in_usd_ticks: 500_000)
+      end
+      service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger, provider_factory: ->(_key) { fake })
+      args = {actor: @alice, room: @room, draft_text: draft, preset_id: "polish_clarity",
+        confirmed: "1", context_snapshot: snapshot}
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, false) do
+          assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+            service.call(**args, request_id: SecureRandom.uuid)
+          end
+        end
+        assert_not File.exist?(path)
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+          ENV.stub(:fetch, "xai-test-only-no-real-key") do
+            assert_no_difference "Message.count" do
+              result = service.call(**args, request_id: SecureRandom.uuid)
+              assert_equal [source.id], result.source_ids
+              assert_equal 500_000, result.cost_ticks
+            end
+            grant.revoke!
+            assert_raises(AiWorkspace::Errors::InvalidSelection) do
+              service.call(**args, request_id: SecureRandom.uuid)
+            end
+          end
+        end
+      end
+      assert_equal [[draft, [source.id], @room.id, @alice.id]], calls
+      entries = JSON.parse(File.read(path)).fetch("entries").values
+      assert_equal [500_000], entries.map { |entry| entry.fetch("charged_ticks") }
+      assert_not_includes File.read(path), draft
+    end
+  end
+
   test "provider stays blocked in test and production even with a secret present" do
     assert_not AiWorkspace::ManualDraftGeneration.enabled?
   end
