@@ -60,6 +60,7 @@
      data-ai-answer-entry-plan-copy-value="<%= t("ui.ai_generation_preview").to_json %>"
      data-quick-beautify-copy-value="<%= t("ui.chat_compose.quick").to_json %>"
      <% if manual_ai_available %>data-quick-beautify-url="<%= generate_room_ai_draft_path(@single_room) %>"<% end %>
+     <% if manual_ai_available && @single_room.is_private? && AiWorkspace::ManualDraftGeneration.contextual_enabled? %>data-quick-beautify-context-preview-url="<%= room_ai_generation_input_preview_path(@single_room) %>"<% end %>
      data-ai-draft-copy-value="<%= t("ui.chat_runtime.ai").to_json %>"
      data-ai-draft-room-preference-copy-value="<%= {
        syncing: t("ui.chat_compose.room_pref_syncing"),
@@ -310,6 +311,16 @@
         <p class="sd-quick-beautify-settings-hint"><%= t("ui.chat_compose.quick.settingsHint") %></p>
         <p class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="settingsStatus"
            role="status" aria-live="polite"></p>
+      </div>
+      <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>
+        <p role="status" aria-live="polite">
+          <%= sd_icon("shield-check", size: 15) %>
+          <span data-quick-beautify-target="contextSummary"></span>
+        </p>
+        <button type="button" class="sd-quick-beautify-tool"
+                data-quick-beautify-target="contextConfirm" data-action="click->quick-beautify#confirmContext" disabled>
+          <%= sd_icon("sparkles", size: 15) %> <%= t("ui.chat_compose.quick.contextConfirm") %>
+        </button>
       </div>
       <p class="sd-quick-beautify-status" role="status" aria-live="polite"
          data-quick-beautify-target="status" hidden></p>
