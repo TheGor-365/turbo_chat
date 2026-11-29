@@ -122,13 +122,13 @@ export default class extends Controller {
 
   render() {
     const personalOff = this.element.dataset.personalAiEnabled !== "true"
-    this.triggerTarget.disabled = this.pending || personalOff
+    this.triggerTarget.disabled = this.pending || this.planSaving
     this.updateAiActions()
     const draft = this.editor().value.trim()
     let label, state
     if (personalOff) {
       label = this.element.querySelector("[data-personal-ai-readiness-target='label']")?.textContent || this.element.dataset.personalAiOffLabel
-      state = "provider"
+      state = "personal"
     } else if (!this.goal || !this.access) {
       label = this.text("checking")
       state = "checking"
@@ -221,7 +221,12 @@ export default class extends Controller {
   }
 
   async open() {
-    if (this.element.dataset.personalAiEnabled !== "true" || this.pending || this.planSaving) return
+    if (this.pending || this.planSaving) return
+    if (this.element.dataset.personalAiEnabled !== "true") {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "personal-ai-readiness")?.explain("answer")
+      return
+    }
     if (this.editor().value.trim()) {
       this.statusTarget.textContent = this.text("emptyEditor")
       this.editor().focus()
@@ -806,7 +811,8 @@ export default class extends Controller {
 
   canSend() {
     const candidate = this.hasCandidateTarget ? this.candidateTarget.value : ""
-    return !this.pending && !this.needsRegeneration &&
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.needsRegeneration &&
       this.generated !== null && candidate.trim().length > 0 &&
       candidate.length <= 5000 && new TextEncoder().encode(candidate).length <= 20000
   }

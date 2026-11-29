@@ -13,3 +13,7 @@ en:
         "saved": "Saved"
         "conflict": "Setting changed in another session. Latest value loaded."
         "unavailable": "Unable to confirm setting. Refresh before changing it."
+        "answer_off": "AI Answer is unavailable because your personal AI is off. Open My AI settings to enable it."
+        "beautify_off": "Beautify is unavailable because your personal AI is off. Open My AI settings to enable it."
+        "reload_required": "AI was enabled in another tab. Reload this page to activate it."
+        "unknown_status": "Your personal AI setting could not be confirmed. Refresh this page before using AI."

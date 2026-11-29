@@ -3,7 +3,7 @@ import { Controller } from "@hotwired/stimulus"
 // Read-only UI gate. Never reconstruct endpoints omitted by the server,
 // reload a draft, cancel a signed candidate, or authorize provider spending.
 export default class extends Controller {
-  static targets = ["notice", "label", "reloadHint"]
+  static targets = ["notice", "label", "reloadHint", "actionHint"]
   static values = { url: String, initialEnabled: Boolean, labels: Object }
 
   connect() {
@@ -51,10 +51,30 @@ export default class extends Controller {
     }
   }
 
+  // Explain blocked intent without navigating away or transmitting the draft.
+  explain(mode) {
+    const state = this.element.dataset.personalAiEnabled
+    if (state === "true") return false
+    const key = state === "false"
+      ? (mode === "answer" ? "answer_off" : "beautify_off")
+      : (state === "reload" ? "reload_required" : "unknown_status")
+    this.actionHintTarget.textContent = this.labelsValue[key] || this.labelsValue.unknown
+    this.actionHintTarget.hidden = false
+    this.noticeTarget.hidden = false
+    this.noticeTarget.focus({preventScroll: true})
+    this.noticeTarget.scrollIntoView({block: "nearest"})
+    return true
+  }
+
   render(state) {
     const reloadNeeded = state === "true" && !this.initialEnabledValue
     const effective = reloadNeeded ? "reload" : state
     this.element.dataset.personalAiEnabled = effective
+    if (this.lastState !== effective) {
+      this.actionHintTarget.hidden = true
+      this.actionHintTarget.textContent = ""
+      this.lastState = effective
+    }
     this.noticeTarget.hidden = effective === "true"
     this.labelTarget.textContent = this.labelsValue[state === "true" ? "on" : state === "false" ? "off" : "unknown"]
     this.reloadHintTarget.hidden = !reloadNeeded

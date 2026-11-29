@@ -134,7 +134,8 @@ export default class extends Controller {
   }
 
   canAiSend() {
-    return !this.pending && !this.sending && this.source !== null &&
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.sending && this.source !== null &&
       this.source === this.bodyTarget.value &&
       this.lastGenerated !== null &&
       this.optionsKey() === this.optionsKey(this.lastGenerated) &&
@@ -145,10 +146,10 @@ export default class extends Controller {
 
   refresh() {
     if (!this.hasGenerateTarget) return
-    this.generateTarget.disabled = this.element.dataset.personalAiEnabled !== "true" || this.pending || this.sending ||
-      this.lastGenerated !== null || this.editor()?.generating ||
-      !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value) ||
-      !this.element.dataset.quickBeautifyUrl
+    const personalOff = this.element.dataset.personalAiEnabled !== "true"
+    this.generateTarget.disabled = this.pending || this.sending ||
+      (!personalOff && (this.lastGenerated !== null || this.editor()?.generating ||
+      !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value)))
     if (this.hasRegenerateTarget) this.regenerateTarget.disabled = !this.canRegenerate()
     this.sendAiTarget.disabled = !this.canAiSend()
   }
@@ -283,6 +284,11 @@ export default class extends Controller {
   }
 
   async generate() {
+    if (this.element.dataset.personalAiEnabled !== "true") {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "personal-ai-readiness")?.explain("beautify")
+      return
+    }
     if (this.generateTarget.disabled || this.lastGenerated !== null) return
     await this.performGeneration(false)
   }

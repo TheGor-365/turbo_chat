@@ -13,3 +13,7 @@ es:
         "saved": "Guardado"
         "conflict": "El ajuste cambió en otra sesión. Se cargó el valor actual."
         "unavailable": "No se pudo confirmar el ajuste. Actualiza antes de modificarlo."
+        "answer_off": "AI Answer no está disponible porque tu IA personal está desactivada. Actívala en Mis ajustes de IA."
+        "beautify_off": "Beautify no está disponible porque tu IA personal está desactivada. Actívala en Mis ajustes de IA."
+        "reload_required": "La IA se activó en otra pestaña. Recarga esta página para usarla."
+        "unknown_status": "No se pudo confirmar tu ajuste personal de IA. Actualiza la página antes de usarla."
