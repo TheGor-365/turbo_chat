@@ -20,10 +20,13 @@ module AiWorkspace
       @clock = clock
     end
 
-    def reserve!(actor_id:, request_id:)
+    def reserve!(actor_id:, request_id:, operation_fingerprint: nil)
       raise Errors::BudgetExceeded, "Budget unavailable." unless Rails.env.development? || Rails.env.test?
       unless actor_id.is_a?(Integer) && actor_id.positive? && request_id.is_a?(String) &&
           request_id.match?(REQUEST_ID)
+        raise Errors::BudgetExceeded, "Budget unavailable."
+      end
+      if operation_fingerprint && (!operation_fingerprint.is_a?(String) || !operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
         raise Errors::BudgetExceeded, "Budget unavailable."
       end
       at = @clock.call.utc
@@ -35,6 +38,12 @@ module AiWorkspace
         # Old entries no longer affect daily or monthly budgets.
         entries.delete_if { |_, v| v["month"] < (at.to_date << 1).strftime("%Y-%m") }
         raise Errors::BudgetExceeded, "Duplicate AI request." if entries.key?(digest)
+        if operation_fingerprint && entries.values.any? { |v|
+          v["actor_id"] == actor_id && v["operation_fingerprint"] == operation_fingerprint &&
+            v["created_at"].is_a?(Integer) && at.to_i - v["created_at"] < 60
+        }
+          raise Errors::BudgetExceeded, "Duplicate AI operation; wait before retrying."
+        end
         today = entries.values.select { |v| v["actor_id"] == actor_id && v["day"] == day }
         this_month = entries.values.select { |v| v["actor_id"] == actor_id && v["month"] == month }
         global_month = entries.values.select { |v| v["month"] == month }
@@ -46,7 +55,8 @@ module AiWorkspace
         end
         entries[digest] = {
           "actor_id" => actor_id, "day" => day, "month" => month,
-          "charged_ticks" => RESERVATION_TICKS, "state" => "reserved"
+          "charged_ticks" => RESERVATION_TICKS, "state" => "reserved",
+          "operation_fingerprint" => operation_fingerprint, "created_at" => at.to_i
         }
         digest
       end
