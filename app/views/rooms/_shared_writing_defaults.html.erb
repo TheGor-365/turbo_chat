@@ -4,7 +4,7 @@
          data-shared-writing-defaults-defaults-value="<%= AiWorkspace::WritingPreferenceLayers::DEFAULTS.to_json %>"
          data-shared-writing-defaults-messages-value="<%= t("ui.shared_writing_defaults.messages").to_json %>"
          aria-labelledby="shared-writing-defaults-title">
-  <div class="sd-ai-ui-heading"><span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders", size: 19) %></span><div><h4 id="shared-writing-defaults-title"><%= t("ui.shared_writing_defaults.title") %></h4><p class="sd-account-hint"><%= t("ui.shared_writing_defaults.description") %></p></div></div>
+  <div class="sd-ai-ui-heading"><span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 19) %></span><div><h4 id="shared-writing-defaults-title"><%= t("ui.shared_writing_defaults.title") %></h4><p class="sd-account-hint"><%= t("ui.shared_writing_defaults.description") %></p></div></div>
   <p role="status" data-shared-writing-defaults-target="status"><%= t("ui.shared_writing_defaults.messages.loading") %></p>
   <div data-shared-writing-defaults-target="fields" hidden>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px;margin:12px 0;">
@@ -30,7 +30,7 @@
         <option value="<%= id %>"><%= t("ui.chat_compose.room_pref_lang_#{id}") %></option>
       <% end %>
     </select></div>
-    <div class="sd-shared-defaults-field"><label for="shared-default-tone"><span aria-hidden="true"><%= sd_icon("sliders", size: 16) %></span> <%= t("ui.chat_compose.room_pref_tone") %></label>
+    <div class="sd-shared-defaults-field"><label for="shared-default-tone"><span aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 16) %></span> <%= t("ui.chat_compose.room_pref_tone") %></label>
     <select id="shared-default-tone" class="sd-account-input" disabled data-shared-writing-defaults-target="tone">
       <% AiRoomWritingPreference::TONES.each do |id| %>
         <option value="<%= id %>"><%= t("ui.chat_compose.room_pref_tone_#{id}") %></option>
