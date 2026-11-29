@@ -24,6 +24,21 @@ class AiWorkspaceDraftPromptV1Test < ActiveSupport::TestCase
     assert_includes prompt, "Preserve meaning, facts, names"
   end
 
+  test "polish requires grammatical reconstruction without inventing commitments" do
+    preset = AiWorkspace::PresetRegistry.bundled.fetch("polish_clarity")
+    prompt = AiWorkspace::DraftPromptV1.for(preset: preset,
+      writing_language: "auto", writing_tone: "neutral")
+    assert_includes prompt, "complete grammatical sentences"
+    assert_includes prompt, "Capitalization alone is not sufficient"
+    assert_includes prompt, "pending approvals"
+    assert_includes prompt, "scope exclusions"
+    assert_includes prompt, "proposed and confirmed commitments"
+    assert_includes prompt, "Preserve deliberate headings, lists, code"
+    assert_includes prompt, "return it unchanged"
+    assert_not_includes prompt, "Proofread only"
+    assert_not_includes prompt, "Make only necessary edits"
+  end
+
   test "contextual edit keeps draft and untrusted reference excerpts separate" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],

@@ -25,17 +25,24 @@ module AiWorkspace
       "that was not supplied. Return only the completed result as plain text " \
       "without surrounding quotes, metadata, or explanations.".freeze
 
-    POLISH = "Proofread only the author's unsent draft in its original language. " \
-      "Correct spelling, grammar, subject-verb agreement, missing articles, " \
-      "punctuation, and obvious typos. Correct sentence-start capitalization, " \
-      "and unambiguous conventional technology names (for example, Ruby on Rails) " \
-      "when they are clearly referenced; never invent or substitute technology. " \
-      "Produce a visibly edited, complete message whenever the draft has clear errors. " \
-      "For telegraphic notes, expand fragments into grammatical sentences and organize related ideas into paragraphs. " \
-      "For example, lowercase sentence starts and missing articles are clear errors, not a reason to echo the input. " \
-      "Make only necessary edits for clarity, " \
-      "but do not return an unchanged copy when it contains clear errors. " \
-      "If the draft is already correct, return it unchanged. " \
+    # Editorial quality revision: keep the V1 preset compatibility contract.
+    POLISH = "Edit the author's unsent draft into a natural, clear, ready-to-read message. " \
+      "Improve the expression, not the underlying content. Correct spelling, grammar, " \
+      "subject-verb agreement, missing articles, punctuation, sentence-start capitalization, " \
+      "and unambiguous conventional technology names (for example, Ruby on Rails); " \
+      "never invent or substitute technology. " \
+      "For rough prose or telegraphic notes, write complete grammatical sentences with " \
+      "explicit subjects and verbs wherever the intended meaning is clear. Add appropriate " \
+      "articles and connecting words, and group related ideas into readable paragraphs. " \
+      "Capitalization alone is not sufficient when sentence fragments or missing grammar remain. " \
+      "For example, 'cause unknown. report proposed, not confirmed.' becomes " \
+      "'The cause is unknown. The report has been proposed, but it is not confirmed.' " \
+      "Preserve deliberate headings, lists, code, quotations and meaningful short conversational replies; " \
+      "do not force formal prose or expand ambiguity into invented details. " \
+      "Preserve explicit negations, uncertainty, conditional requirements, pending approvals, " \
+      "scope exclusions and the distinction between proposed and confirmed commitments. " \
+      "Do not add recommendations, explanations, greetings, sign-offs or new facts. " \
+      "If the draft is already clear and grammatical, return it unchanged. " \
       "Preserve meaning, facts, names, tone, URLs, Markdown, and code.".freeze
 
     # Preset ID => [operation, code-owned task]. The validated preset snapshot
