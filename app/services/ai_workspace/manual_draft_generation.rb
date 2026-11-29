@@ -18,7 +18,7 @@ module AiWorkspace
       enabled? && ENV["XAI_CONTEXTUAL_DRAFT_ENABLED"] == "1"
     end
 
-    def initialize(contextual_preflight: ContextualDraftPreflight.new, ledger: LocalBudgetLedger.new, preflight: OwnDraftPreflight.new,
+    def initialize(contextual_preflight: ContextualDraftPreflight.new, ledger: PostgresUsageLedger.new, preflight: OwnDraftPreflight.new,
       provider_factory: ->(key) { Providers::XaiResponses.new(api_key: key) })
       @contextual_preflight = contextual_preflight
       @ledger = ledger
@@ -50,11 +50,16 @@ module AiWorkspace
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
           prepared.target_locale, prepared.writing_language, prepared.writing_tone,
           context_snapshot&.input, context_snapshot&.grant_fingerprint]))
-      reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id,
-        operation_fingerprint: fingerprint)
-      # Always recheck current membership immediately before dispatch. The
-      # single-host local ledger is not sufficient for production revocation
-      # semantics and is intentionally not enabled beyond development.
+      durable = @ledger.is_a?(PostgresUsageLedger)
+      reservation = if durable
+        @ledger.reserve!(actor: actor, room: room, request_id: request_id,
+          purpose: prepared.operation == "translate" ? "translation" : "beautify",
+          operation_fingerprint: fingerprint)
+      else
+        @ledger.reserve!(actor_id: actor.id, request_id: request_id, operation_fingerprint: fingerprint)
+      end
+      provider_started = false
+      # Recheck authorization after the shared budget reservation.
       begin
         room.reload
         raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
@@ -64,11 +69,12 @@ module AiWorkspace
           raise Errors::InvalidSelection, "Context sources changed." unless ContextualDraftReceipt.valid?(
             receipt: context_receipt, actor: actor, room: room)
         end
-      rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
+      rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized, ActiveRecord::RecordNotFound
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
         raise
       end
       provider = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
+      provider_started = true
       output = if context_snapshot
         provider.generate_contextual_draft!(prepared, bundle: context_snapshot.bundle,
           room_id: room.id, actor_id: actor.id)
@@ -91,6 +97,14 @@ module AiWorkspace
     rescue Providers::XaiResponses::ProviderUnavailable
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."
+    ensure
+      if durable && reservation && AiUsageReservation.where(id: reservation.id).pick(:state) == "reserved"
+        if provider_started
+          @ledger.mark_uncertain!(reservation: reservation)
+        else
+          @ledger.settle!(reservation: reservation, cost_ticks: 0)
+        end
+      end
     end
   end
 end
