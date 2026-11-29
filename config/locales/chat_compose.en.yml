@@ -288,3 +288,6 @@ en:
         contextReady: "Permitted sources: {count}. Preview is free; generation is a separate paid request."
         contextConfirm: "Generate with context"
         contextStale: "Preview expired or changed. Review again."
+        contextIndicatorBlocked: "Beautify context: blocked — AI unavailable."
+        contextIndicatorOwn: "Beautify: own draft only."
+        contextIndicatorUnchecked: "Beautify context: not checked. Preview required."
