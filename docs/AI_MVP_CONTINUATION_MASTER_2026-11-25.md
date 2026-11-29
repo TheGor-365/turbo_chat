@@ -1,3 +1,5 @@
+> **Superseded operational checkpoint:** use [29.11 continuation master](AI_MVP_CONTINUATION_MASTER_2026-11-29.md). Historical requirements below remain reference, not current next actions.
+
 # MASTER PROMPT — Turbo Chat: продолжение от P4.2e до R1
 Дата: 25.11.2026. Code checkpoint: 618655af36a95b0ea24d006906072658500535b8. Это исполнительное дополнение, не замена MASTER/ADR. Фактический HEAD всегда проверять заново.
 

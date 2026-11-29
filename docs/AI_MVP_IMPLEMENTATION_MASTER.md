@@ -305,3 +305,7 @@ See `docs/QA_SEMANTIC_DIALOGUE_AI_PIPELINE_2026-11-22.md`: 14 chronological fake
 - G1 backup/restore до миграций. PR #18 source reauthorization, PR #19 UI, PR #20 membership refresh остаются отдельными Draft; локальный `db/schema.rb` владельца не переписывать, Railway/production не трогать без согласованного gate.
 
 **Новый порядок:** PR #20 owner QA → независимый author-grant foundation + tests → реальный source filtering со сквозным reauthorization → persisted owner-shared defaults + personal overrides → message origin verification → retire voting modal → двухбраузерная acceptance и отдельный релиз. Доказательства/ссылки — в LIVE_STATUS.
+
+
+## 15. 2026-11-29 — live semantic development handoff
+Latest operational continuation: [AI_MVP_CONTINUATION_MASTER_2026-11-29.md](AI_MVP_CONTINUATION_MASTER_2026-11-29.md). Supersedes the old immediate start instructions, not normative ADR or remaining G gates. Code SHA 77afdc837bd588c4ebc9317fae63a25d1932dc61 5/5 CI PASS; local clone and owner login/history/manual Origin verified; QA live flags and TLS ready, both HTTP 200, 2 users/51 messages. Actual new QA inference not yet tested. Owner requests real semantic development with parallel UI/UX and business logic; existing bounded dev calls permitted by explicit owner UI action, no unlimited spend, no ACL/author grant bypass, no production change. Next real Beautify, then Answer with approved context, UX OFF guidance, P3/P2 closure, P5/P6 and remaining G gates. Production release not approved.
