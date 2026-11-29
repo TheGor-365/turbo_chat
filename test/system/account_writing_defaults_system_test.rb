@@ -211,7 +211,12 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     click_button "Room settings"
     within "#shared-writing-defaults" do
       assert_button "Save room defaults", disabled: false, wait: 10
-      find("#shared-default-language").find("option[value='ru']").select_option
+      choose "#shared-default-profile", "Business"
+      assert_equal "professional_client_reply", find("#shared-default-style", visible: :all).value
+      assert_equal "professional", find("#shared-default-tone", visible: :all).value
+      assert_selector "#shared-default-style + .sd-ui-select .sd-ui-select__value", text: "Professional Client Reply"
+      choose "#shared-default-profile", "Universal"
+      choose "#shared-default-language", "Russian"
       click_button "Save room defaults"
       assert_selector "[role='status']", exact_text: "Saved", wait: 10
     end
@@ -223,11 +228,11 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     AiWorkspace::SharedWritingPreferences.write(room: room, actor: owner,
       attributes: record.public_snapshot.merge(language: "hy"), expected_revision: 1)
     within "#shared-writing-defaults" do
-      find("#shared-default-language").find("option[value='en']").select_option
+      choose "#shared-default-language", "English"
       click_button "Save room defaults"
       assert_text "Changed in another session. Latest defaults loaded; review before saving again.", wait: 10
-      assert_equal "hy", find("#shared-default-language").value
-      find("#shared-default-language").find("option[value='ru']").select_option
+      assert_equal "hy", find("#shared-default-language", visible: :all).value
+      choose "#shared-default-language", "Russian"
       click_button "Save room defaults"
       assert_selector "[role='status']", exact_text: "Saved", wait: 10
     end
@@ -239,9 +244,9 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     click_button "Edit unsent message"
     click_button "Room settings"
     within "#shared-writing-defaults" do
-      assert_text "Shared defaults saved", wait: 10
-      assert_selector "#shared-default-language:disabled"
-      assert_equal "ru", find("#shared-default-language").value
+      assert_selector "#shared-default-language + .sd-ui-select .sd-ui-select__trigger:disabled", wait: 10
+      assert_selector "#shared-default-language:disabled", visible: :all
+      assert_equal "ru", find("#shared-default-language", visible: :all).value
       assert_no_button "Save room defaults"
     end
     assert_equal "es", personal.reload.language
