@@ -6,6 +6,7 @@ class RoomAiAnswersController < ApplicationController
   before_action :limit_requests
 
   def create
+    AiWorkspace::ProductionPilot.authorize!(actor: current_user)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return render(json: { error: "ai_not_enabled" },
