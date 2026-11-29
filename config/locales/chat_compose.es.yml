@@ -283,3 +283,8 @@ es:
         sameSettings: "Mismos parámetros: regeneración desactivada."
         staleSettings: "Los parámetros cambiaron durante la solicitud. Resultado no aplicado; puede haber cargos."
         proofUnavailable: "No se puede verificar la versión de IA. Regenera antes de enviar."
+        contextChecking: "Comprobando el historial autorizado, sin coste."
+        contextEmpty: "No hay historial pertinente autorizado. No se realizó ninguna solicitud de pago."
+        contextReady: "Fuentes autorizadas: {count}. La vista previa es gratuita; generar requiere una solicitud de pago independiente."
+        contextConfirm: "Mejorar con contexto"
+        contextStale: "La vista previa cambió o caducó. Revísala de nuevo."
