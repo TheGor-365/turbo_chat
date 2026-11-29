@@ -11,7 +11,7 @@ module AiWorkspace
     PURPOSE = "ai-message-provenance-v1"
     TTL = 30.minutes
 
-    def self.issue(actor:, room:, source_text:, answer_context: nil, workflow: nil)
+    def self.issue(actor:, room:, source_text:, answer_context: nil, draft_context: nil, workflow: nil)
       raise ArgumentError, "Invalid source" unless valid_text?(source_text)
       payload = {
         "v" => 1, "user" => actor.id, "room" => room.id,
@@ -20,6 +20,11 @@ module AiWorkspace
       if answer_context
         raise ArgumentError, "Invalid AI answer provenance scope" unless valid_answer_context?(answer_context)
         payload["answer_context"] = answer_context
+      end
+      if draft_context
+        raise ArgumentError, "Invalid contextual draft scope" unless workflow == "contextual_draft_edit" &&
+          ContextualDraftReceipt.valid_shape?(draft_context) && !answer_context
+        payload["draft_context"] = draft_context
       end
       if workflow
         payload["v"] = 2
@@ -46,9 +51,11 @@ module AiWorkspace
     def self.valid_workflow?(payload)
       case payload["workflow"]
       when "own_draft_edit"
-        !payload.key?("answer_context")
+        !payload.key?("answer_context") && !payload.key?("draft_context")
+      when "contextual_draft_edit"
+        !payload.key?("answer_context") && ContextualDraftReceipt.valid_shape?(payload["draft_context"])
       when "model_answer", "synthetic_answer"
-        valid_answer_context?(payload["answer_context"])
+        !payload.key?("draft_context") && valid_answer_context?(payload["answer_context"])
       else
         false
       end
@@ -66,6 +73,10 @@ module AiWorkspace
       stored = payload["sha256"]
       return false unless stored.is_a?(String) && stored.bytesize == digest.bytesize &&
         ActiveSupport::SecurityUtils.secure_compare(stored, digest)
+      if payload.key?("draft_context")
+        return false unless payload["v"] == 2 && payload["workflow"] == "contextual_draft_edit"
+        return ContextualDraftReceipt.valid?(receipt: payload["draft_context"], actor: actor, room: room)
+      end
       return true unless payload.key?("answer_context")
       # Unlike own-draft Beautify, a contextual answer requires re-checking
       # the exact purpose, current members' grants, source texts and settings
