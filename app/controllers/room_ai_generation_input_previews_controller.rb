@@ -10,10 +10,15 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
   before_action :limit_previews
 
   def create
+    AiWorkspace::ProductionPilot.authorize!(actor: current_user)
     raw = params[:preview]
     return head :unprocessable_entity unless raw.is_a?(ActionController::Parameters)
     mode = raw[:mode]
     return head :unprocessable_entity unless %w[answer beautify].include?(mode)
+    if Rails.env.production?
+      available = mode == "answer" ? AiWorkspace::AnswerGeneration.live_enabled? : AiWorkspace::ManualDraftGeneration.enabled?
+      return head :service_unavailable unless available
+    end
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id] :
       %w[draft_text mode preset_id writing_language writing_tone contextual]
