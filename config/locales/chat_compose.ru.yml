@@ -288,3 +288,6 @@ ru:
         contextReady: "Разрешённых источников: {count}. Предпросмотр бесплатный; генерация оплачивается отдельно."
         contextConfirm: "Улучшить с контекстом"
         contextStale: "Предпросмотр изменился или истёк. Повторите проверку."
+        contextIndicatorBlocked: "Контекст Beautify: заблокирован — AI недоступен."
+        contextIndicatorOwn: "Beautify: только собственный черновик."
+        contextIndicatorUnchecked: "Контекст Beautify: не проверен. Нужен предпросмотр."
