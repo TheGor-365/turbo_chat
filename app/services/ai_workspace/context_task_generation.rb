@@ -48,22 +48,22 @@ module AiWorkspace
         room_instruction: instruction, access: @access)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id)
-      room.reload
-      fresh = @builder.build(room: room, actor: actor, hint: note)
-      fresh_instruction = include_instruction ? RoomInstructionContextV1.load!(
-        room: room, actor: actor) : nil
-      bundle = SourceSelection.apply!(room: room, actor: actor, bundle: fresh,
-        hint: note, source_token: source_token, selected_ids: selected_ids,
-        room_instruction: fresh_instruction, access: @access)
-      grant_revision = policy.fingerprint(room: room, actor: actor)
-      unless grant_revision == initial_revision && bundle == selected_preflight &&
-          fresh_instruction == instruction
-        raise Errors::InvalidSelection, "Room context changed before generation."
-      end
-      SourceSelection.apply!(room: room, actor: actor, bundle: bundle, hint: note, access: @access)
-      options = { kind: kind, hint: note }
-      options[:room_instruction] = fresh_instruction if fresh_instruction
       begin
+        room.reload
+        fresh = @builder.build(room: room, actor: actor, hint: note)
+        fresh_instruction = include_instruction ? RoomInstructionContextV1.load!(
+          room: room, actor: actor) : nil
+        bundle = SourceSelection.apply!(room: room, actor: actor, bundle: fresh,
+          hint: note, source_token: source_token, selected_ids: selected_ids,
+          room_instruction: fresh_instruction, access: @access)
+        grant_revision = policy.fingerprint(room: room, actor: actor)
+        unless grant_revision == initial_revision && bundle == selected_preflight &&
+            fresh_instruction == instruction
+          raise Errors::InvalidSelection, "Room context changed before generation."
+        end
+        SourceSelection.apply!(room: room, actor: actor, bundle: bundle, hint: note, access: @access)
+        options = { kind: kind, hint: note }
+        options[:room_instruction] = fresh_instruction if fresh_instruction
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
