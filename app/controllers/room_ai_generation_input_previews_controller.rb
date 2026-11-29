@@ -16,7 +16,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     return head :unprocessable_entity unless %w[answer beautify].include?(mode)
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id] :
-      %w[draft_text mode preset_id writing_language writing_tone]
+      %w[draft_text mode preset_id writing_language writing_tone contextual]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
     draft = raw[:draft_text]
@@ -57,6 +57,11 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       selected_ids: (mode == "answer" ? raw[:selected_ids] : nil),
       reply_target_id: (mode == "answer" ? raw[:reply_target_id] : nil)
     )
+    if raw.key?(:contextual)
+      return head :unprocessable_entity unless mode == "beautify" && raw[:contextual] == true
+      return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
+      return render_contextual_preview(request)
+    end
     access = AiWorkspace::RoomContextAccess::Independent.new
     planner = AiWorkspace::GenerationOrchestrator.new(access: access)
     plan = planner.prepare(request: request)
@@ -148,6 +153,30 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
   end
 
   private
+
+  def render_contextual_preview(request)
+    plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
+    service = AiWorkspace::ContextualDraftPreflight.new
+    snapshot = service.prepare(actor: current_user, room: @room, prepared: plan.prepared)
+    bundle = snapshot.bundle
+    token = snapshot.input ? service.issue_token(snapshot: snapshot, actor: current_user, room: @room) : nil
+    service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
+    render json: {
+      mode: "beautify", context_token: token,
+      context_status: token ? "ready" : "no_relevant_context",
+      source_ids: bundle.source_ids,
+      sources: bundle.rows.map { |row| { ref: "M#{row.message_id}", speaker: row.speaker, text: row.text } },
+      draft_preview: plan.prepared.rows.first.text,
+      effective_plan: { context: { policy: "draft_reference_context",
+        scanned: bundle.scanned_messages, included: bundle.rows.size,
+        max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
+        max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
+        full_history_covered: false }, provider_called: false, budget_reserved: false,
+        on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
+      provider_called: false, budget_reserved: false, message_sent: false,
+      automatic_send_active: false
+    }
+  end
 
   def load_authorized_room!
     @room = Room.find_by(id: params[:room_id])
