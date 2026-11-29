@@ -2,12 +2,12 @@
 
 module AiWorkspace
   # An explicit paid, user-initiated ANSWER only. Never publishes a Message.
-  # Development-only until production privacy, secrets and billing gates pass.
+  # Live mode requires development or an explicitly authorized production pilot.
   class AnswerGeneration
     Result = Struct.new(:text, :model, :cost_ticks, :source_ids,
       :goal_revision, :request_id, :fingerprint, :synthetic, keyword_init: true)
 
-    # Two mutually exclusive modes, both forbidden in production.
+    # Synthetic mode remains development-only.
     # A synthetic demo NEVER contacts xAI or consumes a budget reservation.
     def self.synthetic_enabled?
       Rails.env.development? &&
@@ -19,7 +19,7 @@ module AiWorkspace
     end
 
     def self.live_enabled?
-      Rails.env.development? &&
+      (Rails.env.development? || ProductionPilot.enabled?) &&
         ENV["XAI_ANSWER_GENERATION_ENABLED"] == "1" &&
         ENV["TURBO_CHAT_AI_ANSWER_SYNTHETIC"] != "1" &&
         ENV["XAI_API_KEY"].to_s.start_with?("xai-") &&
@@ -43,6 +43,8 @@ module AiWorkspace
     def call(actor:, room:, request_id:, expected_goal_revision:,
       confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
+      ProductionPilot.authorize!(actor: actor)
+      raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
       request = GenerationOrchestrator::Request.new(
         mode: "answer", actor: actor, room: room, draft_text: draft_text,
@@ -68,6 +70,8 @@ module AiWorkspace
           current.fingerprint == before.fingerprint
 
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        ProductionPilot.authorize!(actor: actor)
+        raise Errors::ProviderUnavailable if Rails.env.production? && !self.class.live_enabled?
         provider_started = true
         output = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
           .generate_compiled!(current)
