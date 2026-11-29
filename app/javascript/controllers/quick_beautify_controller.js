@@ -12,7 +12,7 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
     "generate", "sendAi", "aiRow", "regenerate", "settingsToggle", "settingsPanel",
-    "presetSelect", "languageSelect", "toneSelect", "settingsStatus", "contextReview", "contextSummary", "contextConfirm"]
+    "presetSelect", "languageSelect", "toneSelect", "settingsStatus", "contextReview", "contextSummary", "contextConfirm", "contextIndicator"]
   static values = { copy: Object }
 
   connect() {
@@ -39,6 +39,7 @@ export default class extends Controller {
 
   disconnect() {
     clearTimeout(this.settingsCloseTimer)
+    clearTimeout(this.contextExpiryTimer)
     ++this.epoch
     this.form?.removeEventListener("formdata", this.boundFormData)
     window.removeEventListener("resize", this.boundResize)
@@ -149,6 +150,8 @@ export default class extends Controller {
   refresh() {
     if (!this.hasGenerateTarget) return
     const personalOff = this.element.dataset.personalAiEnabled !== "true"
+    if (personalOff && this.contextApproval) this.clearContextApproval()
+    this.renderContextIndicator()
     this.generateTarget.disabled = this.pending || this.sending ||
       (!personalOff && (this.lastGenerated !== null || this.editor()?.generating ||
       !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value)))
@@ -298,10 +301,25 @@ export default class extends Controller {
     await this.performGeneration(false)
   }
 
+  renderContextIndicator() {
+    if (!this.hasContextIndicatorTarget) return
+    const enabled = this.element.dataset.personalAiEnabled === "true"
+    const supported = Boolean(this.element.dataset.quickBeautifyContextPreviewUrl) &&
+      this.currentOptions().preset !== "technical_summary"
+    const ready = enabled && supported && this.contextApproval && Date.now() < this.contextApproval.expiresAt
+    const state = !enabled ? "blocked" : !supported ? "own_draft" : ready ? "previewed" : "unchecked"
+    this.contextIndicatorTarget.dataset.state = state
+    this.contextIndicatorTarget.textContent = ready
+      ? this.copyValue.contextReady.replace("{count}", String(this.contextApproval.count))
+      : this.copyValue[({blocked:"contextIndicatorBlocked",own_draft:"contextIndicatorOwn",unchecked:"contextIndicatorUnchecked"})[state]]
+  }
+
   clearContextApproval() {
+    clearTimeout(this.contextExpiryTimer)
     this.contextApproval = null
     if (this.hasContextReviewTarget) this.contextReviewTarget.hidden = true
     if (this.hasContextConfirmTarget) this.contextConfirmTarget.disabled = true
+    this.renderContextIndicator()
   }
 
   async confirmContext() {
@@ -388,7 +406,12 @@ export default class extends Controller {
             !Array.isArray(plan.source_ids) || !plan.source_ids.length || !this.hasContextReviewTarget ||
             !this.hasContextConfirmTarget || !this.hasContextSummaryTarget) throw new Error("invalid_preview")
         this.contextApproval = {token:plan.context_token, draft:original,
-          options:this.optionsKey(options), retry:isRetry, expiresAt:Date.now()+240000}
+          options:this.optionsKey(options), retry:isRetry, count:plan.source_ids.length, expiresAt:Date.now()+240000}
+        this.contextExpiryTimer = setTimeout(() => {
+          this.clearContextApproval()
+          this.statusTarget.textContent = this.copyValue.contextStale
+          this.statusTarget.hidden = false
+        }, 240000)
         this.contextSummaryTarget.textContent = this.copyValue.contextReady.replace("{count}", String(plan.source_ids.length))
         this.contextReviewTarget.hidden = false
         this.contextConfirmTarget.disabled = false
@@ -409,7 +432,7 @@ export default class extends Controller {
       const result = await response.json()
       if (!this.valid(result.text)) throw new Error("invalid_result")
       if (epoch !== this.epoch || !this.element.isConnected ||
-          this.bodyTarget.value !== original) return
+          this.bodyTarget.value !== original || this.element.dataset.personalAiEnabled !== "true") return
       if (this.optionsKey() !== this.optionsKey(options)) {
         this.statusTarget.textContent = this.copyValue.staleSettings
         return
