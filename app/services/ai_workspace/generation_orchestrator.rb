@@ -31,6 +31,19 @@ module AiWorkspace
     end
 
     def prepare(request:)
+      prepare_plan(request: request, verify_personal: true)
+    end
+
+    # Only for validating previously issued, human-reviewed Answer proofs.
+    # This path cannot dispatch, reserve budget, or produce new output.
+    def revalidate_answer_proof(request:)
+      raise Errors::InvalidSelection unless request.is_a?(Request) && request.mode == "answer"
+      prepare_plan(request: request, verify_personal: false)
+    end
+
+    private
+
+    def prepare_plan(request:, verify_personal:)
       unless request.is_a?(Request) && MODES.include?(request.mode) &&
           request.request_id.is_a?(String) &&
           request.request_id.match?(LocalBudgetLedger::REQUEST_ID) &&
@@ -46,7 +59,7 @@ module AiWorkspace
         raise Errors::Unauthorized, "Conversation unavailable."
       end
 
-      PersonalEnablement.authorize!(actor: actor)
+      PersonalEnablement.authorize!(actor: actor) if verify_personal
 
       if request.mode == "beautify"
         prepare_beautify(request, actor, room)
@@ -54,8 +67,6 @@ module AiWorkspace
         prepare_answer(request, actor, room)
       end
     end
-
-    private
 
     def plan(request, actor, room, source:, source_ids:, prepared:, goal: nil)
       resolved = WritingPreferenceResolver.for(user: actor, room: room)
