@@ -428,8 +428,9 @@
     <% end %>
       <small id="personal-ai-status" tabindex="-1" role="status" aria-live="polite"
              class="sd-account-hint" data-personal-ai-off-notice
-             data-personal-ai-readiness-target="notice" <%= "hidden" if personal_ai_enabled %>>
-        <span data-personal-ai-readiness-target="label"><%= t("ui.personal_ai_enablement.messages.off") %></span>
+             data-personal-ai-readiness-target="notice" data-state="<%= personal_ai_enabled ? "on" : "off" %>">
+        <span aria-hidden="true" data-personal-ai-readiness-target="indicator" style="color:<%= personal_ai_enabled ? "#45c99a" : "#ef8395" %>"><%= sd_icon("shield-check", size: 15) %></span>
+        <span data-personal-ai-readiness-target="label"><%= t(personal_ai_enabled ? "ui.personal_ai_enablement.messages.on" : "ui.personal_ai_enablement.messages.off") %></span>
         <span data-personal-ai-readiness-target="actionHint" hidden></span> ·
         <%= link_to t("ui.personal_ai_enablement.title"), edit_user_registration_path,
               target: "_blank", rel: "noopener noreferrer" %>
