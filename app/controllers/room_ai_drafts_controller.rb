@@ -5,6 +5,7 @@ class RoomAiDraftsController < ApplicationController
   before_action :limit_generation
 
   def create
+    AiWorkspace::ProductionPilot.authorize!(actor: current_user)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return render(json: { error: "AI generation disabled." }, status: :service_unavailable) unless
