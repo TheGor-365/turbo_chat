@@ -447,6 +447,8 @@
               target: "_blank", rel: "noopener noreferrer" %>
         <span data-personal-ai-readiness-target="reloadHint" hidden>· <%= t("ui.personal_ai_enablement.refresh") %></span>
       </small>
+      <small class="sd-account-hint" role="status" aria-live="polite"
+             data-quick-beautify-target="contextIndicator" data-state="unchecked"></small>
     <div class="composer-controls">
       <div class="sd-adaptive-ai-action">
       <% if @single_room.is_private? %>
