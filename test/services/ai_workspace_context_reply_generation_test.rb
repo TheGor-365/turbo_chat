@@ -80,6 +80,42 @@ class AiWorkspaceContextReplyGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  test "revocation after reservation but before dispatch releases the full reserve" do
+    grant(@alice)
+    grant(@bob)
+    Dir.mktmpdir("context_pre_dispatch") do |dir|
+      path = File.join(dir, "ledger.json")
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path)
+      revoke = AiRoomContextConsent.find_by!(room: @room, user: @bob)
+      original_reserve = ledger.method(:reserve!)
+      ledger.define_singleton_method(:reserve!) do |**args|
+        reservation = original_reserve.call(**args)
+        revoke.revoke!
+        reservation
+      end
+      [
+        [AiWorkspace::ContextReplyGeneration, {}],
+        [AiWorkspace::ContextTaskGeneration, { kind: "conversation_summary" }]
+      ].each do |service_class, options|
+        revoke.grant!
+        service = service_class.new(ledger: ledger,
+          provider_factory: ->(_key) { flunk "Provider must never be called" })
+        service_class.stub(:enabled?, true) do
+          assert_no_difference "Message.count" do
+            assert_raises(AiWorkspace::Errors::ConsentRequired) do
+              service.call(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+                confirmed: "1", **options)
+            end
+          end
+        end
+      end
+      entries = JSON.parse(File.read(path)).fetch("entries").values
+      assert_equal 2, entries.size
+      assert_equal [0, 0], entries.map { |entry| entry.fetch("charged_ticks") }
+      assert entries.all? { |entry| entry.fetch("state") == "settled" }
+    end
+  end
+
   test "long or sensitive user hints fail without spending" do
     grant(@alice)
     grant(@bob)
