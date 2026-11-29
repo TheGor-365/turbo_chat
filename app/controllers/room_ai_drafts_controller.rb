@@ -20,9 +20,11 @@ class RoomAiDraftsController < ApplicationController
       confirmed: draft[:consent], target_locale: draft[:target_locale],
       writing_language: draft[:writing_language], writing_tone: draft[:writing_tone]
     )
+    unchanged = result.text == draft[:text]
     render json: { text: result.text, model: result.model,
+      outcome: unchanged ? "unchanged" : "changed",
       cost_usd: format("%.6f", result.cost_ticks / 10_000_000_000.0),
-      provenance_token: AiWorkspace::DraftProvenance.issue(
+      provenance_token: unchanged ? nil : AiWorkspace::DraftProvenance.issue(
         actor: current_user, room: room, source_text: result.text, workflow: "own_draft_edit"
       ) }
   rescue AiWorkspace::Errors::Unauthorized
