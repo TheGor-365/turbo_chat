@@ -145,8 +145,8 @@ class RoomAiWritingPreferenceResetTest < ActionDispatch::IntegrationTest
             assert_response :success
             assert_select "[data-personal-ai-enabled='false']", count: 1
             assert_select "[data-personal-ai-off-notice]", count: 1
-            assert_select "[data-quick-beautify-target='generate'][disabled]", count: 1
-            assert_select "[data-ai-answer-entry-target='trigger'][disabled]", count: 1
+            assert_select "[data-quick-beautify-target='generate']:not([disabled])", count: 1
+            assert_select "[data-ai-answer-entry-target='trigger']:not([disabled])", count: 1
             %w[data-quick-beautify-url data-ai-draft-generate-url data-ai-answer-entry-generate-url-value data-ai-draft-context-reply-url data-ai-draft-context-task-url].each do |attribute|
               assert_select "[#{attribute}]", count: 0
             end
