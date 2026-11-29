@@ -26,6 +26,28 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
     assert_equal 0, @room.messages.count
   end
 
+  test "operation cooldown is shared across ledger instances and purposes" do
+    fingerprint = "a" * 64
+    first = @ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+      purpose: "beautify", operation_fingerprint: fingerprint)
+    @ledger.settle!(reservation: first, cost_ticks: 500_000)
+    alternate = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now })
+    assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+      alternate.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+        purpose: "beautify", operation_fingerprint: fingerprint)
+    end
+    assert_equal 1, AiUsageReservation.count
+    @now += 61
+    second = alternate.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+      purpose: "beautify", operation_fingerprint: fingerprint)
+    assert_equal fingerprint, AiUsageReservation.find(second.id).operation_fingerprint
+    assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+      alternate.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+        purpose: "beautify", operation_fingerprint: "invalid")
+    end
+    assert_equal 2, AiUsageReservation.count
+  end
+
   test "atomic daily cap rejects fourth reservation and limits persist across instances" do
     3.times { reserve }
     alternate = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now })
