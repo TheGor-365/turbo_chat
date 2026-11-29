@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_25_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -176,7 +176,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_25_210000) do
     t.datetime "settled_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "operation_fingerprint", limit: 64
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
+    t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["request_key_hash"], name: "index_ai_usage_reservations_unique_request", unique: true
     t.index ["room_id", "month_utc"], name: "index_ai_usage_reservations_room_month"
     t.index ["room_id"], name: "index_ai_usage_reservations_on_room_id"
