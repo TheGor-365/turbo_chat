@@ -6,6 +6,7 @@ module AiWorkspace
   class MessageOrigin
     VERIFIED_WORKFLOWS = {
       "own_draft_edit" => "ai_edited",
+      "contextual_draft_edit" => "ai_edited",
       "model_answer" => "ai_generated",
       "synthetic_answer" => "synthetic",
       "answer_unclassified" => "ai_assisted_legacy"
