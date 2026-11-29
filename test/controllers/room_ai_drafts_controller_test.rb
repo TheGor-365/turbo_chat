@@ -53,6 +53,48 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "Safe dummy text."
   end
 
+  test "paid unchanged result has measured cost but no AI revision proof" do
+    sign_in @alice
+    original = params_for
+    result = AiWorkspace::ManualDraftGeneration::Result.new(
+      text: original.fetch(:draft).fetch(:text), model: "grok-4.3", cost_ticks: 6_890_000)
+    fake = Minitest::Mock.new
+    fake.expect(:call, result) { |**args| args[:draft_text] == result.text }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
+        assert_no_difference "Message.count" do
+          post generate_room_ai_draft_path(@room), params: original
+        end
+        assert_response :success
+        assert_equal "unchanged", response.parsed_body.fetch("outcome")
+        assert_equal result.text, response.parsed_body.fetch("text")
+        assert_equal "0.000689", response.parsed_body.fetch("cost_usd")
+        assert_nil response.parsed_body.fetch("provenance_token")
+      end
+    end
+    fake.verify
+  end
+
+  test "changed result retains signed provenance without sending" do
+    sign_in @alice
+    result = AiWorkspace::ManualDraftGeneration::Result.new(
+      text: "An improved synthetic draft.", model: "grok-4.3", cost_ticks: 500_000)
+    fake = Minitest::Mock.new
+    fake.expect(:call, result) { |**args| args[:draft_text] == "Safe dummy text." }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
+        assert_no_difference "Message.count" do
+          post generate_room_ai_draft_path(@room), params: params_for
+        end
+        assert_response :success
+        assert_equal "changed", response.parsed_body.fetch("outcome")
+        assert_equal result.text, response.parsed_body.fetch("text")
+        assert_operator response.parsed_body.fetch("provenance_token").length, :>, 20
+      end
+    end
+    fake.verify
+  end
+
   test "manual enabled state reveals only opt-in UI and never silently posts a message" do
     sign_in @alice
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
