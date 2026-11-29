@@ -444,6 +444,9 @@ export default class extends Controller {
   }
 
   statusFor(mode) {
+    if (mode === "beautify") return this.copyValue.scopeBeautifyNote
+    if (mode === "auto_reply") return this.copyValue.scopeAutoNote
+    if (mode === "finalize") return this.copyValue.scopeFinalizerNote
     const override = mode !== "shared" && Boolean(this.overrides[mode])
     if (mode === "answer" || (mode === "shared" && !this.overrides.answer)) {
       if (this.answerApplied()) return this.copyValue.applied
@@ -470,10 +473,11 @@ export default class extends Controller {
       const name = this.el("div", "sd-ai-context-board__name")
       name.append(this.el("strong", "", this.scopeLabel(mode)))
       name.append(this.el("small", "", mode === "shared" ?
-        this.copyValue.baseScope :
-        (isOverride ? this.copyValue.own : this.copyValue.inheritedShort)))
+        this.copyValue.baseScope : mode === "answer" ?
+        (isOverride ? this.copyValue.own : this.copyValue.inheritedShort) :
+        this.copyValue.localDraft))
       const description = this.el("div", "sd-ai-context-board__selection",
-        this.selectionText(cfg))
+        mode === "beautify" ? "0" : mode === "auto_reply" || mode === "finalize" ? "—" : this.selectionText(cfg))
       const state = this.el("span", "sd-ai-context-board__state", this.statusFor(mode))
       state.dataset.state = mode === "answer" ||
         (mode === "shared" && !this.overrides.answer) ?
@@ -588,9 +592,10 @@ export default class extends Controller {
     this.scopeHelpTarget.textContent = this.activeScope === "shared" ?
       this.copyValue.sharedScope : (this.isInherited() ?
         this.copyValue.inheritedScope : this.copyValue.personalScope)
+    const liveScope = ["shared", "answer"].includes(this.activeScope)
     this.effectiveTarget.textContent = this.scopeLabel(this.activeScope) + " · " +
-      this.selectionText(cfg) + " · " + this.memberSummary(cfg) +
-      " · " + this.statusFor(this.activeScope)
+      (liveScope ? this.selectionText(cfg) + " · " + this.memberSummary(cfg) + " · " : "") +
+      this.statusFor(this.activeScope)
     this.renderBoard()
     this.listTarget.replaceChildren()
     const people = new Map((this.snapshot?.participants || []).map(row =>
@@ -647,7 +652,7 @@ export default class extends Controller {
       eligible: this.snapshot?.eligible_total ?? "—",
       found: this.snapshot?.filtered_total ?? "—",
       shown: this.items.length,
-      selected: this.snapshot ? this.eligibleCount(cfg) : "—"
+      selected: this.activeScope === "beautify" ? 0 : !liveScope ? "—" : this.snapshot ? this.eligibleCount(cfg) : "—"
     }
     for (const [name, value] of Object.entries(values)) {
       const target = this.metricsTarget.querySelector('[data-metric="' + name + '"]')
