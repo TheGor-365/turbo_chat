@@ -58,8 +58,9 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     original = params_for
     result = AiWorkspace::ManualDraftGeneration::Result.new(
       text: original.fetch(:draft).fetch(:text), model: "grok-4.3", cost_ticks: 6_890_000)
-    fake = Minitest::Mock.new
-    fake.expect(:call, result) { |**args| args[:draft_text] == result.text }
+    fake = Object.new
+    calls = []
+    fake.define_singleton_method(:call) { |**args| calls << args; result }
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
         assert_no_difference "Message.count" do
@@ -72,15 +73,16 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
         assert_nil response.parsed_body.fetch("provenance_token")
       end
     end
-    fake.verify
+    assert_equal ["Safe dummy text."], calls.map { |args| args.fetch(:draft_text) }
   end
 
   test "changed result retains signed provenance without sending" do
     sign_in @alice
     result = AiWorkspace::ManualDraftGeneration::Result.new(
       text: "An improved synthetic draft.", model: "grok-4.3", cost_ticks: 500_000)
-    fake = Minitest::Mock.new
-    fake.expect(:call, result) { |**args| args[:draft_text] == "Safe dummy text." }
+    fake = Object.new
+    calls = []
+    fake.define_singleton_method(:call) { |**args| calls << args; result }
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:new, fake) do
         assert_no_difference "Message.count" do
@@ -92,7 +94,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
         assert_operator response.parsed_body.fetch("provenance_token").length, :>, 20
       end
     end
-    fake.verify
+    assert_equal ["Safe dummy text."], calls.map { |args| args.fetch(:draft_text) }
   end
 
   test "manual enabled state reveals only opt-in UI and never silently posts a message" do
