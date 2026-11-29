@@ -262,8 +262,8 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     assert_selector "[data-personal-ai-enabled='false']"
     assert_selector "[data-personal-ai-off-notice]", text: "AI OFF"
     fill_in "chat-text", with: "Manual message while AI is disabled."
-    assert_selector "[data-quick-beautify-target='generate']:disabled", visible: :all
-    assert_selector "[data-ai-answer-entry-target='trigger']:disabled", visible: :all
+    assert_selector "[data-quick-beautify-target='generate']:not([disabled])", visible: :all
+    assert_selector "[data-ai-answer-entry-target='trigger']:not([disabled])", visible: :all
     assert_no_selector "[data-ai-draft-generate-url], [data-quick-beautify-url], [data-ai-answer-entry-generate-url-value]", visible: :all
     find("button.composer-send").click
     assert_selector "#messages-container", text: "Manual message while AI is disabled.", wait: 15
@@ -275,8 +275,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     login bob
     visit room_path(room, ui_locale: :en)
     assert_selector "[data-personal-ai-enabled='true']"
-    assert_no_selector "[data-personal-ai-off-notice]", visible: true
-    assert_selector "[data-personal-ai-off-notice][hidden]", visible: :all, count: 1
+    assert_selector "[data-personal-ai-off-notice][data-state=on]", text: "AI ON"
     assert_selector "[data-ai-member-user-id='#{alice.id}'][data-ai-member-state='off']", wait: 15
   end
   test "open composer refreshes personal OFF and ON without losing draft or enabling spend" do
@@ -291,13 +290,13 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     page.execute_script("window.dispatchEvent(new Event('focus'))")
     assert_selector "[data-personal-ai-enabled='false']", wait: 15
     assert_selector "[data-personal-ai-off-notice]", text: "AI OFF"
-    assert_selector "[data-quick-beautify-target='generate']:disabled", visible: :all
-    assert_selector "[data-ai-answer-entry-target='trigger']:disabled", visible: :all
+    assert_selector "[data-quick-beautify-target='generate']:not([disabled])", visible: :all
+    assert_selector "[data-ai-answer-entry-target='trigger']:not([disabled])", visible: :all
     assert_field "chat-text", with: "Preserve this cross-tab draft."
     AiWorkspace::PersonalEnablement.write(actor: alice, enabled: true, expected_revision: 1)
     page.execute_script("window.dispatchEvent(new Event('focus'))")
     assert_selector "[data-personal-ai-enabled='true']", wait: 15
-    assert_no_selector "[data-personal-ai-off-notice]"
+    assert_selector "[data-personal-ai-off-notice][data-state=on]", text: "AI ON"
     assert_field "chat-text", with: "Preserve this cross-tab draft."
     assert_equal 0, room.messages.count
     assert_equal 0, AiUsageReservation.count
@@ -317,8 +316,8 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     assert_selector "[data-personal-ai-enabled='reload']", wait: 15
     assert_selector "[data-personal-ai-off-notice]", text: "AI ON"
     assert_selector "[data-personal-ai-readiness-target='reloadHint']", text: "Refresh"
-    assert_selector "[data-quick-beautify-target='generate']:disabled", visible: :all
-    assert_selector "[data-ai-answer-entry-target='trigger']:disabled", visible: :all
+    assert_selector "[data-quick-beautify-target='generate']:not([disabled])", visible: :all
+    assert_selector "[data-ai-answer-entry-target='trigger']:not([disabled])", visible: :all
     assert_no_selector "[data-ai-draft-generate-url], [data-quick-beautify-url], [data-ai-answer-entry-generate-url-value]", visible: :all
     assert_field "chat-text", with: "Do not reload this draft."
     assert_equal 0, room.messages.count
@@ -348,8 +347,8 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     JS
     assert_selector "[data-personal-ai-enabled='unknown']", wait: 15
     assert_selector "[data-personal-ai-off-notice]", text: "Unknown"
-    assert_selector "[data-quick-beautify-target='generate']:disabled", visible: :all
-    assert_selector "[data-ai-answer-entry-target='trigger']:disabled", visible: :all
+    assert_selector "[data-quick-beautify-target='generate']:not([disabled])", visible: :all
+    assert_selector "[data-ai-answer-entry-target='trigger']:not([disabled])", visible: :all
     assert_field "chat-text", with: "Keep draft during readiness outage."
     assert_equal 0, room.messages.count
     assert_equal 0, AiUsageReservation.count
