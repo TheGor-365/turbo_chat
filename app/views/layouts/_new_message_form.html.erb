@@ -1369,7 +1369,7 @@
             <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("messages", size: 19) %></span>
             <div><h4><%= t("ui.chat_compose.work_conversation") %></h4></div>
           </div>
-          <div class="sd-ai-dialogue-workflows__actions">
+          <div class="sd-ai-dialogue-workflows__actions" style="align-items:stretch">
           <button type="button" class="sd-ai-context-redirect"
                   data-action="click->ai-draft#openContextStudio">
             <%= sd_icon("messages", size: 16) %>
@@ -1422,7 +1422,7 @@
             </button>
           </div>
           <%= link_to new_room_ai_deliverable_review_path(@single_room),
-            class: "sd-h4-composer-link",
+            class: "sd-h4-composer-link", style: "align-self:stretch;margin-block:0",
             title: t("ui.chat_compose.review_task"), data: { turbo: false, action: "click->review-sheet#open" } do %>
             <span class="sd-ai-ui-action-icon" aria-hidden="true"><%= sd_icon("check-check", size: 19) %></span>
              <span class="sd-ai-ui-action-label"><strong><%= t("ui.chat_compose.review_brief") %></strong><small><%= t("ui.chat_compose.review_hint") %></small></span>
