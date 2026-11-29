@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module AiWorkspace
   # Read-only snapshot for contextual editing. No provider, ledger or Send.
   # An empty bundle is explicitly different from an authorized contextual edit.
@@ -38,12 +41,42 @@ module AiWorkspace
       end
     end
 
+    # Opaque, short-lived preview proof. No source text or draft in token.
+    def issue_token(snapshot:, actor:, room:)
+      raise Errors::InvalidSelection unless snapshot.input
+      verifier.generate({ "actor" => actor.id, "room" => room.id,
+        "digest" => digest(snapshot) }, purpose: "contextual-draft-preview", expires_in: 5.minutes)
+    end
+
+    def verify_token!(token:, actor:, room:, prepared:)
+      raise Errors::InvalidSelection unless token.is_a?(String) && token.bytesize.between?(20, 4000)
+      proof = verifier.verified(token, purpose: "contextual-draft-preview")
+      snapshot = prepare(actor: actor, room: room, prepared: prepared)
+      unless snapshot.input && proof == { "actor" => actor.id, "room" => room.id,
+          "digest" => digest(snapshot) }
+        raise Errors::InvalidSelection, "Context preview changed or expired."
+      end
+      snapshot
+    end
+
     def revalidate!(snapshot:, actor:, room:, prepared:)
       fresh = prepare(actor: actor, room: room, prepared: prepared)
       unless snapshot.is_a?(Snapshot) && fresh == snapshot
         raise Errors::InvalidSelection, "Draft context changed."
       end
       fresh
+    end
+
+    private
+
+    def digest(snapshot)
+      OpenSSL::HMAC.hexdigest("SHA256", Rails.application.key_generator.generate_key("contextual-draft-preview-digest", 32),
+        JSON.generate([snapshot.input, snapshot.grant_fingerprint, snapshot.personal_revision]))
+    end
+
+    def verifier
+      ActiveSupport::MessageVerifier.new(Rails.application.key_generator.generate_key("contextual-draft-preview-token", 32),
+        digest: "SHA256", serializer: JSON)
     end
   end
 end
