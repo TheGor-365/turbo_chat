@@ -28,6 +28,23 @@ class AiWorkspaceGenerationOrchestratorTest < ActiveSupport::TestCase
       purpose: "Clarify the requested implementation", revision: 2, active: true)
   end
 
+  test "personal OFF blocks both modes even with valid draft and authorized incoming history" do
+    grant_context
+    create_goal
+    snapshot = AiWorkspace::PersonalEnablement.read(actor: @alice)
+    AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false,
+      expected_revision: snapshot.revision)
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      assert_raises(AiWorkspace::Errors::ConsentRequired) do
+        @service.prepare(request: request(mode: "beautify",
+          draft: "Please clarify the Rails scope.", preset_id: "polish_clarity"))
+      end
+      assert_raises(AiWorkspace::Errors::ConsentRequired) do
+        @service.prepare(request: request(mode: "answer", expected_goal_revision: 2))
+      end
+    end
+  end
+
   test "beautify prepares a safe own draft without billing, provider or Send" do
     original_messages = Message.count
     prepared = @service.prepare(request: request(mode: "beautify",
