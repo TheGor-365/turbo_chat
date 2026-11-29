@@ -288,3 +288,6 @@ es:
         contextReady: "Fuentes autorizadas: {count}. La vista previa es gratuita; generar requiere una solicitud de pago independiente."
         contextConfirm: "Mejorar con contexto"
         contextStale: "La vista previa cambió o caducó. Revísala de nuevo."
+        contextIndicatorBlocked: "Contexto de Beautify: bloqueado, IA no disponible."
+        contextIndicatorOwn: "Beautify: solo el borrador propio."
+        contextIndicatorUnchecked: "Contexto de Beautify: sin comprobar. Se requiere vista previa."
