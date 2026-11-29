@@ -12,10 +12,11 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
     "generate", "sendAi", "aiRow", "regenerate", "settingsToggle", "settingsPanel",
-    "presetSelect", "languageSelect", "toneSelect", "settingsStatus"]
+    "presetSelect", "languageSelect", "toneSelect", "settingsStatus", "contextReview", "contextSummary", "contextConfirm"]
   static values = { copy: Object }
 
   connect() {
+    this.contextApproval = null
     this.epoch = 0
     this.pending = false
     this.sending = false
@@ -117,6 +118,7 @@ export default class extends Controller {
   }
 
   settingsChanged() {
+    this.clearContextApproval()
     this.manualOverrides = true
     this.manualOptions = {
       preset: this.presetSelectTarget.value,
@@ -155,6 +157,7 @@ export default class extends Controller {
   }
 
   changed() {
+    this.clearContextApproval()
     if (this.source !== null && this.bodyTarget.value !== this.source) {
       this.discard(this.copyValue.stale, true)
     }
@@ -162,11 +165,13 @@ export default class extends Controller {
   }
 
   presetChanged() {
+    this.clearContextApproval()
     if (!this.manualOverrides && !this.settingsPanelTarget.hidden) this.syncSettingsControls()
     this.refresh()
   }
 
   discard(message = "", keepNotice = false) {
+    this.clearContextApproval()
     ++this.epoch
     this.source = null
     this.preset = null
@@ -293,7 +298,27 @@ export default class extends Controller {
     await this.performGeneration(false)
   }
 
-  async performGeneration(isRetry) {
+  clearContextApproval() {
+    this.contextApproval = null
+    if (this.hasContextReviewTarget) this.contextReviewTarget.hidden = true
+    if (this.hasContextConfirmTarget) this.contextConfirmTarget.disabled = true
+  }
+
+  async confirmContext() {
+    const approval = this.contextApproval
+    if (!approval || this.pending || this.sending) return
+    if (this.element.dataset.personalAiEnabled !== "true" ||
+        approval.draft !== this.bodyTarget.value || approval.options !== this.optionsKey() ||
+        Date.now() >= approval.expiresAt) {
+      this.clearContextApproval()
+      this.statusTarget.textContent = this.copyValue.contextStale
+      this.statusTarget.hidden = false
+      return
+    }
+    await this.performGeneration(approval.retry, approval)
+  }
+
+  async performGeneration(isRetry, approval = null) {
     const editor = this.editor()
     if (this.element.dataset.personalAiEnabled !== "true" || this.pending || this.sending || editor?.generating || !this.valid(this.bodyTarget.value)) return
     const original = this.bodyTarget.value
@@ -313,6 +338,12 @@ export default class extends Controller {
       this.discard(this.copyValue.unavailable, true)
       return
     }
+    const previewUrl = this.element.dataset.quickBeautifyContextPreviewUrl
+    const contextual = Boolean(previewUrl) && preset !== "technical_summary"
+    if (approval && (!contextual || approval !== this.contextApproval ||
+        approval.draft !== original || approval.options !== this.optionsKey(options) ||
+        Date.now() >= approval.expiresAt)) return
+    this.clearContextApproval()
     const epoch = ++this.epoch
     this.source = original
     this.preset = preset
@@ -333,18 +364,45 @@ export default class extends Controller {
     this.statusTarget.hidden = false
     this.statusTarget.textContent = this.copyValue.working
     this.pending = true
-    editor.generating = true
-    editor.updateButtons()
+    if (editor) { editor.generating = true; editor.updateButtons() }
     this.resizeEditors()
     this.refresh()
     try {
+      if (contextual && !approval) {
+        this.statusTarget.textContent = this.copyValue.contextChecking
+        const response = await fetch(previewUrl, {
+          method: "POST", credentials: "same-origin",
+          headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
+          body: JSON.stringify({preview: {mode:"beautify", contextual:true, draft_text:original,
+            preset_id:preset, writing_language:options.language, writing_tone:options.tone}})
+        })
+        if (!response.ok) throw new Error("preview_failed")
+        const plan = await response.json()
+        if (epoch !== this.epoch || !this.element.isConnected || this.bodyTarget.value !== original ||
+            this.optionsKey() !== this.optionsKey(options) || this.element.dataset.personalAiEnabled !== "true") return
+        if (plan.context_status === "no_relevant_context") {
+          this.statusTarget.textContent = this.copyValue.contextEmpty
+          return
+        }
+        if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
+            !Array.isArray(plan.source_ids) || !plan.source_ids.length || !this.hasContextReviewTarget ||
+            !this.hasContextConfirmTarget || !this.hasContextSummaryTarget) throw new Error("invalid_preview")
+        this.contextApproval = {token:plan.context_token, draft:original,
+          options:this.optionsKey(options), retry:isRetry, expiresAt:Date.now()+240000}
+        this.contextSummaryTarget.textContent = this.copyValue.contextReady.replace("{count}", String(plan.source_ids.length))
+        this.contextReviewTarget.hidden = false
+        this.contextConfirmTarget.disabled = false
+        this.statusTarget.hidden = true
+        return
+      }
       const response = await fetch(endpoint, {
         method: "POST", credentials: "same-origin",
         headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
         body: JSON.stringify({draft:{
           text: original, preset_id: preset, consent:"1",
           writing_language: options.language, writing_tone: options.tone,
-          request_id: globalThis.crypto.randomUUID()
+          request_id: globalThis.crypto.randomUUID(),
+          ...(approval ? {context_token: approval.token} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
@@ -359,7 +417,7 @@ export default class extends Controller {
       this.lastGenerated = {...options}
       this.costTarget.textContent = "$" + String(result.cost_usd ?? this.copyValue.unknown)
       this.costTarget.hidden = false
-      if (result.text === original) {
+      if (result.outcome === "unchanged" || result.text === original) {
         this.modelText = null
         this.provenance = null
         this.candidateTarget.value = ""
@@ -384,8 +442,7 @@ export default class extends Controller {
       }
     } finally {
       this.pending = false
-      editor.generating = false
-      editor.updateButtons()
+      if (editor) { editor.generating = false; editor.updateButtons() }
       this.refresh()
     }
   }
