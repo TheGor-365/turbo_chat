@@ -1,5 +1,22 @@
 require "test_helper"
 
+require "capybara/selenium/driver"
+
+# Capybara 3.40 clears storage with CDP origin "*", which newer Chrome
+# rejects. For precisely this reset error, terminate the test browser:
+# the next navigation starts a fresh isolated session. Never swallow other
+# WebDriver errors or reuse a session whose storage could not be cleared.
+module ChromeWildcardResetCompatibility
+  def reset!
+    super
+  rescue Selenium::WebDriver::Error::InvalidArgumentError => error
+    raise unless error.message.include?("* is not a valid URL")
+    quit
+  end
+end
+
+Capybara::Selenium::Driver::ChromeDriver.prepend(ChromeWildcardResetCompatibility)
+
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   driven_by :selenium, using: :headless_chrome, screen_size: [1400, 1000]
 
