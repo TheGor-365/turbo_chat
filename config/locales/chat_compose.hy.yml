@@ -288,3 +288,6 @@ hy:
         contextReady: "Թույլատրված աղբյուրներ՝ {count}։ Նախադիտումն անվճար է, գեներացումը՝ առանձին վճարովի հարցում։"
         contextConfirm: "Բարելավել համատեքստով"
         contextStale: "Նախադիտումը փոխվել է կամ ժամկետն անցել է։ Կրկին ստուգեք։"
+        contextIndicatorBlocked: "Beautify-ի համատեքստը արգելափակված է․ AI-ն անհասանելի է։"
+        contextIndicatorOwn: "Beautify՝ միայն սեփական սևագիրը։"
+        contextIndicatorUnchecked: "Beautify-ի համատեքստը չի ստուգվել։ Անհրաժեշտ է նախադիտում։"
