@@ -3,7 +3,7 @@ import { Controller } from "@hotwired/stimulus"
 // Read-only UI gate. Never reconstruct endpoints omitted by the server,
 // reload a draft, cancel a signed candidate, or authorize provider spending.
 export default class extends Controller {
-  static targets = ["notice", "label", "reloadHint", "actionHint"]
+  static targets = ["notice", "label", "reloadHint", "actionHint", "indicator"]
   static values = { url: String, initialEnabled: Boolean, labels: Object }
 
   connect() {
@@ -75,7 +75,11 @@ export default class extends Controller {
       this.actionHintTarget.textContent = ""
       this.lastState = effective
     }
-    this.noticeTarget.hidden = effective === "true"
+    this.noticeTarget.hidden = false
+    this.noticeTarget.dataset.state = effective === "true" ? "on" : effective === "false" ? "off" : "pending"
+    if (this.hasIndicatorTarget) {
+      this.indicatorTarget.style.color = effective === "true" ? "#45c99a" : effective === "false" ? "#ef8395" : "#e5ba70"
+    }
     this.labelTarget.textContent = this.labelsValue[state === "true" ? "on" : state === "false" ? "off" : "unknown"]
     this.reloadHintTarget.hidden = !reloadNeeded
     for (const [identifier, method] of [["ai-draft", "updateButtons"],
