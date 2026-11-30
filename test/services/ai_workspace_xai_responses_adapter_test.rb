@@ -156,6 +156,24 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     end
   end
 
+  test "failure diagnostics distinguish invalid payload from network timeout without leaking contents" do
+    cases = [
+      ["invalid_json", ->(_request) { FakeResponse.new("200", "{private malformed content") }],
+      ["response_not_completed", ->(_request) { FakeResponse.new("200", provider_response(status: "incomplete")) }],
+      ["read_timeout", ->(_request) { raise Net::ReadTimeout, "private transport content" }]
+    ]
+    cases.each do |reason, transport|
+      adapter = AiWorkspace::Providers::XaiResponses.new(
+        api_key: "xai-test-key-never-real", transport: transport)
+      error = assert_raises(AiWorkspace::Providers::XaiResponses::ProviderUnavailable) do
+        adapter.generate!(@prepared)
+      end
+      assert_equal reason, error.reason
+      assert_nil error.http_status
+      assert_equal "Provider unavailable.", error.message
+    end
+  end
+
   test "fails closed for HTTP refusal and refuses silent auto retry" do
     calls = 0
     adapter = AiWorkspace::Providers::XaiResponses.new(
@@ -168,6 +186,9 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       adapter.generate!(@prepared)
     end
     assert_equal "Provider unavailable.", error.message
+    assert_equal "http_error", error.reason
+    assert_equal 429, error.http_status
+    assert_not_includes error.message, "Do not leak me"
     assert_equal 1, calls
   end
 end

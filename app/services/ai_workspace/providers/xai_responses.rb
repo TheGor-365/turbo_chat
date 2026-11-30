@@ -17,7 +17,15 @@ module AiWorkspace
       Result = Struct.new(:text, :model, :input_tokens, :output_tokens,
         :cost_in_usd_ticks, :request_metadata, keyword_init: true)
 
-      class ProviderUnavailable < StandardError; end
+      class ProviderUnavailable < StandardError
+        attr_reader :reason, :http_status
+
+        def initialize(message = "Provider unavailable.", reason: "unknown", http_status: nil)
+          super(message)
+          @reason = reason
+          @http_status = http_status
+        end
+      end
 
       def initialize(api_key:, transport: nil)
         raise ProviderUnavailable, "Provider unavailable." unless api_key.is_a?(String) &&
@@ -45,9 +53,9 @@ module AiWorkspace
         )
 
         response = @transport ? @transport.call(request) : send_request(request)
-        raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
+        validate_http_response!(response)
         body = response.body
-        raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
+        fail_provider!("response_size") unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
         result = parse_response(JSON.parse(body), request_metadata: draft_request_metadata(prepared, effort))
         if Rails.env.development?
@@ -59,9 +67,18 @@ module AiWorkspace
             source_count: 0 }.to_json)
         end
         result
-      rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
-        OpenSSL::SSL::SSLError
-        raise ProviderUnavailable, "Provider unavailable."
+      rescue JSON::ParserError
+        fail_provider!("invalid_json")
+      rescue Net::OpenTimeout
+        fail_provider!("connect_timeout")
+      rescue Net::ReadTimeout
+        fail_provider!("read_timeout")
+      rescue OpenSSL::SSL::SSLError
+        fail_provider!("tls_error")
+      rescue SocketError
+        fail_provider!("dns_error")
+      rescue Timeout::Error, IOError, SystemCallError
+        fail_provider!("transport_error")
       end
 
       # Internal adapter only. Caller must enforce current author grants,
@@ -254,11 +271,25 @@ module AiWorkspace
         }.freeze
       end
 
+      # Only a numeric status and fixed reason codes cross the diagnostic boundary.
+      # Never log the provider response body, request headers or exception message.
+      def fail_provider!(reason, http_status: nil)
+        raise ProviderUnavailable.new(reason: reason, http_status: http_status)
+      end
+
+      def validate_http_response!(response)
+        status = response.code.to_s
+        return if status == "200"
+        safe_status = status.match?(/\A[1-5]\d{2}\z/) ? status.to_i : nil
+        fail_provider!("http_error", http_status: safe_status)
+      end
+
       def parse_response(data, request_metadata: nil)
-        raise ProviderUnavailable, "Provider unavailable." unless data.is_a?(Hash) &&
-          data["status"] == "completed" && data["model"] == MODEL
+        fail_provider!("invalid_envelope") unless data.is_a?(Hash)
+        fail_provider!("response_not_completed") unless data["status"] == "completed"
+        fail_provider!("model_mismatch") unless data["model"] == MODEL
         messages = data["output"]
-        raise ProviderUnavailable, "Provider unavailable." unless messages.is_a?(Array)
+        fail_provider!("invalid_output") unless messages.is_a?(Array)
         text_segments = messages.filter_map do |item|
           next unless item.is_a?(Hash) && item["type"] == "message" && item["role"] == "assistant"
           next unless item["content"].is_a?(Array)
@@ -266,22 +297,22 @@ module AiWorkspace
             segment["text"] if segment.is_a?(Hash) && segment["type"] == "output_text"
           end
         end.flatten
-        raise ProviderUnavailable, "Provider unavailable." unless text_segments.size == 1
+        fail_provider!("invalid_output") unless text_segments.size == 1
         result = AiWorkspace::Preprocessors::Text.call(text_segments.first)
         usage = data["usage"]
-        raise ProviderUnavailable, "Provider unavailable." unless usage.is_a?(Hash)
+        fail_provider!("invalid_usage") unless usage.is_a?(Hash)
         input_tokens = usage["input_tokens"]
         output_tokens = usage["output_tokens"]
         cost_ticks = usage["cost_in_usd_ticks"]
         unless [input_tokens, output_tokens, cost_ticks].all? { |v| v.is_a?(Integer) && v >= 0 }
-          raise ProviderUnavailable, "Provider unavailable."
+          fail_provider!("invalid_usage")
         end
 
         Result.new(text: result.text, model: MODEL, input_tokens: input_tokens,
           output_tokens: output_tokens, cost_in_usd_ticks: cost_ticks,
           request_metadata: request_metadata).freeze
       rescue AiWorkspace::Errors::InvalidSelection
-        raise ProviderUnavailable, "Provider unavailable."
+        fail_provider!("invalid_output")
       end
     end
   end

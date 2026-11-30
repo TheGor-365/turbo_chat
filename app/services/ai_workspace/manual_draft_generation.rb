@@ -113,7 +113,17 @@ module AiWorkspace
           source_refs: (context_snapshot ? context_snapshot.bundle.source_ids.map { |id| "M#{id}".freeze } : []).freeze,
           request_metadata: output.request_metadata
         }.freeze).freeze
-    rescue Providers::XaiResponses::ProviderUnavailable
+    rescue Providers::XaiResponses::ProviderUnavailable => error
+      if Rails.env.development? && reservation
+        reasons = %w[http_error response_size invalid_json connect_timeout read_timeout tls_error
+          dns_error transport_error invalid_envelope response_not_completed model_mismatch
+          invalid_output invalid_usage unknown]
+        reason = reasons.include?(error.reason) ? error.reason : "unknown"
+        status = error.http_status
+        Rails.logger.warn({ event: "ai_draft_provider_failure", reservation_id: durable ? reservation.id : nil,
+          reason: reason, provider_http_status: status.is_a?(Integer) && status.between?(100, 599) ? status : nil,
+          provider_started: provider_started == true }.to_json)
+      end
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."
     ensure
