@@ -557,3 +557,7 @@
   .sd-app .sd-mobile-attachment-grid {margin-bottom:0;}
 }
 @media(prefers-reduced-motion:reduce) {.sd-app .sd-mobile-hub-trigger {transition:none;}}
+
+/* Room defaults belong only to Room settings. */
+.sd-app #ai-room-settings[data-view="instructions"] #shared-writing-defaults { display:none!important; }
+.sd-app .sd-quick-beautify-settings select:disabled + .sd-ui-select .sd-ui-select__trigger { opacity:1; cursor:default; }

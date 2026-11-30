@@ -248,7 +248,7 @@
       </div>
       <div class="sd-quick-beautify-ai-row" data-quick-beautify-target="aiRow">
         <div class="sd-quick-beautify-identity" role="group" aria-label="<%= t("ui.chat_compose.quick.aiActions") %>">
-          <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="regenerate"
+          <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="regenerate" hidden
                   data-action="click->quick-beautify#regenerate"
                   aria-label="<%= t("ui.chat_compose.quick.regenerate") %>"
                   title="<%= t("ui.chat_compose.quick.regenerateHint") %>" disabled>
@@ -285,7 +285,7 @@
            aria-label="<%= t("ui.chat_compose.quick.settings") %>" hidden>
         <div class="sd-quick-beautify-options">
           <label for="quick-style"><span class="sd-ai-select-caption"><%= sd_icon("palette", size: 16) %><%= t("ui.chat_compose.writing_style") %></span>
-            <select data-controller="ui-select" id="quick-style" data-quick-beautify-target="presetSelect"
+            <select data-controller="ui-select" id="quick-style" data-quick-beautify-target="presetSelect" disabled
                     data-action="change->quick-beautify#settingsChanged">
               <% AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.operation == "translate" }.each do |preset| %>
                 <option value="<%= preset.id %>"><%= t("ui.chat_compose.#{preset.id}") %></option>
@@ -293,7 +293,7 @@
             </select>
           </label>
           <label for="quick-language"><span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
-            <select data-controller="ui-select" id="quick-language" data-quick-beautify-target="languageSelect"
+            <select data-controller="ui-select" id="quick-language" data-quick-beautify-target="languageSelect" disabled
                     data-action="change->quick-beautify#settingsChanged">
               <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
                 <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
@@ -301,7 +301,7 @@
             </select>
           </label>
           <label for="quick-tone"><span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
-            <select data-controller="ui-select" id="quick-tone" data-quick-beautify-target="toneSelect"
+            <select data-controller="ui-select" id="quick-tone" data-quick-beautify-target="toneSelect" disabled
                     data-action="change->quick-beautify#settingsChanged">
               <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
                 <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
@@ -309,9 +309,9 @@
             </select>
           </label>
         </div>
-        <p class="sd-quick-beautify-settings-hint"><%= t("ui.chat_compose.quick.settingsHint") %></p>
+        
         <p class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="settingsStatus"
-           role="status" aria-live="polite"></p>
+           role="status" aria-live="polite" hidden></p>
       </div>
       <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>
         <p role="status" aria-live="polite">

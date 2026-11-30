@@ -81,7 +81,7 @@ export default class extends Controller {
   }
 
   syncSettingsControls() {
-    const options = this.currentOptions()
+    const options = this.lastGenerated || this.currentOptions()
     this.presetSelectTarget.value = options.preset
     this.languageSelectTarget.value = options.language
     this.toneSelectTarget.value = options.tone
@@ -91,7 +91,7 @@ export default class extends Controller {
   }
 
   toggleSettings() {
-    if (this.pending || this.sending) return
+    if (this.pending || this.sending || !this.lastGenerated) return
     const opening = this.settingsPanelTarget.hidden
     if (opening) {
       clearTimeout(this.settingsCloseTimer)
@@ -102,7 +102,7 @@ export default class extends Controller {
       this.hideSettings()
     }
     this.settingsToggleTarget.setAttribute("aria-expanded", String(opening))
-    if (opening) this.settingsPanelTarget.querySelector(".sd-ui-select__trigger")?.focus()
+    if (opening) this.settingsToggleTarget.focus()
   }
 
   hideSettings() {
@@ -119,6 +119,7 @@ export default class extends Controller {
   }
 
   settingsChanged() {
+    if (this.lastGenerated) { this.syncSettingsControls(); return }
     this.clearContextApproval()
     this.manualOverrides = true
     this.manualOptions = {
@@ -132,8 +133,8 @@ export default class extends Controller {
   }
 
   async regenerate() {
-    if (!this.canRegenerate()) return
-    await this.performGeneration(true)
+    // Completed results are read-only snapshots. Start a new reviewed draft instead.
+    return
   }
 
   canAiSend() {
@@ -155,7 +156,8 @@ export default class extends Controller {
     this.generateTarget.disabled = this.pending || this.sending ||
       (!personalOff && (this.lastGenerated !== null || this.editor()?.generating ||
       !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value)))
-    if (this.hasRegenerateTarget) this.regenerateTarget.disabled = !this.canRegenerate()
+    if (this.hasRegenerateTarget) this.regenerateTarget.disabled = true
+    this.settingsToggleTarget.disabled = !this.lastGenerated || this.pending || this.sending
     this.sendAiTarget.disabled = !this.canAiSend()
   }
 
@@ -169,7 +171,7 @@ export default class extends Controller {
 
   presetChanged() {
     this.clearContextApproval()
-    if (!this.manualOverrides && !this.settingsPanelTarget.hidden) this.syncSettingsControls()
+    if (!this.settingsPanelTarget.hidden) this.syncSettingsControls()
     this.refresh()
   }
 
