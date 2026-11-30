@@ -675,9 +675,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] pre", visible: true
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] .sd-ai-answer-result-head", visible: true
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
-        assert_equal "Regenerate AI answer",
-          find(".sd-ai-answer-regenerate", visible: :all)["aria-label"]
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
         assert_selector ".sd-ai-answer-result[data-mode='candidate'] .sd-ai-answer-composer:not([hidden])", wait: 10
         # Pixel-accurate twin: fields, two paper planes and top-edge resize
         # handles share X coordinates. The AI toolbar is confined LEFT of text.
@@ -730,7 +728,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "new AI regeneration is locked until settings are explicitly saved" do
+  test "completed Answer inspector stays read-only and stale settings require discard" do
     save_instruction
     grant_all
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
@@ -738,26 +736,28 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
-        assert_selector ".sd-ai-answer-candidate-head:not([hidden])"
-        assert_selector ".sd-ai-answer-cost:not([hidden])", text: "$0.000000"
-        assert_selector ".sd-ai-answer-entry .sd-ai-answer-readiness-indicator svg", visible: true
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
+        find(".sd-ai-answer-settings").click
+        assert_selector "#answer-generation-inspector:not([hidden])"
+        assert_selector "[data-answer-generation-field=model]", text: "synthetic-local-no-ai"
+        assert_selector "[data-answer-generation-field=synthetic]", text: "Yes"
+        assert_selector "[data-answer-generation-field=goal_revision]", text: "1"
+        assert_no_selector "#answer-generation-inspector select", visible: :all
+        assert_no_selector "#ai-room-settings[open]"
         assert_button "Send test answer", disabled: false
-
-        # This event is emitted ONLY upon successful PATCH of writing settings.
         page.execute_script(<<~JS)
           document.querySelector(".msg-form").dispatchEvent(
             new CustomEvent("ai-draft:preferences-saved", {bubbles:true}))
         JS
-        assert_not find(".sd-ai-answer-regenerate", visible: :all).disabled?
         assert_button "Send test answer", disabled: true
-        assert_equal 0, AiUsageReservation.count
-        accept_confirm { find(".sd-ai-answer-regenerate", visible: :all).click }
-        assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
-        assert_button "Send test answer", disabled: false
+        assert_selector ".sd-ai-answer-stale-notice", visible: true
+        assert_selector "[data-answer-generation-field=goal_revision]", text: "1"
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
         assert_equal 1, @room.messages.count
         assert_equal 0, AiUsageReservation.count
+        find(".sd-ai-answer-discard").click
+        assert_selector "#answer-generation-inspector[hidden]", visible: :all
+        assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
       end
     end
   end

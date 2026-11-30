@@ -3,8 +3,8 @@ import { Controller } from "@hotwired/stimulus"
 // Human-reviewed contextual AI Answer with budget/consent preflight; the user
 // selects either independent Send. No automatic publication or repeat billing.
 export default class extends Controller {
-  static targets = ["trigger", "status", "consent", "consentStatus", "result", "resultText", "resultHeading", "candidateHead", "cost", "candidate", "candidateLabel", "composer", "sendAi", "body", "regenerate", "settings", "grip", "readiness", "readinessText", "readinessAction", "previewAction", "planButton", "planPanel", "planBody", "planStatus"]
-  static values = { goalUrl: String, consentUrl: String, previewUrl: String, generateUrl: String, synthetic: Boolean, copy: Object, planCopy: Object, preferenceOptions: Object, instructionsUrl: String }
+  static targets = ["trigger", "status", "consent", "consentStatus", "result", "resultText", "resultHeading", "candidateHead", "cost", "candidate", "candidateLabel", "composer", "sendAi", "body", "settings", "inspector", "staleNotice", "grip", "readiness", "readinessText", "readinessAction", "previewAction", "planButton", "planPanel", "planBody", "planStatus"]
+  static values = { goalUrl: String, consentUrl: String, previewUrl: String, generateUrl: String, synthetic: Boolean, copy: Object, planCopy: Object, preferenceOptions: Object, instructionsUrl: String, inspectorCopy: Object }
 
   connect() {
     this.epoch = 0
@@ -122,7 +122,7 @@ export default class extends Controller {
 
   render() {
     const personalOff = this.element.dataset.personalAiEnabled !== "true"
-    this.triggerTarget.disabled = this.pending || this.planSaving
+    this.triggerTarget.disabled = this.pending || this.planSaving || Boolean(this.generated && !this.editor().value.trim())
     this.updateAiActions()
     const draft = this.editor().value.trim()
     let label, state
@@ -221,7 +221,7 @@ export default class extends Controller {
   }
 
   async open() {
-    if (this.pending || this.planSaving) return
+    if (this.pending || this.planSaving || this.generated) return
     if (this.element.dataset.personalAiEnabled !== "true") {
       this.application.getControllerForElementAndIdentifier(
         this.element, "personal-ai-readiness")?.explain("answer")
@@ -823,16 +823,11 @@ export default class extends Controller {
   }
 
   updateAiActions() {
-    if (this.hasRegenerateTarget) {
-      this.regenerateTarget.disabled = this.element.dataset.personalAiEnabled !== "true" || this.pending || !this.generated ||
-        !this.needsRegeneration || !this.goal?.configured || !this.access?.ready
-    }
+    if (this.hasStaleNoticeTarget) this.staleNoticeTarget.hidden = !this.generated || !this.needsRegeneration
     if (this.hasSendAiTarget) this.sendAiTarget.disabled = !this.canSend()
   }
 
-  // Only successfully persisted instruction/preference changes authorize
-  // offering a NEW (explicit, chargeable) generation; editing candidate text
-  // alone never unlocks regeneration.
+  // Persisted preference changes invalidate Send, not the historical snapshot.
   settingsChanged() {
     if (this.planOpen && !this.planSaving) void this.reloadPlan()
     if (this.generated) {
@@ -841,19 +836,22 @@ export default class extends Controller {
     }
   }
 
-  editSettings() {
-    const draft = this.application.getControllerForElementAndIdentifier(
-      this.element, "ai-draft")
-    draft?.showSettings()
-  }
-
-  async regenerate() {
-    if (this.element.dataset.personalAiEnabled !== "true" || !this.generated || !this.needsRegeneration || this.pending || this.planSaving) return
-    await this.refresh()
-    if (!this.goal?.configured || !this.access?.ready) return
-    if (!window.confirm(this.text(
-      this.syntheticValue ? "confirmSynthetic" : "confirmSpend"))) return
-    await this.generate()
+  toggleInspector() {
+    if (!this.generated || !this.hasInspectorTarget) return
+    const panel = this.inspectorTarget
+    const opening = panel.hidden
+    if (opening) {
+      const details = this.generated.details
+      const labels = this.inspectorCopyValue.inspectorValues || {}
+      panel.querySelectorAll("[data-answer-generation-field]").forEach(node => {
+        const field = node.dataset.answerGenerationField
+        const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
+        node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
+          value == null ? this.inspectorCopyValue.unknown : (labels[String(value)] || String(value))
+      })
+    }
+    panel.hidden = !opening
+    this.settingsTarget.setAttribute("aria-expanded", String(opening))
   }
 
   // Mirror the lower human composer: Enter sends the explicitly selected AI
@@ -938,6 +936,12 @@ export default class extends Controller {
 
   discard() {
     this.generated = null
+    if (this.hasInspectorTarget) {
+      this.inspectorTarget.hidden = true
+      this.inspectorTarget.querySelectorAll("[data-answer-generation-field]").forEach(node => { node.textContent = "—" })
+      this.inspectorTarget.querySelectorAll("details").forEach(node => { node.open = false })
+    }
+    if (this.hasSettingsTarget) this.settingsTarget.setAttribute("aria-expanded", "false")
     this.needsRegeneration = false
     this.customAiHeight = false
     this.aiSubmission = null
@@ -1005,7 +1009,8 @@ export default class extends Controller {
         throw new Error("provider_unavailable")
       }
       this.generated = {source: data.text, proof: data.provenance_token,
-        goalRevision, sourceIds: data.source_ids}
+        goalRevision, sourceIds: data.source_ids,
+        details: data.generation_details ? Object.freeze({...data.generation_details}) : null}
       this.resultHeadingTarget.textContent =
         this.text(this.syntheticValue ? "syntheticResultTitle" : "aiResultTitle")
       this.resultTextTarget.textContent =
@@ -1015,7 +1020,7 @@ export default class extends Controller {
         })
       // The diagnostics remain available on hover, not above the editor.
       if (this.hasSettingsTarget) {
-        this.settingsTarget.title = this.text("editSettings") + " · " +
+        this.settingsTarget.title = this.inspectorCopyValue.inspectorLabels.title + " · " +
           this.text("auditTooltip", {model: data.model, cost: data.cost_usd,
             count: data.source_ids.length})
       }

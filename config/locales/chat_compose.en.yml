@@ -252,6 +252,12 @@ en:
       room_pref_local_only: "Server unavailable: settings saved only in this browser"
       quick:
         inspectorLabels:
+          title: "Generation details"
+          goal_revision: "Instruction revision"
+          reply_to_ref: "Reply target"
+          synthetic: "Synthetic test"
+          room_instruction: "Applied room instructions"
+          stale: "Settings changed. Close this result before requesting a new answer."
           model: "Model"
           mode: "Mode"
           preset_id: "Preset"
@@ -269,6 +275,7 @@ en:
           editorial: "Applied editorial instructions"
           context: "Context instructions"
         inspectorValues:
+          answer: "AI Answer"
           "own_draft": "Own draft"
           "contextual_draft": "Contextual draft"
           "true": "Yes"

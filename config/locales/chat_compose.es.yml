@@ -252,6 +252,12 @@ es:
       room_pref_local_only: "Servidor no disponible: ajustes guardados solo en este navegador"
       quick:
         inspectorLabels:
+          title: "Detalles de generación"
+          goal_revision: "Revisión de instrucciones"
+          reply_to_ref: "Mensaje de respuesta"
+          synthetic: "Prueba sintética"
+          room_instruction: "Instrucciones de sala aplicadas"
+          stale: "La configuración cambió. Cierra este resultado antes de solicitar otra respuesta."
           model: "Modelo"
           mode: "Modo"
           preset_id: "Preajuste"
@@ -269,6 +275,7 @@ es:
           editorial: "Instrucciones editoriales aplicadas"
           context: "Instrucciones de contexto"
         inspectorValues:
+          answer: "Respuesta de IA"
           "own_draft": "Borrador propio"
           "contextual_draft": "Borrador con contexto"
           "true": "Sí"

@@ -57,6 +57,7 @@
      data-personal-ai-readiness-initial-enabled-value="<%= personal_ai_enabled %>"
      data-personal-ai-readiness-labels-value="<%= t("ui.personal_ai_enablement.messages").slice(:off, :unknown, :on, :answer_off, :beautify_off, :reload_required, :unknown_status).to_json %>"
      data-personal-ai-off-label="<%= t("ui.personal_ai_enablement.messages.off") %>"
+     data-ai-answer-entry-inspector-copy-value="<%= t("ui.chat_compose.quick").to_json %>"
      data-ai-answer-entry-copy-value="<%= t("ui.ai_answer_entry").to_json %>"
      data-ai-answer-entry-plan-copy-value="<%= t("ui.ai_generation_preview").to_json %>"
      data-quick-beautify-copy-value="<%= t("ui.chat_compose.quick").to_json %>"
@@ -385,17 +386,12 @@
           <div class="sd-ai-answer-tools" role="toolbar"
                aria-label="<%= t("ui.ai_answer_entry.toolActions") %>">
             <span class="sd-ai-answer-composer-mark" title="AI Answer" aria-hidden="true"><%= sd_icon("sparkles", size: 16) %></span>
-            <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-regenerate"
-                    data-ai-answer-entry-target="regenerate"
-                    data-action="click->ai-answer-entry#regenerate"
-                    aria-label="<%= t("ui.ai_answer_entry.regenerate") %>"
-                    title="<%= t("ui.ai_answer_entry.regenerateOnlyAfterSettings") %>"
-                    disabled><%= sd_icon("refresh-cw", size: 17) %></button>
             <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-settings"
                     data-ai-answer-entry-target="settings"
-                    data-action="click->ai-answer-entry#editSettings"
-                    aria-label="<%= t("ui.ai_answer_entry.editSettings") %>"
-                    title="<%= t("ui.ai_answer_entry.editSettings") %>"><%= sd_icon("sliders-horizontal", size: 17) %></button>
+                    data-action="click->ai-answer-entry#toggleInspector"
+                    aria-controls="answer-generation-inspector" aria-expanded="false"
+                    aria-label="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>"
+                    title="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>"><%= sd_icon("sliders-horizontal", size: 17) %></button>
             <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-discard"
                     data-action="click->ai-answer-entry#discard"
                     aria-label="<%= t("ui.ai_answer_entry.discard") %>"
@@ -427,6 +423,32 @@
             <%= sd_icon("sparkles", size: 11) %>
           </button>
         </div>
+        <p class="sd-ai-answer-stale-notice" data-ai-answer-entry-target="staleNotice" role="status" hidden><%= t("ui.chat_compose.quick.inspectorLabels.stale") %></p>
+        <section id="answer-generation-inspector" class="sd-ai-answer-inspector" data-ai-answer-entry-target="inspector"
+                 aria-label="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>" hidden>
+          <div class="sd-generation-facts">
+            <% [["sparkles","model"],["settings","mode"],["palette","preset_id"],["globe","writing_language"],
+                  ["sliders-horizontal","writing_tone"],["file-text","goal_revision"],["reply","reply_to_ref"],
+                  ["messages","source_count"],["file-text","input_tokens"],["file-text","output_tokens"],
+                  ["settings","request.reasoning_effort"],["file-text","request.max_output_tokens"],
+                  ["file-text","request.prompt_version"],["shield-check","request.provider_storage"],
+                  ["wrench","request.external_tools"],["file-text","request.room_instructions_included"],
+                  ["info","synthetic"]].each do |symbol, field| %>
+              <div class="sd-generation-fact">
+                <span><%= sd_icon(symbol, size: 16) %><%= t("ui.chat_compose.quick.inspectorLabels.#{field.tr('.', '_')}") %></span>
+                <strong data-answer-generation-field="<%= field %>">—</strong>
+              </div>
+            <% end %>
+          </div>
+          <details class="sd-generation-fact">
+            <summary><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.room_instruction") %></summary>
+            <p data-answer-generation-field="room_instruction">—</p>
+          </details>
+          <details class="sd-generation-fact">
+            <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.source_count") %></summary>
+            <p data-answer-generation-field="source_refs">—</p>
+          </details>
+        </section>
       </section>
     <% end %>
       <small id="personal-ai-status" tabindex="-1" role="status" aria-live="polite"
