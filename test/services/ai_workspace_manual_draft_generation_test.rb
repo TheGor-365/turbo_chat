@@ -35,6 +35,16 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
           assert_equal "A polished test sentence.", result.text
           assert_equal "own_draft", fake.seen.source
           assert_equal 500_000, result.cost_ticks
+          details = result.generation_details
+          assert_equal "own_draft", details.fetch(:mode)
+          assert_equal "polish_clarity", details.fetch(:preset_id)
+          assert_equal 0, details.fetch(:source_count)
+          assert_equal 35, details.fetch(:input_tokens)
+          assert_equal 10, details.fetch(:output_tokens)
+          assert_equal 500_000, details.fetch(:cost_ticks)
+          assert details.frozen?
+          assert_not_includes details.to_json, "A safe dummy text."
+          assert_not_includes details.to_json, "A polished test sentence."
         end
       end
       assert_equal original_count, Message.count

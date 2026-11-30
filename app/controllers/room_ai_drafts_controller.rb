@@ -39,6 +39,7 @@ class RoomAiDraftsController < ApplicationController
     render json: { text: result.text, model: result.model,
       outcome: unchanged ? "unchanged" : "changed",
       source_ids: result.source_ids || [],
+      generation_details: result.generation_details,
       cost_usd: format("%.6f", result.cost_ticks / 10_000_000_000.0),
       provenance_token: unchanged ? nil : AiWorkspace::DraftProvenance.issue(
         actor: current_user, room: room, source_text: result.text, draft_context: receipt,

@@ -7,7 +7,7 @@ module AiWorkspace
   # Explicit development or restricted production pilot paid call gate. Contextual edits require
   # separate activation, an approved snapshot and current author grants.
   class ManualDraftGeneration
-    Result = Struct.new(:text, :model, :cost_ticks, :source_ids, :context_receipt, keyword_init: true)
+    Result = Struct.new(:text, :model, :cost_ticks, :source_ids, :context_receipt, :generation_details, keyword_init: true)
 
     def self.enabled?
       (Rails.env.development? || ProductionPilot.enabled?) && ENV["XAI_DRAFT_GENERATION_ENABLED"] == "1" &&
@@ -97,7 +97,20 @@ module AiWorkspace
       Result.new(text: output.text, model: output.model,
         cost_ticks: output.cost_in_usd_ticks,
         source_ids: (context_snapshot ? context_snapshot.bundle.source_ids : [].freeze),
-        context_receipt: context_receipt).freeze
+        context_receipt: context_receipt,
+        generation_details: {
+          version: 1, mode: context_snapshot ? "contextual_draft" : "own_draft",
+          preset_id: prepared.preset_snapshot.fetch("id"),
+          operation: prepared.operation,
+          writing_language: prepared.writing_language,
+          writing_tone: prepared.writing_tone,
+          target_locale: prepared.target_locale,
+          model: output.model,
+          input_tokens: output.input_tokens,
+          output_tokens: output.output_tokens,
+          cost_ticks: output.cost_in_usd_ticks,
+          source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0
+        }.freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."
