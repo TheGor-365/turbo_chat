@@ -94,6 +94,34 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     end
   end
 
+  test "B02 professional Russian draft compiles exact request and receipt without live transport" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    draft = "по заказам сначала диагностика. по qa quantity=2 не попало в разрешенные параметры. причина в проде пока не ясна. пришлите обезличенный payload и шаги воспроизведения. цену и сроки после ревью. пятница только предложение по отчету."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: alice, room: room,
+      draft_text: draft, preset_id: "professional_client_reply", approved_preview: true,
+      writing_language: "ru", writing_tone: "professional")
+    calls = 0
+    adapter = AiWorkspace::Providers::XaiResponses.new(api_key: "xai-test-key-never-real",
+      transport: ->(request) {
+        calls += 1
+        payload = JSON.parse(request.body)
+        assert_equal "grok-4.3", payload.fetch("model")
+        assert_equal({"effort" => "none"}, payload.fetch("reasoning"))
+        assert_equal draft, payload.fetch("input").last.fetch("content")
+        assert_includes payload.fetch("input").first.fetch("content"), "Russian"
+        assert_includes payload.fetch("input").first.fetch("content"), "professional and businesslike"
+        assert_equal false, payload.fetch("store")
+        assert_equal [], payload.fetch("tools")
+        FakeResponse.new("200", provider_response(text: "Сначала необходимо провести диагностику заказов."))
+      })
+    result = adapter.generate!(prepared)
+    assert_equal 1, calls
+    assert_equal "none", result.request_metadata.fetch(:reasoning_effort)
+    assert_equal 162500, result.cost_in_usd_ticks
+  end
+
   test "forged operations and locale cannot reach external transport" do
     calls = 0
     adapter = AiWorkspace::Providers::XaiResponses.new(

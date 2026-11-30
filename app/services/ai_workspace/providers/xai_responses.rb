@@ -257,6 +257,8 @@ module AiWorkspace
       def send_request(request)
         Net::HTTP.start(ENDPOINT.host, ENDPOINT.port, use_ssl: true,
           open_timeout: 5, read_timeout: 30, write_timeout: 5) do |connection|
+          # Never permit a transport-level automatic replay of a paid request.
+          connection.max_retries = 0
           connection.request(request)
         end
       end
