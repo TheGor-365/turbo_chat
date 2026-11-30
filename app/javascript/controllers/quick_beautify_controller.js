@@ -33,6 +33,8 @@ export default class extends Controller {
     this.boundResize = () => this.resizeEditors()
     this.form?.addEventListener("formdata", this.boundFormData)
     window.addEventListener("resize", this.boundResize)
+    this.alignmentObserver = window.ResizeObserver ? new ResizeObserver(() => this.alignEditors()) : null
+    this.alignmentObserver?.observe(this.bodyTarget)
     this.refresh()
   }
 
@@ -42,6 +44,7 @@ export default class extends Controller {
     ++this.epoch
     this.form?.removeEventListener("formdata", this.boundFormData)
     window.removeEventListener("resize", this.boundResize)
+    this.alignmentObserver?.disconnect()
   }
 
   editor() {
@@ -226,6 +229,19 @@ export default class extends Controller {
       this.sendAiTarget.getBoundingClientRect().width - 2 * gap - minEditorWidth)
     row.style.setProperty("--sd-quick-ai-label-width",
       Math.min(Math.max(0, desired), available) + "px")
+    const humanGrip = this.form?.querySelector('[data-resize-editor="manual"]')
+    const aiGrip = row.querySelector('[data-resize-editor="ai"]')
+    const field = aiGrip?.parentElement
+    if (humanGrip && aiGrip && field) {
+      const human = humanGrip.getBoundingClientRect()
+      const bounds = field.getBoundingClientRect()
+      const center = human.left + human.width / 2 - bounds.left
+      if (human.width > 0 && center >= 0 && center <= bounds.width) {
+        aiGrip.style.left = center + "px"
+      } else {
+        aiGrip.style.removeProperty("left")
+      }
+    }
   }
 
   editorForGrip(grip) {

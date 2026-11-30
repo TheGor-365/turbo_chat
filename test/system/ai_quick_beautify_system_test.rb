@@ -304,6 +304,30 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "failed Beautify preserves human draft and hides orphan AI resize grip" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(users(:one))
+      visit room_path(room, ui_locale: :en)
+      original = "Please check my order."
+      fill_in "chat-text", with: original
+      page.execute_script(<<~JS)
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = (url, options) => String(url).includes(endpoint)
+          ? Promise.resolve({ok:false, status:503})
+          : nativeFetch(url, options)
+      JS
+      beautify
+      assert_selector ".sd-quick-beautify-status", text: "AI request failed", wait: 10
+      assert_no_selector "#quick-ai-text", visible: true
+      assert_no_selector '[data-resize-editor="ai"]', visible: true
+      assert_selector '[data-resize-editor="manual"]', visible: true
+      assert_field "chat-text", with: original
+      assert_equal 0, room.messages.count
+      assert_equal 0, AiUsageReservation.count
+    end
+  end
+
   test "next Beautify shows canonical choices before paid request" do
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in(users(:one))

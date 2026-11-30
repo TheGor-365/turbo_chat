@@ -641,3 +641,7 @@
   .sd-app .sd-quick-beautify-settings,
   .sd-app .sd-quick-beautify-tool {transition:none!important;}
 }
+
+/* No resize affordance without an actual AI textarea. On success the grip
+   shares the human editor's horizontal center, including responsive changes. */
+.sd-app .sd-quick-beautify-editor-field:has(textarea[hidden]) > .sd-quick-beautify-grip {display:none!important;}
