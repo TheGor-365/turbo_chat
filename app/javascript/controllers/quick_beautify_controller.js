@@ -85,7 +85,8 @@ export default class extends Controller {
     const options = this.lastGenerated || this.currentOptions()
     const details = this.generationDetails
     this.settingsPanelTarget.querySelectorAll("[data-generation-field]").forEach(node => {
-      const value = details?.[node.dataset.generationField]
+      const field = node.dataset.generationField
+      const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
       node.textContent = value == null ? this.copyValue.unknown : String(value)
     })
     this.presetSelectTarget.value = options.preset

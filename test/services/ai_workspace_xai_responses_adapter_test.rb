@@ -47,6 +47,14 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_not_includes transmitted.body, "xai-test-key-never-real"
     assert_equal "Please review my draft.", output.text
     assert_equal 162500, output.cost_in_usd_ticks
+    assert_equal "low", output.request_metadata.fetch(:reasoning_effort)
+    assert_equal 800, output.request_metadata.fetch(:max_output_tokens)
+    assert_equal false, output.request_metadata.fetch(:provider_storage)
+    assert_equal false, output.request_metadata.fetch(:room_instructions_included)
+    assert_includes output.request_metadata.fetch(:editorial_instruction), "Correct spelling, grammar"
+    assert_nil output.request_metadata.fetch(:context_instruction)
+    assert_not_includes output.request_metadata.to_json, "Please check my draft."
+    assert_not_includes output.request_metadata.to_json, "xai-test-key-never-real"
     assert_not AiWorkspace::Gateway.configured?
   end
 

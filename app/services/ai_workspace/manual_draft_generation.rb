@@ -109,7 +109,8 @@ module AiWorkspace
           input_tokens: output.input_tokens,
           output_tokens: output.output_tokens,
           cost_ticks: output.cost_in_usd_ticks,
-          source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0
+          source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0,
+          request_metadata: output.request_metadata
         }.freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable
       # Unknown billing outcome: hold the reserved $0.10 conservatively.

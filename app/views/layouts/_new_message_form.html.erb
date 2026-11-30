@@ -314,13 +314,24 @@
           <% [["sparkles", "Model", "model"], ["layers", "Mode", "mode"],
                 ["palette", "Preset", "preset_id"], ["globe", "Language", "writing_language"],
                 ["sliders-horizontal", "Tone", "writing_tone"], ["messages", "Sources", "source_count"],
-                ["file-text", "Input tokens", "input_tokens"], ["file-text", "Output tokens", "output_tokens"]].each do |symbol, label, field| %>
+                ["file-text", "Input tokens", "input_tokens"], ["file-text", "Output tokens", "output_tokens"],
+                ["sliders-horizontal", "Reasoning", "request.reasoning_effort"], ["file-text", "Requested output limit", "request.max_output_tokens"],
+                ["file-text", "Prompt version", "request.prompt_version"], ["shield-check", "Provider storage", "request.provider_storage"],
+                ["wrench", "External tools", "request.external_tools"], ["file-text", "Room instructions included", "request.room_instructions_included"]].each do |symbol, label, field| %>
             <div class="sd-generation-fact">
               <span><%= sd_icon(symbol, size: 16) %><%= label %></span>
               <strong data-generation-field="<%= field %>">—</strong>
             </div>
           <% end %>
         </div>
+        <details class="sd-generation-fact">
+          <summary><%= sd_icon("file-text", size: 16) %> Applied editorial instructions</summary>
+          <p data-generation-field="request.editorial_instruction">—</p>
+        </details>
+        <details class="sd-generation-fact">
+          <summary><%= sd_icon("messages", size: 16) %> Context instructions</summary>
+          <p data-generation-field="request.context_instruction">—</p>
+        </details>
         <p class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="settingsStatus"
            role="status" aria-live="polite" hidden></p>
       </div>

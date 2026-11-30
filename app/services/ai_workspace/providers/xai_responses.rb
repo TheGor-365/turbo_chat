@@ -15,7 +15,7 @@ module AiWorkspace
       MAX_RESPONSE_BYTES = 64_000
       SystemInstruction = DraftPromptV1::POLISH
       Result = Struct.new(:text, :model, :input_tokens, :output_tokens,
-        :cost_in_usd_ticks, keyword_init: true)
+        :cost_in_usd_ticks, :request_metadata, keyword_init: true)
 
       class ProviderUnavailable < StandardError; end
 
@@ -49,7 +49,7 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        result = parse_response(JSON.parse(body))
+        result = parse_response(JSON.parse(body), request_metadata: draft_request_metadata(prepared, effort))
         if Rails.env.development?
           Rails.logger.info({ event: "ai_own_draft_result", model: MODEL,
             preset: prepared.preset_snapshot.fetch("id"), reasoning_effort: effort,
@@ -85,7 +85,7 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body))
+        parse_response(JSON.parse(body), request_metadata: draft_request_metadata(prepared, "none", contextual: true))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -240,7 +240,17 @@ module AiWorkspace
         end
       end
 
-      def parse_response(data)
+      def draft_request_metadata(prepared, effort, contextual: false)
+        {
+          reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
+          prompt_version: DraftPromptV1::VERSION, provider_storage: false,
+          external_tools: false, room_instructions_included: false,
+          editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
+          context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil
+        }.freeze
+      end
+
+      def parse_response(data, request_metadata: nil)
         raise ProviderUnavailable, "Provider unavailable." unless data.is_a?(Hash) &&
           data["status"] == "completed" && data["model"] == MODEL
         messages = data["output"]
@@ -264,7 +274,8 @@ module AiWorkspace
         end
 
         Result.new(text: result.text, model: MODEL, input_tokens: input_tokens,
-          output_tokens: output_tokens, cost_in_usd_ticks: cost_ticks).freeze
+          output_tokens: output_tokens, cost_in_usd_ticks: cost_ticks,
+          request_metadata: request_metadata).freeze
       rescue AiWorkspace::Errors::InvalidSelection
         raise ProviderUnavailable, "Provider unavailable."
       end
