@@ -251,6 +251,7 @@ es:
       room_pref_synced: "Guardado en tu cuenta para esta sala"
       room_pref_local_only: "Servidor no disponible: ajustes guardados solo en este navegador"
       quick:
+        nextOptions: "Siguiente Beautify"
         inspectorLabels:
           title: "Detalles de generación"
           goal_revision: "Revisión de instrucciones"

@@ -12,7 +12,7 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
     "generate", "sendAi", "aiRow", "settingsToggle", "settingsPanel",
-    "contextReview", "contextSummary", "contextConfirm", "contextIndicator"]
+    "contextReview", "contextSummary", "contextConfirm", "contextIndicator", "nextOptions", "nextOptionsText"]
   static values = { copy: Object }
 
   connect() {
@@ -119,8 +119,20 @@ export default class extends Controller {
       this.candidateTarget.value !== this.bodyTarget.value
   }
 
+  renderNextOptions() {
+    if (!this.hasNextOptionsTarget || !this.hasNextOptionsTextTarget) return
+    const editor = this.editor()
+    const options = this.currentOptions()
+    const labels = this.copyValue.inspectorValues || {}
+    this.nextOptionsTarget.hidden = !editor || !this.bodyTarget.value.trim() ||
+      this.element.dataset.personalAiEnabled !== "true"
+    this.nextOptionsTextTarget.textContent = [options.preset, options.language, options.tone]
+      .map(value => labels[value] || value).join(" · ")
+  }
+
   refresh() {
     if (!this.hasGenerateTarget) return
+    this.renderNextOptions()
     const personalOff = this.element.dataset.personalAiEnabled !== "true"
     if (personalOff && this.contextApproval) this.clearContextApproval()
     this.renderContextIndicator()

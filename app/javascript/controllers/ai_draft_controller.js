@@ -610,6 +610,7 @@ export default class extends Controller {
     this.selectedLanguage = value
     this.saveRoomPreferences(true)
     this.selectVisualState()
+    this.element.dispatchEvent(new CustomEvent("ai-draft:preset-change", {bubbles: true}))
   }
 
   changeRoomTone(event) {
@@ -621,6 +622,7 @@ export default class extends Controller {
     this.renderExperienceProfileState()
     this.saveRoomPreferences(true)
     this.selectVisualState()
+    this.element.dispatchEvent(new CustomEvent("ai-draft:preset-change", {bubbles: true}))
   }
 
   renderExperienceProfileState() {

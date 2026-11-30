@@ -304,6 +304,23 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "next Beautify shows canonical choices before paid request" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(users(:one))
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: "Please review the order."
+      assert_selector ".sd-next-generation-options:not([hidden])", text: "Polish / Clarity"
+      mock_beautify("Please review the order details.")
+      find(".sd-next-generation-options").click
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      find("#ai-room-settings .sd-ai-room-style-picker summary").click
+      find("#ai-room-settings [data-preset-id='professional_client_reply']").click
+      assert_selector ".sd-next-generation-options", text: "Professional Client Reply", visible: :all
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, room.messages.count
+    end
+  end
+
   test "composer keeps explicit Beautify, one AI settings entry and accessible attachments" do
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in(users(:one))

@@ -251,6 +251,7 @@ hy:
       room_pref_synced: "Պահպանված է ձեր հաշվի համար այս սենյակում"
       room_pref_local_only: "Սերվերն անհասանելի է․ կարգավորումները պահվել են միայն այս դիտարկչում"
       quick:
+        nextOptions: "Հաջորդ Beautify"
         inspectorLabels:
           title: "Գեներացման մանրամասներ"
           goal_revision: "Հրահանգների տարբերակ"

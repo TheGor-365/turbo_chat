@@ -251,6 +251,7 @@ ru:
       room_pref_synced: "Сохранено для вашего аккаунта в этой комнате"
       room_pref_local_only: "Сервер недоступен: настройки сохранены только в этом браузере"
       quick:
+        nextOptions: "Следующий Beautify"
         inspectorLabels:
           title: "Детали генерации"
           goal_revision: "Версия инструкций"

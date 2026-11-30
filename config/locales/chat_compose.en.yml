@@ -251,6 +251,7 @@ en:
       room_pref_synced: "Saved to your account for this room"
       room_pref_local_only: "Server unavailable: settings saved only in this browser"
       quick:
+        nextOptions: "Next Beautify"
         inspectorLabels:
           title: "Generation details"
           goal_revision: "Instruction revision"
