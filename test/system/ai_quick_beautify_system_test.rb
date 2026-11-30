@@ -34,6 +34,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
             json: async () => ({
               text: #{source_text.to_json},
               cost_usd: "0.000366",
+              generation_details: {version:1, model:"grok-4.3", mode:"own_draft", preset_id:"polish_clarity", writing_language:"auto", writing_tone:"neutral", source_count:0, input_tokens:35, output_tokens:10},
               provenance_token: #{proof.to_json}
             })
           })
@@ -291,6 +292,8 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_selector "#quick-ai-text", visible: true
       find('[data-quick-beautify-target="settingsToggle"]').click
       assert_selector "#quick-generation-settings:not([hidden])"
+      assert_selector "[data-generation-field=model]", text: "grok-4.3"
+      assert_selector "[data-generation-field=source_count]", text: "0"
       %w[quick-style quick-language quick-tone].each do |id|
         assert_selector "##{id}:disabled", visible: :all
       end

@@ -23,6 +23,7 @@ export default class extends Controller {
     this.source = null
     this.preset = null
     this.lastGenerated = null
+    this.generationDetails = null
     this.manualOverrides = false
     this.manualOptions = null
     this.modelText = null
@@ -82,6 +83,11 @@ export default class extends Controller {
 
   syncSettingsControls() {
     const options = this.lastGenerated || this.currentOptions()
+    const details = this.generationDetails
+    this.settingsPanelTarget.querySelectorAll("[data-generation-field]").forEach(node => {
+      const value = details?.[node.dataset.generationField]
+      node.textContent = value == null ? this.copyValue.unknown : String(value)
+    })
     this.presetSelectTarget.value = options.preset
     this.languageSelectTarget.value = options.language
     this.toneSelectTarget.value = options.tone
@@ -181,6 +187,7 @@ export default class extends Controller {
     this.source = null
     this.preset = null
     this.lastGenerated = null
+    this.generationDetails = null
     this.manualOverrides = false
     this.manualOptions = null
     this.modelText = null
@@ -440,6 +447,7 @@ export default class extends Controller {
         return
       }
       this.lastGenerated = {...options}
+      this.generationDetails = result.generation_details ? Object.freeze({...result.generation_details}) : null
       this.costTarget.textContent = "$" + String(result.cost_usd ?? this.copyValue.unknown)
       this.costTarget.hidden = false
       if (result.outcome === "unchanged" || result.text === original) {
