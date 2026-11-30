@@ -75,7 +75,8 @@ export default class extends Controller {
       const field = node.dataset.generationField
       const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
       const labels = this.copyValue.inspectorValues || {}
-      node.textContent = value == null ? this.copyValue.unknown : (labels[String(value)] || String(value))
+      node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
+        value == null ? this.copyValue.unknown : (labels[String(value)] || String(value))
     })
   }
 

@@ -71,6 +71,11 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
         assert_equal "changed", result.fetch("outcome")
         assert_equal [@source.id], result.fetch("source_ids")
         assert_equal "0.000050", result.fetch("cost_usd")
+        details = result.fetch("generation_details")
+        assert_equal "contextual_draft", details.fetch("mode")
+        assert_equal 1, details.fetch("source_count")
+        assert_equal ["M#{@source.id}"], details.fetch("source_refs")
+        assert_not_includes details.to_json, @source.body
         assert_equal "contextual_draft_edit", AiWorkspace::DraftProvenance.verified_workflow(
           token: result.fetch("provenance_token"), actor: @alice, room: @room, source_text: result.fetch("text"))
         assert_equal [[@draft, [@source.id], @room.id, @alice.id]], calls
@@ -89,6 +94,19 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
       assert_empty calls
       assert_not File.exist?(path)
       assert_equal 1, @room.messages.count
+    end
+  end
+
+  test "malformed contextual intent cannot fall back to own draft generation" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Generation must not be reached" }) do
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          generate({unexpected: "token"})
+          assert_response :unprocessable_entity
+          generate(["token"])
+          assert_response :unprocessable_entity
+        end
+      end
     end
   end
 

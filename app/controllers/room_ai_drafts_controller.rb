@@ -14,7 +14,13 @@ class RoomAiDraftsController < ApplicationController
     room = Room.find_by(id: params[:room_id])
     return head :not_found unless room
     return head :forbidden unless room.accessible_to?(current_user)
-    draft = params.require(:draft).permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token)
+    envelope = params.require(:draft)
+    raise AiWorkspace::Errors::InvalidSelection unless envelope.is_a?(ActionController::Parameters)
+    if envelope.key?(:context_token) &&
+        (!envelope[:context_token].is_a?(String) || envelope[:context_token].blank?)
+      raise AiWorkspace::Errors::InvalidSelection, "Invalid context preview token."
+    end
+    draft = envelope.permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token)
     context_snapshot = nil
     if draft.key?(:context_token)
       raise AiWorkspace::Errors::ProviderUnavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?

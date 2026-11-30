@@ -110,6 +110,7 @@ module AiWorkspace
           output_tokens: output.output_tokens,
           cost_ticks: output.cost_in_usd_ticks,
           source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0,
+          source_refs: (context_snapshot ? context_snapshot.bundle.source_ids.map { |id| "M#{id}".freeze } : []).freeze,
           request_metadata: output.request_metadata
         }.freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable
