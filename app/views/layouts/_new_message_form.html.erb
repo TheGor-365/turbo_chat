@@ -248,12 +248,6 @@
       </div>
       <div class="sd-quick-beautify-ai-row" data-quick-beautify-target="aiRow">
         <div class="sd-quick-beautify-identity" role="group" aria-label="<%= t("ui.chat_compose.quick.aiActions") %>">
-          <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="regenerate" hidden
-                  data-action="click->quick-beautify#regenerate"
-                  aria-label="<%= t("ui.chat_compose.quick.regenerate") %>"
-                  title="<%= t("ui.chat_compose.quick.regenerateHint") %>" disabled>
-            <%= sd_icon("refresh-cw", size: 17) %>
-          </button>
           <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="settingsToggle"
                   data-action="click->quick-beautify#toggleSettings"
                   aria-label="<%= t("ui.chat_compose.quick.settings") %>"
@@ -283,35 +277,8 @@
       <div id="quick-generation-settings" class="sd-quick-beautify-settings"
            data-quick-beautify-target="settingsPanel" role="group"
            aria-label="<%= t("ui.chat_compose.quick.settings") %>" hidden>
-        <div class="sd-quick-beautify-options">
-          <label for="quick-style"><span class="sd-ai-select-caption"><%= sd_icon("palette", size: 16) %><%= t("ui.chat_compose.writing_style") %></span>
-            <select data-controller="ui-select" id="quick-style" data-quick-beautify-target="presetSelect" disabled
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.operation == "translate" }.each do |preset| %>
-                <option value="<%= preset.id %>"><%= t("ui.chat_compose.#{preset.id}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label for="quick-language"><span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
-            <select data-controller="ui-select" id="quick-language" data-quick-beautify-target="languageSelect" disabled
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label for="quick-tone"><span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
-            <select data-controller="ui-select" id="quick-tone" data-quick-beautify-target="toneSelect" disabled
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-        </div>
-
         <div class="sd-generation-facts">
-          <% [["sparkles", "Model", "model"], ["layers", "Mode", "mode"],
+          <% [["sparkles", "Model", "model"], ["settings", "Mode", "mode"],
                 ["palette", "Preset", "preset_id"], ["globe", "Language", "writing_language"],
                 ["sliders-horizontal", "Tone", "writing_tone"], ["messages", "Sources", "source_count"],
                 ["file-text", "Input tokens", "input_tokens"], ["file-text", "Output tokens", "output_tokens"],
@@ -319,21 +286,19 @@
                 ["file-text", "Prompt version", "request.prompt_version"], ["shield-check", "Provider storage", "request.provider_storage"],
                 ["wrench", "External tools", "request.external_tools"], ["file-text", "Room instructions included", "request.room_instructions_included"]].each do |symbol, label, field| %>
             <div class="sd-generation-fact">
-              <span><%= sd_icon(symbol, size: 16) %><%= label %></span>
+              <span><%= sd_icon(symbol, size: 16) %><%= t("ui.chat_compose.quick.inspectorLabels.#{field.tr('.', '_')}") %></span>
               <strong data-generation-field="<%= field %>">—</strong>
             </div>
           <% end %>
         </div>
         <details class="sd-generation-fact">
-          <summary><%= sd_icon("file-text", size: 16) %> Applied editorial instructions</summary>
+          <summary><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.editorial") %></summary>
           <p data-generation-field="request.editorial_instruction">—</p>
         </details>
         <details class="sd-generation-fact">
-          <summary><%= sd_icon("messages", size: 16) %> Context instructions</summary>
+          <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.context") %></summary>
           <p data-generation-field="request.context_instruction">—</p>
         </details>
-        <p class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="settingsStatus"
-           role="status" aria-live="polite" hidden></p>
       </div>
       <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>
         <p role="status" aria-live="polite">

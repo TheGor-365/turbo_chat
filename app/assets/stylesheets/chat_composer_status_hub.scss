@@ -560,7 +560,6 @@
 
 /* Room defaults belong only to Room settings. */
 .sd-app #ai-room-settings[data-view="instructions"] #shared-writing-defaults { display:none!important; }
-.sd-app .sd-quick-beautify-settings select:disabled + .sd-ui-select .sd-ui-select__trigger { opacity:1; cursor:default; }
 
 /* Server-reported generation facts, no interactive or paid controls. */
 .sd-app .sd-generation-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:12px;}
@@ -568,3 +567,7 @@
 .sd-app .sd-generation-fact span {display:flex;align-items:center;gap:7px;color:var(--sd-muted);font-size:12px;}
 .sd-app .sd-generation-fact svg {color:var(--sd-accent);}
 .sd-app .sd-generation-fact strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;color:var(--sd-text);}
+
+.sd-app .sd-quick-beautify-settings details.sd-generation-fact {margin-top:10px;}
+.sd-app .sd-generation-fact summary {cursor:pointer;color:var(--sd-text);font-weight:600;}
+.sd-app .sd-generation-fact p {margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;}

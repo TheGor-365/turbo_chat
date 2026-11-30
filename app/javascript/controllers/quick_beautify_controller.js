@@ -11,8 +11,8 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
-    "generate", "sendAi", "aiRow", "regenerate", "settingsToggle", "settingsPanel",
-    "presetSelect", "languageSelect", "toneSelect", "settingsStatus", "contextReview", "contextSummary", "contextConfirm", "contextIndicator"]
+    "generate", "sendAi", "aiRow", "settingsToggle", "settingsPanel",
+    "contextReview", "contextSummary", "contextConfirm", "contextIndicator"]
   static values = { copy: Object }
 
   connect() {
@@ -24,8 +24,6 @@ export default class extends Controller {
     this.preset = null
     this.lastGenerated = null
     this.generationDetails = null
-    this.manualOverrides = false
-    this.manualOptions = null
     this.modelText = null
     this.provenance = null
     this.aiSubmission = null
@@ -61,7 +59,6 @@ export default class extends Controller {
 
   // Explicit, one-message options, never persisted as room/account defaults.
   currentOptions() {
-    if (this.manualOverrides && this.manualOptions) return {...this.manualOptions}
     const editor = this.editor()
     return {preset: editor?.selectedPresetId || "polish_clarity",
       language: editor?.selectedLanguage || "auto",
@@ -72,29 +69,14 @@ export default class extends Controller {
     return JSON.stringify([options.preset, options.language, options.tone])
   }
 
-  canRegenerate() {
-    const current = this.currentOptions()
-    return this.element.dataset.personalAiEnabled === "true" && this.lastGenerated !== null && !this.pending && !this.sending &&
-      !this.editor()?.generating && this.valid(this.bodyTarget.value) &&
-      this.bodyTarget.value === this.source &&
-      this.optionsKey(current) !== this.optionsKey(this.lastGenerated) &&
-      PRESETS.includes(current.preset) && Boolean(this.element.dataset.quickBeautifyUrl)
-  }
-
   syncSettingsControls() {
-    const options = this.lastGenerated || this.currentOptions()
     const details = this.generationDetails
     this.settingsPanelTarget.querySelectorAll("[data-generation-field]").forEach(node => {
       const field = node.dataset.generationField
       const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
-      node.textContent = value == null ? this.copyValue.unknown : String(value)
+      const labels = this.copyValue.inspectorValues || {}
+      node.textContent = value == null ? this.copyValue.unknown : (labels[String(value)] || String(value))
     })
-    this.presetSelectTarget.value = options.preset
-    this.languageSelectTarget.value = options.language
-    this.toneSelectTarget.value = options.tone
-    for (const control of [this.presetSelectTarget, this.languageSelectTarget, this.toneSelectTarget]) {
-      control.dispatchEvent(new Event("ui-select:sync"))
-    }
   }
 
   toggleSettings() {
@@ -125,25 +107,6 @@ export default class extends Controller {
     }, 190)
   }
 
-  settingsChanged() {
-    if (this.lastGenerated) { this.syncSettingsControls(); return }
-    this.clearContextApproval()
-    this.manualOverrides = true
-    this.manualOptions = {
-      preset: this.presetSelectTarget.value,
-      language: this.languageSelectTarget.value,
-      tone: this.toneSelectTarget.value
-    }
-    this.settingsStatusTarget.textContent = this.canRegenerate()
-      ? this.copyValue.changedSettings : this.copyValue.sameSettings
-    this.refresh()
-  }
-
-  async regenerate() {
-    // Completed results are read-only snapshots. Start a new reviewed draft instead.
-    return
-  }
-
   canAiSend() {
     return this.element.dataset.personalAiEnabled === "true" &&
       !this.pending && !this.sending && this.source !== null &&
@@ -163,7 +126,6 @@ export default class extends Controller {
     this.generateTarget.disabled = this.pending || this.sending ||
       (!personalOff && (this.lastGenerated !== null || this.editor()?.generating ||
       !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value)))
-    if (this.hasRegenerateTarget) this.regenerateTarget.disabled = true
     this.settingsToggleTarget.disabled = !this.lastGenerated || this.pending || this.sending
     this.sendAiTarget.disabled = !this.canAiSend()
   }
@@ -189,8 +151,6 @@ export default class extends Controller {
     this.preset = null
     this.lastGenerated = null
     this.generationDetails = null
-    this.manualOverrides = false
-    this.manualOptions = null
     this.modelText = null
     this.provenance = null
     this.candidateTarget.value = ""

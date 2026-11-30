@@ -294,10 +294,8 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_selector "#quick-generation-settings:not([hidden])"
       assert_selector "[data-generation-field=model]", text: "grok-4.3"
       assert_selector "[data-generation-field=source_count]", text: "0"
-      %w[quick-style quick-language quick-tone].each do |id|
-        assert_selector "##{id}:disabled", visible: :all
-      end
-      assert_equal "neutral", find("#quick-tone", visible: :all).value
+      assert_no_selector "#quick-generation-settings select", visible: :all
+      assert_selector "[data-generation-field=writing_tone]", text: "Neutral"
       assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: true
       assert_equal 1, page.evaluate_script("window.__grokCalls")
       assert_field "chat-text", with: original
