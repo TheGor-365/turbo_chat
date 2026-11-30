@@ -324,7 +324,9 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       # Existing authorized attachment input/camera actions still exist.
       assert_selector ".composer-controls .composer-attach", visible: true
       assert_selector ".composer-controls .sd-g1-attachments-launch", visible: :all
-      assert_selector ".sd-quick-beautify-identity button", count: 2, visible: :all
+      assert_selector ".sd-quick-beautify-identity button", count: 1, visible: :all
+      assert_selector '.sd-quick-beautify-identity [data-quick-beautify-target="settingsToggle"]', count: 1, visible: :all
+      assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: :all
       assert_equal 0, room.messages.count
     end
   end

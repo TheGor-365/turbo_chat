@@ -181,7 +181,11 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body))
+        parse_response(JSON.parse(body), request_metadata: {
+          reasoning_effort: "none", max_output_tokens: 384,
+          prompt_version: compiled.version, provider_storage: false,
+          external_tools: false, room_instructions_included: true
+        }.freeze)
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."

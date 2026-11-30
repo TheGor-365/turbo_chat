@@ -54,6 +54,7 @@ class RoomAiAnswersController < ApplicationController
       budget_reserved: result.synthetic != true,
       cost_usd: format("%.6f", result.cost_ticks / 10_000_000_000.0),
       source_ids: result.source_ids, goal_revision: result.goal_revision,
+      generation_details: result.generation_details,
       provenance_token: AiWorkspace::DraftProvenance.issue(
         actor: current_user, room: room, source_text: result.text,
         workflow: result.synthetic == true ? "synthetic_answer" : "model_answer",

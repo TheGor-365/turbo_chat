@@ -5,7 +5,7 @@ module AiWorkspace
   # Live mode requires development or an explicitly authorized production pilot.
   class AnswerGeneration
     Result = Struct.new(:text, :model, :cost_ticks, :source_ids,
-      :goal_revision, :request_id, :fingerprint, :synthetic, keyword_init: true)
+      :goal_revision, :request_id, :fingerprint, :synthetic, :generation_details, keyword_init: true)
 
     # Synthetic mode remains development-only.
     # A synthetic demo NEVER contacts xAI or consumes a budget reservation.
@@ -89,7 +89,8 @@ module AiWorkspace
         Result.new(text: output.text, model: output.model,
           cost_ticks: output.cost_in_usd_ticks, source_ids: fresh.source_ids,
           goal_revision: fresh.goal_revision, request_id: request_id,
-          fingerprint: fresh.fingerprint, synthetic: false).freeze
+          fingerprint: fresh.fingerprint, synthetic: false,
+          generation_details: generation_details(current, output, synthetic: false)).freeze
       rescue Providers::XaiResponses::ProviderUnavailable
         raise Errors::ProviderUnavailable, "AI provider unavailable."
       ensure
@@ -127,7 +128,31 @@ module AiWorkspace
       Result.new(text: output.text, model: output.model, cost_ticks: 0,
         source_ids: fresh.source_ids, goal_revision: fresh.goal_revision,
         request_id: request.request_id, fingerprint: fresh.fingerprint,
-        synthetic: true).freeze
+        synthetic: true, generation_details: generation_details(current, output, synthetic: true)).freeze
+    end
+
+    # Read-only facts from the exact compiled request, returned only after
+    # post-generation ACL, consent and fingerprint revalidation.
+    # Do not return excerpts, provenance secrets or the raw compiled payload.
+    def generation_details(compiled, output, synthetic:)
+      payload = JSON.parse(compiled.user_content)
+      preferences = payload.fetch("writing_preferences")
+      goal = payload.fetch("personal_goal")
+      {
+        version: 1, mode: "answer", synthetic: synthetic, model: output.model,
+        preset_id: preferences.fetch("writing_style"),
+        writing_language: preferences.fetch("language"), writing_tone: preferences.fetch("tone"),
+        profile_id: preferences.fetch("profile_id"),
+        goal_revision: compiled.goal_revision,
+        reply_to_ref: payload.fetch("reply_to_ref"),
+        source_count: compiled.source_ids.size,
+        source_refs: compiled.source_ids.map { |id| "M#{id}".freeze }.freeze,
+        room_instruction: goal["scope"] == "room_instructions" ? goal.fetch("text").freeze : nil,
+        input_tokens: synthetic ? nil : output.input_tokens,
+        output_tokens: synthetic ? nil : output.output_tokens,
+        cost_ticks: synthetic ? 0 : output.cost_in_usd_ticks,
+        request_metadata: synthetic ? nil : output.request_metadata
+      }.freeze
     end
 
     def validate_output!(text:, plan:)

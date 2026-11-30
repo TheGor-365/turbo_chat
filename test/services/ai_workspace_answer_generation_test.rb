@@ -53,6 +53,15 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     assert_equal [@incoming.id], result.source_ids
     assert_equal 1, result.goal_revision
     assert_equal @request_id, result.request_id
+    details = result.generation_details
+    assert_equal "answer", details.fetch(:mode)
+    assert_equal false, details.fetch(:synthetic)
+    assert_equal ["M#{@incoming.id}"], details.fetch(:source_refs)
+    assert_equal "M#{@incoming.id}", details.fetch(:reply_to_ref)
+    assert_equal "Ask for evidence, never invent budget or deadlines", details.fetch(:room_instruction)
+    assert_equal 20_000_000, details.fetch(:cost_ticks)
+    assert details.frozen?
+    assert_not_includes details.to_json, @incoming.body
     assert_match(/\A[0-9a-f]{64}\z/, result.fingerprint)
     assert_equal 1, @received.size
     assert_equal "answer", @received.sole.mode
