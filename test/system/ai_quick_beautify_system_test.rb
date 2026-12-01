@@ -293,9 +293,9 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       find('[data-quick-beautify-target="settingsToggle"]').click
       assert_selector "#sd-ai-effective-plan:not([hidden]) [data-generation-heading]", text: "Generation details"
       within "#sd-ai-effective-plan" do
-        assert_selector ".sd-ai-plan-pair", text: /Model.*grok-4.3/
-        assert_selector ".sd-ai-plan-pair", text: /Sources.*0/
-        assert_selector ".sd-ai-plan-pair", text: /Tone.*Neutral/
+        assert_selector ".sd-ai-plan-pair", text: /\AModel\s+grok-4\.3\z/
+        assert_selector ".sd-ai-plan-pair", text: /\ASources\s+0\z/
+        assert_selector ".sd-ai-plan-pair", text: /\ATone\s+Neutral\z/
         assert_no_selector "select", visible: :all
       end
       assert_no_selector "#quick-generation-settings:not([hidden])"
