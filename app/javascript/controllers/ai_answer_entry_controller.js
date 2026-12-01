@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
 
 // Human-reviewed contextual AI Answer with budget/consent preflight; the user
 // selects either independent Send. No automatic publication or repeat billing.
@@ -546,19 +547,18 @@ export default class extends Controller {
     this.planPair(overview, copy.task,
       mode === "answer" ? copy.taskReadableAnswer : copy.taskReadableBeautify)
     this.planTaskDetails(overview, plan.task, mode, copy)
-    this.planPair(overview, copy.preferenceSource,
-      this.planPreferenceOrigin(plan.preference_origin, copy))
-
-    const settings = this.planCard(grid, "sliders-horizontal", copy.preferences, "violet")
-    this.planPair(settings, copy.profile, prefs.profile_id
-      ? this.planOptionLabel("profiles", prefs.profile_id) : copy.customProfile)
-    this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
-    this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language))
-    this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
-    this.planCanonicalLink(settings, copy.openCanonicalRoomSettings,
-      ".sd-ai-experience-profiles", ".sd-ai-experience-profiles__choice")
-
     if (mode === "answer") {
+      this.planPair(overview, copy.preferenceSource,
+        this.planPreferenceOrigin(plan.preference_origin, copy))
+      const settings = this.planCard(grid, "sliders-horizontal", copy.preferences, "violet")
+      this.planPair(settings, copy.profile, prefs.profile_id
+        ? this.planOptionLabel("profiles", prefs.profile_id) : copy.customProfile)
+      this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
+      this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language))
+      this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
+      this.planCanonicalLink(settings, copy.openCanonicalRoomSettings,
+        ".sd-ai-experience-profiles", ".sd-ai-experience-profiles__choice")
+
       const goal = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(goal, mode, plan, copy)
 
@@ -572,7 +572,8 @@ export default class extends Controller {
 
     } else {
       const options = plan.one_shot_options || {}
-      const current = this.planCard(grid, "palette", copy.oneShot, "violet")
+      overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
+      const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
       this.planPair(current, copy.language,
         this.planOptionLabel("languages", options.writing_language))
@@ -586,7 +587,7 @@ export default class extends Controller {
         const labels = this.inspectorCopyValue.inspectorLabels || {}
         const values = this.inspectorCopyValue.inspectorValues || {}
         const request = provider.request_metadata
-        const model = this.planCard(grid, "sparkles", labels.model, "blue")
+        const model = this.planCard(grid, "sliders-horizontal", labels.model, "blue")
         this.planPair(model, labels.model, provider.model)
         for (const field of ["reasoning_effort", "max_output_tokens", "prompt_version", "provider_storage", "external_tools", "room_instructions_included"]) {
           const value = request[field]
@@ -594,13 +595,8 @@ export default class extends Controller {
             value == null ? "—" : (values[String(value)] || String(value)))
         }
         const rules = this.planCard(grid, "file-text", labels.editorial, "violet", true)
-        const disclosure = this.planElement("details", "sd-generation-fact")
-        disclosure.append(this.planElement("summary", "", labels.editorial),
-          this.planElement("p", "", request.system_instruction))
-        rules.append(disclosure)
+        renderPromptTree(rules, request, this.inspectorCopyValue, name => this.planIcon(name))
       }
-      const instructions = this.planCard(grid, "file-text", copy.instructionsTitle, "blue")
-      this.planInstructionsPreview(instructions, mode, plan, copy)
     }
 
     const cost = this.planCard(grid, "wallet", copy.budget, "amber")

@@ -632,3 +632,18 @@
   .sd-app details.sd-generation-fact > summary::after,
   .sd-app .sd-composer-indicator {transition:none!important;}
 }
+
+/* One prompt tree for plan and receipt, with quick semantic scan + exact rule. */
+.sd-app .sd-prompt-tree {display:grid;gap:6px;min-width:0;}
+.sd-app details.sd-prompt-tree__branch {margin:0;padding:8px 12px;background:var(--sd-surface);min-width:0;}
+.sd-app details.sd-prompt-tree__branch > summary {display:flex;align-items:center;gap:10px;min-height:36px;}
+.sd-app .sd-prompt-tree__icon {display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:7px;background:rgba(153,125,245,.12);color:var(--sd-accent);}
+.sd-app .sd-prompt-tree__icon svg {width:16px;height:16px;color:inherit;}
+.sd-app .sd-prompt-tree__label {display:grid;gap:3px;flex:1;min-width:0;}
+.sd-app .sd-prompt-tree__label strong {font-size:13px;line-height:1.35;color:var(--sd-text);}
+.sd-app .sd-prompt-tree__label .sd-prompt-tree__summary {display:block;font-size:11px;line-height:1.4;color:var(--sd-muted);overflow-wrap:anywhere;}
+.sd-app .sd-prompt-tree__exact {font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 0 3px;margin:7px 0 0;border-top:1px solid var(--sd-border);}
+.sd-app .sd-generation-prompt-panel {display:grid;gap:9px;margin-top:12px;min-width:0;}
+.sd-app .sd-generation-prompt-panel h3 {display:flex;align-items:center;gap:8px;font-size:13px;margin:0;}
+.sd-app .sd-generation-prompt-panel h3 svg {color:var(--sd-accent);}
+.sd-app .sd-quick-beautify-settings [data-generation-source-branch][hidden] {display:none!important;}

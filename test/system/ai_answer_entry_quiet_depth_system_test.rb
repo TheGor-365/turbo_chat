@@ -320,7 +320,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 1, @room.messages.count
   end
 
-  test "Beautify Plan links message settings and includes saved instructions without Send" do
+  test "Beautify Plan shows only actual writing settings and prompt sections without Send" do
     save_instruction
     grant_all
     open_room
@@ -328,9 +328,13 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     open_plan_via_workspace
     assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
     within ".sd-ai-effective-plan__body" do
-      assert_selector ".sd-ai-plan-card--violet", text: "One-shot overrides"
-      assert_selector ".sd-ai-plan-card", text: "AI instructions"
-      assert_selector ".sd-ai-plan-instruction-text"
+      assert_selector ".sd-ai-plan-card--violet", text: "Effective preferences"
+      assert_no_selector ".sd-ai-plan-card--violet", text: "One-shot overrides"
+      assert_no_selector ".sd-ai-plan-instruction-text"
+      assert_selector ".sd-prompt-tree [data-prompt-section='scope']"
+      assert_selector ".sd-prompt-tree [data-prompt-section='fidelity']"
+      find(".sd-prompt-tree [data-prompt-section='fidelity'] summary").click
+      assert_selector ".sd-prompt-tree [data-prompt-section='fidelity'][open]", text: "Preserve given facts"
       click_button "Message settings"
     end
     assert_selector "#ai-draft-panel[open]", wait: 10
@@ -347,9 +351,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "This draft must stay unsent"
     open_plan_via_workspace
     assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
-    within ".sd-ai-effective-plan__body" do
-      click_button "Edit AI instructions"
-    end
+    assert_no_selector ".sd-ai-effective-plan__body .sd-ai-plan-instruction-text"
+    find("#sd-ai-effective-plan [data-workspace-tab='instructions']").click
     assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
     assert_no_selector "#sd-ai-effective-plan:not([hidden])"
     find("#ai-room-settings .sd-workspace-tabs [data-workspace-tab='plan']").click

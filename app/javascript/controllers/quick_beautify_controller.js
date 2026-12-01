@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
 
 // Each arrow sends exactly one version through the canonical message form.
 // Only Beautify makes one explicit paid request; neither Send invokes Grok.
@@ -74,6 +75,12 @@ export default class extends Controller {
 
   syncSettingsControls() {
     const details = this.generationDetails
+    const tree = this.settingsPanelTarget.querySelector("[data-generation-prompt-tree]")
+    const template = this.element.querySelector("template[data-ai-plan-icons]")
+    renderPromptTree(tree, details?.request_metadata, this.copyValue, name =>
+      template?.content.querySelector('[data-plan-icon="' + name + '"] svg')?.cloneNode(true))
+    const sources = this.settingsPanelTarget.querySelector("[data-generation-source-branch]")
+    if (sources) sources.hidden = !(details?.source_count > 0)
     this.settingsPanelTarget.querySelectorAll("[data-generation-field]").forEach(node => {
       const field = node.dataset.generationField
       const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]

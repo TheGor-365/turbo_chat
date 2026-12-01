@@ -153,6 +153,10 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_not_includes provider.to_json, "Please check the Rails scope."
     assert_not_includes provider.to_json, @incoming.body
     assert_not provider.key?("body")
+    assert_equal %w[scope trust fidelity output task language tone],
+      provider.dig("request_metadata", "prompt_sections").map { |part| part.fetch("id") }
+    assert_equal provider.dig("request_metadata", "system_instruction"),
+      provider.dig("request_metadata", "prompt_sections").map { |part| part.fetch("text") }.join(" ")
     assert_equal [], response.parsed_body.fetch("source_ids")
     assert_equal false, effective.fetch("provider_called")
     assert_equal 0, AiUsageReservation.count

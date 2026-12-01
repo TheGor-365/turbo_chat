@@ -52,6 +52,8 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert compiled.frozen?
     assert compiled.fetch(:body).frozen?
     assert output.request_metadata.fetch(:system_instruction).frozen?
+    assert_equal payload.fetch("input").first.fetch("content"),
+      output.request_metadata.fetch(:prompt_sections).map { |part| part.fetch(:text) }.join(" ")
     assert_equal "Please review my draft.", output.text
     assert_equal 162500, output.cost_in_usd_ticks
     assert_equal "low", output.request_metadata.fetch(:reasoning_effort)

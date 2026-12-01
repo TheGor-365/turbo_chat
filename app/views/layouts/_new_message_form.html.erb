@@ -291,17 +291,13 @@
             </div>
           <% end %>
         </div>
-        <details class="sd-generation-fact">
-          <summary><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.editorial") %></summary>
-          <p data-generation-field="request.system_instruction">—</p>
-        </details>
-        <details class="sd-generation-fact">
+        <section class="sd-generation-prompt-panel">
+          <h3><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.editorial") %></h3>
+          <div data-generation-prompt-tree></div>
+        </section>
+        <details class="sd-generation-fact" data-generation-source-branch hidden>
           <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.source_count") %></summary>
           <p data-generation-field="source_refs">—</p>
-        </details>
-        <details class="sd-generation-fact">
-          <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.context") %></summary>
-          <p data-generation-field="request.context_instruction">—</p>
         </details>
       </div>
       <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>

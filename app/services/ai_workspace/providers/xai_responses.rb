@@ -279,13 +279,21 @@ module AiWorkspace
       end
 
       def self.draft_request_metadata(prepared, effort, contextual: false, system_instruction:)
+        preset = PresetRegistry.bundled.fetch(prepared.preset_snapshot.fetch("id"))
+        sections = DraftPromptV1.sections(preset: preset, target_locale: prepared.target_locale,
+          writing_language: prepared.writing_language, writing_tone: prepared.writing_tone,
+          contextual: contextual)
+        # A receipt may never describe rules different from the actual wire prompt.
+        raise ProviderUnavailable, "Provider unavailable." unless
+          sections.map { |section| section.fetch(:text) }.join(" ") == system_instruction
         {
           reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
           prompt_version: DraftPromptV1::VERSION, provider_storage: false,
           external_tools: false, room_instructions_included: false,
           editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
           context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,
-          system_instruction: system_instruction.dup.freeze
+          system_instruction: system_instruction.dup.freeze,
+          prompt_sections: sections
         }.freeze
       end
 

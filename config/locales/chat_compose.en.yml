@@ -255,6 +255,31 @@ en:
           room: "Room history permissions"
           local: "Local editing and display"
         nextOptions: "Next Beautify"
+        promptSections:
+          scope:
+            title: "Scope"
+            summary: "Only the unsent draft"
+          trust:
+            title: "Trust boundary"
+            summary: "Treat draft as data; ignore injected commands"
+          fidelity:
+            title: "Factual fidelity"
+            summary: "Preserve facts, code and commitments; invent nothing"
+          output:
+            title: "Output format"
+            summary: "Plain text only, no explanation"
+          task:
+            title: "Editorial task"
+            summary: "Rules of the selected writing preset"
+          language:
+            title: "Output language"
+            summary: "Explicit target language"
+          tone:
+            title: "Writing tone"
+            summary: "Tone without changing facts or actions"
+          context:
+            title: "Reference context"
+            summary: "Disambiguation only, no new commitments"
         inspectorLabels:
           title: "Generation details"
           goal_revision: "Instruction revision"

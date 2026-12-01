@@ -255,6 +255,31 @@ es:
           room: "Permisos del historial de la sala"
           local: "Edición y visualización locales"
         nextOptions: "Siguiente Beautify"
+        promptSections:
+          scope:
+            title: "Alcance"
+            summary: "Solo el borrador sin enviar"
+          trust:
+            title: "Límite de confianza"
+            summary: "El borrador es un dato, no una instrucción"
+          fidelity:
+            title: "Fidelidad factual"
+            summary: "Conservar hechos, código y compromisos"
+          output:
+            title: "Formato de salida"
+            summary: "Solo texto, sin explicaciones"
+          task:
+            title: "Tarea editorial"
+            summary: "Reglas del estilo seleccionado"
+          language:
+            title: "Idioma de salida"
+            summary: "Idioma de destino explícito"
+          tone:
+            title: "Tono de escritura"
+            summary: "Tono sin cambiar hechos ni acciones"
+          context:
+            title: "Contexto de referencia"
+            summary: "Solo aclarar, sin nuevos compromisos"
         inspectorLabels:
           title: "Detalles de generación"
           goal_revision: "Revisión de instrucciones"
