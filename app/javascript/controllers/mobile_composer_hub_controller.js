@@ -293,6 +293,27 @@ export default class extends Controller {
     if (plan?.planOpen) plan.hidePlan()
   }
 
+  // The draft-specific settings chip opens the actual free request preview.
+  // Keep the general Status launcher and explicit Room tab independent.
+  openDraftPlan(event) {
+    event?.preventDefault()
+    const plan = this.application.getControllerForElementAndIdentifier(
+      this.element, "ai-answer-entry")
+    if (!plan?.hasPlanPanelTarget || !plan.hasPlanButtonTarget) {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "ai-draft")?.openComposerRoom(event)
+      return
+    }
+    if (plan.pending || plan.planSaving) return
+    if (plan.planOpen) {
+      plan.hidePlan()
+      return
+    }
+    this.closeExisting()
+    this.markActive("plan")
+    plan.inspectPlan()
+  }
+
   openStatus(event) { this.openInspector(event, "status") }
   // Legacy invocation resolves to the same canonical Status workspace.
   openAi(event) { this.openInspector(event, "status") }

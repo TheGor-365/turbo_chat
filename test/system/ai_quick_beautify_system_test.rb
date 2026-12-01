@@ -336,6 +336,13 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_selector ".sd-next-generation-options:not([hidden])", text: "Polish / Clarity"
       mock_beautify("Please review the order details.")
       find(".sd-next-generation-options").click
+      assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
+      assert_selector "#sd-ai-effective-plan .sd-workspace-tabs [data-workspace-tab='plan'][aria-current='page']"
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: "Please review the order."
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, AiUsageReservation.count
+      find("#sd-ai-effective-plan [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings[open][data-view='room']"
       find("#ai-room-settings .sd-ai-room-style-picker summary").click
       find("#ai-room-settings [data-preset-id='professional_client_reply']").click
