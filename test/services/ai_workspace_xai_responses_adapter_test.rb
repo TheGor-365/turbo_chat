@@ -129,6 +129,10 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     result = adapter.generate!(prepared)
     assert_equal 1, calls
     assert_equal "none", result.request_metadata.fetch(:reasoning_effort)
+    assert_equal 2, result.request_metadata.fetch(:prompt_version)
+    assert_includes result.request_metadata.fetch(:system_instruction), "must remain a request, not a task or promise by the author"
+    assert_equal result.request_metadata.fetch(:system_instruction),
+      result.request_metadata.fetch(:prompt_sections).map { |part| part.fetch(:text) }.join(" ")
     assert_equal 162500, result.cost_in_usd_ticks
   end
 

@@ -7,6 +7,8 @@ module AiWorkspace
   # and no room content are ever promoted into a system/developer message.
   class DraftPromptV1
     VERSION = 1
+    # Preset compatibility version is independent of editorial text revisions.
+    PROFESSIONAL_PROMPT_REVISION = 2
     LOCALE_NAMES = { "en" => "English", "ru" => "Russian", "hy" => "Armenian" }.freeze
     WRITING_LANGUAGES = { "auto" => nil, "ru" => "Russian", "en" => "English",
       "hy" => "Armenian", "es" => "Spanish" }.freeze
@@ -62,7 +64,22 @@ module AiWorkspace
         "Rewrite the supplied unsent text as a clear, professional reply to a client. " \
         "Retain the author's actual intent and concrete details. Offer no invented " \
         "agreement, pricing, delivery date, scope, or client history. If information " \
-        "is missing, do not pretend it was provided. Keep it ready for review."
+        "is missing, do not pretend it was provided. Keep it ready for review. " \
+        "Preserve who is expected to perform each action: a request to the recipient " \
+        "must remain a request, not a task or promise by the author. Preserve every " \
+        "material qualifier, including the environment where evidence was observed, " \
+        "uncertainty, negations, conditional steps, pending approvals and exclusions. " \
+        "Keep each amount, currency and date attached only to its explicitly stated " \
+        "purpose and approval status; do not assign an unspecified budget to a task " \
+        "or turn a proposed target into a deadline. Where scope or responsibility " \
+        "is ambiguous, preserve that ambiguity rather than resolve it by invention. " \
+        "For example, 'send the logs; budget proposed' means ask the recipient for " \
+        "the logs and retain the proposed budget, not promise to prepare logs or quote a fee. " \
+        "Do not add greetings, sign-offs, readiness to start, offers or promises " \
+        "unless expressed in the draft. Use idiomatic language and standard technical " \
+        "terminology without changing identifiers or the underlying meaning. " \
+        "Before returning the final text, check that no material fact, qualifier, " \
+        "requested action or constraint was lost or changed."
       ],
       "friendly" => [
         "beautify",
@@ -142,6 +159,10 @@ module AiWorkspace
           excerpts: excerpts).freeze,
         source_ids: bundle.source_ids.dup.freeze
       }.freeze
+    end
+
+    def self.prompt_revision(preset_id)
+      preset_id == "professional_client_reply" ? PROFESSIONAL_PROMPT_REVISION : VERSION
     end
 
     def self.for(preset:, target_locale: nil, writing_language: nil, writing_tone: nil)

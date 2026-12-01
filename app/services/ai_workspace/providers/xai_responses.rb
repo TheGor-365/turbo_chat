@@ -303,7 +303,7 @@ module AiWorkspace
           sections.map { |section| section.fetch(:text) }.join(" ") == system_instruction
         {
           reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
-          prompt_version: DraftPromptV1::VERSION, provider_storage: false,
+          prompt_version: DraftPromptV1.prompt_revision(preset.id), provider_storage: false,
           external_tools: false, room_instructions_included: false,
           editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
           context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,

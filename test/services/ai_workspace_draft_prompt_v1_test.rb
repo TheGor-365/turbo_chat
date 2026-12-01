@@ -39,6 +39,28 @@ class AiWorkspaceDraftPromptV1Test < ActiveSupport::TestCase
     assert_equal %w[scope trust fidelity output task], prompt.sections(preset: preset).map { |part| part.fetch(:id) }
   end
 
+  test "professional revision protects agency evidence budget scope and commitments" do
+    compiler = AiWorkspace::DraftPromptV1
+    preset = AiWorkspace::PresetRegistry.bundled.fetch("professional_client_reply")
+    sections = compiler.sections(preset: preset, writing_language: "ru", writing_tone: "professional")
+    rule = sections.find { |section| section.fetch(:id) == "task" }.fetch(:text)
+    [
+      "must remain a request, not a task or promise by the author",
+      "environment where evidence was observed",
+      "do not assign an unspecified budget to a task",
+      "turn a proposed target into a deadline",
+      "preserve that ambiguity",
+      "Do not add greetings, sign-offs, readiness to start",
+      "idiomatic language and standard technical",
+      "requested action or constraint was lost or changed"
+    ].each { |phrase| assert_includes rule, phrase }
+    assert_equal 2, compiler.prompt_revision(preset.id)
+    assert_equal 1, compiler.prompt_revision("polish_clarity")
+    assert_equal 1, preset.version
+    assert_equal compiler.for(preset: preset, writing_language: "ru", writing_tone: "professional"),
+      sections.map { |section| section.fetch(:text) }.join(" ")
+  end
+
   test "polish prompt explicitly addresses observed sentence capitalization defects" do
     preset = AiWorkspace::PresetRegistry.bundled.fetch("polish_clarity")
     prompt = AiWorkspace::DraftPromptV1.for(preset: preset)
