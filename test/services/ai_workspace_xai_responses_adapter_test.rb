@@ -45,6 +45,13 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_includes payload["input"][0]["content"], "do not return an unchanged copy"
     assert_includes payload["input"][0]["content"], "If the draft is already correct"
     assert_not_includes transmitted.body, "xai-test-key-never-real"
+    compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(@prepared)
+    assert_equal compiled.fetch(:body), transmitted.body
+    assert_equal compiled.fetch(:request_metadata), output.request_metadata
+    assert_equal payload.fetch("input").first.fetch("content"), output.request_metadata.fetch(:system_instruction)
+    assert compiled.frozen?
+    assert compiled.fetch(:body).frozen?
+    assert output.request_metadata.fetch(:system_instruction).frozen?
     assert_equal "Please review my draft.", output.text
     assert_equal 162500, output.cost_in_usd_ticks
     assert_equal "low", output.request_metadata.fetch(:reasoning_effort)

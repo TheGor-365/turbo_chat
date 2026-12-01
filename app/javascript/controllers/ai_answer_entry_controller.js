@@ -581,6 +581,24 @@ export default class extends Controller {
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
+      const provider = plan.provider_request
+      if (provider?.request_metadata) {
+        const labels = this.inspectorCopyValue.inspectorLabels || {}
+        const values = this.inspectorCopyValue.inspectorValues || {}
+        const request = provider.request_metadata
+        const model = this.planCard(grid, "sparkles", labels.model, "blue")
+        this.planPair(model, labels.model, provider.model)
+        for (const field of ["reasoning_effort", "max_output_tokens", "prompt_version", "provider_storage", "external_tools", "room_instructions_included"]) {
+          const value = request[field]
+          this.planPair(model, labels["request_" + field],
+            value == null ? "—" : (values[String(value)] || String(value)))
+        }
+        const rules = this.planCard(grid, "file-text", labels.editorial, "violet", true)
+        const disclosure = this.planElement("details", "sd-generation-fact")
+        disclosure.append(this.planElement("summary", "", labels.editorial),
+          this.planElement("p", "", request.system_instruction))
+        rules.append(disclosure)
+      }
       const instructions = this.planCard(grid, "file-text", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(instructions, mode, plan, copy)
     }

@@ -35,14 +35,13 @@ module AiWorkspace
         @transport = transport
       end
 
-      def generate!(prepared)
+      # Pure compiler shared by authorized preview and paid dispatch.
+      # Contains no credential, authorization header, network or ledger action.
+      # Callers must independently authorize the prepared input.
+      def self.compile_own_draft(prepared)
         draft, prompt = validate_prepared!(prepared)
         effort = prepared.preset_snapshot.fetch("id") == "polish_clarity" ? "low" : "none"
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: prompt },
@@ -50,14 +49,30 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
           reasoning: { effort: effort }
-        )
+        ).freeze
+        {
+          body: body, draft: draft.freeze, model: MODEL,
+          request_metadata: draft_request_metadata(prepared, effort, system_instruction: prompt)
+        }.freeze
+      end
+
+      def generate!(prepared)
+        compiled = self.class.compile_own_draft(prepared)
+        draft = compiled.fetch(:draft)
+        metadata = compiled.fetch(:request_metadata)
+        effort = metadata.fetch(:reasoning_effort)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = compiled.fetch(:body)
 
         response = @transport ? @transport.call(request) : send_request(request)
         validate_http_response!(response)
         body = response.body
         fail_provider!("response_size") unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        result = parse_response(JSON.parse(body), request_metadata: draft_request_metadata(prepared, effort))
+        result = parse_response(JSON.parse(body), request_metadata: metadata)
         if Rails.env.development?
           Rails.logger.info({ event: "ai_own_draft_result", model: MODEL,
             preset: prepared.preset_snapshot.fetch("id"), reasoning_effort: effort,
@@ -102,7 +117,7 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body), request_metadata: draft_request_metadata(prepared, "none", contextual: true))
+        parse_response(JSON.parse(body), request_metadata: self.class.draft_request_metadata(prepared, "none", contextual: true, system_instruction: input.fetch(:system_instruction)))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -230,7 +245,7 @@ module AiWorkspace
 
       end
 
-      def validate_prepared!(prepared)
+      def self.validate_prepared!(prepared)
         unless prepared.is_a?(AiWorkspace::ContentPipeline::Prepared) &&
             prepared.source == "own_draft" &&
             prepared.rows.size == 1 && prepared.rows.first.source_id.nil?
@@ -263,15 +278,18 @@ module AiWorkspace
         end
       end
 
-      def draft_request_metadata(prepared, effort, contextual: false)
+      def self.draft_request_metadata(prepared, effort, contextual: false, system_instruction:)
         {
           reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
           prompt_version: DraftPromptV1::VERSION, provider_storage: false,
           external_tools: false, room_instructions_included: false,
           editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
-          context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil
+          context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,
+          system_instruction: system_instruction.dup.freeze
         }.freeze
       end
+
+      private_class_method :validate_prepared!
 
       # Only a numeric status and fixed reason codes cross the diagnostic boundary.
       # Never log the provider response body, request headers or exception message.

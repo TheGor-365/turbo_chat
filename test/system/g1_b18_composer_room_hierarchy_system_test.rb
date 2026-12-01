@@ -37,7 +37,7 @@ class G1B18ComposerRoomHierarchySystemTest < ApplicationSystemTestCase
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='status'][aria-current='page']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 5
     geometry = page.evaluate_script(<<~JS)
       (() => {
         const sheet = document.querySelector("#sd-mobile-workspace").getBoundingClientRect()

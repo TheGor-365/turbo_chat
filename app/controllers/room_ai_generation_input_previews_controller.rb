@@ -123,6 +123,16 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       on_paid_request_reservation_usd: "0.100000",
       separate_manual_send_required: true
     }
+    # This is the actual own-draft transport compiler, not the illustrative
+    # orchestration JSON envelope. Project only code-owned rules and settings;
+    # never expose headers, body, credentials or an authorization token.
+    if mode == "beautify"
+      transport = AiWorkspace::Providers::XaiResponses.compile_own_draft(plan.prepared)
+      effective[:provider_request] = {
+        model: transport.fetch(:model),
+        request_metadata: transport.fetch(:request_metadata)
+      }
+    end
     source_token = if mode == "answer"
       raw[:source_token] || AiWorkspace::SourceSelection.issue(
         room: @room, actor: current_user, bundle: plan.prepared, hint: "", access: access)
@@ -153,7 +163,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
   rescue AiWorkspace::Errors::ConsentRequired
     render json: { error: "context_consent_required" }, status: :unprocessable_entity
   rescue AiWorkspace::Errors::InvalidSelection,
-    AiWorkspace::Errors::InvalidPreset
+    AiWorkspace::Errors::InvalidPreset,
+    AiWorkspace::Providers::XaiResponses::ProviderUnavailable
     render json: { error: "invalid_or_stale_input" }, status: :unprocessable_entity
   end
 

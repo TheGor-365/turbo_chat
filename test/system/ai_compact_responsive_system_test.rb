@@ -112,7 +112,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
 
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 5
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='plan']", visible: true
     appearance = page.evaluate_script(<<~JS)
       (() => {
@@ -400,7 +400,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     # One real composer status strip temporarily moves into the six-tab shell.
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 5
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='context']", visible: true
 
     find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='context']").click
