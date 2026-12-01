@@ -122,6 +122,8 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
         assert_equal draft, payload.fetch("input").last.fetch("content")
         assert_includes payload.fetch("input").first.fetch("content"), "Russian"
         assert_includes payload.fetch("input").first.fetch("content"), "professional and businesslike"
+        assert_includes payload.fetch("input").first.fetch("content"), "quote is a price estimate or quotation, not a textual citation"
+        assert_includes payload.fetch("input").first.fetch("content"), "do not weaken an exclusive restriction into a mere sequence or heading"
         assert_equal false, payload.fetch("store")
         assert_equal [], payload.fetch("tools")
         FakeResponse.new("200", provider_response(text: "Сначала необходимо провести диагностику заказов."))
@@ -129,7 +131,9 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     result = adapter.generate!(prepared)
     assert_equal 1, calls
     assert_equal "none", result.request_metadata.fetch(:reasoning_effort)
-    assert_equal 2, result.request_metadata.fetch(:prompt_version)
+    assert_equal 3, result.request_metadata.fetch(:prompt_version)
+    assert_includes result.request_metadata.fetch(:system_instruction), "quote is a price estimate or quotation, not a textual citation"
+    assert_includes result.request_metadata.fetch(:system_instruction), "do not weaken an exclusive restriction into a mere sequence or heading"
     assert_includes result.request_metadata.fetch(:system_instruction), "must remain a request, not a task or promise by the author"
     assert_equal result.request_metadata.fetch(:system_instruction),
       result.request_metadata.fetch(:prompt_sections).map { |part| part.fetch(:text) }.join(" ")

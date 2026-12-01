@@ -148,6 +148,9 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     provider = effective.fetch("provider_request")
     assert_equal compiled.fetch(:model), provider.fetch("model")
     assert_equal compiled.fetch(:request_metadata).deep_stringify_keys, provider.fetch("request_metadata")
+    assert_equal 3, provider.dig("request_metadata", "prompt_version")
+    assert_includes provider.dig("request_metadata", "system_instruction"), "quote is a price estimate or quotation, not a textual citation"
+    assert_includes provider.dig("request_metadata", "system_instruction"), "do not weaken an exclusive restriction into a mere sequence or heading"
     assert_equal JSON.parse(compiled.fetch(:body)).fetch("input").first.fetch("content"),
       provider.dig("request_metadata", "system_instruction")
     assert_not_includes provider.to_json, "Please check the Rails scope."

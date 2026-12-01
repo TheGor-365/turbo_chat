@@ -8,7 +8,7 @@ module AiWorkspace
   class DraftPromptV1
     VERSION = 1
     # Preset compatibility version is independent of editorial text revisions.
-    PROFESSIONAL_PROMPT_REVISION = 2
+    PROFESSIONAL_PROMPT_REVISION = 3
     LOCALE_NAMES = { "en" => "English", "ru" => "Russian", "hy" => "Armenian" }.freeze
     WRITING_LANGUAGES = { "auto" => nil, "ru" => "Russian", "en" => "English",
       "hy" => "Armenian", "es" => "Spanish" }.freeze
@@ -78,6 +78,17 @@ module AiWorkspace
         "Do not add greetings, sign-offs, readiness to start, offers or promises " \
         "unless expressed in the draft. Use idiomatic language and standard technical " \
         "terminology without changing identifiers or the underlying meaning. " \
+        "Preserve restrictive scope words such as only, first, not yet and out of scope. " \
+        "Keep restrictions explicit: diagnosis only means diagnosis, not implementation; " \
+        "do not weaken an exclusive restriction into a mere sequence or heading. " \
+        "Translate ambiguous business and technical terms according to their domain and " \
+        "context, not the first dictionary sense. In a commercial pricing context, a " \
+        "quote is a price estimate or quotation, not a textual citation. For Russian " \
+        "output in that context, use an appropriate expression such as оценка стоимости, " \
+        "not цитата; for literal quoted text, retain the citation sense. " \
+        "Express redaction as removal or masking of sensitive information, not omission " \
+        "of the whole payload. Use natural target-language phrasing for ordinary prose " \
+        "while preserving exact code, identifiers and meaningful technical terms. " \
         "Before returning the final text, check that no material fact, qualifier, " \
         "requested action or constraint was lost or changed."
       ],

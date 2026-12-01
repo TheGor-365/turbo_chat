@@ -52,10 +52,17 @@ class AiWorkspaceDraftPromptV1Test < ActiveSupport::TestCase
       "preserve that ambiguity",
       "Do not add greetings, sign-offs, readiness to start",
       "idiomatic language and standard technical",
-      "requested action or constraint was lost or changed"
+      "requested action or constraint was lost or changed",
+      "do not weaken an exclusive restriction into a mere sequence or heading",
+      "quote is a price estimate or quotation, not a textual citation",
+      "not цитата; for literal quoted text, retain the citation sense",
+      "removal or masking of sensitive information"
     ].each { |phrase| assert_includes rule, phrase }
-    assert_equal 2, compiler.prompt_revision(preset.id)
-    assert_equal 1, compiler.prompt_revision("polish_clarity")
+    assert_equal 3, compiler.prompt_revision(preset.id)
+    (AiWorkspace::PresetRegistry::EXPECTED_IDS - [preset.id]).each do |other_id|
+      assert_equal 1, compiler.prompt_revision(other_id)
+      assert_not_includes compiler::RULES.fetch(other_id).fetch(1), "quote is a price estimate"
+    end
     assert_equal 1, preset.version
     assert_equal compiler.for(preset: preset, writing_language: "ru", writing_tone: "professional"),
       sections.map { |section| section.fetch(:text) }.join(" ")
