@@ -121,8 +121,7 @@
           ["consent", "shield-check"],
           ["contextReady", "users"],
           ["auto", "zap"],
-          ["translation", "globe"],
-          ["detailed", "monitor"]
+          ["translation", "globe"]
         ].each do |key, symbol| %>
           <button type="button" class="sd-composer-status-pill" data-composer-setting="<%= key %>"
                   data-state="<%= key == 'auto' ? 'locked' : 'pending' %>"
@@ -451,18 +450,45 @@
         </section>
       </section>
     <% end %>
-      <small id="personal-ai-status" tabindex="-1" role="status" aria-live="polite"
-             class="sd-account-hint" data-personal-ai-off-notice
-             data-personal-ai-readiness-target="notice" data-state="<%= personal_ai_enabled ? "on" : "off" %>">
-        <span aria-hidden="true" data-personal-ai-readiness-target="indicator" style="color:<%= personal_ai_enabled ? "#45c99a" : "#ef8395" %>"><%= sd_icon("shield-check", size: 15) %></span>
-        <span data-personal-ai-readiness-target="label"><%= t(personal_ai_enabled ? "ui.personal_ai_enablement.messages.on" : "ui.personal_ai_enablement.messages.off") %></span>
-        <span data-personal-ai-readiness-target="actionHint" hidden></span> ·
-        <%= link_to t("ui.personal_ai_enablement.title"), edit_user_registration_path,
-              target: "_blank", rel: "noopener noreferrer" %>
-        <span data-personal-ai-readiness-target="reloadHint" hidden>· <%= t("ui.personal_ai_enablement.refresh") %></span>
-      </small>
-      <small class="sd-account-hint" role="status" aria-live="polite"
-             data-quick-beautify-target="contextIndicator" data-state="unchecked"></small>
+      <div class="sd-composer-live-status">
+        <small id="personal-ai-status" tabindex="-1" role="status" aria-live="polite"
+               class="sd-account-hint" data-personal-ai-off-notice
+               data-personal-ai-readiness-target="notice" data-state="<%= personal_ai_enabled ? "on" : "off" %>">
+          <%= link_to edit_user_registration_path, class: "sd-composer-indicator sd-personal-ai-indicator",
+                target: "_blank", rel: "noopener noreferrer",
+                title: t("ui.personal_ai_enablement.title") do %>
+            <span aria-hidden="true" data-personal-ai-readiness-target="indicator" style="color:<%= personal_ai_enabled ? "#45c99a" : "#ef8395" %>"><%= sd_icon("shield-check", size: 15) %></span>
+            <span class="sd-visually-hidden"><%= t("ui.personal_ai_enablement.title") %></span>
+          <% end %>
+          <span class="sd-visually-hidden" data-personal-ai-readiness-target="label"><%= t(personal_ai_enabled ? "ui.personal_ai_enablement.messages.on" : "ui.personal_ai_enablement.messages.off") %></span>
+          <span data-personal-ai-readiness-target="actionHint" hidden></span>
+          <span data-personal-ai-readiness-target="reloadHint" hidden><%= t("ui.personal_ai_enablement.refresh") %></span>
+        </small>
+        <% indicator_groups = [
+          ["room", @single_room.is_private? ? [["consent", "shield-check"], ["contextReady", "users"]] : []],
+          ["local", [["spelling", "check-check"], ["translation", "globe"]]]
+        ] %>
+        <% indicator_groups.each do |scope, indicators| %>
+          <% next if indicators.empty? %>
+          <div class="sd-composer-indicator-group" role="group"
+               aria-label="<%= t("ui.chat_compose.quick.indicatorGroups.#{scope}") %>">
+            <% indicators.each do |key, symbol| %>
+              <button type="button" class="sd-composer-indicator" data-composer-setting="<%= key %>"
+                      data-state="pending" data-action="click->composer-settings-hub#activate"
+                      data-label="<%= t("ui.composer_hub.#{key}") %>"
+                      data-help="<%= key == 'translation' ? t("ui.composer_hub.translationHelp") : (key == 'consent' ? t("ui.composer_hub.consentHelp") : '') %>"
+                      data-on="<%= t("ui.composer_hub.on") %>" data-off="<%= t("ui.composer_hub.off") %>"
+                      data-pending="<%= t("ui.composer_hub.pending") %>" data-locked="<%= t("ui.composer_hub.locked") %>"
+                      aria-label="<%= t("ui.composer_hub.#{key}") %>" aria-pressed="false">
+                <%= sd_icon(symbol, size: 15) %>
+                <span class="sd-composer-indicator-dot" aria-hidden="true"></span>
+              </button>
+            <% end %>
+          </div>
+        <% end %>
+        <small class="sd-account-hint sd-composer-context-notice" role="status" aria-live="polite"
+               data-quick-beautify-target="contextIndicator" data-state="unchecked"></small>
+      </div>
     <button type="button" class="sd-next-generation-options"
             data-quick-beautify-target="nextOptions"
             data-action="click->ai-draft#openComposerRoom"

@@ -81,6 +81,8 @@ export default class extends Controller {
       this.indicatorTarget.style.color = effective === "true" ? "#45c99a" : effective === "false" ? "#ef8395" : "#e5ba70"
     }
     this.labelTarget.textContent = this.labelsValue[state === "true" ? "on" : state === "false" ? "off" : "unknown"]
+    const indicatorLink = this.indicatorTarget?.closest("a")
+    if (indicatorLink) indicatorLink.title = this.labelTarget.textContent + " · " + indicatorLink.textContent.trim()
     this.reloadHintTarget.hidden = !reloadNeeded
     for (const [identifier, method] of [["ai-draft", "updateButtons"],
       ["quick-beautify", "refresh"], ["ai-answer-entry", "render"]]) {

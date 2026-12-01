@@ -87,13 +87,13 @@ en:
       incoming_note: "In Chrome, translation runs on your device. On first use, the browser may download language models. Unsupported languages appear in the original."
       hy_unavailable: "Հայերեն (browser model not yet available)"
       chat_display: "Chat display"
-      chat_display_sub: "Show or hide technical indicators"
-      detailed: "Detailed writing tools"
-      detailed_sub: "Off by default · Show AI, spellcheck, context and preset status above the message box"
+      chat_display_sub: "Local display preferences, not AI inputs"
+      detailed: "Show legacy chat status"
+      detailed_sub: "Display additional chat toolbar status on this device. Does not change AI requests or the generation inspector."
       enable_incoming: "Enable incoming message translation"
       language_label: "My message language"
       source_label: "Incoming source language"
-      show_detailed: "Show detailed writing tools"
+      show_detailed: "Show legacy chat status"
       chat_prefs: "Chat display preferences"
       drop: "Drop files to attach"
       replying: "Replying to message"
@@ -251,6 +251,9 @@ en:
       room_pref_synced: "Saved to your account for this room"
       room_pref_local_only: "Server unavailable: settings saved only in this browser"
       quick:
+        indicatorGroups:
+          room: "Room history permissions"
+          local: "Local editing and display"
         nextOptions: "Next Beautify"
         inspectorLabels:
           title: "Generation details"

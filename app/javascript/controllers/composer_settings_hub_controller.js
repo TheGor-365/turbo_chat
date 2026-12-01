@@ -9,8 +9,7 @@ const SOURCES = {
   consent: "[data-ai-draft-target='smartReplyToggle']",
   auto: ".sd-ai-room-switch--locked",
   contextReady: ".msg-form",
-  translation: "[data-incoming-translation-target='toggle']",
-  detailed: "[data-simple-chat-target='detailToggle']"
+  translation: "[data-incoming-translation-target='toggle']"
 }
 
 export default class extends Controller {
@@ -24,6 +23,7 @@ export default class extends Controller {
     document.addEventListener("change", this.onChange, true)
     document.addEventListener("ai-draft:preferences-saved", this.onRefresh)
     document.addEventListener("ai-room-context:updated", this.onRefresh)
+    document.addEventListener("incoming-translation:preference", this.onChange)
     this.dialog = this.buildConsentDialog()
     this.observers = []
     for (const key of Object.keys(SOURCES)) {
@@ -50,6 +50,7 @@ export default class extends Controller {
     document.removeEventListener("change", this.onChange, true)
     document.removeEventListener("ai-draft:preferences-saved", this.onRefresh)
     document.removeEventListener("ai-room-context:updated", this.onRefresh)
+    document.removeEventListener("incoming-translation:preference", this.onChange)
     this.dialog?.remove()
     this.observers?.forEach(observer => observer.disconnect())
     if (this.initialRefresh) window.clearTimeout(this.initialRefresh)

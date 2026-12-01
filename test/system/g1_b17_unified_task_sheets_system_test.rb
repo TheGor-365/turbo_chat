@@ -29,7 +29,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
     assert_selector "#sd-mobile-workspace .sd-unified-task-grip[aria-controls='sd-mobile-workspace']"
     assert_selector "#sd-mobile-workspace [data-workspace-tab='status'][aria-current='page']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 5
 
     find("#sd-mobile-workspace [data-workspace-tab='plan']").click
     assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
