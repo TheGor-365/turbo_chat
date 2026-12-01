@@ -92,6 +92,12 @@ export default class extends Controller {
 
   toggleSettings() {
     if (this.pending || this.sending || !this.lastGenerated) return
+    const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
+    if (plan?.hasPlanPanelTarget) {
+      plan.openBeautifyReceipt(this)
+      return
+    }
+    // Public rooms do not yet have the canonical Plan workspace.
     const opening = this.settingsPanelTarget.hidden
     if (opening) {
       clearTimeout(this.settingsCloseTimer)
@@ -168,6 +174,8 @@ export default class extends Controller {
   }
 
   discard(message = "", keepNotice = false) {
+    const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
+    if (plan?.planKind === "beautify_receipt" && plan.planOpen) plan.hidePlan()
     this.clearContextApproval()
     ++this.epoch
     this.source = null

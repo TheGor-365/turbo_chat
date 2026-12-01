@@ -291,11 +291,19 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       beautify
       assert_selector "#quick-ai-text", visible: true
       find('[data-quick-beautify-target="settingsToggle"]').click
-      assert_selector "#quick-generation-settings:not([hidden])"
-      assert_selector "[data-generation-field=model]", text: "grok-4.3"
-      assert_selector "[data-generation-field=source_count]", text: "0"
-      assert_no_selector "#quick-generation-settings select", visible: :all
-      assert_selector "[data-generation-field=writing_tone]", text: "Neutral"
+      assert_selector "#sd-ai-effective-plan:not([hidden]) [data-generation-heading]", text: "Generation details"
+      within "#sd-ai-effective-plan" do
+        assert_selector ".sd-ai-plan-pair", text: /Model.*grok-4.3/
+        assert_selector ".sd-ai-plan-pair", text: /Sources.*0/
+        assert_selector ".sd-ai-plan-pair", text: /Tone.*Neutral/
+        assert_no_selector "select", visible: :all
+      end
+      assert_no_selector "#quick-generation-settings:not([hidden])"
+      assert_selector '[data-quick-beautify-target="settingsToggle"][aria-expanded="true"]'
+      find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+      assert_selector '[data-quick-beautify-target="settingsToggle"][aria-expanded="false"]'
+      find('[data-quick-beautify-target="settingsToggle"]').click
+      assert_selector "#sd-ai-effective-plan:not([hidden]) [data-generation-heading]", text: "Generation details"
       assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: true
       assert_equal 1, page.evaluate_script("window.__grokCalls")
       assert_field "chat-text", with: original

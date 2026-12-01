@@ -108,7 +108,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
 - Current Answer is STILL capped at 240 most recent scanned candidates, 9 excerpts and 2400 chars; arbitrary older selection blocked, NOT full-history retrieval. Shared/current tool scope is an editable UI draft; other modes not wired. Saved sets are browser-local, no server CRUD or cross-device persistence. AI filter disabled pending approval.
 - Owner-local db/schema.rb is modified and preserved. No migrations, Railway, merge, paid provider calls. **CI for latest D5.1 HEAD and manual browser verification pending.**
 - Deprecated entrypoint in AI Plan source editor removed in code; other settings duplicate forms (goal/preferences) have NOT been removed; audit/staged D3 follows.
-- Owner UI before D5.1 was only the supplied screenshot, not a visual acceptance of new changes. 
+- Owner UI before D5.1 was only the supplied screenshot, not a visual acceptance of new changes.
 
 ## H. D5.1 CI triage follow-up, 2026-11-21
 
@@ -182,7 +182,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
 
 **Fixed predecessor check evidence** (exact old HEAD `e964dabd68e585c452243378419ce52fb986ce33`, *not* latest):
 - `Locale YAML integrity` 44936657941 SUCCESS, `Security audit` 44936657862 SUCCESS, `Local Docker Compose smoke` 44936657881 SUCCESS, `Production image build (no deploy)` 44936657859 SUCCESS.
-- Focused Chrome 44936657875 FAILURE: 57 runs / 846 assertions / 1 failure — named-set badge assertion used Selenium visible text for a **below-scrollport** counter. 
+- Focused Chrome 44936657875 FAILURE: 57 runs / 846 assertions / 1 failure — named-set badge assertion used Selenium visible text for a **below-scrollport** counter.
 - Baseline Rails 44936657915 FAILURE: 664 unit/controller runs / 10821 assertions / 0 failures; separate full Chrome 172 runs / 2562 assertions / 4 failures: hidden room snapshot geometry, hidden duplicate quick presets, old room inspector disclosure after direct modal navigation, same Context Studio counter.
 - Main owner safety invariants remain: source ACL/consent/signed bounded selection, existing H3 source review restored as a compatibility screen, no provider/Send, no migration, no `db/schema.rb` manipulation.
 
@@ -233,7 +233,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
   1. `RoomAiInstructionsSystemTest#test_renamed_room_revision_becomes_a_reusable_template_in_another_room_with_explicit_Save` at line 191: inline title unexpectedly became `Instruction #1Project scope rules` instead of exact user text. This was a **real input handling bug**, not a stale assertion. The `change` event ran while Capybara cleared/retyped the input, causing the default name to be reinserted. Patched in `151781538f5e7f0de3f3166d2b8c8df1297d96df` (commit only on **blur**, not intermediate change) and `3049119c7811f01df1ef34c273aedd25b7318fb7` (Enter triggers one blur/commit; explicit `confirmName(event = null)` so no implicit browser global; avoid stealing focus). **Exact post-fix CI unverified at time of writing.**
   2. `AiEditorClaritySystemTest#test_room_settings_show_consistent_icon_sections_and_a_responsive_six-column_style_grid` at line 170: clicking native translation `<summary>` did not yield `details[open]` in that run, though other tests and earlier Baseline run 44945877035 on DOCS-ONLY SHA `2f51fcc7` passed 664 Rails / 10821 assertions **and** full Chrome 172 runs / 2601 assertions / zero failures. Currently classified `INTERMITTENT / NEEDS REPRO`, not casually bypassed; no source code change for native `<details>`.
 
-**Focused Chrome:** code SHA `c7592cc` run 44945772548 PASS 57 runs/863 assertions/0 failures; later docs SHA `2f51fcc7` focused 44945877036 had 1 transition-race test failure (manual rapid Plan-close→Context open without waiting). `95553d2e2246cf2eaac4651644d8e1c2b62c09fa` stabilized unrelated source-editor test by awaiting `[hidden][data-motion='closed']`; separate direct handoff test retained. 
+**Focused Chrome:** code SHA `c7592cc` run 44945772548 PASS 57 runs/863 assertions/0 failures; later docs SHA `2f51fcc7` focused 44945877036 had 1 transition-race test failure (manual rapid Plan-close→Context open without waiting). `95553d2e2246cf2eaac4651644d8e1c2b62c09fa` stabilized unrelated source-editor test by awaiting `[hidden][data-motion='closed']`; separate direct handoff test retained.
 
 **Current code HEAD `3049119`**: Security audit 44946282851, Locale YAML integrity 44946282835 and Docker smoke 44946282839 SUCCESS; focused Chrome 44946282921, full Baseline 44946282940 and Production image 44946282837 in progress at last check. After this docs checkpoint actual newest branch HEAD changes: recheck exact PR #8 HEAD/runs. Do not claim all-green/owner-accepted based on older SHA. No DB change, no paid provider/Send/merge/deploy.
 
@@ -255,7 +255,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
 
 **Evidence at former exact HEAD `a8b4f3b50ccd8874acc04f6c5a5a4305b8044a86`:** locale, security, Docker smoke, focused Chrome and production image SUCCESS. Baseline Rails CI run 44947218785 completed FAILURE: pure Rails **664 runs / 10821 assertions / 0 failures**, Redis throttle and cable integration pass; full Chrome **172 runs / 2581 assertions / 2 failures**. Confirmed failing UI test `RoomAiInstructionsSystemTest` line 191: generated default name was concatenated with a human edit (`Instruction #1Project scope rules`) despite prior guard/select-on-focus. A separate `MessageRevisionRecoverySystemTest` reaction HTTP-sync test failed at line 79 once; this belongs to realtime recovery, **no demonstrated causal connection** to D3.1 rename and not suppressed. Adjacent earlier runs had passed it; treat as **NEEDS_REPRO**, not automatically a nonissue.
 
-**Fix to eliminate structural overwrite rather than adding sleeps:** 
+**Fix to eliminate structural overwrite rather than adding sleeps:**
 - `3a613417acd2e13c202c4ebc8c76c39f47520bc2` in `room_ai_instructions_controller.js`: an auto-generated title is represented as placeholder, not the input's editable value; updates to the controller do not reinsert default during async re-renders or Selenium/native field clearing. Explicit user names remain editable. Existing validation, append-only revision saves, template library and no-Send boundaries unchanged.
 - `cee6065c2d4bcca085110688253f0d709316eacf` in `_new_message_form.html.erb`: empty editable name field with localized default name placeholder.
 - `86caa795c0e52f49b39d307da82d65386c6d88ca` in `room_ai_instructions_system_test.rb`: asserts initial blank input, default title placeholder, exact typed value before and after blur, then real saved revision and cross-room template reuse with unchanged unsent chat.
@@ -263,7 +263,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
 
 **CI at last CODE SHA `86caa795` at time of writing:** Locale integrity 44947865267 SUCCESS, Security audit 44947865323 SUCCESS, Docker smoke 44947865243 SUCCESS, Production image 44947865285 SUCCESS, Focused Chrome 44947865270 **SUCCESS: 57 runs / 864 assertions / 0 failures / 0 errors**; full Baseline 44947865282 **IN_PROGRESS**, not accepted. Writing this status changes branch HEAD: verify exact subsequent HEAD workflows before owner pull. No migration, main merge, provider spend, auto-send, Railway, local db/schema.rb reset or rewrite.
 
-**Gate / next:** 
+**Gate / next:**
 1. Inspect exact-HEAD Baseline conclusion, regressions and retry without weakening assertion if it fails; keep reaction-sync issue separate.
 2. Owner after full green: safe fast-forward feature branch preserving dirty `db/schema.rb`, build JS/CSS and restart web; verify 4 primary entrypoints, direct Plan→Context handoff, manual instruction name **overwrites**, not appends, with existing unsent human draft intact; dark/light/compact screenshot.
 3. Only then D3.2 compact Beautify (manual draft + preview/apply/undo + attachments, H3 compatibility) and D3.3 room presets. S8 shared server context, Finalizer and AI Super Input remain gated and not claimed implemented.
@@ -282,7 +282,7 @@ Focused Chrome summary: **55 tests, 796 assertions, 3 failures, 0 errors**.
 
 **Status classification:** D3.1 `CODE_CI_GREEN / OWNER_QA_PENDING` (not yet `ACCEPTED`). D3.2 `AUDITED_NOT_IMPLEMENTED`; D3.3 `NOT_STARTED`; D3.4 shared server selection and D3.7 AI Super Input remain unimplemented. React HTTP-sync intermittent failure was seen in previous exact run but passed in final code run; continue to monitor, never suppress the test. Browser-local saved context sets are not cross-device; Answer bounded sources still 240/9/2400; no paid AI.
 
-**Owner QA after latest PR HEAD tests:** 
+**Owner QA after latest PR HEAD tests:**
 1. From existing feature branch use `git status --short` then `git pull --ff-only origin feat/ai-answer-readiness-master-2026-11-20`, do not discard or reset dirty `db/schema.rb`. If pull refuses to fast-forward, stop and show error, do not stash/reset automatically.
 2. Rebuild from Docker `docker compose exec -T web yarn build && docker compose exec -T web yarn build:css && docker compose restart web`, inspect `/rooms/3` (or existing private Project Circle) without paid AI.
 3. Screenshot four equal toolbar actions and the instruction-title field with placeholder `Instruction #N`; type `Project scope rules`, Tab, confirm no concatenation, navigate Plan→Context and back, ensure ordinary chat draft remains unsent. Test dark/light and compact if feasible. Once user supplies evidence, mark `ACCEPTED` and then implement D3.2 slim draft in a separate bounded step.
@@ -348,7 +348,7 @@ The new status-doc-only commit itself changes the exact branch HEAD; re-check it
 
 **Known incomplete:** legacy H3 source controls and cross navigation within the old Message/Room modals remain. New CSS makes those native dialogs Plan-shaped, but does NOT empty/remove their actual internal forms; they must be migrated with tests in D3.2/D3.3, and global source selection backend is not shared until D3.4. The new dedicated Instructions button owns a separate view of the *same* revision editor. No main merge, Railway, paid provider call, automatic Send, schema change or migration.
 
-**Next 1–3:** (1) inspect latest exact feature HEAD CI; regressions from new System `ComposerSettingsHubSystemTest` must be fixed rather than bypassed; (2) only when CI acceptable ask user to safe pull/build/restart preserving dirty `db/schema.rb`, then first screenshots of six-state bar before/after Spelling and dedicated Instructions room; (3) track owner PASS/PARTIAL/FAIL + P0/P1/P2 and proceed to D3.2 once safe. 
+**Next 1–3:** (1) inspect latest exact feature HEAD CI; regressions from new System `ComposerSettingsHubSystemTest` must be fixed rather than bypassed; (2) only when CI acceptable ask user to safe pull/build/restart preserving dirty `db/schema.rb`, then first screenshots of six-state bar before/after Spelling and dedicated Instructions room; (3) track owner PASS/PARTIAL/FAIL + P0/P1/P2 and proceed to D3.2 once safe.
 
 
 ## W. 2026-11-22 — D3.1a CI repair at code SHA 88e6138; owner acceptance still pending
@@ -1084,3 +1084,7 @@ Owner decision supersedes production-first testing. Authoritative [continuation 
 ### 2026-12-01 — U2.2a sync blocked; fix and navigation refinement
 - Owner fetch e568332 -> 04e440f succeeded; guarded git diff --check stopped on trailing whitespace at unified contract line 53 before container stop/HEAD switch. Screenshots still show old cards; tree not yet locally tested. 04e440f CI 6/6 success. Fixed the documentation whitespace without bypassing the safety gate.
 - Owner requests draft settings open AI Plan instead of Room. Next Beautify chip now delegates to canonical mobile composer hub openDraftPlan, opening existing free private-room preview and preserving explicit Room tab / general Status entry. Public rooms retain existing Room fallback; no new network/inference behavior beyond existing free preview. Test adjusted to assert direct Plan entry, unchanged draft, zero paid calls/reservations, then explicit Room settings navigation. New exact CI and browser pending. Local expected HEAD still e568332, same B02.2 fixture, no paid request or production changes.
+
+### 2026-12-01 — U2.2a.1 accepted; U2.2b.1 private Beautify receipt convergence
+- Owner QA at 38c230f: whitespace PASS, HTTP 200, ordered seven sections and parity PASS, 51 messages/8 reservations, #7 uncertain/#8 settled unchanged, original schema intact. Desktop screenshots verify structured tree and removed duplicate/excluded cards; owner accepted with smaller/muted expanded text request. Exact CI 6/6. Mobile tree recheck pending.
+- Same private-room AI Plan surface now displays prepared preview or server-reported Beautify receipt via explicit entrypoints; no second visible receipt panel in private rooms. Receipt uses existing metadata only, does not issue preview/inference; state cleared on discard, no recompute from changed room settings. Public fallback retained. Typography and card sizing scoped to Beautify, full-width rules. Tests updated for single surface, reopen, unchanged draft and one paid mock call. Exact CI and browser pending; full Answer integration and Running/Failed states not yet done. No deployment, schema or paid request.

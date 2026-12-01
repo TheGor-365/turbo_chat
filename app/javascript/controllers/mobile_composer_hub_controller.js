@@ -305,7 +305,7 @@ export default class extends Controller {
       return
     }
     if (plan.pending || plan.planSaving) return
-    if (plan.planOpen) {
+    if (plan.planOpen && plan.planKind !== "beautify_receipt") {
       plan.hidePlan()
       return
     }

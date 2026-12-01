@@ -252,7 +252,7 @@
                   data-action="click->quick-beautify#toggleSettings"
                   aria-label="<%= t("ui.chat_compose.quick.settings") %>"
                   title="<%= t("ui.chat_compose.quick.settings") %>"
-                  aria-controls="quick-generation-settings" aria-expanded="false">
+                  aria-controls="<%= @single_room.is_private? ? 'sd-ai-effective-plan' : 'quick-generation-settings' %>" aria-expanded="false">
             <%= sd_icon("sliders-horizontal", size: 17) %>
           </button>
         </div>
@@ -277,6 +277,7 @@
       <div id="quick-generation-settings" class="sd-quick-beautify-settings"
            data-quick-beautify-target="settingsPanel" role="group"
            aria-label="<%= t("ui.chat_compose.quick.settings") %>" hidden>
+        <% unless @single_room.is_private? %>
         <div class="sd-generation-facts">
           <% [["sparkles", "Model", "model"], ["settings", "Mode", "mode"],
                 ["palette", "Preset", "preset_id"], ["globe", "Language", "writing_language"],
@@ -299,6 +300,7 @@
           <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.source_count") %></summary>
           <p data-generation-field="source_refs">—</p>
         </details>
+        <% end %>
       </div>
       <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>
         <p role="status" aria-live="polite">
@@ -325,7 +327,7 @@
           <span aria-hidden="true"></span>
         </button>
         <div class="sd-ai-effective-plan__head">
-          <strong><%= sd_icon("file-text", size: 16) %> <%= t("ui.ai_generation_preview.title") %></strong>
+          <strong><%= sd_icon("file-text", size: 16) %> <span data-generation-heading><%= t("ui.ai_generation_preview.title") %></span></strong>
           <button type="button" class="sd-ai-effective-plan__close"
                   data-action="click->ai-answer-entry#hidePlan"
                   aria-label="<%= t("ui.ai_generation_preview.closePlan") %>">

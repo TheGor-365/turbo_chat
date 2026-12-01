@@ -11,6 +11,7 @@ export default class extends Controller {
     this.epoch = 0
     this.planEpoch = 0
     this.planOpen = false
+    this.planKind = "prepared"
     this.planMotion = null
     this.planMotionId = 0
     this.planDrag = null
@@ -358,6 +359,8 @@ export default class extends Controller {
     if (!this.planOpen) return
     this.planOpen = false
     this.planEpoch += 1
+    this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
+      ?.setAttribute("aria-expanded", "false")
     if (this.hasPlanPanelTarget) this.animatePlan(false)
     if (this.hasPlanButtonTarget) {
       this.planButtonTarget.setAttribute("aria-expanded", "false")
@@ -369,7 +372,7 @@ export default class extends Controller {
     if (!this.planOpen || !this.hasPlanPanelTarget) return
     if (this.planPanelTarget.contains(event.target) ||
         this.planButtonTarget.contains(event.target) ||
-        event.target.closest?.(".sd-ai-context-launch")) return
+        event.target.closest?.('.sd-ai-context-launch, .sd-next-generation-options, [data-quick-beautify-target="settingsToggle"]')) return
     this.hidePlan()
   }
 
@@ -377,8 +380,11 @@ export default class extends Controller {
     if (event.key !== "Escape" || !this.planOpen ||
         !this.hasPlanPanelTarget) return
     event.preventDefault()
+    const trigger = this.planKind === "beautify_receipt"
+      ? this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
+      : this.planButtonTarget
     this.hidePlan()
-    this.planButtonTarget.focus({preventScroll: true})
+    trigger?.focus({preventScroll: true})
   }
 
   planElement(tag, className = "", value = null) {
@@ -540,7 +546,8 @@ export default class extends Controller {
     const ctx = plan.context || {}
     const prefs = plan.writing_preferences || {}
     const mode = data.mode
-    const grid = this.planElement("div", "sd-ai-plan-grid")
+    const grid = this.planElement("div", "sd-ai-plan-grid" +
+      (mode === "beautify" ? " sd-ai-plan-grid--beautify" : ""))
 
     const overview = this.planCard(grid, "file-text", copy.mode, "blue")
     this.planPair(overview, copy.mode, mode === "answer" ? copy.modeAnswer : copy.modeBeautify)
@@ -608,7 +615,75 @@ export default class extends Controller {
     this.planPair(safety, copy.provider, copy.no)
     this.planPair(safety, copy.autoSend, copy.no)
 
+    if (mode === "beautify") {
+      const treeCard = grid.querySelector(".sd-ai-plan-card--wide")
+      if (treeCard) grid.append(treeCard)
+    }
     this.planBodyTarget.replaceChildren(grid)
+  }
+
+  setPlanHeading(title) {
+    const heading = this.planPanelTarget.querySelector("[data-generation-heading]")
+    if (heading) heading.textContent = title
+    this.planPanelTarget.setAttribute("aria-label", title)
+  }
+
+  // Same workspace as the free plan. Only the accepted result's server
+  // receipt is used here; never recompile using today's room preferences.
+  openBeautifyReceipt(quick) {
+    if (!this.hasPlanPanelTarget || !this.hasPlanBodyTarget ||
+        !quick.lastGenerated || quick.pending || quick.sending) return
+    if (this.planOpen && this.planKind === "beautify_receipt") {
+      this.hidePlan()
+      return
+    }
+    const hub = this.application.getControllerForElementAndIdentifier(
+      this.element, "mobile-composer-hub")
+    hub?.closeExisting()
+    ++this.planEpoch
+    this.planKind = "beautify_receipt"
+    const copy = this.inspectorCopyValue
+    const labels = copy.inspectorLabels || {}
+    const values = copy.inspectorValues || {}
+    const details = quick.generationDetails
+    const request = details?.request_metadata
+    const display = value => value == null ? copy.unknown :
+      (values[String(value)] || String(value))
+    const grid = this.planElement("div", "sd-ai-plan-grid sd-ai-plan-grid--beautify")
+    const overview = this.planCard(grid, "file-text", labels.title, "blue")
+    this.planPair(overview, labels.mode, display(details?.mode))
+    this.planPair(overview, labels.model, display(details?.model))
+    this.planPair(overview, labels.source_count, display(details?.source_count))
+    const prefs = this.planCard(grid, "palette", this.planCopyValue.preferences, "violet")
+    for (const field of ["preset_id", "writing_language", "writing_tone"]) {
+      this.planPair(prefs, labels[field], display(details?.[field]))
+    }
+    const usage = this.planCard(grid, "wallet", copy.cost, "amber")
+    this.planPair(usage, labels.input_tokens, display(details?.input_tokens))
+    this.planPair(usage, labels.output_tokens, display(details?.output_tokens))
+    usage.append(this.planElement("p", "sd-ai-plan-tip", quick.costTarget.textContent))
+    const model = this.planCard(grid, "sliders-horizontal", labels.model, "blue")
+    for (const field of ["reasoning_effort", "max_output_tokens", "prompt_version",
+      "provider_storage", "external_tools", "room_instructions_included"]) {
+      this.planPair(model, labels["request_" + field], display(request?.[field]))
+    }
+    if (Array.isArray(details?.source_refs) && details.source_refs.length) {
+      const sources = this.planCard(grid, "messages", labels.source_count, "blue")
+      sources.append(this.planElement("p", "", details.source_refs.join(", ")))
+    }
+    const rules = this.planCard(grid, "file-text", labels.editorial, "violet", true)
+    renderPromptTree(rules, request, copy, name => this.planIcon(name))
+    this.planBodyTarget.replaceChildren(grid)
+    this.planBodyTarget.scrollTop = 0
+    this.setPlanHeading(labels.title)
+    this.planStatusTarget.textContent = quick.modelText === null ? copy.unchanged : copy.ready
+    this.planOpen = true
+    this.positionPlan()
+    this.animatePlan(true)
+    this.planButtonTarget.setAttribute("aria-expanded", "true")
+    this.planButtonTarget.classList.add("is-active")
+    quick.settingsToggleTarget.setAttribute("aria-expanded", "true")
+    hub?.markActive("plan")
   }
 
   async inspectPlan() {
@@ -620,6 +695,9 @@ export default class extends Controller {
       this.hidePlan()
       return
     }
+    this.planKind = "prepared"
+    this.setPlanHeading(this.planCopyValue.title)
+    this.planBodyTarget.replaceChildren()
     this.planOpen = true
     this.positionPlan()
     this.animatePlan(true)
@@ -629,7 +707,8 @@ export default class extends Controller {
   }
 
   async reloadPlan(proposedSelection = null, {allowClosed = false} = {}) {
-    if ((!this.planOpen && !allowClosed) || this.pending) return false
+    if ((!this.planOpen && !allowClosed) || this.pending ||
+        (this.planOpen && this.planKind === "beautify_receipt")) return false
     const nonce = ++this.planEpoch
     const draft = this.editor().value
     const mode = draft.trim() ? "beautify" : "answer"
@@ -843,7 +922,7 @@ export default class extends Controller {
 
   // Persisted preference changes invalidate Send, not the historical snapshot.
   settingsChanged() {
-    if (this.planOpen && !this.planSaving) void this.reloadPlan()
+    if (this.planOpen && this.planKind === "prepared" && !this.planSaving) void this.reloadPlan()
     if (this.generated) {
       this.needsRegeneration = true
       this.updateAiActions()

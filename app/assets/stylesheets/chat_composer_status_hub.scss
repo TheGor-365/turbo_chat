@@ -642,8 +642,13 @@
 .sd-app .sd-prompt-tree__label {display:grid;gap:3px;flex:1;min-width:0;}
 .sd-app .sd-prompt-tree__label strong {font-size:13px;line-height:1.35;color:var(--sd-text);}
 .sd-app .sd-prompt-tree__label .sd-prompt-tree__summary {display:block;font-size:11px;line-height:1.4;color:var(--sd-muted);overflow-wrap:anywhere;}
-.sd-app .sd-prompt-tree__exact {font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 0 3px;margin:7px 0 0;border-top:1px solid var(--sd-border);}
+.sd-app .sd-prompt-tree__exact {font-size:12px;line-height:1.6;color:var(--sd-muted);white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 0 3px;margin:7px 0 0;border-top:1px solid var(--sd-border);}
 .sd-app .sd-generation-prompt-panel {display:grid;gap:9px;margin-top:12px;min-width:0;}
 .sd-app .sd-generation-prompt-panel h3 {display:flex;align-items:center;gap:8px;font-size:13px;margin:0;}
 .sd-app .sd-generation-prompt-panel h3 svg {color:var(--sd-accent);}
 .sd-app .sd-quick-beautify-settings [data-generation-source-branch][hidden] {display:none!important;}
+
+/* Beautify plan/receipt: do not stretch the budget card beside a long tree. */
+.sd-app .sd-ai-plan-grid--beautify {align-items:start;grid-auto-rows:auto;}
+.sd-app .sd-ai-plan-grid--beautify .sd-ai-plan-card--wide {grid-column:1 / -1;}
+.sd-app .sd-ai-plan-grid--beautify .sd-ai-plan-card {min-height:0;}
