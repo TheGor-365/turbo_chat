@@ -12,6 +12,7 @@ module AiWorkspace
       ENDPOINT = URI("https://api.x.ai/v1/responses")
       MODEL = "grok-4.3"
       OUTPUT_TOKENS = 800
+      OPEN_TIMEOUT = 15
       MAX_RESPONSE_BYTES = 64_000
       SystemInstruction = DraftPromptV1::POLISH
       Result = Struct.new(:text, :model, :input_tokens, :output_tokens,
@@ -20,10 +21,16 @@ module AiWorkspace
       class ProviderUnavailable < StandardError
         attr_reader :reason, :http_status
 
-        def initialize(message = "Provider unavailable.", reason: "unknown", http_status: nil)
+        def initialize(message = "Provider unavailable.", reason: "unknown", http_status: nil,
+          request_not_sent: false)
           super(message)
           @reason = reason
           @http_status = http_status
+          @request_not_sent = request_not_sent == true
+        end
+
+        def request_not_sent?
+          @request_not_sent
         end
       end
 
@@ -270,12 +277,20 @@ module AiWorkspace
       end
 
       def send_request(request)
+        dispatch_entered = false
         Net::HTTP.start(ENDPOINT.host, ENDPOINT.port, use_ssl: true,
-          open_timeout: 5, read_timeout: 30, write_timeout: 5) do |connection|
+          open_timeout: OPEN_TIMEOUT, read_timeout: 30, write_timeout: 5) do |connection|
           # Never permit a transport-level automatic replay of a paid request.
           connection.max_retries = 0
+          dispatch_entered = true
           connection.request(request)
         end
+      rescue Net::OpenTimeout
+        # The native start block runs only after connection establishment.
+        # Once request() is entered, even an OpenTimeout is not proof of
+        # non-dispatch. Injected transports never get this classification.
+        raise ProviderUnavailable.new(reason: "connect_timeout",
+          request_not_sent: !dispatch_entered)
       end
 
       def self.draft_request_metadata(prepared, effort, contextual: false, system_instruction:)

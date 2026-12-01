@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class XaiResponsesAdapterTest < ActiveSupport::TestCase
   FakeResponse = Struct.new(:code, :body)
@@ -209,6 +210,42 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       assert_nil error.http_status
       assert_equal "Provider unavailable.", error.message
     end
+  end
+
+  test "native open timeout before request is proven unsent; after request entry remains unknown" do
+    klass = AiWorkspace::Providers::XaiResponses
+    adapter = klass.new(api_key: "xai-test-key-never-real")
+    starts = 0
+    timeout = ->(*_args, **options, &_block) {
+      starts += 1
+      assert_equal 15, options.fetch(:open_timeout)
+      raise Net::OpenTimeout
+    }
+    Net::HTTP.stub(:start, timeout) do
+      error = assert_raises(klass::ProviderUnavailable) { adapter.generate!(@prepared) }
+      assert_equal "connect_timeout", error.reason
+      assert error.request_not_sent?
+    end
+    assert_equal 1, starts
+
+    connection = Struct.new(:max_retries).new
+    calls = 0
+    connection.define_singleton_method(:request) do |_request|
+      calls += 1
+      raise Net::OpenTimeout
+    end
+    Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(connection) }) do
+      error = assert_raises(klass::ProviderUnavailable) { adapter.generate!(@prepared) }
+      assert_equal "connect_timeout", error.reason
+      assert_not error.request_not_sent?
+    end
+    assert_equal 1, calls
+    assert_equal 0, connection.max_retries
+
+    injected = klass.new(api_key: "xai-test-key-never-real",
+      transport: ->(_request) { raise Net::OpenTimeout })
+    error = assert_raises(klass::ProviderUnavailable) { injected.generate!(@prepared) }
+    assert_not error.request_not_sent?
   end
 
   test "fails closed for HTTP refusal and refuses silent auto retry" do

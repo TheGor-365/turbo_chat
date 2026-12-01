@@ -122,7 +122,15 @@ module AiWorkspace
         status = error.http_status
         Rails.logger.warn({ event: "ai_draft_provider_failure", reservation_id: durable ? reservation.id : nil,
           reason: reason, provider_http_status: status.is_a?(Integer) && status.between?(100, 599) ? status : nil,
-          provider_started: provider_started == true }.to_json)
+          provider_started: provider_started == true,
+          request_not_sent: error.request_not_sent? }.to_json)
+      end
+      # Only the native transport's proven pre-dispatch timeout can settle
+      # the NEW reservation at zero. Never infer this from a reason string,
+      # and never reconcile historical uncertain reservations here.
+      if durable && reservation && error.request_not_sent? &&
+          AiUsageReservation.where(id: reservation.id).pick(:state) == "reserved"
+        @ledger.settle!(reservation: reservation, cost_ticks: 0)
       end
       # Unknown billing outcome: hold the reserved $0.10 conservatively.
       raise Errors::ProviderUnavailable, "AI generation unavailable."

@@ -264,6 +264,43 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  test "durable draft ledger settles only proven native pre-dispatch timeout at zero" do
+    provider = AiWorkspace::Providers::XaiResponses
+    service = AiWorkspace::ManualDraftGeneration.new(
+      provider_factory: ->(_key) { provider.new(api_key: "xai-test-key-never-real") })
+    args = {actor: @alice, room: @room, draft_text: "Safe synthetic draft.",
+      preset_id: "professional_client_reply", confirmed: "1"}
+    connection = Struct.new(:max_retries).new
+    connection.define_singleton_method(:request) { |_request| raise Net::ReadTimeout }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      ENV.stub(:fetch, "xai-test-key-never-real") do
+        assert_no_difference "Message.count" do
+          Net::HTTP.stub(:start, ->(*_args, **_options, &_block) { raise Net::OpenTimeout }) do
+            assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+              service.call(**args, request_id: SecureRandom.uuid)
+            end
+          end
+          first = AiUsageReservation.order(:id).last
+          assert_equal "settled", first.state
+          assert_equal 0, first.actual_ticks
+          assert_equal 0, first.allocated_ticks
+
+          Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(connection) }) do
+            assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+              service.call(**args.merge(draft_text: "Different safe synthetic draft."),
+                request_id: SecureRandom.uuid)
+            end
+          end
+          second = AiUsageReservation.order(:id).last
+          assert_equal "uncertain", second.state
+          assert_nil second.actual_ticks
+          assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, second.allocated_ticks
+          assert_equal 0, first.reload.actual_ticks
+        end
+      end
+    end
+  end
+
   test "provider stays blocked in test and production even with a secret present" do
     assert_not AiWorkspace::ManualDraftGeneration.enabled?
   end
