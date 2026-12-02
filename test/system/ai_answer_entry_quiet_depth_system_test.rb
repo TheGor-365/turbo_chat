@@ -290,20 +290,21 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
   end
 
-  test "AI plan links to canonical room writing preferences instead of duplicate editor" do
+  test "AI plan links to canonical personal writing preferences instead of duplicate editor" do
     save_instruction
     grant_all
     open_room
     open_plan_via_workspace
     assert_no_selector ".sd-ai-plan-preferences", visible: :all
     within ".sd-ai-effective-plan__body" do
-      click_button "Edit in room settings"
+      click_button "Message settings"
     end
-    assert_selector "#ai-room-settings[open]", wait: 10
+    assert_selector "#ai-draft-panel[open]", wait: 10
+    expand_writing_profiles
     find(".sd-ai-experience-profiles__choice[data-profile-id='business']").click
     page.execute_script(<<~JS)
       const language = document.querySelector(
-        '#ai-room-settings select[data-ai-draft-target="languageSelect"]')
+        '#ai-draft-panel select[data-ai-draft-target="languageSelect"]')
       language.value = 'ru'
       language.dispatchEvent(new Event('change', {bubbles:true}))
       language.dispatchEvent(new Event('ui-select:sync'))

@@ -805,80 +805,6 @@
           </section>
         <% end %>
 
-      <section class="sd-ai-experience-profiles sd-ai-ui-section sd-ai-ui-section--quick" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
-        <div class="sd-ai-ui-heading">
-          <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 19) %></span>
-          <div><h4><%= t("ui.writing_settings_scope.personal_title") %></h4><p class="sd-writing-scope-note"><%= t("ui.writing_settings_scope.personal_note") %></p></div>
-        </div>
-        <div class="sd-ai-experience-profiles__choices" role="group" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
-          <% AiWorkspace::ConversationExperienceV1::PROFILES.each_key do |profile_id| %>
-            <button type="button" class="sd-ai-experience-profiles__choice"
-                    data-ai-draft-target="profile" data-action="click->ai-draft#chooseExperienceProfile"
-                    data-profile-id="<%= profile_id %>"
-                    data-profile-style="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:writing_style) %>"
-                    data-profile-tone="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:tone) %>"
-                    aria-pressed="<%= profile_id == "universal" %>">
-              <%= t("ui.chat_compose.quick_profile_#{profile_id}") %>
-            </button>
-          <% end %>
-        </div>
-        <p class="sd-ai-experience-profiles__status sd-visually-hidden" data-ai-draft-target="profileSummary" aria-live="polite"></p>
-        <div class="sd-ai-room-preference-grid">
-          <label>
-            <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
-            <select data-controller="ui-select" data-ai-draft-target="languageSelect" data-action="change->ai-draft#changeRoomLanguage">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label>
-            <span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
-            <select data-controller="ui-select" data-ai-draft-target="toneSelect" data-action="change->ai-draft#changeRoomTone">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-        </div>
-        <div class="sd-ai-room-preference-actions">
-          <p class="sd-ai-room-preference-sync" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
-          <p class="sd-ai-room-preference-origin" data-ai-draft-target="preferenceOrigin"
-             data-room="<%= t("ui.account_ai_defaults.origin_room") %>"
-             data-shared="<%= t("ui.account_ai_defaults.origin_shared") %>"
-             data-account="<%= t("ui.account_ai_defaults.origin_account") %>"
-             data-system="<%= t("ui.account_ai_defaults.origin_system") %>"><%= t("ui.account_ai_defaults.origin_#{writing_resolution.source}") %></p>
-          <button type="button" class="sd-ai-room-preference-reset"
-                  data-ai-draft-target="resetRoomDefaults"
-                  data-action="click->ai-draft#resetRoomWritingOverrides"
-                  <%= "disabled" unless room_writing_preference %>>
-            <%= sd_icon("refresh-cw", size: 15) %>
-            <%= t("ui.writing_settings_scope.inherit") %>
-          </button>
-        </div>
-      </section>
-      <section class="sd-ai-room-group sd-ai-room-group--style sd-ai-ui-section sd-ai-ui-section--compact" aria-label="<%= t("ui.chat_compose.preferred_style") %>">
-        <div class="sd-ai-ui-heading">
-          <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("palette", size: 19) %></span>
-          <div><h4><%= t("ui.chat_compose.writing_style") %></h4></div>
-        </div>
-        <details class="sd-ai-room-style-picker">
-          <summary class="sd-ai-room-style-summary">
-            <span><%= t("ui.chat_compose.current") %> <strong data-ai-draft-target="roomStyleLabel"><%= t("ui.chat_compose.polish_clarity") %></strong></span>
-          </summary>
-          <div class="sd-ai-room-presets" role="group" aria-label="<%= t("ui.chat_compose.preferred_style") %>">
-          <% AiWorkspace::PresetRegistry.bundled.all.each_with_index do |preset, index| %>
-            <button type="button" class="sd-ai-draft-preset" data-ai-draft-target="preset"
-                    data-action="click->ai-draft#choosePreset" data-preset-id="<%= preset.id %>"
-                    aria-pressed="<%= index.zero? %>" aria-label="<%= t("ui.chat_compose.#{preset.id}") %>">
-              <span class="sd-ai-preset-glyph"><%= sd_icon(ai_style_icons.fetch(preset.id), size: 20) %></span>
-              <span class="sd-ai-preset-name"><%= t("ui.chat_compose.#{preset.id}") %></span>
-              <span class="sd-ai-preset-caption"><%= t("ui.chat_compose.desc_#{preset.id}") %></span></button>
-          <% end %>
-          </div>
-        </details>
-      </section>
-
       <section class="sd-ai-room-group sd-ai-room-group--options sd-ai-ui-section" aria-labelledby="ai-room-option-title">
         <div class="sd-ai-ui-heading">
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("wrench", size: 19) %></span>
@@ -1090,7 +1016,7 @@
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("palette", size: 19) %></span>
           <div><h4 id="ai-draft-style-heading"><%= t("ui.chat_compose.writing_style") %></h4></div>
         </div>
-        <p class="sd-writing-scope-note"><%= t("ui.writing_settings_scope.personal_note") %></p>
+        <p class="sd-writing-scope-note"><strong><%= t("ui.writing_settings_scope.personal_title") %></strong> — <%= t("ui.writing_settings_scope.personal_note") %></p>
         <p class="sd-ai-style-summary sd-writing-current">
           <%= t("ui.chat_compose.current") %> <strong data-ai-draft-target="styleLabel"><%= t("ui.chat_compose.polish_clarity") %></strong>
         </p>
@@ -1104,6 +1030,57 @@
               <span class="sd-ai-preset-caption"><%= t("ui.chat_compose.desc_#{preset.id}") %></span>
             </button>
           <% end %>
+        </div>
+        <div class="sd-ai-experience-profiles sd-writing-personal-fields">
+        <div class="sd-ai-room-preference-grid">
+          <label>
+            <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
+            <select data-controller="ui-select" data-ai-draft-target="languageSelect" data-action="change->ai-draft#changeRoomLanguage">
+              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
+                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
+              <% end %>
+            </select>
+          </label>
+          <label>
+            <span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
+            <select data-controller="ui-select" data-ai-draft-target="toneSelect" data-action="change->ai-draft#changeRoomTone">
+              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
+                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
+              <% end %>
+            </select>
+          </label>
+        </div>
+        <div class="sd-ai-room-preference-actions">
+          <p class="sd-ai-room-preference-sync" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
+          <p class="sd-ai-room-preference-origin" data-ai-draft-target="preferenceOrigin"
+             data-room="<%= t("ui.account_ai_defaults.origin_room") %>"
+             data-shared="<%= t("ui.account_ai_defaults.origin_shared") %>"
+             data-account="<%= t("ui.account_ai_defaults.origin_account") %>"
+             data-system="<%= t("ui.account_ai_defaults.origin_system") %>"><%= t("ui.account_ai_defaults.origin_#{writing_resolution.source}") %></p>
+          <button type="button" class="sd-ai-room-preference-reset"
+                  data-ai-draft-target="resetRoomDefaults"
+                  data-action="click->ai-draft#resetRoomWritingOverrides"
+                  <%= "disabled" unless room_writing_preference %>>
+            <%= sd_icon("refresh-cw", size: 15) %>
+            <%= t("ui.writing_settings_scope.inherit") %>
+          </button>
+        </div>
+          <details class="sd-writing-profile-options">
+            <summary><%= t("ui.account_ai_defaults.profile") %></summary>
+        <div class="sd-ai-experience-profiles__choices" role="group" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
+          <% AiWorkspace::ConversationExperienceV1::PROFILES.each_key do |profile_id| %>
+            <button type="button" class="sd-ai-experience-profiles__choice"
+                    data-ai-draft-target="profile" data-action="click->ai-draft#chooseExperienceProfile"
+                    data-profile-id="<%= profile_id %>"
+                    data-profile-style="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:writing_style) %>"
+                    data-profile-tone="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:tone) %>"
+                    aria-pressed="<%= profile_id == "universal" %>">
+              <%= t("ui.chat_compose.quick_profile_#{profile_id}") %>
+            </button>
+          <% end %>
+        </div>
+        <p class="sd-ai-experience-profiles__status sd-visually-hidden" data-ai-draft-target="profileSummary" aria-live="polite"></p>
+          </details>
         </div>
         <div class="sd-writing-translation-action">
           <button type="button" class="sd-ai-draft-preset sd-writing-translate" data-ai-draft-target="preset"

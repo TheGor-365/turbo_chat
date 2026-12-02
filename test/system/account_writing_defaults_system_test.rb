@@ -41,15 +41,15 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "A synthetic unsent client request."
     click_button "Edit unsent message"
-    click_button "Room settings"
+    expand_writing_profiles
     assert_selector ".sd-ai-room-preference-origin", text: "Inherited from account", visible: :all
     assert_equal "ru", find("select[data-ai-draft-target='languageSelect']", visible: :all).value
     assert_equal "professional", find("select[data-ai-draft-target='toneSelect']", visible: :all).value
     assert_selector "button[data-profile-id='business'][aria-pressed='true']"
     assert find("[data-ai-draft-target='resetRoomDefaults']").disabled?
 
-    expand_ai_style(:room)
-    within "#ai-room-settings .sd-ai-room-presets" do
+    expand_ai_style(:draft)
+    within "#ai-draft-panel .sd-ai-draft-presets" do
       click_button "Friendly"
     end
     assert_selector ".sd-ai-room-preference-origin", text: "Room override", visible: :all, wait: 10
@@ -58,7 +58,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-room-preference-origin", text: "Inherited from account", visible: :all, wait: 10
     assert_not AiRoomWritingPreference.exists?(room: room, user: alice)
     assert_field "chat-text", with: "A synthetic unsent client request."
-    assert_selector "#ai-room-settings:not([hidden])"
+    assert_selector "#ai-draft-panel:not([hidden])"
     assert_equal "ru", find("select[data-ai-draft-target='languageSelect']", visible: :all).value
     assert_equal "professional_client_reply",
       AiWorkspace::WritingPreferenceResolver.for(user: alice, room: room).effective.fetch(:writing_style)
@@ -93,7 +93,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Keep this unsent note intact."
     click_button "Edit unsent message"
-    click_button "Room settings"
+    expand_writing_profiles
     assert_selector ".sd-ai-room-preference-origin",
       text: "Inherited from room defaults", visible: :all
     assert_equal "shared", find("[data-ai-draft-preference-source]",
@@ -101,8 +101,8 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     assert_equal "en", find("select[data-ai-draft-target='languageSelect']", visible: :all).value
     assert find("[data-ai-draft-target='resetRoomDefaults']").disabled?
 
-    expand_ai_style(:room)
-    within "#ai-room-settings .sd-ai-room-presets" do
+    expand_ai_style(:draft)
+    within "#ai-draft-panel .sd-ai-draft-presets" do
       click_button "Friendly"
     end
     assert_selector ".sd-ai-room-preference-origin", text: "Room override", visible: :all, wait: 10

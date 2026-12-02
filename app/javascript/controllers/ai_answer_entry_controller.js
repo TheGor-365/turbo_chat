@@ -563,8 +563,7 @@ export default class extends Controller {
       this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
       this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language))
       this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
-      this.planCanonicalLink(settings, copy.openCanonicalRoomSettings,
-        ".sd-ai-experience-profiles", ".sd-ai-experience-profiles__choice")
+      this.planMessageSettingsLink(settings, copy.openMessageSettings)
 
       const goal = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(goal, mode, plan, copy)

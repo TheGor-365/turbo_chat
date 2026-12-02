@@ -711,3 +711,40 @@
   color: var(--sd-text);
 }
 .sd-app #ai-draft-panel button.sd-writing-translate .sd-ai-preset-name { overflow-wrap: anywhere; }
+
+/* U3/UX2: one personal preference editor, grouped with the message styles. */
+.sd-app #ai-draft-panel .sd-writing-personal-fields {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.sd-app #ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-grid {
+  margin: 0;
+}
+.sd-app #ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.sd-app #ai-draft-panel .sd-writing-personal-fields :is(.sd-ai-room-preference-origin, .sd-ai-room-preference-sync) {
+  font-size: 11px;
+  color: var(--sd-muted);
+  margin: 0;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options {
+  margin: 10px 0 0;
+  border-top: 1px solid var(--sd-border);
+  padding-top: 8px;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options > summary {
+  cursor: pointer;
+  color: var(--sd-text);
+  font-size: 12px;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options .sd-ai-experience-profiles__choices {
+  margin-top: 8px;
+}

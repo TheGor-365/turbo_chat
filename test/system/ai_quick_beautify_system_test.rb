@@ -352,8 +352,9 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_equal 0, AiUsageReservation.count
       find("#sd-ai-effective-plan [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings[open][data-view='room']"
-      find("#ai-room-settings .sd-ai-room-style-picker summary").click
-      find("#ai-room-settings [data-preset-id='professional_client_reply']").click
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
+      open_personal_writing_from_room
+      find("#ai-draft-panel [data-preset-id='professional_client_reply']").click
       assert_selector ".sd-next-generation-options", text: "Professional Client Reply", visible: :all
       assert_equal 0, page.evaluate_script("window.__grokCalls")
       assert_equal 0, room.messages.count

@@ -191,16 +191,16 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     click_button "Room settings"
     assert_selector "#ai-room-settings:not([hidden])"
     assert_no_selector "#ai-room-settings .sd-ai-room-context", visible: :all
-    assert_selector "#ai-room-settings .sd-ai-room-group", count: 2
+    assert_selector "#ai-room-settings .sd-ai-room-group", count: 1
     assert_selector "#ai-room-settings button[aria-label='Auto correction unavailable'][role='switch'][aria-checked='false']"
     find("button.sd-ai-room-switch--locked[aria-checked='false']").click
     assert_selector "#ai-room-settings", text: /Automatic correction is off/
     assert_selector ".sd-composer-inspector--room [data-ai-draft-target='autoIndicator']", text: "AUTO OFF", visible: :all
 
+    open_personal_writing_from_room
+    within("#ai-draft-panel .sd-ai-draft-presets") { click_button "Friendly" }
+    click_button "Room settings"
     within "#ai-room-settings" do
-      find(".sd-ai-room-style-picker > summary").click unless has_css?(".sd-ai-room-style-picker[open]", visible: :all)
-      assert_selector ".sd-ai-room-style-picker[open]"
-      click_button "Friendly"
       find("button[data-ai-draft-target='spellToggle'][role='switch']").click
     end
     assert_selector ".sd-composer-inspector--room .sd-ai-room-preset", visible: :all, text: "Friendly"
@@ -212,7 +212,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal({ "preset" => "friendly", "spellcheck" => false,
       "profile" => nil, "language" => "auto", "tone" => "neutral" }, saved)
     within "#ai-room-settings" do
-      find("button[data-preset-id='friendly']").send_keys(:escape)
+      find("button[data-ai-draft-target='spellToggle']").send_keys(:escape)
     end
     assert_selector "#ai-room-settings[hidden]", visible: :all
     assert_equal "ai-draft-toggle", page.evaluate_script("document.activeElement.id")
@@ -242,7 +242,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
   end
 
 
-  test "quick room configuration changes a real writing preset without a paid call or sending" do
+  test "optional writing profile changes a real writing preset without a paid call or sending" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)
     login_user(jack)
@@ -250,9 +250,9 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "Unsent message stays unchanged"
     before = room.messages.count
     click_button "Edit unsent message"
-    click_button "Room settings"
+    expand_writing_profiles
     assert_selector ".sd-ai-experience-profiles__choice", count: 5
-    within("#ai-room-settings .sd-ai-experience-profiles") do
+    within("#ai-draft-panel .sd-ai-experience-profiles") do
       click_button "Business"
     end
     assert_equal "Professional Client Reply", page.evaluate_script(<<~JS)
@@ -266,13 +266,13 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     )
     assert_equal "business", saved.fetch("profile")
     assert_equal "professional_client_reply", saved.fetch("preset")
-    click_button "Close writing settings"
+    click_button "Close draft review"
     visit room_path(room)
     click_button "Edit unsent message"
-    click_button "Room settings"
+    expand_writing_profiles
     assert_selector ".sd-ai-experience-profiles__choice[data-profile-id='business'][aria-pressed='true']"
-    expand_ai_style(:room)
-    within("#ai-room-settings") { click_button "Friendly" }
+    expand_ai_style(:draft)
+    within("#ai-draft-panel") { click_button "Friendly" }
     assert_selector ".sd-ai-experience-profiles__status", text: "Custom writing style", visible: :all
     assert_equal before, room.messages.count
   end
@@ -298,12 +298,8 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector "#ai-room-settings:not([hidden])"
     assert_selector "#ai-draft-panel[hidden]", visible: :all
     assert_no_selector "#ai-room-settings .sd-ai-room-context", visible: :all
-    within "#ai-room-settings" do
-      find(".sd-ai-room-style-picker > summary").click unless has_css?(".sd-ai-room-style-picker[open]", visible: :all)
-      assert_selector ".sd-ai-room-style-picker[open]"
-      click_button "Friendly"
-      find(".sd-workspace-tabs button[data-workspace-tab='message']").click
-    end
+    open_personal_writing_from_room
+    within("#ai-draft-panel .sd-ai-draft-presets") { click_button "Friendly" }
     assert_selector "#ai-draft-panel:not([hidden])"
     assert_field "Editable working copy", with: "My revised but unsent text"
     assert_field "chat-text", with: "An unprocessed unsent text"
@@ -337,11 +333,10 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     click_button "Edit unsent message"
     click_button "Room settings"
     within "#ai-room-settings" do
-      find(".sd-ai-room-style-picker > summary").click unless has_css?(".sd-ai-room-style-picker[open]", visible: :all)
-      assert_selector ".sd-ai-room-style-picker[open]"
-      click_button "Concise"
       find("button.sd-ai-room-switch--locked[aria-checked='false']").click
     end
+    open_personal_writing_from_room
+    within("#ai-draft-panel .sd-ai-draft-presets") { click_button "Concise" }
     # The modal owns the top layer; inspect the underlying status without
     # sending a pointer click through the open settings dialog.
     assert_selector ".sd-composer-inspector--message [data-ai-draft-target='aiIndicator']",
@@ -445,8 +440,8 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       "getComputedStyle(document.querySelector('#ai-room-settings')).overflowY")
     assert_equal "false", page.evaluate_script(
       "document.body.classList.contains('sd-ai-sheet-open').toString()")
-    assert_selector "#ai-room-settings section.sd-ai-room-group--style[aria-label='Preferred writing style']"
-    assert_selector "#ai-room-settings .sd-ai-room-group--style h4", text: "Writing style"
+    assert_no_selector "#ai-room-settings .sd-ai-room-group--style", visible: :all
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
     assert_no_selector "#ai-room-settings", text: "Only style/spelling settings stay here."
 
     within "#ai-room-settings" do

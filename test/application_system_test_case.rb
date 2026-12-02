@@ -35,21 +35,24 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # test. Clear every browser context between scenarios, not only :default.
   setup { Capybara.reset_sessions! }
 
-  # Message styles are always visible; legacy room chooser still discloses.
+  # One canonical personal editor. Legacy room picker must not exist.
   def expand_ai_style(panel)
-    if panel == :draft
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
-      assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
-      return
-    end
-    selector = case panel
-    when :room then "#ai-room-settings .sd-ai-room-style-picker"
-    else raise ArgumentError, "Unknown AI panel"
-    end
-    assert_selector selector
-    unless has_css?("#{selector}[open]", visible: :all)
-      find("#{selector} > summary").click
-    end
-    assert_selector "#{selector}[open]"
+    raise ArgumentError, "Use Message settings for writing preferences" unless panel == :draft
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
+    assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
   end
+
+  def open_personal_writing_from_room
+    find("#ai-room-settings .sd-workspace-tabs [data-workspace-tab='message']").click
+    assert_selector "#ai-draft-panel[open]"
+    expand_ai_style(:draft)
+  end
+
+  def expand_writing_profiles
+    find("#ai-draft-panel .sd-writing-profile-options > summary").click unless
+      has_css?("#ai-draft-panel .sd-writing-profile-options[open]", visible: :all)
+    assert_selector "#ai-draft-panel .sd-writing-profile-options[open]"
+  end
+
 end

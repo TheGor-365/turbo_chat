@@ -269,7 +269,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       click_button "Edit unsent message"
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure:not([open])", count: 3
-      expand_ai_style(:room)
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
       assert_no_selector "#ai-room-settings .sd-ai-room-option-description", visible: true
       assert_no_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
       assert_no_selector "#ai-room-settings #ai-room-auto-explanation", visible: true
@@ -375,16 +375,13 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       JS
       assert_operator metrics.fetch("actionWidth"), :<, metrics.fetch("sheetWidth") / 2
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
-      expand_ai_style(:room)
-      assert_selector "#ai-room-settings section.sd-ai-room-group--style[aria-label='Preferred writing style']"
-      assert_selector "#ai-room-settings .sd-ai-room-group--style h4", text: "Writing style"
-      assert_no_selector "#ai-room-settings .sd-ai-room-style-summary svg", visible: :all
-      assert_selector "#ai-room-settings .sd-ai-room-style-summary", text: "Polish / Clarity"
-      assert_selector "#ai-room-settings .sd-ai-room-presets button", count: 6
-      within "#ai-room-settings .sd-ai-room-presets" do
+      assert_no_selector "#ai-room-settings .sd-ai-room-group--style", visible: :all
+      open_personal_writing_from_room
+      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Polish / Clarity"
+      within "#ai-draft-panel .sd-ai-draft-presets" do
         click_button "Friendly"
       end
-      assert_selector "#ai-room-settings .sd-ai-room-style-summary", text: "Friendly"
+      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
       assert_equal 0, room.messages.count
     end
   ensure
