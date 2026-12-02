@@ -26,3 +26,7 @@ The duplicate Room style card grid is removed, not hidden. Personal language, to
 ## UX3 implementation checkpoint
 
 `composer_settings_hub_controller.js` mapped Status Translation and composer indicator to exactly `[data-incoming-translation-target=\'toggle\']`. Both were duplicate entrypoints, not separate translation settings. Removed those two proxies and their binding. Incoming translation now has one editable switch in Room settings. Its selected language is for reading incoming messages, not the AI output language. The outgoing AI operation remains separate; its legacy stored ID remains compatible until scope refactor. Four status pills remain; tests assert the sole incoming switch. Chat display remains a legacy UI preference pending dependency and Undo validation. No paid generation; CI/browser QA pending.
+
+## CI regression checkpoint
+
+The first restored PR CI at ff09a18c exposed three legacy structure assertions (12 buttons, five status pills, quick-three/accordion). Security, locale, compose and image build passed; baseline and focused Chrome failed. Replaced outdated assertions with explicit new structure and one-selection/no-Send/no-reservation contracts, preserving remaining browser geometry and Undo checks. New CI and owner visual acceptance pending.

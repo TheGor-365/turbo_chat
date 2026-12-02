@@ -1,7 +1,7 @@
 require "application_system_test_case"
 
-# G2/D3.2: one unsent message; the quick three and expanded six presets
-# share the canonical ai-draft controller. Preview/apply/undo are human-only
+# G2/D3.2 + U3/UX: one unsent message, five always-visible styles and
+# a separate translation action. Preview/apply/undo are human-only
 # operations, distinct from provider invocation and explicit Send.
 class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
   def sign_in
@@ -30,31 +30,43 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
     assert_selector "#ai-draft-panel[open]"
   end
 
-  test "three fast styles and six expanded presets reflect one selection without sending" do
+  test "five visible styles reflect one selection without sending or invoking AI" do
     sign_in
     visit room_path(room, ui_locale: :en)
     original = "Please inspect the Rails 422 response before quoting a price."
     fill_in "chat-text", with: original
     open_message
+    reservation_count = AiUsageReservation.count
 
-    assert_selector "#ai-draft-panel .sd-ai-style-shortcuts button", count: 3, visible: true
-    assert_selector "#ai-draft-panel .sd-ai-style-details:not([open])"
-    find("#ai-draft-panel .sd-ai-style-shortcuts button[data-preset-id='friendly']").click
-    assert_selector "#ai-draft-panel .sd-ai-style-shortcuts button[data-preset-id='friendly'][aria-pressed='true']"
-    assert_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Friendly"
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5, visible: true
+    assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
+    assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
+    assert_selector "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
+    assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
+
+    grid = "#ai-draft-panel .sd-ai-draft-presets"
+    find("#{grid} button[data-preset-id='friendly']").click
+    assert_selector "#{grid} button[data-preset-id='friendly'][aria-pressed='true']"
+    assert_selector "#{grid} button[aria-pressed='true']", count: 1
+    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
     assert_field "chat-text", with: original
 
-    find("#ai-draft-panel summary.sd-ai-style-summary").click
-    assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6, visible: true
-    assert_selector "#ai-draft-panel .sd-ai-draft-presets button[data-preset-id='friendly'][aria-pressed='true']"
-    assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: true
+    find("#{grid} button[data-preset-id='concise']").click
+    assert_selector "#{grid} button[data-preset-id='concise'][aria-pressed='true']"
+    assert_selector "#{grid} button[data-preset-id='friendly'][aria-pressed='false']"
+    assert_selector "#{grid} button[aria-pressed='true']", count: 1
+    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Concise"
+    assert_selector "#{grid} > button", count: 5, visible: true
 
-    find("#ai-draft-panel .sd-ai-draft-presets button[data-preset-id='concise']").click
-    assert_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Concise"
-    find("#ai-draft-panel summary.sd-ai-style-summary").click
-    assert_selector "#ai-draft-panel .sd-ai-style-shortcuts button", count: 3, visible: true
+    find("#ai-draft-panel [data-workspace-tab='room']").click
+    assert_selector "#ai-room-settings[open]"
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
+    find("#ai-room-settings [data-workspace-tab='message']").click
+    assert_selector "#ai-draft-panel[open]"
+    assert_selector "#{grid} button[data-preset-id='concise'][aria-pressed='true']"
     assert_field "chat-text", with: original
     assert_equal 0, room.messages.count
+    assert_equal reservation_count, AiUsageReservation.count
   end
 
   test "human local Preview Apply Undo never sends or incurs model request" do

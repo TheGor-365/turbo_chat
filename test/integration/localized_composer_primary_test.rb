@@ -15,7 +15,18 @@ class LocalizedComposerPrimaryTest < ActionDispatch::IntegrationTest
       assert_select "button.composer-send[aria-label=?]", I18n.t("ui.chat_compose.send", locale: locale)
       assert_select "#ai-room-option-title", text: I18n.t("ui.chat_compose.assistance", locale: locale)
       assert_select "#ai-draft-actions-heading", text: I18n.t("ui.chat_compose.ai_actions", locale: locale)
-      assert_select "button.sd-ai-draft-preset", count: 12
+      assert_select "button.sd-ai-draft-preset", count: 6
+      assert_select "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
+      %w[polish_clarity professional_client_reply friendly concise technical_summary].each do |preset|
+        assert_select "#ai-draft-panel .sd-ai-draft-presets button[data-preset-id='#{preset}'][aria-label=?]",
+          I18n.t("ui.chat_compose.#{preset}", locale: locale), count: 1
+      end
+      assert_select "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
+      assert_select "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", count: 0
+      assert_select "#ai-room-settings button.sd-ai-draft-preset", count: 0
+      assert_select "#ai-draft-panel .sd-ai-style-shortcuts, #ai-draft-panel .sd-ai-style-details", count: 0
+      assert_select "[data-composer-setting='translation']", count: 0
+      assert_select "input[data-incoming-translation-target='toggle']", count: 1
       assert_select ".sd-ai-policy-card", count: 4
       %w[work data safety cost].each do |section|
         assert_select ".sd-ai-policy-card--#{section} h5",
