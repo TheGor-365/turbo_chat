@@ -1,0 +1,7 @@
+en:
+  ui:
+    writing_settings_scope:
+      personal_title: "My writing preferences in this room"
+      personal_note: "Style, output language and tone are saved for you in this room, not for other members. Changing them does not call AI."
+      inherit: "Use inherited defaults"
+      outgoing_translation: "Separate AI operation: translate your own draft after selecting the target language. A generation is paid; incoming translation is local."

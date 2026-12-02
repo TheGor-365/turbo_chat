@@ -42,7 +42,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_no_selector "#ai-draft-panel img"
     assert_equal false, page.evaluate_script("!!window.__xss")
     expand_ai_style(:draft)
-    assert_selector ".sd-ai-draft-presets button", count: 6
+    assert_selector ".sd-ai-draft-presets button", count: 5
     click_button "Friendly"
     assert_selector ".sd-ai-draft-presets button[data-preset-id='friendly'][aria-pressed='true']"
     assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"

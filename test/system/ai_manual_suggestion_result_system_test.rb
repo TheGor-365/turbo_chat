@@ -170,7 +170,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: input
       click_button "Edit unsent message"
       expand_ai_style(:draft)
-      within "#ai-draft-panel .sd-ai-draft-presets" do
+      within "#ai-draft-panel .sd-writing-translation-action" do
         click_button "Translate Preserving Tone"
       end
       assert_selector "#ai-draft-panel .sd-ai-translation-controls:not([hidden])"

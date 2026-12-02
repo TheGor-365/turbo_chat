@@ -38,9 +38,12 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       assert_selector "#ai-draft-panel .sd-ai-ui-section--styles .sd-ai-ui-heading h4",
         text: "Writing style"
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6, visible: true
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-glyph", count: 6
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-caption", count: 6
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5, visible: true
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-glyph", count: 5
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-caption", count: 5
+      assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
+      assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
+      assert_selector "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
       assert_selector "#ai-draft-panel .sd-ai-ui-section--actions", text: "AI actions"
       assert_selector "#ai-draft-panel .sd-ai-ui-action-grid .sd-ai-custom-instructions"
       # Context Studio owns visible source selection; legacy H3 evidence DOM is
@@ -76,8 +79,8 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
         click_button "Friendly"
       end
       assert_selector "#ai-draft-panel button[data-preset-id='friendly'][aria-pressed='true']"
-      assert_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Friendly"
-      assert_no_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Warm and natural"
+      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
+      assert_no_selector "#ai-draft-panel .sd-ai-style-summary", text: "Warm and natural"
 
       click_button "Room settings"
       expand_ai_style(:room)
@@ -103,7 +106,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     open_message_editor
 
     expand_ai_style(:draft)
-    assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6, visible: true
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5, visible: true
     assert_equal true, page.evaluate_script(<<~JS)
       (() => {
         const panel = document.querySelector("#ai-draft-panel")

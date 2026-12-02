@@ -35,11 +35,14 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   # test. Clear every browser context between scenarios, not only :default.
   setup { Capybara.reset_sessions! }
 
-  # Writing style now starts collapsed in both panels. A system test that
-  # needs the choices must reveal them as a real user would.
+  # Message styles are always visible; legacy room chooser still discloses.
   def expand_ai_style(panel)
+    if panel == :draft
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
+      assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
+      return
+    end
     selector = case panel
-    when :draft then "#ai-draft-panel .sd-ai-style-details"
     when :room then "#ai-room-settings .sd-ai-room-style-picker"
     else raise ArgumentError, "Unknown AI panel"
     end

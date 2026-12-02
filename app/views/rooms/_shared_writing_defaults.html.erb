@@ -5,6 +5,7 @@
          data-shared-writing-defaults-messages-value="<%= t("ui.shared_writing_defaults.messages").to_json %>"
          aria-labelledby="shared-writing-defaults-title">
   <div class="sd-ai-ui-heading"><span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 19) %></span><div><h4 id="shared-writing-defaults-title"><%= t("ui.shared_writing_defaults.title") %></h4></div></div>
+  <p class="sd-writing-scope-note"><%= t("ui.shared_writing_defaults.description") %></p>
   <p class="sd-shared-defaults-status" role="status" data-shared-writing-defaults-target="status"><%= t("ui.shared_writing_defaults.messages.loading") %></p>
   <div data-shared-writing-defaults-target="fields" hidden>
     <div class="sd-shared-defaults-grid">

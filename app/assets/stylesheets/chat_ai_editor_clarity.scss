@@ -645,3 +645,69 @@
 /* No resize affordance without an actual AI textarea. On success the grip
    shares the human editor's horizontal center, including responsive changes. */
 .sd-app .sd-quick-beautify-editor-field:has(textarea[hidden]) > .sd-quick-beautify-grip {display:none!important;}
+
+/* U3/UX1: one always-visible style grid in Message settings, no shortcuts/disclosure.
+   aria-pressed is the canonical selection state; the check also works without color. */
+.sd-app dialog#ai-draft-panel .sd-writing-current {
+  cursor: default !important;
+  margin: 0 0 8px;
+  padding: 0;
+  background: transparent;
+}
+.sd-app .sd-writing-scope-note {
+  color: var(--sd-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0 10px;
+}
+.sd-app dialog#ai-draft-panel .sd-ai-draft-presets {
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)) !important;
+}
+.sd-app :is(#ai-draft-panel, #ai-room-settings) button.sd-ai-draft-preset[aria-pressed="true"] {
+  position: relative;
+  border: 2px solid #16a34a !important;
+  outline: none !important;
+  background: color-mix(in srgb, #16a34a 18%, var(--sd-surface-3)) !important;
+  color: var(--sd-text) !important;
+  padding-right: 20px;
+}
+.sd-app :is(#ai-draft-panel, #ai-room-settings) button.sd-ai-draft-preset[aria-pressed="true"]::after {
+  content: "✓";
+  position: absolute;
+  inset: 6px 7px auto auto;
+  color: var(--sd-text);
+  font-weight: 800;
+  line-height: 1;
+}
+.sd-app :is(#ai-draft-panel, #ai-room-settings) button.sd-ai-draft-preset:focus-visible {
+  outline: 2px solid var(--sd-focus) !important;
+  outline-offset: 3px;
+}
+.sd-app #ai-draft-panel .sd-writing-translation-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  border-top: 1px solid var(--sd-border);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.sd-app #ai-draft-panel .sd-writing-translation-action small {
+  color: var(--sd-muted);
+  font-size: 12px;
+  flex: 1 1 180px;
+}
+.sd-app #ai-draft-panel button.sd-writing-translate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--sd-border);
+  border-radius: 10px;
+  background: var(--sd-surface-3);
+  color: var(--sd-text);
+}
+.sd-app #ai-draft-panel button.sd-writing-translate .sd-ai-preset-name { overflow-wrap: anywhere; }

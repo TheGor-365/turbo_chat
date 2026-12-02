@@ -42,7 +42,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
       assert_selector "#ai-draft-panel:not([hidden])"
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5
       assert_selector "#ai-draft-panel .sd-ai-provider-details:not([open])", visible: :all
       assert_no_selector "#ai-draft-panel .sd-ai-manual-generate .sd-ai-consent-note"
       assert_selector "#ai-draft-panel .sd-ai-policy-card--cost li", text: /Each paid action is explicit/, visible: :all
@@ -252,7 +252,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_operator metrics["height"], :<, metrics["viewportHeight"] * 0.85
       expand_ai_style(:draft)
       assert_selector "#ai-draft-panel .sd-ai-preset-glyph", count: 6
-      find("#ai-draft-panel .sd-ai-style-summary").send_keys(:escape)
+      find("#ai-draft-panel .sd-ai-draft-presets [data-preset-id='polish_clarity']").send_keys(:escape)
       assert_selector "#ai-draft-panel[hidden]", visible: :all
       assert_selector ".sd-ai-sheet-backdrop[hidden]", visible: :all
       assert_equal "ai-draft-toggle", page.evaluate_script("document.activeElement.id")
