@@ -60,7 +60,9 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_operator metrics.fetch("left"), :>=, -1
       assert_operator metrics.fetch("right"), :<=, metrics.fetch("windowWidth") + 1
       assert_operator metrics.fetch("height"), :<=, metrics.fetch("innerHeight") - 16
-      assert_operator metrics.fetch("editorHeight"), :<=, 236
+      # getBoundingClientRect may report fractional CSS pixels (236.000015).
+      # Allow 0.01px numerical noise, not an extra layout pixel.
+      assert_operator metrics.fetch("editorHeight"), :<=, 236.01
       assert_equal 0, room.messages.count
     end
   ensure

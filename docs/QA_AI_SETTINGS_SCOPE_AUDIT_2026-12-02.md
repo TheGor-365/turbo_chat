@@ -30,3 +30,7 @@ The duplicate Room style card grid is removed, not hidden. Personal language, to
 ## CI regression checkpoint
 
 The first restored PR CI at ff09a18c exposed three legacy structure assertions (12 buttons, five status pills, quick-three/accordion). Security, locale, compose and image build passed; baseline and focused Chrome failed. Replaced outdated assertions with explicit new structure and one-selection/no-Send/no-reservation contracts, preserving remaining browser geometry and Undo checks. New CI and owner visual acceptance pending.
+
+## Full-system CI follow-up
+
+On b97f8d6d both 784-test Rails suites passed; full 214-test system suite exposed three remaining pre-UX selectors (QuietDepthMessageSettings, QuietDepthRoomGeometry, AiCoveragePreview). Focused push passed; focused PR failed only on a 0.000015px measurement difference. Updated tests to check the five-card grid, absence of room duplicates, actual room-zone alignment, contained card geometry, unsent draft and reservation count. Editor height tolerance limited to 0.01 CSS px. No app changes; acceptance remains pending exact CI and owner visual review.

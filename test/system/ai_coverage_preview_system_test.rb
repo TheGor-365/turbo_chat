@@ -168,33 +168,36 @@ class AiCoveragePreviewSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(*original_size) if original_size
   end
 
-  test "draft writing style uses the same full-width summary control as room settings" do
+  test "canonical draft style grid fits its section without a room duplicate" do
     room = private_room
     login(users(:one))
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       visit room_path(room, ui_locale: :en)
       click_button "Edit unsent message"
-      assert_selector "#ai-draft-panel .sd-ai-style-details > summary.sd-ai-room-style-summary"
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5, visible: true
+      assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
       draft_geometry = page.evaluate_script(<<~JS)
         (() => {
           const panel = document.querySelector("#ai-draft-panel")
           const container = panel.querySelector(".sd-ai-ui-section--styles")
-          const details = container.querySelector(".sd-ai-style-details")
-          const summary = details.querySelector("summary")
-          const parent = details.getBoundingClientRect()
-          const bounds = summary.getBoundingClientRect()
-          return { fills: Math.abs(bounds.width - parent.width) < 2,
-            nativeMarker: getComputedStyle(summary, "::marker").content,
-            chevron: getComputedStyle(summary, "::after").content }
+          const grid = container.querySelector(".sd-ai-draft-presets")
+          const parent = container.getBoundingClientRect()
+          const bounds = grid.getBoundingClientRect()
+          const css = getComputedStyle(container)
+          const contentWidth = container.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+          const cards = Array.from(grid.children).map(el => el.getBoundingClientRect())
+          return { fills: Math.abs(bounds.width - contentWidth) <= 2,
+            contained: bounds.left >= parent.left - 1 && bounds.right <= parent.right + 1,
+            noOverflow: grid.scrollWidth <= grid.clientWidth + 1,
+            cardsFit: cards.length === 5 && cards.every(card => card.width > 0 &&
+              card.left >= bounds.left - 1 && card.right <= bounds.right + 1) }
         })()
       JS
-      assert_equal true, draft_geometry.fetch("fills"), draft_geometry.inspect
-      assert_equal true, draft_geometry.fetch("chevron").include?("⌄"), draft_geometry.inspect
-      find("#ai-draft-panel .sd-ai-style-details > summary").click
-      assert_selector "#ai-draft-panel .sd-ai-style-details[open]"
-      find("#ai-draft-panel .sd-ai-style-details > summary").click
+      draft_geometry.each { |name, ok| assert_equal true, ok, "#{name}: #{draft_geometry.inspect}" }
       click_button "Room settings"
-      assert_selector "#ai-room-settings .sd-ai-room-style-picker > summary.sd-ai-room-style-summary"
+      assert_selector "#ai-room-settings[open]"
+      assert_no_selector "#ai-room-settings .sd-ai-room-style-picker", visible: :all
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
     end
   end
 

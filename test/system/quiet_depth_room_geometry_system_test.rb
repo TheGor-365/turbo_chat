@@ -72,20 +72,23 @@ class QuietDepthRoomGeometrySystemTest < ApplicationSystemTestCase
     click_button "Edit unsent message"
     click_button "Room settings"
     assert_selector "#ai-room-settings[open]", wait: 10
+    assert_selector "#ai-room-settings .sd-ai-room-group--options", visible: true
+    assert_selector "#ai-room-settings .sd-room-settings-more", visible: true
+    assert_no_selector "#ai-room-settings .sd-ai-experience-profiles", visible: :all
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
 
     metrics = page.evaluate_script(<<~JS)
       (() => {
         const box = selector => document.querySelector(selector).getBoundingClientRect()
         const dialog = box("#ai-room-settings")
-        // D3.1 removed the duplicate profile/language/style snapshot.
-        // The canonical settings content is now the alignment baseline.
         const content = box("#ai-room-settings .sd-room-settings-content")
-        const quickSettings = box("#ai-room-settings .sd-ai-experience-profiles")
-        // Instruction revisions are now visible only in their own task pane.
-        const sectionsAligned = [quickSettings].every(rect =>
-          Math.abs(rect.left - content.left) <= 4 &&
-          Math.abs(rect.width - content.width) <= 4)
-        const selectors = [".sd-room-settings-content"]
+        // UX2 moved personal controls to Message settings. Measure the
+        // actual remaining room zones, not the deleted profile section.
+        const selectors = [".sd-room-settings-content", ".sd-ai-room-group--options", ".sd-room-settings-more"]
+        const sectionsAligned = selectors.slice(1).map(selector =>
+          box("#ai-room-settings " + selector)).every(rect =>
+            Math.abs(rect.left - content.left) <= 4 &&
+            Math.abs(rect.width - content.width) <= 4)
         return {
           sectionsAligned,
           widths: selectors.map(selector => {
