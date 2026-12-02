@@ -25,4 +25,4 @@ jobs:
       - name: Validate all locale YAML before Rails boot
         run: ruby script/check_locale_syntax.rb
 
-# AI settings feature branch: explicit CI validation via authenticated push.
+# AI settings feature branch: validate consolidated UI regression contracts.

@@ -74,4 +74,4 @@ jobs:
         if: always()
         run: docker compose down --remove-orphans
 
-# AI settings feature branch: explicit CI validation via authenticated push.
+# AI settings feature branch: validate consolidated UI regression contracts.
