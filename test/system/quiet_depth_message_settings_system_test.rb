@@ -19,9 +19,10 @@ class QuietDepthMessageSettingsSystemTest < ApplicationSystemTestCase
     reservation_count = AiUsageReservation.count
     assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts, #ai-draft-panel .sd-ai-style-details", visible: :all
     assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5, visible: true
-    assert_selector "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
+    assert_selector "#ai-draft-panel .sd-writing-translation-action [data-ai-draft-target='translateButton']", count: 1
     within("#ai-draft-panel .sd-ai-draft-presets") { click_button "Friendly" }
-    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
+    assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
+    assert_no_selector "#ai-draft-panel .sd-ai-style-summary", visible: :all
     assert_selector "#ai-draft-panel .sd-ai-draft-presets [aria-pressed='true']", count: 1
     within("#ai-draft-panel .sd-ai-draft-presets") { click_button "Technical Summary" }
     assert_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='technical_summary'][aria-pressed='true']"

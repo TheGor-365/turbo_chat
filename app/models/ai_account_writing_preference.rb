@@ -18,8 +18,9 @@ class AiAccountWritingPreference < ApplicationRecord
   validate :selected_profile_matches_style
 
   def public_snapshot
-    { profile_id: profile_id, writing_style: writing_style,
-      language: language, tone: tone }
+    AiWorkspace::WritingPreferenceLayers.normalize_legacy_translation(
+      { profile_id: profile_id, writing_style: writing_style,
+        language: language, tone: tone })
   end
 
   private

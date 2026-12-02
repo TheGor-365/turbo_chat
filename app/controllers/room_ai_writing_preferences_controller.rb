@@ -34,7 +34,7 @@ class RoomAiWritingPreferencesController < ApplicationController
     return head :unprocessable_entity unless attributes[:profile_id].nil? ||
       AiRoomWritingPreference::PROFILE_IDS.include?(attributes[:profile_id])
     return head :unprocessable_entity unless
-      AiRoomWritingPreference::STYLE_IDS.include?(attributes[:writing_style]) &&
+      AiRoomWritingPreference::WRITING_STYLE_IDS.include?(attributes[:writing_style]) &&
       AiRoomWritingPreference::LANGUAGES.include?(attributes[:language]) &&
       AiRoomWritingPreference::TONES.include?(attributes[:tone])
 

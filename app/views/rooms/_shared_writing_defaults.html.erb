@@ -5,7 +5,6 @@
          data-shared-writing-defaults-messages-value="<%= t("ui.shared_writing_defaults.messages").to_json %>"
          aria-labelledby="shared-writing-defaults-title">
   <div class="sd-ai-ui-heading"><span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 19) %></span><div><h4 id="shared-writing-defaults-title"><%= t("ui.shared_writing_defaults.title") %></h4></div></div>
-  <p class="sd-writing-scope-note"><%= t("ui.shared_writing_defaults.description") %></p>
   <p class="sd-shared-defaults-status" role="status" data-shared-writing-defaults-target="status"><%= t("ui.shared_writing_defaults.messages.loading") %></p>
   <div data-shared-writing-defaults-target="fields" hidden>
     <div class="sd-shared-defaults-grid">
@@ -21,7 +20,7 @@
     <div class="sd-shared-defaults-field"><label for="shared-default-style"><span class="sd-ai-select-caption"><%= sd_icon("palette", size: 16) %><%= t("ui.chat_compose.writing_style") %></span></label>
     <select data-controller="ui-select" id="shared-default-style" class="sd-account-input" disabled
             data-shared-writing-defaults-target="style" data-action="change->shared-writing-defaults#styleChanged">
-      <% AiRoomWritingPreference::STYLE_IDS.each do |id| %>
+      <% AiRoomWritingPreference::WRITING_STYLE_IDS.each do |id| %>
         <option value="<%= id %>"><%= t("ui.chat_compose.#{id}") %></option>
       <% end %>
     </select></div>

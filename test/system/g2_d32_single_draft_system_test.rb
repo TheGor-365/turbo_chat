@@ -41,21 +41,20 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
     assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5, visible: true
     assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
     assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
-    assert_selector "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
+    assert_selector "#ai-draft-panel .sd-writing-translation-action [data-ai-draft-target='translateButton']", count: 1
     assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
 
     grid = "#ai-draft-panel .sd-ai-draft-presets"
     find("#{grid} button[data-preset-id='friendly']").click
     assert_selector "#{grid} button[data-preset-id='friendly'][aria-pressed='true']"
     assert_selector "#{grid} button[aria-pressed='true']", count: 1
-    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
+    assert_no_selector "#ai-draft-panel .sd-ai-style-summary", visible: :all
     assert_field "chat-text", with: original
 
     find("#{grid} button[data-preset-id='concise']").click
     assert_selector "#{grid} button[data-preset-id='concise'][aria-pressed='true']"
     assert_selector "#{grid} button[data-preset-id='friendly'][aria-pressed='false']"
     assert_selector "#{grid} button[aria-pressed='true']", count: 1
-    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Concise"
     assert_selector "#{grid} > button", count: 5, visible: true
 
     find("#ai-draft-panel [data-workspace-tab='room']").click
@@ -118,7 +117,7 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
             const dialogue = sheet.querySelector(".sd-ai-dialogue-workflows__actions")
             const visible = Array.from(dialogue.children).filter(
               el => getComputedStyle(el).display !== "none")
-            const style = sheet.querySelector(".sd-ai-style-summary")
+            const style = sheet.querySelector(".sd-ai-draft-presets")
             const cols = el => getComputedStyle(el).gridTemplateColumns.trim().split(/\\s+/).length
             const actionTiles = Array.from(actions.children).filter(
               el => el !== custom && getComputedStyle(el).display !== "none")
@@ -129,7 +128,7 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
               directReplyWidth: actionButton?.getBoundingClientRect().width,
               dialogueColumns: cols(dialogue), dialogueWidths: visible.map(
                 el => el.getBoundingClientRect().width),
-              styleList: getComputedStyle(style).listStyleType}
+              styleCount: style.children.length}
           })()
         JS
         assert_equal 3, metrics.fetch("actionColumns"), metrics.inspect
@@ -140,7 +139,7 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
         assert_equal 3, metrics.fetch("dialogueColumns"), metrics.inspect
         assert_equal 3, metrics.fetch("dialogueWidths").length, metrics.inspect
         assert_operator metrics.fetch("dialogueWidths").max - metrics.fetch("dialogueWidths").min, :<=, 2
-        assert_equal "none", metrics.fetch("styleList")
+        assert_equal 5, metrics.fetch("styleCount")
         assert_equal 0, room.messages.count
       end
     end

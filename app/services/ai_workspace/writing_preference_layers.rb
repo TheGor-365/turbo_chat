@@ -14,9 +14,17 @@ module AiWorkspace
       layers.each_value { |snapshot| validate!(snapshot) unless snapshot.nil? }
       source, snapshot = layers.to_a.reverse.find { |_, value| !value.nil? } ||
         ["system", DEFAULTS]
+      snapshot = normalize_legacy_translation(snapshot)
       effective = snapshot.transform_values { |value| value.is_a?(String) ? value.dup.freeze : value }.freeze
       Result.new(effective: effective, source: source.freeze,
         origins: FIELDS.to_h { |field| [field, source] }.freeze).freeze
+    end
+
+    # Read compatibility only: preserve language/tone and scope, never
+    # mutate the legacy record or infer the lost previous style.
+    def self.normalize_legacy_translation(snapshot)
+      return snapshot unless snapshot[:writing_style] == "translate_preserving_tone"
+      snapshot.merge(profile_id: nil, writing_style: "polish_clarity")
     end
 
     def self.validate!(snapshot)

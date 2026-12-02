@@ -57,6 +57,7 @@ class AccountAiWritingPreferencesControllerTest < ActionDispatch::IntegrationTes
     invalid = [
       options.merge(automatic_send: "true"),
       options.merge(writing_style: "dangerous_system_prompt"),
+      options.merge(profile_id: nil, writing_style: "translate_preserving_tone"),
       options.merge(profile_id: "admin"),
       options.merge(language: "xx"),
       options.merge(tone: "owner"),

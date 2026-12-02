@@ -22,6 +22,9 @@ module AiWorkspace
               attributes.instance_of?(Hash) && attributes.keys.to_set == WritingPreferenceLayers::FIELDS.to_set
             raise Errors::InvalidPreset, "Invalid shared preference request."
           end
+          unless AiRoomWritingPreference::WRITING_STYLE_IDS.include?(attributes[:writing_style])
+            raise Errors::InvalidPreset, "Translation is a request operation, not a writing preference."
+          end
           WritingPreferenceLayers.resolve(shared: attributes)
           record = AiRoomSharedWritingPreference.find_or_initialize_by(room_id: room.id)
           raise Conflict unless record.revision == expected_revision

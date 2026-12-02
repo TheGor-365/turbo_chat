@@ -32,7 +32,7 @@ export default class extends Controller {
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
-    "translationControls", "targetLocale",
+    "translationControls", "targetLocale", "translateButton", "profileCurrent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
     "replyButton", "replyLabel", "contextSources",
     "taskControls", "taskSelect", "taskButton", "taskLabel", "contextAvailability",
@@ -370,8 +370,9 @@ export default class extends Controller {
       const saved = key ? JSON.parse(window.localStorage.getItem(key) || "null") : null
       if (!saved || typeof saved !== "object" || Array.isArray(saved)) return
       const allowed = this.presetTargets.map(button => button.dataset.presetId)
-      if (typeof saved.preset === "string" && allowed.includes(saved.preset)) {
-        this.selectedPresetId = saved.preset
+      const savedStyle = saved.preset === TRANSLATION_ID ? "polish_clarity" : saved.preset
+      if (typeof savedStyle === "string" && allowed.includes(savedStyle)) {
+        this.selectedPresetId = savedStyle
         this.hasSavedPreset = true
         // Pre-profile local settings remain a deliberate custom style.
         this.selectedProfileId = null
@@ -411,6 +412,9 @@ export default class extends Controller {
 
   applyServerWritingPreference(saved) {
       if (!saved || Array.isArray(saved) || typeof saved !== "object") return false
+      // Legacy translation snapshots were saved as a style. Read them as
+      // the neutral writing fallback; never rewrite a row simply by opening UI.
+      if (saved.writing_style === TRANSLATION_ID) saved = {...saved, writing_style: "polish_clarity", profile_id: null}
       const styleAllowed = this.presetTargets.some(button => button.dataset.presetId === saved.writing_style)
       const profileAllowed = saved.profile_id === null ||
         this.profileTargets.some(button => button.dataset.profileId === saved.profile_id &&
@@ -487,7 +491,10 @@ export default class extends Controller {
       profile_id: this.selectedProfileId, writing_style: this.selectedPresetId,
       language: this.selectedLanguage, tone: this.selectedTone
     }
-    if (this.hasRoomSyncStatusTarget) this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
+    if (this.hasRoomSyncStatusTarget) {
+      this.roomSyncStatusTarget.classList.add("sd-visually-hidden")
+      this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
+    }
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
       const csrf = document.querySelector("meta[name='csrf-token']")?.content
       if (!csrf) throw new Error("Missing CSRF protection")
@@ -517,6 +524,7 @@ export default class extends Controller {
           this.hasRoomSyncStatusTarget) {
         const status = /^HTTP [1-5][0-9]{2}$/.test(error?.message || "") ?
           " (" + error.message + ")" : ""
+        this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
         this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.localOnly + status
       }
       return false
@@ -555,7 +563,10 @@ export default class extends Controller {
     const url = this.element.dataset.aiDraftRoomPreferenceUrl
     const serial = ++this.preferenceSaveSerial
     this.resetRoomDefaultsTarget.disabled = true
-    if (this.hasRoomSyncStatusTarget) this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
+    if (this.hasRoomSyncStatusTarget) {
+      this.roomSyncStatusTarget.classList.add("sd-visually-hidden")
+      this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
+    }
     // Serialize after any pending preference PATCH, so no delayed write can
     // recreate the very room override that the user explicitly removed.
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
@@ -598,6 +609,7 @@ export default class extends Controller {
       if (serial !== this.preferenceSaveSerial || !this.element.isConnected) return
       this.resetRoomDefaultsTarget.disabled = false
       if (this.hasRoomSyncStatusTarget) {
+        this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
         this.roomSyncStatusTarget.textContent =
           this.roomPreferenceCopyValue.localOnly + " (" + (error?.message || "error") + ")"
       }
@@ -633,6 +645,7 @@ export default class extends Controller {
     const active = this.profileTargets.find(item =>
       item.dataset.profileId === this.selectedProfileId)
     const name = active?.textContent?.trim()
+    if (this.hasProfileCurrentTarget) this.profileCurrentTarget.textContent = name || this.profileCurrentTarget.dataset.custom || this.aiText("experience_profile_custom")
     this.profileSummaryTarget.textContent = name
       ? this.aiText("experience_profile_active", {name})
       : this.aiText("experience_profile_custom")
@@ -1073,11 +1086,6 @@ export default class extends Controller {
         option => option.value === this.selectedLanguage)
       this.roomSummaryLanguageTarget.textContent = language?.textContent?.trim() || this.selectedLanguage
     }
-    if (this.hasTranslationControlsTarget) {
-      const translating = this.selectedPresetId === TRANSLATION_ID
-      this.translationControlsTarget.hidden = !translating
-      this.targetLocaleTarget.disabled = !translating
-    }
     if (this.hasGenerateLabelTarget && !this.generating) {
       this.generateLabelTarget.textContent =
         this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",translate_preserving_tone:"gen_translate",technical_summary:"gen_summary"}[this.selectedPresetId] || "gen_polish")
@@ -1207,11 +1215,15 @@ export default class extends Controller {
       // A reviewed contextual suggestion can be refined with another,
       // separately authorized own-draft Grok request before Apply.
       this.generateButtonTarget.hidden = false
-      const translationReady = this.selectedPresetId !== TRANSLATION_ID ||
-        (this.hasTargetLocaleTarget && SUPPORTED_LANGUAGES.includes(this.targetLocaleTarget.value))
       this.generateButtonTarget.disabled = this.element.dataset.personalAiEnabled !== "true" || this.generating || this.panelTarget.hidden ||
-        !validCopy || !translationReady ||
+        !validCopy || this.sourceText === null || this.bodyTarget.value !== this.sourceText
+    }
+    if (this.hasTranslateButtonTarget && this.hasTargetLocaleTarget) {
+      const unavailable = !this.hasGenerateButtonTarget || this.element.dataset.personalAiEnabled !== "true" ||
+        this.generating || this.panelTarget.hidden || !validCopy ||
         this.sourceText === null || this.bodyTarget.value !== this.sourceText
+      this.targetLocaleTarget.disabled = !this.hasGenerateButtonTarget || this.generating
+      this.translateButtonTarget.disabled = unavailable || !SUPPORTED_LANGUAGES.includes(this.targetLocaleTarget.value)
     }
     const contextCopySafe = this.sourceText !== null &&
       this.bodyTarget.value === this.sourceText &&
@@ -1275,14 +1287,27 @@ export default class extends Controller {
     }
   }
 
-  async generate() {
-    // The single-purpose button gives request-specific approval; cost and
-    // data disclosure are in Details. No persistent spend consent exists.
+  generate() {
+    return this.generateOwnDraft(this.selectedPresetId, this.hasGenerateButtonTarget ? this.generateButtonTarget : null)
+  }
+
+  translate() {
+    return this.generateOwnDraft(TRANSLATION_ID, this.hasTranslateButtonTarget ? this.translateButtonTarget : null)
+  }
+
+  clearTranslationTarget() {
+    if (!this.hasTargetLocaleTarget) return
+    this.targetLocaleTarget.value = ""
+    this.targetLocaleTarget.dispatchEvent(new Event("ui-select:sync"))
+  }
+
+  async generateOwnDraft(selectedPreset, trigger) {
+    // An explicit operation, never a saved writing style or spend consent.
     if (this.element.dataset.personalAiEnabled !== "true" || !this.hasGenerateButtonTarget || this.generating ||
-      this.generateButtonTarget.disabled) return
+      !trigger || trigger.disabled) return
     const draft = this.editorTarget.value
     const priorBody = this.bodyTarget.value
-    const selectedPreset = this.selectedPresetId
+    const priorStyle = this.selectedPresetId
     const selectedLocale = selectedPreset === TRANSLATION_ID ? this.targetLocaleTarget.value : null
     if (!Object.hasOwn(GENERATE_LABELS, selectedPreset)) return
     if (selectedPreset === TRANSLATION_ID && !SUPPORTED_LANGUAGES.includes(selectedLocale)) return
@@ -1323,11 +1348,12 @@ export default class extends Controller {
       // Human typing or changing room/preset wins over a late response.
       if (this.panelTarget.hidden || this.bodyTarget.value !== priorBody ||
         this.editorTarget.value !== draft ||
-        this.selectedPresetId !== selectedPreset ||
+        this.selectedPresetId !== priorStyle ||
         (selectedPreset === TRANSLATION_ID && this.targetLocaleTarget.value !== selectedLocale)) {
         this.setStatus(this.aiText("manual_late"))
         return
       }
+      if (selectedPreset === TRANSLATION_ID) this.clearTranslationTarget()
       const reportedCost = String(result.cost_usd ?? "unknown")
       if (this.hasProviderCostTarget) {
         this.providerCostTarget.textContent = this.aiText("reported_cost") + reportedCost
@@ -2236,6 +2262,7 @@ export default class extends Controller {
   }
 
   finishClose() {
+    this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()
     this.panelTarget.hidden = true
@@ -2262,6 +2289,7 @@ export default class extends Controller {
 
   submitEnd(event) {
     if (!event.detail.success) return
+    this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()
     this.undoRecord = null

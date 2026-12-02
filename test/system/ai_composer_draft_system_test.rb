@@ -45,7 +45,6 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-draft-presets button", count: 5
     click_button "Friendly"
     assert_selector ".sd-ai-draft-presets button[data-preset-id='friendly'][aria-pressed='true']"
-    assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
     assert_field "Editable working copy", with: original
     click_button "Reload from message"
     assert_field "Editable working copy", with: original
@@ -459,8 +458,8 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_operator mobile_editor["clientHeight"], :<=, 824
     assert_equal "auto", page.evaluate_script(
       "getComputedStyle(document.querySelector('#ai-draft-panel')).overflowY")
-    assert_selector "#ai-draft-panel .sd-ai-style-summary strong"
-    assert_no_selector "#ai-draft-panel .sd-ai-style-summary .sd-icon", visible: :all
+    assert_no_selector "#ai-draft-panel .sd-ai-style-summary", visible: :all
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
     assert_field "chat-text", with: "A draft that must remain unchanged"
     assert_equal before, room.messages.count
   ensure

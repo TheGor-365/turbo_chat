@@ -122,8 +122,8 @@
           <label for="account-ai-style">
             <span class="sd-ai-select-caption"><%= sd_icon("palette", size: 16) %><%= t("ui.chat_compose.writing_style") %></span>
             <%= ai.select :writing_style,
-              AiRoomWritingPreference::STYLE_IDS.map { |id| [t("ui.chat_compose.#{id}"), id] },
-              { selected: (saved_ai_defaults&.writing_style || "polish_clarity") },
+              AiRoomWritingPreference::WRITING_STYLE_IDS.map { |id| [t("ui.chat_compose.#{id}"), id] },
+              { selected: (saved_ai_defaults&.public_snapshot&.fetch(:writing_style) || "polish_clarity") },
               { id: "account-ai-style", data: { controller: "ui-select",
                 account_writing_preferences_target: "style",
                 action: "change->account-writing-preferences#styleChanged" } } %>

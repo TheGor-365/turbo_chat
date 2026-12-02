@@ -253,7 +253,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_operator metrics["right"], :<=, metrics["roomRight"]
       assert_operator metrics["height"], :<, metrics["viewportHeight"] * 0.85
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-preset-glyph", count: 6
+      assert_selector "#ai-draft-panel .sd-ai-preset-glyph", count: 5
       find("#ai-draft-panel .sd-ai-draft-presets [data-preset-id='polish_clarity']").send_keys(:escape)
       assert_selector "#ai-draft-panel[hidden]", visible: :all
       assert_selector ".sd-ai-sheet-backdrop[hidden]", visible: :all
@@ -379,11 +379,11 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       assert_no_selector "#ai-room-settings .sd-ai-room-group--style", visible: :all
       open_personal_writing_from_room
-      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Polish / Clarity"
+      assert_selector "#ai-draft-panel [data-preset-id='polish_clarity'][aria-pressed='true']"
       within "#ai-draft-panel .sd-ai-draft-presets" do
         click_button "Friendly"
       end
-      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
+      assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
       assert_equal 0, room.messages.count
     end
   ensure

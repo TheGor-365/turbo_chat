@@ -569,9 +569,6 @@
         <%= sd_icon("mic", size: 19) %>
       </button>
 
-      <span class="sd-composer-human-icon" title="<%= t("ui.chat_compose.quick.humanIdentity") %>" aria-hidden="true">
-        <%= sd_icon("pencil", size: 14) %>
-      </span>
       <div class="sd-composer-editor-field">
 <%= f.text_area :body, id: "chat-text", class: "sd-composer-input msg-content sd-composer-multiline",
           rows: 1, placeholder: t("ui.chat_compose.write_message"), autocomplete: "off",
@@ -1015,10 +1012,6 @@
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("palette", size: 19) %></span>
           <div><h4 id="ai-draft-style-heading"><%= t("ui.chat_compose.writing_style") %></h4></div>
         </div>
-        <p class="sd-writing-scope-note"><strong><%= t("ui.writing_settings_scope.personal_title") %></strong> — <%= t("ui.writing_settings_scope.personal_note") %></p>
-        <p class="sd-ai-style-summary sd-writing-current">
-          <%= t("ui.chat_compose.current") %> <strong data-ai-draft-target="styleLabel"><%= t("ui.chat_compose.polish_clarity") %></strong>
-        </p>
         <div class="sd-ai-draft-presets sd-ai-room-presets" role="group" aria-label="<%= t("ui.chat_compose.presets") %>">
           <% AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.id == "translate_preserving_tone" }.each_with_index do |preset, index| %>
             <button type="button" class="sd-ai-draft-preset" data-ai-draft-target="preset"
@@ -1050,8 +1043,8 @@
           </label>
         </div>
         <div class="sd-ai-room-preference-actions">
-          <p class="sd-ai-room-preference-sync" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
-          <p class="sd-ai-room-preference-origin" data-ai-draft-target="preferenceOrigin"
+          <p class="sd-ai-room-preference-sync sd-visually-hidden" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
+          <p class="sd-ai-room-preference-origin sd-visually-hidden" data-ai-draft-target="preferenceOrigin"
              data-room="<%= t("ui.account_ai_defaults.origin_room") %>"
              data-shared="<%= t("ui.account_ai_defaults.origin_shared") %>"
              data-account="<%= t("ui.account_ai_defaults.origin_account") %>"
@@ -1065,7 +1058,7 @@
           </button>
         </div>
           <details class="sd-writing-profile-options">
-            <summary><%= t("ui.account_ai_defaults.profile") %></summary>
+            <summary><span><%= t("ui.account_ai_defaults.profile") %></span><strong data-ai-draft-target="profileCurrent" data-custom="<%= t("ui.account_ai_defaults.custom") %>"><%= t("ui.account_ai_defaults.custom") %></strong><%= sd_icon("chevron-down", size: 15) %></summary>
         <div class="sd-ai-experience-profiles__choices" role="group" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
           <% AiWorkspace::ConversationExperienceV1::PROFILES.each_key do |profile_id| %>
             <button type="button" class="sd-ai-experience-profiles__choice"
@@ -1081,31 +1074,26 @@
         <p class="sd-ai-experience-profiles__status sd-visually-hidden" data-ai-draft-target="profileSummary" aria-live="polite"></p>
           </details>
         </div>
-        <div class="sd-writing-translation-action">
-          <button type="button" class="sd-ai-draft-preset sd-writing-translate" data-ai-draft-target="preset"
-                  data-action="click->ai-draft#choosePreset" data-preset-id="translate_preserving_tone"
-                  aria-pressed="false" aria-label="<%= t("ui.chat_compose.translate_preserving_tone") %>">
-            <span class="sd-ai-preset-glyph"><%= sd_icon("globe", size: 20) %></span>
-            <span class="sd-ai-preset-name"><%= t("ui.chat_compose.translate_preserving_tone") %></span>
-          </button>
-          <small><%= t("ui.writing_settings_scope.outgoing_translation") %></small>
-        </div>
       </section>
       <section class="sd-ai-ui-section sd-ai-ui-section--working" aria-label="<%= t("ui.chat_compose.working_section") %>">
         <div class="sd-ai-ui-heading">
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("file-pen-line", size: 19) %></span>
           <div><h4><%= t("ui.chat_compose.working_copy") %></h4></div>
         </div>
-      <div class="sd-ai-translation-controls" data-ai-draft-target="translationControls" hidden>
+      <div class="sd-ai-translation-controls sd-writing-translation-action" data-ai-draft-target="translationControls">
         <label for="ai-draft-target-locale"><%= sd_icon("globe", size: 16) %> <%= t("ui.chat_compose.translate_to") %></label>
         <select data-controller="ui-select" id="ai-draft-target-locale" data-ai-draft-target="targetLocale"
-                data-action="change->ai-draft#changeTargetLocale" disabled
+                data-action="change->ai-draft#changeTargetLocale"
                 aria-label="<%= t("ui.chat_compose.target_lang") %>">
           <option value=""><%= t("ui.chat_compose.choose_lang") %></option>
           <option value="en">English</option>
           <option value="ru">Русский</option>
           <option value="hy">Հայերեն</option>
         </select>
+        <button type="button" class="sd-ai-generate-button sd-writing-translate" data-ai-draft-target="translateButton"
+                data-action="click->ai-draft#translate" disabled>
+          <%= sd_icon("globe", size: 16) %> <span><%= t("ui.chat_runtime.ai.gen_translate") %></span>
+        </button>
       </div>
       <div class="sd-ai-draft-result" data-ai-draft-target="result" hidden>
         <div class="sd-ai-compare-original" data-ai-draft-target="comparison" hidden>

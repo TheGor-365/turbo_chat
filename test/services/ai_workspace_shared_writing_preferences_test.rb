@@ -39,6 +39,7 @@ class AiWorkspaceSharedWritingPreferencesTest < ActiveSupport::TestCase
     assert_no_difference "AiRoomSharedWritingPreference.count" do
       assert_raises(AiWorkspace::Errors::InvalidPreset) { write(@owner, 0, @attributes.merge(editor_id: @outsider.id)) }
       assert_raises(AiWorkspace::Errors::InvalidPreset) { write(@owner, 0, @attributes.merge(language: "xx")) }
+      assert_raises(AiWorkspace::Errors::InvalidPreset) { write(@owner, 0, @attributes.merge(profile_id: nil, writing_style: "translate_preserving_tone")) }
       assert_raises(AiWorkspace::Errors::InvalidPreset) { write(@owner, "0") }
     end
   end

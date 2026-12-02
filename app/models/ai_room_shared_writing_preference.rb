@@ -15,8 +15,9 @@ class AiRoomSharedWritingPreference < ApplicationRecord
   validate :profile_matches_style
 
   def public_snapshot
-    { profile_id: profile_id, writing_style: writing_style,
-      language: language, tone: tone }
+    AiWorkspace::WritingPreferenceLayers.normalize_legacy_translation(
+      { profile_id: profile_id, writing_style: writing_style,
+        language: language, tone: tone })
   end
 
   # First persisted snapshot has API revision 1; absence has revision 0.

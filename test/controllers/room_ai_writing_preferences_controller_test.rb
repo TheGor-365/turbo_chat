@@ -56,6 +56,7 @@ class RoomAiWritingPreferencesControllerTest < ActionDispatch::IntegrationTest
     invalid = [
       preference.merge(allow_auto_send: true),
       preference.merge(writing_style: "malicious_system_prompt"),
+      preference.merge(profile_id: nil, writing_style: "translate_preserving_tone"),
       preference.merge(profile_id: "admin"),
       preference.merge(language: "xx"),
       preference.merge(tone: "authorize_paid_requests"),

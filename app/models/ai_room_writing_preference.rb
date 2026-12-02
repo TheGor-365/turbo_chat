@@ -9,6 +9,9 @@ class AiRoomWritingPreference < ApplicationRecord
 
   PROFILE_IDS = AiWorkspace::ConversationExperienceV1::PROFILES.keys.freeze
   STYLE_IDS = AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:writing_style)
+  # Legacy translation IDs remain readable in existing rows; new UI/API
+  # writing preferences use the five actual styles only.
+  WRITING_STYLE_IDS = STYLE_IDS.reject { |id| id == "translate_preserving_tone" }.freeze
   LANGUAGES = AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language)
   TONES = AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone)
 
@@ -20,14 +23,15 @@ class AiRoomWritingPreference < ApplicationRecord
   validate :selected_profile_matches_style
 
   def public_snapshot
-    { profile_id: profile_id, writing_style: writing_style,
-      language: language, tone: tone }
+    AiWorkspace::WritingPreferenceLayers.normalize_legacy_translation(
+      { profile_id: profile_id, writing_style: writing_style,
+        language: language, tone: tone })
   end
 
   def experience
     AiWorkspace::ConversationExperienceV1.resolve(
       profile_id: profile_id || "universal",
-      room: { writing_style: writing_style, language: language, tone: tone }
+      room: public_snapshot.slice(:writing_style, :language, :tone)
     )
   end
 

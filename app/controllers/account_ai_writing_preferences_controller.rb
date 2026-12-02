@@ -24,7 +24,7 @@ class AccountAiWritingPreferencesController < ApplicationController
     return head :unprocessable_entity unless attrs[:profile_id].nil? ||
       AiAccountWritingPreference::PROFILE_IDS.include?(attrs[:profile_id])
     return head :unprocessable_entity unless
-      AiAccountWritingPreference::STYLE_IDS.include?(attrs[:writing_style]) &&
+      AiRoomWritingPreference::WRITING_STYLE_IDS.include?(attrs[:writing_style]) &&
       AiAccountWritingPreference::LANGUAGES.include?(attrs[:language]) &&
       AiAccountWritingPreference::TONES.include?(attrs[:tone])
 

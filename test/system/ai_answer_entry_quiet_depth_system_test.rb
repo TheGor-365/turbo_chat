@@ -310,7 +310,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       language.dispatchEvent(new Event('ui-select:sync'))
     JS
     assert_selector ".sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+      text: "Saved to your account for this room", visible: :all, wait: 10
     assert_equal "business",
       AiRoomWritingPreference.find_by!(room: @room, user: @alice).profile_id
     assert_equal "professional_client_reply",
@@ -401,6 +401,12 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       visible: :all, wait: 10
     assert_selector ".sd-ai-context-studio__board .sd-ai-context-board__row",
       count: 5, wait: 10
+    columns = page.evaluate_script(<<~JS)
+      Array.from(document.querySelectorAll(".sd-ai-context-board__selection"),
+        el => el.getBoundingClientRect().left)
+    JS
+    assert_equal 5, columns.length
+    assert_operator columns.max - columns.min, :<=, 1, columns.inspect
     assert_selector ".sd-ai-context-studio__stats .sd-ai-context-stat",
       count: 4, wait: 10
     assert_equal 0, AiUsageReservation.count

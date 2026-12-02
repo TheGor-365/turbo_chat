@@ -43,7 +43,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-caption", count: 5
       assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
       assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
-      assert_selector "#ai-draft-panel .sd-writing-translation-action [data-preset-id='translate_preserving_tone']", count: 1
+      assert_selector "#ai-draft-panel .sd-writing-translation-action [data-ai-draft-target='translateButton']", count: 1
       assert_selector "#ai-draft-panel .sd-ai-ui-section--actions", text: "AI actions"
       assert_selector "#ai-draft-panel .sd-ai-ui-action-grid .sd-ai-custom-instructions"
       # Context Studio owns visible source selection; legacy H3 evidence DOM is
@@ -79,8 +79,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
         click_button "Friendly"
       end
       assert_selector "#ai-draft-panel button[data-preset-id='friendly'][aria-pressed='true']"
-      assert_selector "#ai-draft-panel .sd-ai-style-summary", text: "Friendly"
-      assert_no_selector "#ai-draft-panel .sd-ai-style-summary", text: "Warm and natural"
+      assert_no_selector "#ai-draft-panel .sd-ai-style-summary", visible: :all
 
       click_button "Room settings"
       assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
@@ -276,7 +275,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       click_button "Business"
     end
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+      text: "Saved to your account for this room", visible: :all, wait: 10
     assert_equal "business",
       AiRoomWritingPreference.find_by!(user: users(:one), room: room).profile_id
     assert_equal "professional_client_reply",
@@ -303,7 +302,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       click_button "Development"
     end
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+      text: "Saved to your account for this room", visible: :all, wait: 10
     within("#ai-draft-panel .sd-ai-room-preference-grid") do
       find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__trigger").click
       find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__option",
@@ -313,7 +312,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
         text: "Warm", visible: true).click
     end
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+      text: "Saved to your account for this room", visible: :all, wait: 10
     preference = AiRoomWritingPreference.find_by!(user: users(:one), room: room)
     assert_nil preference.profile_id
     assert_equal "technical_summary", preference.writing_style

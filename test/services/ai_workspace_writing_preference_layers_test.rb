@@ -34,6 +34,14 @@ class AiWorkspaceWritingPreferenceLayersTest < ActiveSupport::TestCase
     assert_equal "ru", result.effective[:language]
   end
 
+  test "legacy translation is normalized on read without altering language tone or stored snapshot" do
+    old = snapshot("hy").merge(profile_id: nil, writing_style: "translate_preserving_tone", tone: "warm")
+    result = AiWorkspace::WritingPreferenceLayers.resolve(personal: old)
+    assert_equal "room", result.source
+    assert_equal({ profile_id: nil, writing_style: "polish_clarity", language: "hy", tone: "warm" }, result.effective)
+    assert_equal "translate_preserving_tone", old[:writing_style]
+  end
+
   test "unknown fields partial snapshots invalid values and mismatched profile are rejected" do
     resolver = AiWorkspace::WritingPreferenceLayers
     [snapshot("xx"), snapshot("en").merge(enabled: true),
