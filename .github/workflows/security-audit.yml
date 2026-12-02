@@ -4,7 +4,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [main, feat/security-baseline-2026-11-03]
+    branches: [main, feat/security-baseline-2026-11-03, feat/ai-personal-policy-2026-11-24]
 
 permissions:
   contents: read
