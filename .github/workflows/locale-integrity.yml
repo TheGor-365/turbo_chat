@@ -24,3 +24,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate all locale YAML before Rails boot
         run: ruby script/check_locale_syntax.rb
+
+# AI settings feature branch: explicit CI validation via authenticated push.

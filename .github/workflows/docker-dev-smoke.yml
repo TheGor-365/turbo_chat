@@ -73,3 +73,5 @@ jobs:
       - name: Stop containers without deleting volumes
         if: always()
         run: docker compose down --remove-orphans
+
+# AI settings feature branch: explicit CI validation via authenticated push.
