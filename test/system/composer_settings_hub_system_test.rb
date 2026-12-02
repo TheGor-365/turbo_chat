@@ -21,7 +21,9 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "QA: no chat message must be sent."
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector ".sd-composer-status-pill", count: 5
+    assert_selector ".sd-composer-status-pill", count: 4
+    assert_no_selector "[data-composer-setting='translation']", visible: :all
+    assert_selector "input[data-incoming-translation-target='toggle']", count: 1, visible: :all
     assert_selector ".sd-composer-status-pill[data-composer-setting='auto'][data-state='locked']"
     assert_selector ".sd-composer-status-pill[data-composer-setting='spelling'][data-state='on']", wait: 10
     find(".sd-composer-status-pill[data-composer-setting='spelling']").click
@@ -82,7 +84,7 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
 
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 5
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 4
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='status'][aria-current='page']"
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='room']", visible: true
     find("#sd-mobile-workspace [data-workspace-tab='plan']").click

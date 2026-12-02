@@ -120,14 +120,13 @@
           ["spelling", "check-check"],
           ["consent", "shield-check"],
           ["contextReady", "users"],
-          ["auto", "zap"],
-          ["translation", "globe"]
+          ["auto", "zap"]
         ].each do |key, symbol| %>
           <button type="button" class="sd-composer-status-pill" data-composer-setting="<%= key %>"
                   data-state="<%= key == 'auto' ? 'locked' : 'pending' %>"
                   data-action="click->composer-settings-hub#activate"
                   data-label="<%= t("ui.composer_hub.#{key}") %>"
-                  data-help="<%= key == 'translation' ? t("ui.composer_hub.translationHelp") : (key == 'consent' ? t("ui.composer_hub.consentHelp") : '') %>"
+                  data-help="<%= key == 'consent' ? t("ui.composer_hub.consentHelp") : '' %>"
                   data-on="<%= t("ui.composer_hub.on") %>"
                   data-off="<%= t("ui.composer_hub.off") %>"
                   data-pending="<%= t("ui.composer_hub.pending") %>"
@@ -464,7 +463,7 @@
         </small>
         <% indicator_groups = [
           ["room", @single_room.is_private? ? [["consent", "shield-check"], ["contextReady", "users"]] : []],
-          ["local", [["spelling", "check-check"], ["translation", "globe"]]]
+          ["local", [["spelling", "check-check"]]]
         ] %>
         <% indicator_groups.each do |scope, indicators| %>
           <% next if indicators.empty? %>
@@ -474,7 +473,7 @@
               <button type="button" class="sd-composer-indicator" data-composer-setting="<%= key %>"
                       data-state="pending" data-action="click->composer-settings-hub#activate"
                       data-label="<%= t("ui.composer_hub.#{key}") %>"
-                      data-help="<%= key == 'translation' ? t("ui.composer_hub.translationHelp") : (key == 'consent' ? t("ui.composer_hub.consentHelp") : '') %>"
+                      data-help="<%= key == 'consent' ? t("ui.composer_hub.consentHelp") : '' %>"
                       data-on="<%= t("ui.composer_hub.on") %>" data-off="<%= t("ui.composer_hub.off") %>"
                       data-pending="<%= t("ui.composer_hub.pending") %>" data-locked="<%= t("ui.composer_hub.locked") %>"
                       aria-label="<%= t("ui.composer_hub.#{key}") %>" aria-pressed="false">

@@ -8,8 +8,7 @@ const SOURCES = {
   spelling: "[data-ai-draft-target='spellToggle']",
   consent: "[data-ai-draft-target='smartReplyToggle']",
   auto: ".sd-ai-room-switch--locked",
-  contextReady: ".msg-form",
-  translation: "[data-incoming-translation-target='toggle']"
+  contextReady: ".msg-form"
 }
 
 export default class extends Controller {
@@ -23,7 +22,6 @@ export default class extends Controller {
     document.addEventListener("change", this.onChange, true)
     document.addEventListener("ai-draft:preferences-saved", this.onRefresh)
     document.addEventListener("ai-room-context:updated", this.onRefresh)
-    document.addEventListener("incoming-translation:preference", this.onChange)
     this.dialog = this.buildConsentDialog()
     this.observers = []
     for (const key of Object.keys(SOURCES)) {
@@ -50,7 +48,6 @@ export default class extends Controller {
     document.removeEventListener("change", this.onChange, true)
     document.removeEventListener("ai-draft:preferences-saved", this.onRefresh)
     document.removeEventListener("ai-room-context:updated", this.onRefresh)
-    document.removeEventListener("incoming-translation:preference", this.onChange)
     this.dialog?.remove()
     this.observers?.forEach(observer => observer.disconnect())
     if (this.initialRefresh) window.clearTimeout(this.initialRefresh)
@@ -58,7 +55,7 @@ export default class extends Controller {
   }
 
   source(key) {
-    // The translation and display controllers may be mounted above the dock.
+    // A setting source may be mounted outside the dock.
     if (key === "contextReady") return this.room
     return (this.room || document).querySelector(SOURCES[key]) ||
       document.querySelector(SOURCES[key])
