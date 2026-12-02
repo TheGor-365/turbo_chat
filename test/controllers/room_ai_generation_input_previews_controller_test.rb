@@ -149,6 +149,8 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_equal compiled.fetch(:model), provider.fetch("model")
     assert_equal compiled.fetch(:request_metadata).deep_stringify_keys, provider.fetch("request_metadata")
     assert_equal 3, provider.dig("request_metadata", "prompt_version")
+    assert_equal "low", provider.dig("request_metadata", "reasoning_effort")
+    assert_equal({ "effort" => "low" }, JSON.parse(compiled.fetch(:body)).fetch("reasoning"))
     assert_includes provider.dig("request_metadata", "system_instruction"), "quote is a price estimate or quotation, not a textual citation"
     assert_includes provider.dig("request_metadata", "system_instruction"), "do not weaken an exclusive restriction into a mere sequence or heading"
     assert_equal JSON.parse(compiled.fetch(:body)).fetch("input").first.fetch("content"),

@@ -53,3 +53,33 @@ constant where possible; do not treat one result as proof of reliability.
 A broader release gate requires additional independent live cases; B03/B04/A01
 remain gated until the next decision. Do not introduce automatic correction,
 second model call, context enablement or a production gate in this slice.
+
+## B02.5 controlled effort comparison (2026-12-02)
+
+Owner offline execution PASS (Ruby 3.4.13, six reference literal checks,
+all counterexample expectations, missing-literal negative control). Exact
+QA runtime SHA unchanged; original schema checksum PASS. Four counterexamples
+pass literal checks (including the no-literal Friendly case) but are human FAIL.
+
+Provider documentation checked 2026-12-02:
+https://docs.x.ai/developers/model-capabilities/text/reasoning — grok-4.3
+Responses API supports none/low/medium, low default. Choose low explicitly,
+not medium or a different model, for a bounded comparison. Feature-branch
+experiment changes professional own-draft effort only, from none to low;
+polish remains low, other presets and contextual/Answer paths unchanged.
+No change to revision 3 prompt text, 800 output limit, 30s read timeout,
+15s open timeout, storage/tools, consent, budget or Send. Existing parser
+extracts assistant output_text, not reasoning items; mock verifies opaque
+reasoning is not exposed. This is not evidence of live reasoning behavior.
+
+Before isolated sync require six exact-code CI workflows green. Then free
+compiler comparison and fresh all-six budget/feature gates, same synthetic
+B02-orders draft, room/actor, model, language/tone and prompt. Explicit owner
+approval for one live click only; no retry, no auto-send, no timeout increase,
+no reserve change. Record candidate, receipt and settlement separately.
+Reasoning can consume output allowance or increase latency; if incomplete or
+uncertain, stop and inspect safe diagnostic codes. No claim of improvement
+until observed, no general reliability claim from one sample. This is a
+reversible experiment, not a production policy decision. If quality does not
+improve sufficiently, return professional effort to none or evaluate an
+alternative separately; keep B03/B04/A01 release gates. No merge/deploy.

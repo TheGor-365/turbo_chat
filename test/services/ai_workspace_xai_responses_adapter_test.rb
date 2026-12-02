@@ -100,7 +100,7 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       assert_equal false, sent.fetch("store")
       assert_equal [], sent.fetch("tools")
       assert_equal 2, sent.fetch("input").size
-      assert_equal({ "effort" => (preset_id == "polish_clarity" ? "low" : "none") }, sent.fetch("reasoning"))
+      assert_equal({ "effort" => (%w[polish_clarity professional_client_reply].include?(preset_id) ? "low" : "none") }, sent.fetch("reasoning"))
     end
   end
 
@@ -118,7 +118,7 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
         calls += 1
         payload = JSON.parse(request.body)
         assert_equal "grok-4.3", payload.fetch("model")
-        assert_equal({"effort" => "none"}, payload.fetch("reasoning"))
+        assert_equal({"effort" => "low"}, payload.fetch("reasoning"))
         assert_equal draft, payload.fetch("input").last.fetch("content")
         assert_includes payload.fetch("input").first.fetch("content"), "Russian"
         assert_includes payload.fetch("input").first.fetch("content"), "professional and businesslike"
@@ -126,12 +126,21 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
         assert_includes payload.fetch("input").first.fetch("content"), "do not weaken an exclusive restriction into a mere sequence or heading"
         assert_equal false, payload.fetch("store")
         assert_equal [], payload.fetch("tools")
-        FakeResponse.new("200", provider_response(text: "Сначала необходимо провести диагностику заказов."))
+        response = JSON.parse(provider_response(text: "Сначала необходимо провести диагностику заказов."))
+        response.fetch("output").unshift({ "type" => "reasoning",
+          "encrypted_content" => "synthetic-opaque-reasoning-not-for-receipt" })
+        FakeResponse.new("200", response.to_json)
       })
     result = adapter.generate!(prepared)
     assert_equal 1, calls
-    assert_equal "none", result.request_metadata.fetch(:reasoning_effort)
+    assert_equal "low", result.request_metadata.fetch(:reasoning_effort)
     assert_equal 3, result.request_metadata.fetch(:prompt_version)
+    assert_equal "Сначала необходимо провести диагностику заказов.", result.text
+    assert_not_includes result.request_metadata.to_json, "synthetic-opaque-reasoning-not-for-receipt"
+    assert_not_includes result.text, "synthetic-opaque-reasoning-not-for-receipt"
+    compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(prepared)
+    assert_equal compiled.fetch(:request_metadata), result.request_metadata
+    assert_equal({ "effort" => "low" }, JSON.parse(compiled.fetch(:body)).fetch("reasoning"))
     assert_includes result.request_metadata.fetch(:system_instruction), "quote is a price estimate or quotation, not a textual citation"
     assert_includes result.request_metadata.fetch(:system_instruction), "do not weaken an exclusive restriction into a mere sequence or heading"
     assert_includes result.request_metadata.fetch(:system_instruction), "must remain a request, not a task or promise by the author"

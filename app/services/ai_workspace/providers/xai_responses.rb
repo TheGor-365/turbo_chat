@@ -47,7 +47,9 @@ module AiWorkspace
       # Callers must independently authorize the prepared input.
       def self.compile_own_draft(prepared)
         draft, prompt = validate_prepared!(prepared)
-        effort = prepared.preset_snapshot.fetch("id") == "polish_clarity" ? "low" : "none"
+        # B02.5 bounded evaluation: change only professional own-draft effort.
+        # This feature-branch experiment is not production acceptance.
+        effort = %w[polish_clarity professional_client_reply].include?(prepared.preset_snapshot.fetch("id")) ? "low" : "none"
         body = JSON.generate(
           model: MODEL,
           input: [
