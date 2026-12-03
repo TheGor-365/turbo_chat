@@ -12,7 +12,7 @@ module AiWorkspace
     VERSION = 1
     Compiled = Struct.new(:version, :mode, :system_instruction, :user_content,
       :fingerprint, :source_ids, :goal_revision, :room_id, :actor_id,
-      :provider_called, :message_sent, keyword_init: true)
+      :provider_called, :message_sent, :writing_overrides, keyword_init: true)
 
     class << self
       def build!(plan:, request:)
@@ -34,7 +34,13 @@ module AiWorkspace
               plan.shared_revision.zero?)
           raise Errors::InvalidSelection, "Invalid writing preference revision."
         end
-        preferences = validated_preferences(plan.preferences)
+        base_preferences = validated_preferences(plan.preferences)
+        delta = request.writing_overrides
+        if !delta.nil? && plan.mode != "answer"
+          raise Errors::InvalidSelection, "Answer overrides are not Beautify options."
+        end
+        delta = AnswerRequestPreferences.parse!(delta) unless delta.nil?
+        preferences = delta ? AnswerRequestPreferences.merge(base: base_preferences, delta: delta) : base_preferences
         system_instruction, user_payload, ids, revision =
           plan.mode == "answer" ? answer_input(plan, request, preferences) :
             beautify_input(plan, request, preferences)
@@ -44,17 +50,21 @@ module AiWorkspace
         # Include private authorization metadata in the hash, NOT model text.
         # Replay with a changed membership, revoked/regranted consent, goal,
         # source, writing preference or author draft must produce another hash.
-        digest = Digest::SHA256.hexdigest(JSON.generate([
+        fingerprint_fields = [
           VERSION, plan.mode, plan.room_id, plan.actor_id, plan.request_id,
           plan.participant_ids, plan.consent_fingerprint, source_ids,
           plan.preference_source, plan.shared_revision, system_instruction, user_content
-        ])).freeze
+        ]
+        # Bind the saved base even where a temporary field masks it. Preserve
+        # the exact historical no-delta fingerprint and signed proof format.
+        fingerprint_fields << ["answer-writing-overrides-v1", base_preferences, delta] if delta
+        digest = Digest::SHA256.hexdigest(JSON.generate(fingerprint_fields)).freeze
         Compiled.new(version: VERSION, mode: plan.mode,
           system_instruction: system_instruction.dup.freeze,
           user_content: user_content, fingerprint: digest,
           source_ids: source_ids, goal_revision: revision,
           room_id: plan.room_id, actor_id: plan.actor_id,
-          provider_called: false, message_sent: false).freeze
+          provider_called: false, message_sent: false, writing_overrides: delta).freeze
       end
 
       private

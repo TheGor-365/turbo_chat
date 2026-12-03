@@ -13,7 +13,7 @@ module AiWorkspace
     Request = Struct.new(:mode, :actor, :room, :draft_text, :request_id,
       :confirmed, :preset_id, :target_locale, :writing_language, :writing_tone,
       :hint, :expected_goal_revision, :goal_source, :source_token, :selected_ids,
-      :reply_target_id,
+      :reply_target_id, :writing_overrides,
       keyword_init: true)
 
     Plan = Struct.new(:mode, :request_id, :room_id, :actor_id, :source,
@@ -83,6 +83,7 @@ module AiWorkspace
 
     def prepare_beautify(request, actor, room)
       unless request.draft_text.strip.present? && request.hint.nil? &&
+          request.writing_overrides.nil? &&
           request.expected_goal_revision.nil? && request.source_token.nil? &&
           request.selected_ids.nil?
         raise Errors::InvalidSelection, "Beautify requires one human draft."
@@ -108,6 +109,7 @@ module AiWorkspace
           request.expected_goal_revision.is_a?(Integer) && request.expected_goal_revision.positive?
         raise Errors::InvalidSelection, "Answer requires an empty editor and current goal."
       end
+      AnswerRequestPreferences.parse!(request.writing_overrides) unless request.writing_overrides.nil?
       goal = current_goal!(request, actor, room)
       note = ContextReplyPromptV1.validate_hint!(request.hint)
       @access.authorize!(room: room, actor: actor)

@@ -41,18 +41,20 @@ module AiWorkspace
     end
 
     def call(actor:, room:, request_id:, expected_goal_revision:,
-      confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil)
+      confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil,
+      writing_overrides: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
+      delta = AnswerRequestPreferences.parse!(writing_overrides) unless writing_overrides.nil?
       request = GenerationOrchestrator::Request.new(
         mode: "answer", actor: actor, room: room, draft_text: draft_text,
         request_id: request_id, confirmed: confirmed,
         goal_source: "room_instructions",
         expected_goal_revision: expected_goal_revision,
         source_token: source_token, selected_ids: selected_ids,
-        reply_target_id: reply_target_id
+        reply_target_id: reply_target_id, writing_overrides: delta
       )
       before, = compile!(request)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
@@ -152,7 +154,7 @@ module AiWorkspace
         output_tokens: synthetic ? nil : output.output_tokens,
         cost_ticks: synthetic ? 0 : output.cost_in_usd_ticks,
         request_metadata: synthetic ? nil : output.request_metadata
-      }.freeze
+      }.merge(compiled.writing_overrides ? { writing_overrides: compiled.writing_overrides } : {}).freeze
     end
 
     def validate_output!(text:, plan:)

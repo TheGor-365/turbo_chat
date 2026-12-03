@@ -20,7 +20,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       return head :service_unavailable unless available
     end
     allowed = mode == "answer" ?
-      %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id] :
+      %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides] :
       %w[draft_text mode preset_id writing_language writing_tone contextual]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
@@ -50,6 +50,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         raw.key?(:goal_source)
     end
 
+    delta = AiWorkspace::AnswerRequestPreferences.from_params!(raw[:writing_overrides]) if raw.key?(:writing_overrides)
     request = AiWorkspace::GenerationOrchestrator::Request.new(
       mode: mode, actor: current_user, room: @room, draft_text: draft,
       request_id: SecureRandom.uuid, confirmed: "1",
@@ -60,7 +61,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       goal_source: raw[:goal_source],
       source_token: (mode == "answer" ? raw[:source_token] : nil),
       selected_ids: (mode == "answer" ? raw[:selected_ids] : nil),
-      reply_target_id: (mode == "answer" ? raw[:reply_target_id] : nil)
+      reply_target_id: (mode == "answer" ? raw[:reply_target_id] : nil),
+      writing_overrides: delta
     )
     if raw.key?(:contextual)
       return head :unprocessable_entity unless mode == "beautify" && raw[:contextual] == true
@@ -106,8 +108,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     end
     effective = {
       schema_version: 1, task: payload.fetch("task"),
-      preference_origin: AiWorkspace::WritingPreferenceResolver.for(
-        user: current_user, room: @room).source,
+      preference_origin: plan.preference_source,
       writing_preferences: payload.fetch("writing_preferences"),
       one_shot_options: (mode == "beautify" ? {
         preset_id: payload.fetch("preset_id"),
@@ -123,6 +124,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       on_paid_request_reservation_usd: "0.100000",
       separate_manual_send_required: true
     }
+    if compiled.writing_overrides
+      effective[:writing_overrides] = compiled.writing_overrides
+      effective[:saved_writing_preferences] = plan.preferences
+    end
     # This is the actual own-draft transport compiler, not the illustrative
     # orchestration JSON envelope. Project only code-owned rules and settings;
     # never expose headers, body, credentials or an authorization token.

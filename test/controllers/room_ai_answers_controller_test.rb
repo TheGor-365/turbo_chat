@@ -34,6 +34,50 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "synthetic Answer delta preserves profile for language-only override and signed proof" do
+    sign_in @alice
+    @room.messages.create!(user: @bob, body: "POST /orders returns 422.")
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Ask for reproducible validation evidence.")
+    [@alice, @bob].each do |person|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
+    end
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    before = active.attributes
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        post @url, params: { answer: @payload.fetch(:answer).merge(writing_overrides: { language: "ru" }) }, as: :json
+      end
+    end
+    assert_response :success
+    data = response.parsed_body
+    assert_equal "business", data.dig("generation_details", "profile_id")
+    assert_equal "ru", data.dig("generation_details", "writing_language")
+    assert_equal({"language" => "ru"}, data.dig("generation_details", "writing_overrides"))
+    assert_equal false, data.fetch("provider_called")
+    assert_equal before, active.reload.attributes
+    assert_equal 1, @room.messages.count
+    assert_equal 0, AiUsageReservation.count
+    args = {token: data.fetch("provenance_token"), actor: @alice, room: @room, source_text: data.fetch("text")}
+    assert AiWorkspace::DraftProvenance.valid?(**args)
+    AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+    refute AiWorkspace::DraftProvenance.valid?(**args)
+  end
+
+  test "explicit malformed Answer override is rejected before generation" do
+    sign_in @alice
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:new, -> { flunk "must not instantiate generation" }) do
+        [nil, {"profile_id" => "business"}].each do |delta|
+          post @url, params: { answer: @payload.fetch(:answer).merge(writing_overrides: delta) }, as: :json
+          assert_response :unprocessable_entity
+        end
+      end
+    end
+    assert_equal 0, AiUsageReservation.count
+  end
+
   test "one explicit paid request returns only editable suggestion and signed proof" do
     sign_in @alice
     @room.messages.create!(user: @bob, body: "Please provide a Rails validation log.")

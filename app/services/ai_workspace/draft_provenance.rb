@@ -89,7 +89,7 @@ module AiWorkspace
         goal_source: "room_instructions",
         expected_goal_revision: context["goal_revision"],
         source_token: context["source_token"], selected_ids: context["selected_ids"],
-        reply_target_id: context["reply_target_id"])
+        reply_target_id: context["reply_target_id"], writing_overrides: context["writing_overrides"])
       plan = GenerationOrchestrator.new(access: RoomContextAccess::Independent.new).revalidate_answer_proof(request: request)
       compiled = GenerationInputContract.build!(plan: plan, request: request)
       ActiveSupport::SecurityUtils.secure_compare(
@@ -103,10 +103,14 @@ module AiWorkspace
     # The Send-time proof must reproduce the exact paid selection. Legacy
     # three-field Answer proofs remain valid for default automatic retrieval.
     def self.valid_answer_context?(context)
-      return false unless context.is_a?(Hash)
+      return false unless context.is_a?(Hash) && context.keys.all? { |key| key.is_a?(String) }
       base = %w[fingerprint goal_revision request_id]
       selected = (base + %w[reply_target_id selected_ids source_token]).sort
       keys = context.keys.sort
+      if context.key?("writing_overrides")
+        AnswerRequestPreferences.parse!(context["writing_overrides"])
+        keys = keys - ["writing_overrides"]
+      end
       return false unless keys == base || keys == selected
       return false unless context["request_id"].is_a?(String) &&
         context["request_id"].match?(LocalBudgetLedger::REQUEST_ID) &&
@@ -123,6 +127,8 @@ module AiWorkspace
         context["source_token"].bytesize.between?(20, SourceSelection::MAX_TOKEN_BYTES) &&
         context["reply_target_id"].instance_of?(Integer) &&
         ids.include?(context["reply_target_id"])
+    rescue Errors::InvalidSelection
+      false
     end
     private_class_method :valid_answer_context?
 

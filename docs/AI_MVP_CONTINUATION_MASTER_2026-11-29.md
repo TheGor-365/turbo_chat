@@ -99,3 +99,6 @@ Every meaningful step: exact SHA, changed files, observed evidence, PASS/PARTIAL
 
 
 Latest continuation: UX5a dedicated browser regression PASS on 9f19dca; shared Plan test selector repair pending exact CI. UX5b compiler/proof audit completed; follow AI_UX5B_REQUEST_SCOPE_CONTRACT_2026-12-03.md. UX4/UX5a local acceptance remains; Custom already accepted. Do not repeat SC3.
+
+
+Latest continuation: UX5a engineering CI GREEN at 3ac01af; owner sync/UX4+UX5a acceptance still pending. UX5b.1 server candidate implemented, exact CI pending; do not repeat accepted Custom or UX5a engineering. UX5b.2 UI/manual remains open.

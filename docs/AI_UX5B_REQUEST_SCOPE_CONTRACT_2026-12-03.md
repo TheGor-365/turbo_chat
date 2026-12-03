@@ -16,3 +16,7 @@ Date: 2026-12-03. Source audit at exact 9f19dca3189dcf0839129f41d75509200745c184
 
 ## Acceptance
 Free preview equals compiled dispatch and immutable receipt; valid signed result Send revalidation, revoked grants/stale saved settings fail closed; no unintended DB settings writes, messages, budget reservation or provider calls from preview; no delta leaves legacy behavior unchanged. Test independent mode/scope/room/user and reload/reset/discard lifecycle. Owner acceptance and exact CI separate; production stays gated.
+
+
+## Implementation checkpoint
+2026-12-03: first server candidate uses optional nonempty `writing_overrides` with string keys `writing_style`, `language`, `tone`. No explicit null or empty delta (omit field for inherited settings). Compiler binds canonical delta and full saved base in fingerprint only when present; existing no-delta proof format preserved. Preview exposes saved/effective values, receipt exposes delta, signed Answer context carries delta for reconstruction. Exact CI not yet verified; selected-source+delta and in-flight masked base test coverage remain to extend. Preview IDs are independent of dispatch IDs as before; no claim of a signed preview-to-dispatch spend permit. UI not implemented.

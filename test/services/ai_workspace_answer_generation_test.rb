@@ -32,14 +32,14 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     end
   end
 
-  def run_answer(id: @request_id, factory: @factory, revision: 1)
+  def run_answer(id: @request_id, factory: @factory, revision: 1, writing_overrides: nil)
     # Synthetic, non-routable fixture: the injected provider never uses HTTP.
     original_key = ENV["XAI_API_KEY"]
     ENV["XAI_API_KEY"] = "xai-synthetic-no-network-fixture"
     service = AiWorkspace::AnswerGeneration.new(provider_factory: factory)
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       service.call(actor: @alice, room: @room, request_id: id,
-        expected_goal_revision: revision, confirmed: "1", draft_text: "")
+        expected_goal_revision: revision, confirmed: "1", draft_text: "", writing_overrides: writing_overrides)
     end
   ensure
     original_key ? ENV["XAI_API_KEY"] = original_key : ENV.delete("XAI_API_KEY")
@@ -74,6 +74,41 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     assert_equal before, @room.messages.count
     assert_raises(AiWorkspace::Errors::BudgetExceeded) { run_answer }
     assert_equal 1, @received.size
+  end
+
+  test "temporary Answer options compile and settle once without mutating active or Custom preferences" do
+    grants!
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: @alice, room: @room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [active.attributes, custom.attributes]
+    delta = { "writing_style" => "concise", "language" => "ru", "tone" => "warm" }
+    result = run_answer(writing_overrides: delta)
+    assert_equal({ "profile_id" => nil, "writing_style" => "concise", "language" => "ru", "tone" => "warm" },
+      JSON.parse(@received.sole.user_content).fetch("writing_preferences"))
+    assert_equal delta, result.generation_details.fetch(:writing_overrides)
+    assert_equal before, [active.reload.attributes, custom.reload.attributes]
+    assert_equal "settled", AiUsageReservation.sole.state
+    assert_equal 1, @room.messages.count
+    verify = { actor: @alice, room: @room, source_text: result.text }
+    proof = AiWorkspace::DraftProvenance.issue(**verify, workflow: "model_answer",
+      answer_context: { "request_id" => result.request_id, "goal_revision" => result.goal_revision,
+        "fingerprint" => result.fingerprint, "writing_overrides" => delta })
+    assert AiWorkspace::DraftProvenance.valid?(**verify, token: proof)
+    active.update!(language: "hy")
+    refute AiWorkspace::DraftProvenance.valid?(**verify, token: proof),
+      "a masked saved preference change must invalidate the signed result"
+  end
+
+  test "invalid Answer overrides never reserve budget or dispatch" do
+    grants!
+    [{}, {"profile_id" => "business"}, {"language" => nil}, {"tone" => ["warm"]},
+      {"writing_style" => "translate_preserving_tone"}, {"language" => "xx"}].each do |delta|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(writing_overrides: delta) }
+    end
+    assert_empty @received
+    assert_equal 0, AiUsageReservation.count
   end
 
   test "no eligible incoming source or stale goal prevents reservation and provider dispatch" do

@@ -68,6 +68,30 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_response :unprocessable_entity
   end
 
+  test "Answer preview separates saved base and temporary effective preferences without spending" do
+    sign_in @alice
+    grant_context
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    before = active.attributes
+    delta = { "writing_style" => "concise", "language" => "ru", "tone" => "warm" }
+    base = { mode: "answer", draft_text: "", expected_goal_revision: 1 }
+    post @url, params: { preview: base.merge(writing_overrides: delta) }, as: :json
+    assert_response :success
+    effective = response.parsed_body.fetch("effective_plan")
+    assert_equal "room", effective.fetch("preference_origin")
+    assert_equal delta, effective.fetch("writing_overrides")
+    assert_equal "business", effective.dig("saved_writing_preferences", "profile_id")
+    assert_equal({"profile_id" => nil, **delta}, effective.fetch("writing_preferences"))
+    assert_equal before, active.reload.attributes
+    assert_equal 0, AiUsageReservation.count
+    assert_equal 1, @room.messages.count
+    [nil, {}, {"writing_style" => "translate_preserving_tone"}].each do |bad|
+      post @url, params: { preview: base.merge(writing_overrides: bad) }, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
   test "signed source controls actually recompile the chosen incoming reply target" do
     sign_in @alice
     grant_context
