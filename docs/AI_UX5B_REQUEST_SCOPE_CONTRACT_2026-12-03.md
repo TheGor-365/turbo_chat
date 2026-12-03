@@ -20,3 +20,6 @@ Free preview equals compiled dispatch and immutable receipt; valid signed result
 
 ## Implementation checkpoint
 2026-12-03: first server candidate uses optional nonempty `writing_overrides` with string keys `writing_style`, `language`, `tone`. No explicit null or empty delta (omit field for inherited settings). Compiler binds canonical delta and full saved base in fingerprint only when present; existing no-delta proof format preserved. Preview exposes saved/effective values, receipt exposes delta, signed Answer context carries delta for reconstruction. Exact CI not yet verified; selected-source+delta and in-flight masked base test coverage remain to extend. Preview IDs are independent of dispatch IDs as before; no claim of a signed preview-to-dispatch spend permit. UI not implemented.
+
+
+Regression checkpoint: independent selected-source + writing_overrides proof and explicit test Send, in-flight masked saved preference change, historical fingerprint formula and canonical delta ordering now covered by new tests; exact new CI pending. No claim of real provider semantic acceptance.

@@ -53,6 +53,30 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     assert_equal 1, @room.messages.count
   end
 
+  test "no-delta fingerprint retains historical format and override order is canonical" do
+    enable_answer
+    req = request(mode: "answer", expected_goal_revision: 2)
+    plan = @planner.prepare(request: req)
+    compiler = AiWorkspace::GenerationInputContract
+    compiled = compiler.build!(plan: plan, request: req)
+    legacy = Digest::SHA256.hexdigest(JSON.generate([
+      compiler::VERSION, plan.mode, plan.room_id, plan.actor_id, plan.request_id,
+      plan.participant_ids, plan.consent_fingerprint, compiled.source_ids,
+      plan.preference_source, plan.shared_revision, compiled.system_instruction, compiled.user_content
+    ]))
+    assert_equal legacy, compiled.fingerprint
+    assert_nil compiled.writing_overrides
+    req.writing_overrides = {"tone" => "warm", "language" => "ru"}
+    first = compiler.build!(plan: @planner.prepare(request: req), request: req)
+    req.writing_overrides = {"language" => "ru", "tone" => "warm"}
+    second = compiler.build!(plan: @planner.prepare(request: req), request: req)
+    assert_equal first.fingerprint, second.fingerprint
+    assert_equal first.user_content, second.user_content
+    assert_not_equal legacy, first.fingerprint
+    assert first.writing_overrides.frozen?
+    assert first.writing_overrides.values.all?(&:frozen?)
+  end
+
   test "compiled answer targets latest included incoming message rather than older issue" do
     enable_answer
     @incoming.update!(body: "POST /orders returns 422. Need validation details.")

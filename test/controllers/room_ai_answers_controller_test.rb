@@ -180,6 +180,72 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, AiUsageReservation.count
   end
 
+  test "selected source plus temporary preferences survive signed review and explicit Send" do
+    sign_in @alice
+    older = @room.messages.create!(user: @bob,
+      body: "What are the Rails registration acceptance criteria?")
+    @room.messages.create!(user: @bob,
+      body: "Please send the updated landing page.")
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Use verified facts only.")
+    [@alice, @bob].each do |person|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
+    end
+    args = @payload.fetch(:answer)
+    full_req = AiWorkspace::GenerationOrchestrator::Request.new(
+      mode: "answer", actor: @alice, room: @room, draft_text: "",
+      confirmed: "1", goal_source: "room_instructions",
+      expected_goal_revision: 1, request_id: args.fetch(:request_id))
+    full = AiWorkspace::GenerationOrchestrator.new.prepare(request: full_req).prepared
+    token = AiWorkspace::SourceSelection.issue(
+      room: @room, actor: @alice, bundle: full, hint: "")
+    selected_req = full_req.dup
+    selected_req.source_token = token
+    selected_req.selected_ids = [older.id]
+    selected_req.reply_target_id = older.id
+    delta = { "writing_style" => "concise", "language" => "ru", "tone" => "warm" }
+    selected_req.writing_overrides = delta
+    plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: selected_req)
+    contract = AiWorkspace::GenerationInputContract.build!(
+      plan: plan, request: selected_req)
+    assert_equal "M#{older.id}", JSON.parse(contract.user_content).fetch("reply_to_ref")
+    assert_equal delta, contract.writing_overrides
+    assert_equal delta, JSON.parse(contract.user_content).fetch("writing_preferences").slice(*delta.keys)
+    text = "Please confirm the Rails registration acceptance criteria."
+    result = AiWorkspace::AnswerGeneration::Result.new(
+      text: text, model: "grok-4.3", cost_ticks: 10_000_000,
+      source_ids: [older.id], goal_revision: 1,
+      request_id: args.fetch(:request_id), fingerprint: contract.fingerprint)
+    fake = Object.new
+    captured = []
+    fake.define_singleton_method(:call) { |**opts| captured << opts; result }
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:new, -> { fake }) do
+        post @url, params: { answer: args.merge(source_token: token,
+          selected_ids: [older.id], reply_target_id: older.id, writing_overrides: delta) }, as: :json
+      end
+    end
+    assert_response :success
+    assert_equal delta, captured.sole.fetch(:writing_overrides)
+    data = response.parsed_body
+    assert_equal [older.id], data.fetch("source_ids")
+    assert AiWorkspace::DraftProvenance.valid?(
+      token: data.fetch("provenance_token"), actor: @alice, room: @room,
+      source_text: text)
+    assert_not AiWorkspace::DraftProvenance.valid?(
+      token: data.fetch("provenance_token") + "tampered", actor: @alice, room: @room, source_text: text)
+    assert_difference "Message.count", 1 do
+      post room_messages_path(@room), params: {
+        message: { body: "", send_variant: "ai",
+          ai_body: text, ai_source: text, ai_proof: data.fetch("provenance_token") }
+      }, headers: { "Accept" => "text/vnd.turbo-stream.html" }
+      assert_response :success
+    end
+    assert_equal true, @room.messages.order(:id).last.ai_assisted?
+    assert_equal "ai_generated", @room.messages.order(:id).last.origin
+    assert_equal 0, AiUsageReservation.count
+  end
+
   test "explicit synthetic request never calls xAI, never reserves budget and never Sends" do
     sign_in @alice
     @room.messages.create!(user: @bob, body: "POST /orders returns 422.")

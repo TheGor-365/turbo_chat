@@ -102,3 +102,6 @@ Latest continuation: UX5a dedicated browser regression PASS on 9f19dca; shared P
 
 
 Latest continuation: UX5a engineering CI GREEN at 3ac01af; owner sync/UX4+UX5a acceptance still pending. UX5b.1 server candidate implemented, exact CI pending; do not repeat accepted Custom or UX5a engineering. UX5b.2 UI/manual remains open.
+
+
+UX5b.1 server code and remaining regression cases are committed; inspect exact HEAD CI before UX5b.2. UX4/UX5a green code at 3ac01af, local acceptance pending, no repeat Custom or migration.

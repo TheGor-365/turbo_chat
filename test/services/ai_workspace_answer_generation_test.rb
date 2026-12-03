@@ -101,6 +101,29 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
       "a masked saved preference change must invalidate the signed result"
   end
 
+  test "masked saved preference change during inference withholds output and settles measured charge" do
+    grants!
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    output = @output
+    calls = []
+    fake = Object.new
+    fake.define_singleton_method(:generate_compiled!) do |compiled|
+      calls << compiled
+      active.update!(language: "hy")
+      output
+    end
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      run_answer(factory: ->(_key) { fake }, writing_overrides: {"language" => "ru"})
+    end
+    assert_equal 1, calls.size
+    assert_equal "ru", JSON.parse(calls.sole.user_content).dig("writing_preferences", "language")
+    assert_equal "hy", active.reload.language
+    assert_equal "settled", AiUsageReservation.sole.state
+    assert_equal 20_000_000, AiUsageReservation.sole.actual_ticks
+    assert_equal 1, @room.messages.count
+  end
+
   test "invalid Answer overrides never reserve budget or dispatch" do
     grants!
     [{}, {"profile_id" => "business"}, {"language" => nil}, {"tone" => ["warm"]},
