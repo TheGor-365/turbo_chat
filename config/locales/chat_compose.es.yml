@@ -258,6 +258,8 @@ es:
         nextOptions: "Siguiente Beautify"
         oneShotTitle: "Solo para el siguiente Beautify"
         answerOneShotTitle: "Solo para el siguiente Answer"
+        manualOneShotTitle: "Solo para la siguiente edición manual"
+        manualOneShotHelp: "Estilo, idioma y tono temporales para una edición manual. Los ajustes guardados y Custom no cambian. Traducir usa solo su idioma de destino separado."
         answerOneShotHelp: "Opciones temporales de esta respuesta. Los ajustes guardados y Custom no cambian."
         oneShotHelp: "Opciones temporales de este borrador. Los ajustes guardados y Custom no cambian."
         oneShotInherit: "Usar valor guardado"

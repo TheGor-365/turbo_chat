@@ -158,6 +158,73 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "manual temporary choices are isolated from saved profile and separate translation operation" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    active = AiRoomWritingPreference.create!(user: alice, room: room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: alice, room: room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [active.attributes, custom.attributes]
+    reservations = AiUsageReservation.count
+    original = "Please review the order."
+    translated = "Проверьте заказ."
+    revised = "Проверьте заказ, пожалуйста."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      login_as_owner(alice)
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      open_message_settings_from_launcher
+      page.execute_script(<<~JS)
+        window.__manualCalls = []
+        const originalFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.aiDraftGenerateUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return originalFetch(url, options)
+          window.__manualCalls.push(JSON.parse(options.body).draft)
+          return {ok: true, json: async () => ({
+            text: window.__manualCalls.length === 1 ? #{translated.to_json} : #{revised.to_json},
+            cost_usd: "0.000210"
+          })}
+        }
+      JS
+      find(".sd-ai-manual-one-shot > summary").click
+      {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+        find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+        find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+      end
+      assert_equal 0, page.evaluate_script("window.__manualCalls.length")
+      assert_equal before, [active.reload.attributes, custom.reload.attributes]
+      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__trigger").click
+      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Русский").click
+      click_button "Translate with AI"
+      assert_field "Editable working copy", with: translated
+      payload = page.evaluate_script("window.__manualCalls[0]")
+      assert_equal ["translate_preserving_tone", "ru"], payload.values_at("preset_id", "target_locale")
+      refute payload.key?("writing_language")
+      refute payload.key?("writing_tone")
+      click_button "Shorten with AI"
+      assert_field "Editable working copy", with: revised
+      payload = page.evaluate_script("window.__manualCalls[1]")
+      assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
+      refute payload.key?("target_locale")
+      assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-preset').value")
+      assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-language').value")
+      assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-tone').value")
+      assert_equal before, [active.reload.attributes, custom.reload.attributes]
+      assert_field "chat-text", with: original
+      click_button "Apply to message"
+      assert_field "chat-text", with: revised
+      click_button "Undo applied AI edit"
+      assert_field "chat-text", with: original
+      assert_equal before, [active.reload.attributes, custom.reload.attributes]
+      assert_equal 0, room.messages.count
+      assert_equal reservations, AiUsageReservation.count
+      assert_equal 2, page.evaluate_script("window.__manualCalls.length")
+    end
+  end
+
   test "translation sends only explicit preset and target then requires Apply and ordinary Send" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],

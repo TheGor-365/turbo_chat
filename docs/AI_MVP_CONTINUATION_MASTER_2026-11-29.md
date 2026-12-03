@@ -108,3 +108,6 @@ UX5b.1 server code and remaining regression cases are committed; inspect exact H
 
 
 Latest UX5b.1 core server exact 56fc907 CI GREEN; 9a26e60 all five workflows SUCCESS. UX5b.2a Answer UI candidate committed; inspect exact CI before local QA. Manual/public remains open, Custom accepted, no repeat migration.
+
+
+Latest continuation: ea800a1 dedicated Answer UI scenario PASS, full CI reaction recovery failure open. Manual request-only candidate committed; exact CI pending, no repeat Answer or accepted Custom. Manual working-copy preview/public audit still open; combine owner no-migration sync only on green SHA.

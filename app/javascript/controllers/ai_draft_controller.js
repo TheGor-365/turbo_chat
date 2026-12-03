@@ -32,6 +32,7 @@ export default class extends Controller {
     "roomSummaryProfile", "roomSummaryLanguage", "roomSummaryStyle",
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
+    "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualSaved", "manualReset",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
@@ -82,6 +83,7 @@ export default class extends Controller {
     } catch (_) { this.customSyncBlocked = true }
     if (this.customRevision === 0 && this.selectedProfileId === null &&
         (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
+    this.manualEpoch = 0
     this.sourceText = null
     this.editorTouched = false
     this.internalUpdate = false
@@ -146,6 +148,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    ++this.manualEpoch
     this.profileAnimation?.cancel()
     this.element.removeEventListener("shared-writing-defaults:confirmed", this.boundSharedDefaults)
     this.sharedPreferenceRead?.abort()
@@ -1192,8 +1195,7 @@ export default class extends Controller {
       prependLanguageFlag(this.roomSummaryLanguageTarget, this.selectedLanguage)
     }
     if (this.hasGenerateLabelTarget && !this.generating) {
-      this.generateLabelTarget.textContent =
-        this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",translate_preserving_tone:"gen_translate",technical_summary:"gen_summary"}[this.selectedPresetId] || "gen_polish")
+      this.renderManualOptions()
     }
   }
 
@@ -1224,6 +1226,7 @@ export default class extends Controller {
 
   refresh() {
     if (this.panelTarget.hidden) return
+    this.clearManualOverrides()
     this.clearEvidenceReview()
     this.clearSourceReview()
     const source = this.bodyTarget.value
@@ -1248,6 +1251,7 @@ export default class extends Controller {
   }
 
   editWorking() {
+    ++this.manualEpoch
     if (this.previewKind === "client_brief" && this.contextReady && this.briefRecoveryKey) {
       const stored = readBrief(window.sessionStorage, this.briefRecoveryKey)
       if (stored) {
@@ -1304,6 +1308,7 @@ export default class extends Controller {
   }
 
   updateButtons() {
+    this.renderManualOptions()
     const validCopy = this.valid(this.editorTarget.value)
     if (this.hasPreviewDraftButtonTarget) {
       this.previewDraftButtonTarget.disabled = this.panelTarget.hidden || !validCopy
@@ -1392,8 +1397,65 @@ export default class extends Controller {
     }
   }
 
+  // Request-local controls live only inside this working-copy session.
+  // They never call saveRoomPreferences or modify the Custom slot.
+  manualEffectiveOptions() {
+    return {
+      preset: this.hasManualPresetTarget && this.manualPresetTarget.value || this.selectedPresetId,
+      language: this.hasManualLanguageTarget && this.manualLanguageTarget.value || this.selectedLanguage,
+      tone: this.hasManualToneTarget && this.manualToneTarget.value || this.selectedTone
+    }
+  }
+
+  manualPreferenceKey() {
+    return JSON.stringify([this.selectedPresetId, this.selectedLanguage, this.selectedTone,
+      this.manualEffectiveOptions()])
+  }
+
+  renderManualOptions() {
+    const options = this.manualEffectiveOptions()
+    if (this.hasGenerateLabelTarget && !this.generating) {
+      this.generateLabelTarget.textContent =
+        this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",technical_summary:"gen_summary"}[options.preset] || "gen_polish")
+    }
+    if (!this.hasManualOptionsTarget) return
+    const enabled = this.element.dataset.personalAiEnabled === "true" && !this.generating
+    for (const input of [this.manualPresetTarget, this.manualLanguageTarget, this.manualToneTarget]) {
+      input.disabled = !enabled
+    }
+    if (this.hasManualResetTarget) this.manualResetTarget.disabled = !enabled
+    const saved = {preset: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
+    const selects = {preset: this.manualPresetTarget, language: this.manualLanguageTarget, tone: this.manualToneTarget}
+    this.manualSavedTargets.forEach(node => {
+      const key = node.dataset.field
+      const option = [...selects[key].options].find(item => item.value === saved[key])
+      node.textContent = option?.textContent.trim() || saved[key]
+      if (key === "language") prependLanguageFlag(node, saved[key])
+    })
+  }
+
+  changeManualOptions() {
+    ++this.manualEpoch
+    this.renderManualOptions()
+  }
+
+  clearManualOverrides() {
+    ++this.manualEpoch
+    if (!this.hasManualOptionsTarget) return
+    for (const input of [this.manualPresetTarget, this.manualLanguageTarget, this.manualToneTarget]) {
+      input.value = ""
+      input.dispatchEvent(new Event("ui-select:sync"))
+    }
+    this.manualOptionsTarget.open = false
+    this.renderManualOptions()
+  }
+
+  resetManualOptions() {
+    if (!this.generating) this.clearManualOverrides()
+  }
+
   generate() {
-    return this.generateOwnDraft(this.selectedPresetId, this.hasGenerateButtonTarget ? this.generateButtonTarget : null)
+    return this.generateOwnDraft(this.manualEffectiveOptions().preset, this.hasGenerateButtonTarget ? this.generateButtonTarget : null)
   }
 
   translate() {
@@ -1413,6 +1475,9 @@ export default class extends Controller {
     const draft = this.editorTarget.value
     const priorBody = this.bodyTarget.value
     const priorStyle = this.selectedPresetId
+    const options = this.manualEffectiveOptions()
+    const preferenceKey = this.manualPreferenceKey()
+    const epoch = ++this.manualEpoch
     const selectedLocale = selectedPreset === TRANSLATION_ID ? this.targetLocaleTarget.value : null
     if (!Object.hasOwn(GENERATE_LABELS, selectedPreset)) return
     if (selectedPreset === TRANSLATION_ID && !SUPPORTED_LANGUAGES.includes(selectedLocale)) return
@@ -1438,7 +1503,12 @@ export default class extends Controller {
         text: draft, preset_id: selectedPreset, consent: "1",
         request_id: globalThis.crypto.randomUUID()
       }
-      if (selectedPreset === TRANSLATION_ID) payload.target_locale = selectedLocale
+      if (selectedPreset === TRANSLATION_ID) {
+        payload.target_locale = selectedLocale
+      } else {
+        payload.writing_language = options.language
+        payload.writing_tone = options.tone
+      }
       const response = await fetch(this.element.dataset.aiDraftGenerateUrl, {
         method: "POST",
         credentials: "same-origin",
@@ -1450,15 +1520,19 @@ export default class extends Controller {
       if (typeof result.text !== "string" || !this.valid(result.text)) {
         throw new Error("Invalid provider result")
       }
-      // Human typing or changing room/preset wins over a late response.
+      // Closing/reopening, working-copy edits, or preference changes
+      // invalidate the old response even if the visible text returns to its prior value.
+      if (epoch !== this.manualEpoch || !this.element.isConnected) return
       if (this.panelTarget.hidden || this.bodyTarget.value !== priorBody ||
         this.editorTarget.value !== draft ||
         this.selectedPresetId !== priorStyle ||
+        (selectedPreset !== TRANSLATION_ID && this.manualPreferenceKey() !== preferenceKey) ||
         (selectedPreset === TRANSLATION_ID && this.targetLocaleTarget.value !== selectedLocale)) {
         this.setStatus(this.aiText("manual_late"))
         return
       }
       if (selectedPreset === TRANSLATION_ID) this.clearTranslationTarget()
+      else this.clearManualOverrides()
       const reportedCost = String(result.cost_usd ?? "unknown")
       if (this.hasProviderCostTarget) {
         this.providerCostTarget.textContent = this.aiText("reported_cost") + reportedCost
@@ -1479,14 +1553,10 @@ export default class extends Controller {
       this.preparePreview("manual", {})
       this.setStatus(this.aiText("manual_suggested"))
     } catch (_) {
-      this.setStatus(this.aiText("manual_failed"))
+      if (epoch === this.manualEpoch && this.element.isConnected) this.setStatus(this.aiText("manual_failed"))
     } finally {
       this.generating = false
-      if (this.hasGenerateLabelTarget) {
-        this.generateLabelTarget.textContent =
-          this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",translate_preserving_tone:"gen_translate",technical_summary:"gen_summary"}[this.selectedPresetId] || "gen_polish")
-      }
-      this.updateButtons()
+      if (this.element.isConnected) this.updateButtons()
     }
   }
 
@@ -2303,6 +2373,7 @@ export default class extends Controller {
       this.sourceText === null || this.bodyTarget.value !== this.sourceText ||
       proposed === this.bodyTarget.value) return
 
+    this.clearManualOverrides()
     const original = this.bodyTarget.value
     const fromGrok = this.hasComparisonTarget && !this.comparisonTarget.hidden
     this.undoRecord = { before: original, after: proposed }
@@ -2325,6 +2396,7 @@ export default class extends Controller {
   undo() {
     const record = this.undoRecord
     if (!record || this.bodyTarget.value !== record.after) return
+    this.clearManualOverrides()
     this.undoRecord = null
     this.generatedApplied = false
     this.replaceMessageText(record.before)
@@ -2359,6 +2431,7 @@ export default class extends Controller {
   }
 
   finishClose() {
+    this.clearManualOverrides()
     this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()
@@ -2386,6 +2459,7 @@ export default class extends Controller {
 
   submitEnd(event) {
     if (!event.detail.success) return
+    this.clearManualOverrides()
     this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()
