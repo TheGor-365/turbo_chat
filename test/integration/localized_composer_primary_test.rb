@@ -19,6 +19,10 @@ class LocalizedComposerPrimaryTest < ActionDispatch::IntegrationTest
       assert_select ".composer-controls button.sd-ai-draft-toggle", count: 0
       assert_select "#ai-draft-panel [data-profile-id=custom]", count: 1
       assert_select "#ai-draft-panel [data-profile-id=personal]", count: 0
+      assert_select "#ai-draft-panel .sd-writing-profile-options > summary > svg.sd-icon", count: 2
+      %w[custom universal business dating development].each do |profile|
+        assert_select "#ai-draft-panel button[data-profile-id=?] > svg.sd-icon[aria-hidden=true]", profile, count: 1
+      end
       assert_select "button.sd-ai-draft-preset", count: 5
       assert_select "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
       %w[polish_clarity professional_client_reply friendly concise technical_summary].each do |preset|
