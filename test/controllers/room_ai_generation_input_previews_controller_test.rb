@@ -236,6 +236,54 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_equal 0, AiUsageReservation.count
   end
 
+  test "translation working copy preview compiles only explicit target without history or spend" do
+    sign_in @alice
+    public_room = Room.create!(name: "public-translation-preview")
+    public_room.joinables.create!(user: @alice)
+    public_room.joinables.create!(user: @bob)
+    public_room.messages.create!(user: @bob, body: "Translation history sentinel")
+    input = {mode: "beautify", working_copy: true, draft_text: "Review quantity validation.",
+      preset_id: "translate_preserving_tone", target_locale: "es"}
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        [@room, public_room].each do |room|
+          post room_ai_generation_input_preview_path(room), params: {preview: input}, as: :json
+          assert_response :success
+          data = response.parsed_body
+          assert_equal input[:draft_text], data.fetch("draft_preview")
+          assert_equal [], data.fetch("sources")
+          assert_equal [], data.fetch("source_ids")
+          assert_equal "own_draft_only", data.dig("effective_plan", "context", "policy")
+          %w[provider_called budget_reserved message_sent automatic_send_active].each do |key|
+            assert_equal false, data.fetch(key)
+          end
+          options = data.dig("effective_plan", "one_shot_options")
+          assert_equal "translate_preserving_tone", options.fetch("preset_id")
+          assert_equal "es", options.fetch("target_locale")
+          assert_nil options.fetch("writing_language")
+          assert_nil options.fetch("writing_tone")
+          prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: room,
+            draft_text: input[:draft_text], preset_id: input[:preset_id],
+            target_locale: "es", approved_preview: true)
+          metadata = AiWorkspace::Providers::XaiResponses.compile_own_draft(prepared).fetch(:request_metadata)
+          assert_equal metadata.deep_stringify_keys, data.dig("effective_plan", "provider_request", "request_metadata")
+          assert_not_includes response.body, "Translation history sentinel"
+          assert_not_includes response.body, @incoming.body
+        end
+        [input.except(:target_locale), input.merge(target_locale: "xx"),
+          input.merge(writing_language: "ru"), input.merge(writing_tone: nil),
+          input.merge(contextual: true), input.except(:working_copy),
+          input.merge(preset_id: "concise", writing_language: "ru", writing_tone: "warm")].each do |bad|
+          post @url, params: {preview: bad}, as: :json
+          assert_response :unprocessable_entity
+        end
+        public_room.joinables.find_by!(user: @alice).destroy!
+        post room_ai_generation_input_preview_path(public_room), params: {preview: input}, as: :json
+        assert_response :forbidden
+      end
+    end
+  end
+
   test "tampered payload, nonempty answer and missing draft are denied" do
     sign_in @alice
     grant_context

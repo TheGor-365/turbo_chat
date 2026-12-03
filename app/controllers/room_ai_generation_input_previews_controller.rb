@@ -16,9 +16,21 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     mode = raw[:mode]
     return head :unprocessable_entity unless %w[answer beautify].include?(mode)
     working_copy = raw[:working_copy] == true
+    translation = mode == "beautify" && raw[:preset_id] == "translate_preserving_tone"
+    # Translation is an explicit own-working-copy operation, never a saved
+    # style or a contextual preview. Reject even null conflicting options.
+    if translation
+      return head :unprocessable_entity unless working_copy && !raw.key?(:contextual) &&
+        raw[:target_locale].instance_of?(String) &&
+        AiWorkspace::PresetDefinition::LOCALES.include?(raw[:target_locale]) &&
+        !raw.key?(:writing_language) && !raw.key?(:writing_tone)
+    elsif raw.key?(:target_locale)
+      return head :unprocessable_entity
+    end
     if raw.key?(:working_copy)
       return head :unprocessable_entity unless working_copy && mode == "beautify" &&
-        !raw.key?(:contextual) && %w[preset_id writing_language writing_tone].all? { |key| raw[key].instance_of?(String) }
+        !raw.key?(:contextual) && (translation ||
+          %w[preset_id writing_language writing_tone].all? { |key| raw[key].instance_of?(String) })
       return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.enabled?
     end
     # Public membership alone does not authorize any historical context.
@@ -29,7 +41,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     end
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides] :
-      %w[draft_text mode preset_id writing_language writing_tone contextual working_copy]
+      %w[draft_text mode preset_id writing_language writing_tone contextual working_copy target_locale]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
     draft = raw[:draft_text]
@@ -63,6 +75,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       mode: mode, actor: current_user, room: @room, draft_text: draft,
       request_id: SecureRandom.uuid, confirmed: "1",
       preset_id: (mode == "beautify" ? raw[:preset_id].presence || "polish_clarity" : nil),
+      target_locale: (translation ? raw[:target_locale] : nil),
       writing_language: (mode == "beautify" ? raw[:writing_language] : nil),
       writing_tone: (mode == "beautify" ? raw[:writing_tone] : nil),
       expected_goal_revision: revision,
@@ -132,6 +145,9 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       on_paid_request_reservation_usd: "0.100000",
       separate_manual_send_required: true
     }
+    if translation
+      effective[:one_shot_options][:target_locale] = plan.prepared.target_locale
+    end
     if compiled.writing_overrides
       effective[:writing_overrides] = compiled.writing_overrides
       effective[:saved_writing_preferences] = plan.preferences
