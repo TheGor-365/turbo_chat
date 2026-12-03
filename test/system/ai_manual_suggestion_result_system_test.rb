@@ -299,7 +299,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector ".sd-ai-manual-one-shot [data-ai-draft-target='manualSaved']", visible: :all
       %w[preset language tone].each do |key|
         assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-#{key}').value")
-        assert_selector "#sd-manual-#{key} + .sd-ui-select .sd-ui-select__value", text: /\S/
+        inherited = page.evaluate_script("document.querySelector('#sd-manual-#{key}').dataset.inheritedLabel")
+        assert inherited.present?
+        assert_not_equal "Use saved value", inherited
+        assert_selector "#sd-manual-#{key} + .sd-ui-select .sd-ui-select__value", text: inherited, exact_text: true
       end
       assert_selector ".sd-ai-manual-one-shot__actions button .sd-icon", count: 2
       assert_equal true, page.evaluate_script(<<~JS)
