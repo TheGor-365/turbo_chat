@@ -47,7 +47,10 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       # Language flags are decorative: native option labels/values remain exact.
       assert_selector "select[data-ai-draft-target='languageSelect'][data-language-select]", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-room-preference-grid [data-language-select] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 4, visible: :all
-      assert_selector "#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 3, visible: :all
+      assert_selector "#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 4, visible: :all
+      %w[en ru hy es].each do |locale|
+        assert_selector "#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option [data-language-flag='#{locale}']", count: 1, visible: :all
+      end
       assert_no_selector "#ai-draft-panel [data-language-flag='auto']", visible: :all
       assert_selector ".sd-nav__language-menu a[hreflang='en'] [data-language-flag='en'][aria-hidden='true']", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-ui-section--actions", text: "AI actions"
