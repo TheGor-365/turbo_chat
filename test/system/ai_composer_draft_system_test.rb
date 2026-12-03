@@ -272,7 +272,9 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-experience-profiles__choice[data-profile-id='business'][aria-pressed='true']"
     expand_ai_style(:draft)
     within("#ai-draft-panel") { click_button "Friendly" }
-    assert_selector ".sd-ai-experience-profiles__status", text: "Custom writing style", visible: :all
+    assert_selector ".sd-ai-experience-profiles__choice[data-profile-id='custom'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel [data-ai-draft-target='profileCurrent']", text: "Custom"
+    assert_selector ".sd-ai-experience-profiles__status", text: "Room style profile: Custom", visible: :all
     assert_equal before, room.messages.count
   end
 

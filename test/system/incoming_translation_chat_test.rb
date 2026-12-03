@@ -115,8 +115,8 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
   test "unsupported browser preserves original and explains limitation in settings" do
     visit room_path(@room, ui_locale: :ru)
     page.execute_script('Object.defineProperty(window, "Translator", {configurable:true,value:undefined})')
-    # Buttons are localized server-side; use the active Russian labels.
-    click_button I18n.t("ui.chat_compose.edit_unsent", locale: :ru)
+    # Use the single launcher; the destination button still uses Russian.
+    open_message_settings_from_launcher
     within("#ai-draft-panel") do
       click_button I18n.t("ui.chat_compose.room_settings", locale: :ru)
     end

@@ -37,7 +37,9 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
 
   # One canonical personal editor. Legacy room picker must not exist.
   def open_message_settings_from_launcher
-    find(".composer-controls .sd-g1-workspace-launch").click
+    unless has_css?("#sd-mobile-workspace[open]", visible: true, wait: 0)
+      find(".composer-controls .sd-g1-workspace-launch").click
+    end
     assert_selector "#sd-mobile-workspace[open]"
     find("#sd-mobile-workspace [data-workspace-tab='message']").click
     assert_selector "#ai-draft-panel[open]"

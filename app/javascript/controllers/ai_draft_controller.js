@@ -677,8 +677,10 @@ export default class extends Controller {
   changeRoomLanguage(event) {
     const value = event.currentTarget.value
     if (!["auto", "ru", "en", "hy", "es"].includes(value)) return
+    // Language is independent of a named profile's writing style and tone.
+    // Only editing those two choices switches to Custom. A named profile's
+    // language change must not overwrite the separately remembered Custom.
     this.selectedLanguage = value
-    this.selectedProfileId = null
     this.renderExperienceProfileState()
     this.saveRoomPreferences(true)
     this.selectVisualState()

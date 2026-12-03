@@ -326,6 +326,15 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     click_button "Business"
     assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    within("#ai-draft-panel .sd-ai-room-preference-grid") do
+      find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__trigger").click
+      find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__option",
+        text: "English", exact_text: true, visible: true).click
+    end
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_equal "business", preference.reload.profile_id
+    assert_equal "en", preference.language
     visit room_path(room, ui_locale: :en)
     open_message_editor
     expand_writing_profiles

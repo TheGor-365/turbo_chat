@@ -311,6 +311,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     JS
     assert_selector ".sd-ai-room-preference-sync",
       text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel [data-ai-draft-target='profileCurrent']", text: "Business"
     assert_equal "business",
       AiRoomWritingPreference.find_by!(room: @room, user: @alice).profile_id
     assert_equal "professional_client_reply",
