@@ -219,6 +219,7 @@
    Semantic tokens follow dark, light and system mode. */
 .sd-app #single_room #messages {
   padding: 6px 4px 8px;
+  border-radius: 16px;
   scrollbar-width: thin;
   background-color: var(--sd-chat-depth-floor);
   background-image:

@@ -34,6 +34,8 @@ class QuietDepthRoomGeometrySystemTest < ApplicationSystemTestCase
               radial: style.backgroundImage.includes("radial-gradient"),
               linear: style.backgroundImage.includes("linear-gradient"),
               scrolls: style.overflowY === "auto",
+              rounded: ["borderTopLeftRadius", "borderTopRightRadius",
+                "borderBottomLeftRadius", "borderBottomRightRadius"].every(key => style[key] === "16px"),
               composerUnaffected: !getComputedStyle(composer).backgroundImage.includes("radial-gradient")
             }
           })
@@ -45,7 +47,7 @@ class QuietDepthRoomGeometrySystemTest < ApplicationSystemTestCase
     JS
     assert_equal ["rgb(5, 8, 16)", "rgb(223, 230, 239)"], depth.map { |row| row.fetch("color") }
     depth.each do |row|
-      %w[radial linear scrolls composerUnaffected].each do |key|
+      %w[radial linear scrolls rounded composerUnaffected].each do |key|
         assert_equal true, row.fetch(key), row.inspect
       end
     end
