@@ -136,11 +136,72 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
       if (!source) throw new Error("Expected room stream")
       source.remove()
     JS
+    # Instrument only this synthetic browser scenario. Do not alter fetch
+    # scheduling, retry policy, response delivery or the original assertions.
+    page.execute_script(<<~JS)
+      const root = document.querySelector("[data-realtime-health-sync-url-value]")
+      const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
+      const target = "message_#{message.id}"
+      const nativeFetch = window.fetch.bind(window)
+      window.__reactionRecoveryTrace = {
+        initialState: root.dataset.realtimeHealthState,
+        initialBusy: root.querySelector("[data-realtime-health-target='syncButton']")?.getAttribute("aria-busy"),
+        initialVersion: document.getElementById(target)?.dataset.messageSyncVersion,
+        reads: [], streams: []
+      }
+      const trace = window.__reactionRecoveryTrace
+      document.addEventListener("turbo:before-stream-render", event => {
+        if (event.target.getAttribute("target") === target) {
+          trace.streams.push(event.target.getAttribute("action"))
+        }
+      })
+      window.fetch = (url, options) => {
+        const request = new URL(url, location.origin)
+        if (request.pathname !== endpoint) return nativeFetch(url, options)
+        const entry = { afterId: request.searchParams.get("after_id"),
+          recheck: request.searchParams.get("recheck") }
+        trace.reads.push(entry)
+        const pending = nativeFetch(url, options)
+        pending.then(response => {
+          entry.status = response.status
+          response.clone().text().then(html => {
+            const doc = new DOMParser().parseFromString(html, "text/html")
+            const stream = Array.from(doc.querySelectorAll("turbo-stream")).find(node =>
+              node.getAttribute("target") === target)
+            entry.targetAction = stream?.getAttribute("action") || null
+            entry.targetVersion = stream?.querySelector("template")?.content
+              .querySelector("[data-message-sync-version]")?.dataset.messageSyncVersion || null
+            entry.targetReactionCount = stream?.querySelector("template")?.content
+              .querySelectorAll(".reaction-chip").length || 0
+          }).catch(error => { entry.inspectError = error.name })
+        }, error => { entry.error = error.name })
+        return pending
+      }
+    JS
     older = message.message_reactions.create!(user: jack, emoji: "👍")
     assert_no_selector "#message_#{message.id} .reaction-chip"
     click_button "Conversation tools"
     click_button "Sync messages"
-    assert_selector "#message_#{message.id} .reaction-chip[aria-label='React 👍']", wait: 15
+    begin
+      assert_selector "#message_#{message.id} .reaction-chip[aria-label='React 👍']", wait: 15
+    rescue Minitest::Assertion
+      trace = page.evaluate_script(<<~JS)
+        (() => {
+          const root = document.querySelector("[data-realtime-health-sync-url-value]")
+          const node = document.getElementById("message_#{message.id}")
+          return { ...window.__reactionRecoveryTrace,
+            finalState: root?.dataset.realtimeHealthState,
+            finalBusy: root?.querySelector("[data-realtime-health-target='syncButton']")?.getAttribute("aria-busy"),
+            finalVersion: node?.dataset.messageSyncVersion,
+            finalReactionCount: node?.querySelectorAll(".reaction-chip").length }
+        })()
+      JS
+      warn "REACTION_RECOVERY_DIAGNOSTIC #{JSON.generate(trace.merge(
+        'serverVersion' => (message.reload.updated_at.to_r * 1_000_000).to_i,
+        'serverReactionCount' => message.message_reactions.count
+      ))}"
+      raise
+    end
 
     message.message_reactions.create!(user: eric, emoji: "🔥")
     click_button "Conversation tools"
