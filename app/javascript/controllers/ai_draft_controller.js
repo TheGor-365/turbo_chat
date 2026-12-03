@@ -17,7 +17,7 @@ const GENERATE_LABELS = Object.freeze({
   technical_summary: "Summarize with Grok"
 })
 const TRANSLATION_ID = "translate_preserving_tone"
-const SUPPORTED_LANGUAGES = Object.freeze(["en", "ru", "hy"])
+const SUPPORTED_LANGUAGES = Object.freeze(["en", "ru", "hy", "es"])
 const MAX_CHARS = 5000
 const MAX_BYTES = 20000
 const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/

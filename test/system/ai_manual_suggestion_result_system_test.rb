@@ -274,7 +274,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     before = [active.attributes, custom.attributes]
     reservations = AiUsageReservation.count
     original = "Please review the order."
-    translated = "Проверьте заказ."
+    translated = "Revise el pedido."
     revised = "Проверьте заказ, пожалуйста."
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       login_as_owner(alice)
@@ -302,11 +302,13 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
       assert_equal before, [active.reload.attributes, custom.reload.attributes]
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__trigger").click
-      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Русский").click
+      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Español").click
+      assert_equal "es", page.evaluate_script("document.querySelector('#ai-draft-target-locale').value")
+      assert_equal 0, page.evaluate_script("window.__manualCalls.length")
       click_button "Translate with AI"
       assert_field "Editable working copy", with: translated
       payload = page.evaluate_script("window.__manualCalls[0]")
-      assert_equal ["translate_preserving_tone", "ru"], payload.values_at("preset_id", "target_locale")
+      assert_equal ["translate_preserving_tone", "es"], payload.values_at("preset_id", "target_locale")
       refute payload.key?("writing_language")
       refute payload.key?("writing_tone")
       click_button "Shorten with AI"

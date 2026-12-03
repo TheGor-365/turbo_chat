@@ -70,7 +70,7 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
     end
   end
 
-  test "translation carries explicit target to trusted provider and never writes messages" do
+  test "Spanish translation carries explicit target to trusted provider and never writes messages" do
     Dir.mktmpdir("h3f3_service") do |dir|
       fake = FakeXai.new
       ledger = AiWorkspace::LocalBudgetLedger.new(path: File.join(dir, "ledger.json"))
@@ -81,11 +81,11 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
         ENV.stub(:fetch, "xai-test-only-no-real-key") do
           service.call(actor: @alice, room: @room,
             draft_text: "Safe synthetic translation.", preset_id: "translate_preserving_tone",
-            target_locale: "ru", request_id: SecureRandom.uuid, confirmed: "1")
+            target_locale: "es", request_id: SecureRandom.uuid, confirmed: "1")
         end
       end
       assert_equal "translate", fake.seen.operation
-      assert_equal "ru", fake.seen.target_locale
+      assert_equal "es", fake.seen.target_locale
       assert_equal count, Message.count
       assert File.exist?(File.join(dir, "ledger.json"))
     end

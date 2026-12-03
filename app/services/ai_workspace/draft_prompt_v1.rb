@@ -9,7 +9,7 @@ module AiWorkspace
     VERSION = 1
     # Preset compatibility version is independent of editorial text revisions.
     PROFESSIONAL_PROMPT_REVISION = 3
-    LOCALE_NAMES = { "en" => "English", "ru" => "Russian", "hy" => "Armenian" }.freeze
+    LOCALE_NAMES = { "en" => "English", "ru" => "Russian", "hy" => "Armenian", "es" => "Spanish" }.freeze
     WRITING_LANGUAGES = { "auto" => nil, "ru" => "Russian", "en" => "English",
       "hy" => "Armenian", "es" => "Spanish" }.freeze
     WRITING_TONES = {

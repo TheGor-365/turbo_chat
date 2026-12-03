@@ -126,6 +126,7 @@ class AiWorkspaceDraftPromptV1Test < ActiveSupport::TestCase
     translate = registry.fetch("translate_preserving_tone")
     assert_includes AiWorkspace::DraftPromptV1.for(preset: translate, target_locale: "ru"), "Russian"
     assert_includes AiWorkspace::DraftPromptV1.for(preset: translate, target_locale: "hy"), "Armenian"
+    assert_includes AiWorkspace::DraftPromptV1.for(preset: translate, target_locale: "es"), "Target language: Spanish."
     assert_raises(AiWorkspace::Errors::InvalidSelection) do
       AiWorkspace::DraftPromptV1.for(preset: translate, target_locale: nil)
     end
