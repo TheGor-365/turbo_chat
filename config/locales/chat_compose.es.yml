@@ -256,6 +256,13 @@ es:
           room: "Permisos del historial de la sala"
           local: "Edición y visualización locales"
         nextOptions: "Siguiente Beautify"
+        oneShotTitle: "Solo para el siguiente Beautify"
+        oneShotHelp: "Opciones temporales de este borrador. Los ajustes guardados y Custom no cambian."
+        oneShotInherit: "Usar valor guardado"
+        oneShotSaved: "Guardado"
+        oneShotApply: "Aplicar opciones temporales"
+        oneShotReset: "Usar ajustes guardados"
+        oneShotActive: "Siguiente Beautify · temporal"
         promptSections:
           scope:
             title: "Alcance"

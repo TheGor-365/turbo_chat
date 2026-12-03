@@ -48,6 +48,51 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
   end
 
+  test "temporary Beautify options affect free plan and request but never saved Custom or active profile" do
+    actor = users(:one)
+    saved = AiRoomWritingPreference.create!(user: actor, room: room, profile_id: "business",
+      writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: actor, room: room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [saved.attributes, custom.attributes]
+    reservations = AiUsageReservation.count
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, false) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: "Review the order before agreeing."
+        mock_beautify("Review the order first.")
+        find(".sd-next-generation-options").click
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        find(".sd-ai-plan-one-shot > summary").click
+        {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+          find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+          find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+        end
+        click_button "Apply temporary choices"
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Concise"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Russian"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Warm"
+        assert_equal 0, page.evaluate_script("window.__grokCalls")
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        beautify
+        assert_selector "#quick-ai-text", visible: true
+        assert_equal 1, page.evaluate_script("window.__grokCalls")
+        payload = page.evaluate_script("window.__lastGrokRequest.draft")
+        assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        find(".sd-quick-beautify-close").click
+        assert_selector ".sd-next-generation-label", text: "Next Beautify", exact_text: true
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        assert_field "chat-text", with: "Review the order before agreeing."
+        assert_equal 0, room.messages.count
+        assert_equal reservations, AiUsageReservation.count
+      end
+    end
+  end
+
   test "contextual Beautify previews for free and requires a separate paid confirmation" do
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do

@@ -256,6 +256,13 @@ ru:
           room: "Разрешения истории комнаты"
           local: "Локальное редактирование и отображение"
         nextOptions: "Следующий Beautify"
+        oneShotTitle: "Только для следующего Beautify"
+        oneShotHelp: "Разовые параметры этого черновика. Сохранённые настройки и Custom не меняются."
+        oneShotInherit: "Использовать сохранённое"
+        oneShotSaved: "Сохранено"
+        oneShotApply: "Применить разовые параметры"
+        oneShotReset: "Вернуть сохранённые настройки"
+        oneShotActive: "Следующий Beautify · разово"
         promptSections:
           scope:
             title: "Область работы"

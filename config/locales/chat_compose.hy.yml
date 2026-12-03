@@ -256,6 +256,13 @@ hy:
           room: "Սենյակի պատմության թույլտվություններ"
           local: "Տեղային խմբագրում և ցուցադրում"
         nextOptions: "Հաջորդ Beautify"
+        oneShotTitle: "Միայն հաջորդ Beautify-ի համար"
+        oneShotHelp: "Այս սևագրի ժամանակավոր ընտրություններն են։ Պահված կարգավորումներն ու Custom-ը չեն փոխվում։"
+        oneShotInherit: "Օգտագործել պահվածը"
+        oneShotSaved: "Պահված"
+        oneShotApply: "Կիրառել ժամանակավոր ընտրությունները"
+        oneShotReset: "Օգտագործել պահված կարգավորումները"
+        oneShotActive: "Հաջորդ Beautify · ժամանակավոր"
         promptSections:
           scope:
             title: "Աշխատանքի շրջանակ"

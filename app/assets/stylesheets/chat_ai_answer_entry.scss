@@ -767,3 +767,10 @@
 .sd-app .sd-ai-answer-inspector .sd-generation-facts {margin-top:0;}
 .sd-app .sd-ai-answer-inspector details.sd-generation-fact {margin-top:10px;}
 .sd-app .sd-ai-answer-stale-notice {margin:5px 0;color:var(--sd-muted);font-size:12px;}
+
+/* Request-only choices inside the canonical free Beautify Plan. */
+.sd-app .sd-ai-plan-one-shot__row {display:grid;gap:4px;margin:8px 0;min-width:0;}
+.sd-app .sd-ai-plan-one-shot__row > label {font-size:12px;font-weight:600;}
+.sd-app .sd-ai-plan-one-shot__row .sd-ui-select {width:100%;min-width:0;}
+.sd-app .sd-ai-plan-one-shot__row small {margin:0;}
+.sd-app .sd-ai-plan-one-shot__actions {display:flex;flex-wrap:wrap;gap:8px;}

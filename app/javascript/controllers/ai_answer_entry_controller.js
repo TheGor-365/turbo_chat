@@ -496,6 +496,69 @@ export default class extends Controller {
     parent.append(button)
   }
 
+  // Optional request delta in the existing Plan, not another saved editor.
+  planBeautifyOverrides(parent, quick, copy) {
+    if (!quick?.canChangeRequestOverrides()) return
+    const labels = quick.copyValue
+    const details = this.planElement("details", "sd-ai-plan-task-details sd-ai-plan-one-shot")
+    details.open = Object.keys(quick.requestOverrides).length > 0
+    details.append(this.planElement("summary", "", labels.oneShotTitle),
+      this.planElement("p", "sd-ai-plan-tip", labels.oneShotHelp))
+    const inputs = {}
+    const saved = quick.savedOptions()
+    for (const [key, group, label] of [
+      ["preset", "styles", copy.preset],
+      ["language", "languages", copy.language],
+      ["tone", "tones", copy.tone]
+    ]) {
+      const row = this.planElement("div", "sd-ai-plan-one-shot__row")
+      const select = this.planElement("select", "")
+      select.id = "sd-next-beautify-" + key
+      select.setAttribute("aria-label", label)
+      select.dataset.controller = "ui-select"
+      if (key === "language") select.setAttribute("data-language-select", "")
+      const inherited = this.planElement("option", "", labels.oneShotInherit)
+      inherited.value = ""
+      select.append(inherited)
+      for (const item of this.preferenceOptionsValue[group] || []) {
+        const option = this.planElement("option", "", item.label)
+        option.value = item.id
+        select.append(option)
+      }
+      select.value = quick.requestOverrides[key] || ""
+      inputs[key] = select
+      const caption = this.planElement("label", "", label)
+      caption.htmlFor = select.id
+      const hint = this.planElement("small", "sd-ai-plan-tip",
+        labels.oneShotSaved + ": " + this.planOptionLabel(group, saved[key]))
+      if (key === "language") {
+        hint.textContent = labels.oneShotSaved + ": "
+        const value = this.planElement("span", "", this.planOptionLabel(group, saved[key]))
+        prependLanguageFlag(value, saved[key])
+        hint.append(value)
+      }
+      row.append(caption, select, hint)
+      details.append(row)
+    }
+    const apply = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotApply)
+    const reset = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotReset)
+    apply.type = reset.type = "button"
+    const commit = delta => {
+      if (!quick.setRequestOverrides(delta)) return
+      // The previous preview is no longer valid. Don't display old compiled
+      // settings if the new free preview fails or a response arrives late.
+      this.planBodyTarget.replaceChildren()
+      void this.reloadPlan()
+    }
+    apply.addEventListener("click", () => commit(Object.fromEntries(
+      Object.entries(inputs).filter(([, input]) => input.value).map(([key, input]) => [key, input.value]))))
+    reset.addEventListener("click", () => commit({}))
+    const actions = this.planElement("div", "sd-ai-plan-one-shot__actions")
+    actions.append(apply, reset)
+    details.append(actions)
+    parent.append(details)
+  }
+
   planInstructionsPreview(parent, mode, plan, copy) {
     const section = this.element.querySelector(".sd-room-ai-instructions")
     const revision = mode === "answer" ? plan.room_goal_revision :
@@ -590,6 +653,8 @@ export default class extends Controller {
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
+      this.planBeautifyOverrides(current, this.application.getControllerForElementAndIdentifier(
+        this.element, "quick-beautify"), copy)
       const provider = plan.provider_request
       if (provider?.request_metadata) {
         const labels = this.inspectorCopyValue.inspectorLabels || {}
@@ -722,6 +787,8 @@ export default class extends Controller {
     this.planStatusTarget.textContent = proposedSelection ?
       copy.sourcesSaving : copy.checking
     try {
+      let quick = null
+      let quickKey = null
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
         if (!this.goal || !this.access) await this.refresh()
@@ -737,9 +804,10 @@ export default class extends Controller {
           preview.reply_target_id = selected.targetId
         }
       } else {
-        const quick = this.application.getControllerForElementAndIdentifier(
+        quick = this.application.getControllerForElementAndIdentifier(
           this.element, "quick-beautify")
         const options = quick?.currentOptions() || {}
+        quickKey = quick?.optionsKey(options)
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
@@ -754,7 +822,7 @@ export default class extends Controller {
       })
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
-          this.editor().value !== draft) return
+          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey)) return
       if (!response.ok) throw new Error(data.error === "context_consent_required" ?
         "consentMissing" : data.error === "invalid_or_stale_input" ?
           "invalid" : "unavailable")

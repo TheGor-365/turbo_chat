@@ -14,11 +14,12 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
     "generate", "sendAi", "aiRow", "settingsToggle", "settingsPanel",
-    "contextReview", "contextSummary", "contextConfirm", "contextIndicator", "nextOptions", "nextOptionsText"]
+    "contextReview", "contextSummary", "contextConfirm", "contextIndicator", "nextOptions", "nextOptionsText", "nextOptionsLabel"]
   static values = { copy: Object }
 
   connect() {
     this.contextApproval = null
+    this.requestOverrides = Object.freeze({})
     this.epoch = 0
     this.pending = false
     this.sending = false
@@ -62,12 +63,35 @@ export default class extends Controller {
       Array.from(value).length <= MAX_CHARS && new TextEncoder().encode(value).length <= MAX_BYTES
   }
 
-  // Explicit, one-message options, never persisted as room/account defaults.
-  currentOptions() {
+  // Persistent defaults remain owned by ai-draft. The optional delta is
+  // owned by this quick Beautify session only; never PATCH or cache it.
+  savedOptions() {
     const editor = this.editor()
     return {preset: editor?.selectedPresetId || "polish_clarity",
       language: editor?.selectedLanguage || "auto",
       tone: editor?.selectedTone || "neutral"}
+  }
+
+  currentOptions() {
+    return {...this.savedOptions(), ...this.requestOverrides}
+  }
+
+  canChangeRequestOverrides() {
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.sending && !this.editor()?.generating &&
+      this.lastGenerated === null && this.valid(this.bodyTarget.value)
+  }
+
+  setRequestOverrides(delta) {
+    if (!this.canChangeRequestOverrides() || !delta || typeof delta !== "object") return false
+    const allowed = {preset: PRESETS, language: ["auto", "ru", "en", "hy", "es"],
+      tone: ["neutral", "professional", "warm", "technical"]}
+    if (!Object.entries(delta).every(([key, value]) =>
+        Object.hasOwn(allowed, key) && allowed[key].includes(value))) return false
+    this.requestOverrides = Object.freeze({...delta})
+    this.clearContextApproval()
+    this.refresh()
+    return true
   }
 
   optionsKey(options = this.currentOptions()) {
@@ -144,8 +168,16 @@ export default class extends Controller {
     const labels = this.copyValue.inspectorValues || {}
     this.nextOptionsTarget.hidden = !editor || !this.bodyTarget.value.trim() ||
       this.element.dataset.personalAiEnabled !== "true"
-    this.nextOptionsTextTarget.textContent = [options.preset, options.language, options.tone]
-      .map(value => labels[value] || value).join(" · ")
+    const language = document.createElement("span")
+    language.textContent = labels[options.language] || options.language
+    prependLanguageFlag(language, options.language)
+    this.nextOptionsTextTarget.replaceChildren(
+      (labels[options.preset] || options.preset) + " · ", language,
+      " · " + (labels[options.tone] || options.tone))
+    if (this.hasNextOptionsLabelTarget) {
+      this.nextOptionsLabelTarget.textContent = Object.keys(this.requestOverrides).length ?
+        this.copyValue.oneShotActive : this.copyValue.nextOptions
+    }
   }
 
   refresh() {
@@ -163,6 +195,9 @@ export default class extends Controller {
 
   changed() {
     this.clearContextApproval()
+    if (!this.bodyTarget.value.trim() && this.lastGenerated === null) {
+      this.requestOverrides = Object.freeze({})
+    }
     if (this.source !== null && this.bodyTarget.value !== this.source) {
       this.discard(this.copyValue.stale, true)
     }
@@ -180,6 +215,7 @@ export default class extends Controller {
     if (plan?.planKind === "beautify_receipt" && plan.planOpen) plan.hidePlan()
     this.clearContextApproval()
     ++this.epoch
+    this.requestOverrides = Object.freeze({})
     this.source = null
     this.preset = null
     this.lastGenerated = null

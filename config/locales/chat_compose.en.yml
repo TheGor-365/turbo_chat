@@ -256,6 +256,13 @@ en:
           room: "Room history permissions"
           local: "Local editing and display"
         nextOptions: "Next Beautify"
+        oneShotTitle: "For next Beautify only"
+        oneShotHelp: "Temporary choices for this draft. Saved writing preferences and Custom stay unchanged."
+        oneShotInherit: "Use saved value"
+        oneShotSaved: "Saved"
+        oneShotApply: "Apply temporary choices"
+        oneShotReset: "Use saved settings"
+        oneShotActive: "Next Beautify · temporary"
         promptSections:
           scope:
             title: "Scope"
