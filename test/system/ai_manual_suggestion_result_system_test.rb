@@ -189,8 +189,12 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
         }
       JS
       find(".sd-ai-manual-one-shot > summary").click
-      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
-      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
+      # Auto language deliberately has no explicit language prompt section.
+      # Exercise all three explicit overrides before asserting their sections.
+      {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+        find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+        find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+      end
       click_button "Preview next manual edit (free)"
       assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
       assert_selector ".sd-ai-manual-preview-draft", exact_text: working
@@ -204,6 +208,8 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal 1, page.evaluate_script("window.__manualGenerationCalls.length")
       preview = page.evaluate_script("window.__manualPreviewCalls[0]")
       paid = page.evaluate_script("window.__manualGenerationCalls[0]")
+      assert_equal working, preview.fetch("draft_text")
+      assert_equal ["concise", "ru", "warm"], preview.values_at("preset_id", "writing_language", "writing_tone")
       assert_equal preview.fetch("draft_text"), paid.fetch("text")
       assert_equal preview.slice("preset_id", "writing_language", "writing_tone"), paid.slice("preset_id", "writing_language", "writing_tone")
       click_button "Close draft review"
