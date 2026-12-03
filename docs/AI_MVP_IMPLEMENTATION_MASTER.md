@@ -32,10 +32,13 @@
 
 ### Remaining executable queue (start with first open gate)
 - [x] UX4 owner — owner explicitly reports all requested Room/Apply/Undo/re-entry/focus checks working on local 4e3f14c (2026-12-03). Accepted at owner-report level; no screenshot or new ledger query supplied. Do not repeat UX4 or Custom.
-- [ ] UX4 visual follow-up — owner requests deeper conversation-only background. Theme-aware CSS and geometry regression candidate committed; exact new CI and owner visual acceptance pending. No changes to bubble, composer, DB or AI.
+- [x] UX4 visual engineering/function CI — exact 8650e83 theme-aware conversation-only CSS and geometry candidate: baseline/focused Chrome/image/locale SUCCESS. No bubble/composer/DB/AI change.
+- [ ] SEC.02 — exact 8650e83 security audit BLOCKED (47173330771): image_processing 1.14.0 (two advisories, >=2.0.3 required), rack 3.2.8 (>=3.2.9 on 3.2), websocket-driver 0.9.0 (>=0.9.1). Resolve dependency compatibility and lock, media/realtime/HTTP regressions and exact full CI; no scanner bypass.
+- [ ] UX4 visual owner — deeper chat canvas owner check after guarded sync on security-green runtime; not yet local.
 - [ ] U3 residual visual check — flags in all scopes, immediate close/type, launcher/mobile. Post-Custom ledger integrity confirmed by UX45_QA_SYNC_PASS; verify no additional spend/messages after free browser acceptance. Do not repeat accepted Custom.
 - [x] UX5a engineering + CI — dedicated Quick Beautify regression PASS on 9f19dca, selector repair 3ac01af all five workflows SUCCESS (baseline 47158342756). No repeat implementation.
-- [ ] UX5a owner — free Quick Beautify Plan temporary choices and reset on already synced 4e3f14c; no paid generation, no repeat Custom.
+- [x] UX5a owner screenshot subgate — displayed Concise/Russian flag/Warm, Polish my draft, unchanged draft, seven instruction categories and local/no-cost/no-Send banner confirmed 2026-12-03. No repeat of these display checks.
+- [ ] UX5a owner remaining — request-only isolation and reset via For next Beautify only (not persistent Message settings reset), verify saved values/draft unaffected. Screenshots do not prove actual delta differs from saved settings. No paid generation, no repeat Custom.
 - [x] UX5b audit of Answer/manual compiler and provenance dependencies — see [UX5B implementation contract](AI_UX5B_REQUEST_SCOPE_CONTRACT_2026-12-03.md). No implementation acceptance implied.
 - [x] UX5b.1 core server — exact 56fc907 all five workflows SUCCESS (baseline 47160445249). No repeat implementation.
 - [x] UX5b.1 regression gate — 9a26e60 all five workflows SUCCESS; selected source + delta proof, explicit test Send, in-flight invalidation, legacy fingerprint and canonical delta ordering Rails tests PASS. Complete.
@@ -53,7 +56,7 @@
 - [ ] Finalizer / AI Dialogue / Finisher Auto separate gated implementation and acceptance; complete remaining S/T/D/G and security/production runbook gates from normative master.
 - [ ] Production parity/release: current confirmed deployment 577a919 (23 Nov); no backup confirmed, owner previously declined production backup. Separate explicitly approved exact deployment/migration/irreversible-risk gate, restricted dark release then pilot; no automatic merge/deploy or paid production call. Do not confuse local success with R1 release.
 
-**Current code vs environment:** local QA 4e3f14c UX45_QA_SYNC_PASS, UX4 owner accepted by explicit report; ecea1e9 exact remote CI green (including Preview/late response). Conversation depth CSS + geometry candidate not yet locally synced or CI accepted. Next independent free owner action on 4e3f14c: U3 residual flags/focus/mobile then UX5a temporary choices/reset; newer Preview and queued Sync owner checks after guarded green sync. No repeat Custom, migration, backup or historical checkout. Original 13562c1 dirty schema protected. Production unchanged.
+**Current code vs environment:** local QA 4e3f14c UX45_QA_SYNC_PASS, UX4 owner accepted by explicit report; ecea1e9 exact remote CI green (including Preview/late response). Conversation depth CSS + geometry exact 8650e83 functional CI passed; security BLOCKED, not locally synced. Next free owner action on 4e3f14c: UX5a remaining request-only isolation/reset, then U3 residual flags/focus/mobile and UX5b owner checks; newer Preview and queued Sync after guarded security-green sync. SEC.02 dependency remediation required. No repeat Custom, migration, backup or historical checkout. Original 13562c1 dirty schema protected. Production unchanged.
 
 **Owner QA convention (2026-12-03):** always supply exact meaningful copy-ready test messages matching actual QA conversation, expected settings/results, and 1–3 clicks. Never ask owner to invent arbitrary text. Record confirmed progress in this checklist, LIVE_STATUS and continuation master; close only the evidenced level, no repeated work.
 
