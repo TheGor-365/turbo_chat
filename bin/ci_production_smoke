@@ -326,6 +326,18 @@ docker run --rm --network "$network" "${runtime_env[@]}" "${mount_args[@]}" \
   )
   raise "private media write failed" unless blob.download == body
   puts "Production private media write: PASS"
+  require "vips"
+  raise "Unexpected variant processor" unless Rails.application.config.active_storage.variant_processor == :vips
+  input = Vips::Image.black(320, 240, bands: 3).write_to_buffer(".png")
+  image = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(input), filename: "release-smoke-variant.png", content_type: "image/png")
+  begin
+    variant = image.variant(resize_to_limit: [150, 150]).processed
+    result = Vips::Image.new_from_buffer(variant.download, "")
+    raise "Unexpected variant dimensions" unless [result.width, result.height] == [150, 113] || [result.width, result.height] == [150, 112]
+    puts "Production Vips Active Storage variant: PASS"
+  ensure
+    image.purge
+  end
 '
 
 # Replace the web container, reusing only disposable CI database and mount.

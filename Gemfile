@@ -19,7 +19,8 @@ gem "tzinfo-data", platforms: %i[ mingw mswin x64_mingw jruby ]
 gem "bootsnap", require: false
 gem "devise", "~> 5.0", ">= 5.0.4"
 gem "image_processing", "~> 2.0", ">= 2.0.3"
-gem "ruby-vips", "~> 2.0"
+# ImageProcessing 2.x needs an explicit backend; load native Vips only for media.
+gem "ruby-vips", "~> 2.0", require: false
 gem "mini_magick"
 gem "pagy", "~> 6.0"
 # Keep Minitest 5 during the incremental Rails upgrade; re-evaluate on Rails 8.
