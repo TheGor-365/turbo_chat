@@ -164,10 +164,13 @@ export default class extends Controller {
     const index = Math.max(0, this.native.selectedIndex)
     this.selectedIndex = index
     if (!this.opened) this.activeIndex = index
-    this.valueLabel.textContent = this.native.options[index]?.label || this.native.options[index]?.textContent || ""
+    const option = this.native.options[index]
+    const inherited = option?.value === "" && this.native.hasAttribute("data-inherited-label")
+    this.valueLabel.textContent = inherited ? this.native.dataset.inheritedLabel :
+      option?.label || option?.textContent || ""
     this.trigger.setAttribute("aria-label", this.nameText + ": " + this.valueLabel.textContent)
     if (this.native.hasAttribute("data-language-select")) {
-      prependLanguageFlag(this.valueLabel, this.native.options[index]?.value)
+      prependLanguageFlag(this.valueLabel, inherited ? this.native.dataset.inheritedValue : option?.value)
     }
     this.trigger.disabled = this.native.disabled
     this.items.forEach((item, i) => {

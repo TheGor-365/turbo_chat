@@ -33,7 +33,7 @@ export default class extends Controller {
     "roomSummaryProfile", "roomSummaryLanguage", "roomSummaryStyle",
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
-    "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualSaved", "manualReset",
+    "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualReset",
     "manualPreviewButton", "manualPreviewStatus", "manualPreview", "manualPreviewDraft", "manualPreviewFacts", "manualPreviewRules",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
@@ -1517,12 +1517,18 @@ export default class extends Controller {
     if (this.hasManualResetTarget) this.manualResetTarget.disabled = !enabled
     const saved = {preset: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
     const selects = {preset: this.manualPresetTarget, language: this.manualLanguageTarget, tone: this.manualToneTarget}
-    this.manualSavedTargets.forEach(node => {
-      const key = node.dataset.field
-      const option = [...selects[key].options].find(item => item.value === saved[key])
-      node.textContent = option?.textContent.trim() || saved[key]
-      if (key === "language") prependLanguageFlag(node, saved[key])
-    })
+    for (const [key, input] of Object.entries(selects)) {
+      const option = [...input.options].find(item => item.value === saved[key])
+      // Display the inherited value inside the trigger without changing the
+      // empty native value (which continues to mean no request-local override).
+      const label = option?.textContent.trim() || saved[key] || ""
+      const inheritedValue = saved[key] || ""
+      if (input.dataset.inheritedLabel !== label || input.dataset.inheritedValue !== inheritedValue) {
+        input.dataset.inheritedLabel = label
+        input.dataset.inheritedValue = inheritedValue
+        input.dispatchEvent(new Event("ui-select:sync"))
+      }
+    }
   }
 
   changeManualOptions() {
@@ -1544,7 +1550,10 @@ export default class extends Controller {
   }
 
   resetManualOptions() {
-    if (!this.generating) this.clearManualOverrides()
+    if (this.generating) return
+    const expanded = this.hasManualOptionsTarget && this.manualOptionsTarget.open
+    this.clearManualOverrides()
+    if (expanded) this.manualOptionsTarget.open = true
   }
 
   generate() {

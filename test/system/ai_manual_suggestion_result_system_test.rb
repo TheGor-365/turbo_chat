@@ -295,6 +295,29 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
         }
       JS
       find(".sd-ai-manual-one-shot > summary").click
+      assert_no_selector ".sd-ai-manual-one-shot > .sd-ai-plan-tip"
+      assert_no_selector ".sd-ai-manual-one-shot [data-ai-draft-target='manualSaved']", visible: :all
+      %w[preset language tone].each do |key|
+        assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-#{key}').value")
+        assert_selector "#sd-manual-#{key} + .sd-ui-select .sd-ui-select__value", text: /\S/
+      end
+      assert_selector ".sd-ai-manual-one-shot__actions button .sd-icon", count: 2
+      assert_equal true, page.evaluate_script(<<~JS)
+        (() => {
+          const fields = [...document.querySelectorAll(".sd-ai-manual-one-shot__grid > div")]
+          const buttons = [...document.querySelectorAll(".sd-ai-manual-one-shot__actions > button")]
+          return fields.length === 3 && fields.every(el =>
+            Math.abs(el.getBoundingClientRect().top - fields[0].getBoundingClientRect().top) < 2) &&
+            buttons.length === 2 && Math.abs(buttons[0].getBoundingClientRect().top -
+              buttons[1].getBoundingClientRect().top) < 2
+        })()
+      JS
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
+      click_button "Use saved settings", exact: true
+      assert_selector ".sd-ai-manual-one-shot[open]"
+      assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-preset').value")
+      assert_equal before, [active.reload.attributes, custom.reload.attributes]
       {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
         find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__trigger").click
         find("#sd-manual-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click

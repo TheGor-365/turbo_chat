@@ -1156,27 +1156,29 @@
       <% if manual_ai_available %>
         <details class="sd-ai-plan-task-details sd-ai-manual-one-shot" data-ai-draft-target="manualOptions">
           <summary><%= t("ui.chat_compose.quick.manualOneShotTitle") %></summary>
-          <p class="sd-ai-plan-tip"><%= t("ui.chat_compose.quick.manualOneShotHelp") %></p>
-          <% [
-            ["preset", "manualPreset", t("ui.chat_compose.writing_style"), AiRoomWritingPreference::WRITING_STYLE_IDS.map { |id| [t("ui.chat_compose.#{id}"), id] }],
-            ["language", "manualLanguage", t("ui.chat_compose.room_pref_language"), AiRoomWritingPreference::LANGUAGES.map { |id| [t("ui.chat_compose.room_pref_lang_#{id}"), id] }],
-            ["tone", "manualTone", t("ui.chat_compose.room_pref_tone"), AiRoomWritingPreference::TONES.map { |id| [t("ui.chat_compose.room_pref_tone_#{id}"), id] }]
-          ].each do |field, target, label, choices| %>
-            <div class="sd-ai-plan-one-shot__row">
-              <label for="sd-manual-<%= field %>"><%= label %></label>
-              <select id="sd-manual-<%= field %>" data-controller="ui-select" <%= "data-language-select" if field == "language" %>
-                      data-ai-draft-target="<%= target %>" data-action="change->ai-draft#changeManualOptions">
-                <option value=""><%= t("ui.chat_compose.quick.oneShotInherit") %></option>
-                <%= options_for_select(choices) %>
-              </select>
-              <small class="sd-ai-plan-tip"><%= t("ui.chat_compose.quick.oneShotSaved") %>: <span data-ai-draft-target="manualSaved" data-field="<%= field %>"></span></small>
-            </div>
-          <% end %>
-          <button type="button" class="sd-ai-plan-open-canonical" data-ai-draft-target="manualReset"
-                  data-action="click->ai-draft#resetManualOptions"><%= t("ui.chat_compose.quick.oneShotReset") %></button>
+          <div class="sd-ai-manual-one-shot__grid">
+            <% [
+              ["preset", "manualPreset", "file-pen-line", t("ui.chat_compose.writing_style"), AiRoomWritingPreference::WRITING_STYLE_IDS.map { |id| [t("ui.chat_compose.#{id}"), id] }],
+              ["language", "manualLanguage", "globe", t("ui.chat_compose.room_pref_language"), AiRoomWritingPreference::LANGUAGES.map { |id| [t("ui.chat_compose.room_pref_lang_#{id}"), id] }],
+              ["tone", "manualTone", "sliders-horizontal", t("ui.chat_compose.room_pref_tone"), AiRoomWritingPreference::TONES.map { |id| [t("ui.chat_compose.room_pref_tone_#{id}"), id] }]
+            ].each do |field, target, icon, label, choices| %>
+              <div class="sd-ai-plan-one-shot__row">
+                <label for="sd-manual-<%= field %>"><%= sd_icon(icon, size: 16) %><span><%= label %></span></label>
+                <select id="sd-manual-<%= field %>" data-controller="ui-select" <%= "data-language-select" if field == "language" %>
+                        data-ai-draft-target="<%= target %>" data-action="change->ai-draft#changeManualOptions">
+                  <option value=""><%= t("ui.chat_compose.quick.oneShotInherit") %></option>
+                  <%= options_for_select(choices) %>
+                </select>
+              </div>
+            <% end %>
+          </div>
         </details>
-        <button type="button" class="sd-ai-plan-open-canonical" data-ai-draft-target="manualPreviewButton"
-                data-action="click->ai-draft#inspectManualRequest" disabled><%= t("ui.chat_compose.quick.manualPreviewTitle") %></button>
+        <div class="sd-ai-manual-one-shot__actions">
+          <button type="button" class="sd-ai-plan-open-canonical" data-ai-draft-target="manualReset"
+                  data-action="click->ai-draft#resetManualOptions"><%= sd_icon("rotate-ccw", size: 16) %><span><%= t("ui.chat_compose.quick.oneShotReset") %></span></button>
+          <button type="button" class="sd-ai-plan-open-canonical sd-ai-manual-one-shot__preview" data-ai-draft-target="manualPreviewButton"
+                  data-action="click->ai-draft#inspectManualRequest" disabled><%= sd_icon("play", size: 16) %><span><%= t("ui.chat_compose.quick.manualPreviewTitle") %></span></button>
+        </div>
         <p class="sd-ai-plan-tip" role="status" aria-live="polite" data-ai-draft-target="manualPreviewStatus"></p>
         <section class="sd-ai-manual-request-preview" data-ai-draft-target="manualPreview" hidden aria-label="<%= t("ui.chat_compose.quick.manualPreviewTitle") %>">
           <p class="sd-ai-plan-tip" data-ai-draft-target="manualPreviewFacts"></p>
