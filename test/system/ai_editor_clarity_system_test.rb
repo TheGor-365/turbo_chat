@@ -343,9 +343,19 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
     assert_equal "business", preference.reload.profile_id
     assert_equal "en", preference.language
+    slot = AiRoomCustomWritingPreference.find_by!(user: users(:one), room: room)
+    assert_equal "technical_summary", slot.writing_style
+    assert_equal "ru", slot.language
+    assert_equal "warm", slot.tone
+    # A fresh browser has neither the active cache nor the inactive Custom.
+    page.execute_script(<<~JS)
+      localStorage.removeItem("turbo-chat:writing:v1:user:#{users(:one).id}:room:#{room.id}")
+      localStorage.removeItem("turbo-chat:writing:v1:user:#{users(:one).id}:room:#{room.id}:custom:v1")
+    JS
     visit room_path(room, ui_locale: :en)
     open_message_editor
     expand_writing_profiles
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
     click_button "Custom"
     assert_selector "#ai-draft-panel [data-profile-id='custom'][aria-pressed='true']"
     assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10

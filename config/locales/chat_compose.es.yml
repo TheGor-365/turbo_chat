@@ -250,6 +250,7 @@ es:
       room_pref_syncing: "Guardando preferencias…"
       room_pref_synced: "Guardado en tu cuenta para esta sala"
       room_pref_local_only: "Servidor no disponible: ajustes guardados solo en este navegador"
+      room_pref_custom_conflict: "Los ajustes Custom cambiaron en otra sesión o no pudieron confirmarse. Los cambios no se guardaron. Copia el borrador sin enviar antes de recargar."
       quick:
         indicatorGroups:
           room: "Permisos del historial de la sala"

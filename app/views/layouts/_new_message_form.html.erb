@@ -1,6 +1,7 @@
 <% writing_room_peer = @single_room.direct_message? ? @single_room.participants.find { |entry| entry.user_id != current_user.id }&.user : nil %>
 <% room_writing_preference = AiRoomWritingPreference.find_by(room_id: @single_room.id, user_id: current_user.id) %>
 <% account_writing_preference = AiAccountWritingPreference.find_by(user_id: current_user.id) %>
+<% custom_writing_preference = AiWorkspace::RoomCustomWritingPreferences.read(room: @single_room, actor: current_user) %>
 <% writing_resolution = AiWorkspace::WritingPreferenceResolver.for(user: current_user, room: @single_room) %>
 <% writing_room_label = writing_room_peer&.chat_label || (@single_room.direct_message? ? t("ui.conversation.direct_conversation") : @single_room.name) %>
 <% personal_ai_enabled = AiWorkspace::PersonalEnablement.read(actor: current_user).enabled %>
@@ -67,10 +68,12 @@
      data-ai-draft-room-preference-copy-value="<%= {
        syncing: t("ui.chat_compose.room_pref_syncing"),
        synced: t("ui.chat_compose.room_pref_synced"),
-       localOnly: t("ui.chat_compose.room_pref_local_only")
+       localOnly: t("ui.chat_compose.room_pref_local_only"),
+       conflict: t("ui.chat_compose.room_pref_custom_conflict")
      }.to_json %>"
      data-ai-draft-user-id="<%= current_user.id %>" data-ai-draft-room-id="<%= @single_room.id %>"
      data-ai-draft-saved-preference="<%= room_writing_preference&.public_snapshot.to_json %>"
+     data-ai-draft-custom-preference="<%= custom_writing_preference.to_json %>"
      data-ai-draft-account-preference="<%= account_writing_preference&.public_snapshot.to_json %>"
      data-ai-draft-effective-preference="<%= writing_resolution.effective.to_json %>"
      data-ai-draft-preference-source="<%= writing_resolution.source %>"

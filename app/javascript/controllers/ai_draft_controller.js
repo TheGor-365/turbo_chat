@@ -74,7 +74,13 @@ export default class extends Controller {
     this.restoreRoomPreferences()
     this.restoreServerRoomPreferences()
     this.customWriting = this.readCustomWriting()
-    if (this.selectedProfileId === null &&
+    this.customRevision = 0
+    this.customSyncBlocked = false
+    try {
+      const saved = JSON.parse(this.element.dataset.aiDraftCustomPreference || "null")
+      if (!this.acceptServerCustom(saved, true)) this.customSyncBlocked = true
+    } catch (_) { this.customSyncBlocked = true }
+    if (this.customRevision === 0 && this.selectedProfileId === null &&
         (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
     this.sourceText = null
     this.editorTouched = false
@@ -382,6 +388,31 @@ export default class extends Controller {
     return null
   }
 
+  // The independent server slot wins over stale browser-local history.
+  // A missing server slot leaves a legacy local snapshot available for
+  // explicit selection only; opening the page never sends a write.
+  acceptServerCustom(slot, applySnapshot) {
+    if (!slot || !Number.isSafeInteger(slot.revision) || slot.revision < 0) return false
+    if (slot.configured === true) {
+      const saved = slot.preference
+      if (slot.revision < 1 || !saved || saved.profile_id !== null ||
+          !this.presetTargets.some(item => item.dataset.presetId === saved.writing_style) ||
+          !["auto", "ru", "en", "hy", "es"].includes(saved.language) ||
+          !["neutral", "professional", "warm", "technical"].includes(saved.tone)) return false
+      if (applySnapshot) {
+        this.customWriting = {style: saved.writing_style, language: saved.language, tone: saved.tone}
+        try {
+          if (this.customWritingKey) window.localStorage.setItem(this.customWritingKey, JSON.stringify(this.customWriting))
+        } catch (_) {}
+      }
+    } else if (slot.configured !== false || slot.revision !== 0 || slot.preference !== null) {
+      return false
+    }
+    this.customRevision = slot.revision
+    this.element.dataset.aiDraftCustomPreference = JSON.stringify(slot)
+    return true
+  }
+
   rememberCustomWriting() {
     this.customWriting = { style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone }
     try {
@@ -554,16 +585,22 @@ export default class extends Controller {
       this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
     }
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
+      if (this.customSyncBlocked) throw new Error("HTTP 409")
       const csrf = document.querySelector("meta[name='csrf-token']")?.content
       if (!csrf) throw new Error("Missing CSRF protection")
       const response = await fetch(url, {
         method: "PATCH", credentials: "same-origin",
         headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ preference: snapshot })
+        body: JSON.stringify({ preference: snapshot, custom_revision: this.customRevision })
       })
-      if (!response.ok) throw new Error("HTTP " + response.status)
+      if (response.status === 409) this.customSyncBlocked = true
+      if (!response.ok || response.redirected) throw new Error("HTTP " + response.status)
       return response.json()
     }).then(data => {
+      if (!this.acceptServerCustom(data.custom, serial === this.preferenceSaveSerial && this.element.isConnected)) {
+        this.customSyncBlocked = true
+        throw new Error("HTTP 409")
+      }
       if (serial === this.preferenceSaveSerial && this.element.isConnected &&
           data.configured === true) {
         if (this.hasRoomSyncStatusTarget) {
@@ -583,7 +620,8 @@ export default class extends Controller {
         const status = /^HTTP [1-5][0-9]{2}$/.test(error?.message || "") ?
           " (" + error.message + ")" : ""
         this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
-        this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.localOnly + status
+        this.roomSyncStatusTarget.textContent = this.customSyncBlocked ?
+          this.roomPreferenceCopyValue.conflict : this.roomPreferenceCopyValue.localOnly + status
       }
       return false
     })
@@ -628,15 +666,22 @@ export default class extends Controller {
     // Serialize after any pending preference PATCH, so no delayed write can
     // recreate the very room override that the user explicitly removed.
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
+      if (this.customSyncBlocked) throw new Error("HTTP 409")
       const csrf = document.querySelector("meta[name='csrf-token']")?.content
       if (!csrf) throw new Error("Missing CSRF protection")
       const response = await fetch(url, {
         method: "DELETE", credentials: "same-origin",
-        headers: { "Accept": "application/json", "X-CSRF-Token": csrf }
+        headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({custom_revision: this.customRevision})
       })
-      if (!response.ok) throw new Error("HTTP " + response.status)
+      if (response.status === 409) this.customSyncBlocked = true
+      if (!response.ok || response.redirected) throw new Error("HTTP " + response.status)
       return response.json()
     }).then(data => {
+      if (!this.acceptServerCustom(data.custom, serial === this.preferenceSaveSerial && this.element.isConnected)) {
+        this.customSyncBlocked = true
+        throw new Error("HTTP 409")
+      }
       if (serial !== this.preferenceSaveSerial || !this.element.isConnected) return
       // The DELETE response resolves the latest inherited layer server-side.
       // Never substitute a stale account snapshot for shared room defaults.
@@ -669,7 +714,8 @@ export default class extends Controller {
       if (this.hasRoomSyncStatusTarget) {
         this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
         this.roomSyncStatusTarget.textContent =
-          this.roomPreferenceCopyValue.localOnly + " (" + (error?.message || "error") + ")"
+          this.customSyncBlocked ? this.roomPreferenceCopyValue.conflict :
+            this.roomPreferenceCopyValue.localOnly + " (" + (error?.message || "error") + ")"
       }
     })
   }
@@ -723,8 +769,7 @@ export default class extends Controller {
     const style = button.dataset.profileStyle
     if (!this.profileTargets.includes(button) || !profile) return
     if (profile !== "custom" && !this.presetTargets.some(item => item.dataset.presetId === style)) return
-    if (this.selectedProfileId === null &&
-        (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
+    if (!this.customWriting && this.selectedProfileId === null) this.rememberCustomWriting()
     if (profile === "custom") {
       const custom = this.customWriting || {style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
       this.selectedProfileId = null
