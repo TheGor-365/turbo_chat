@@ -214,7 +214,20 @@
 .sd-app .sd-command-panel .message-search-hit:hover { background: var(--sd-soft-hover); }
 
 /* Quiet message bubbles; no large purple blocks or nested tool frames. */
-.sd-app #messages { padding: 6px 4px 8px; scrollbar-width: thin; }
+/* Quiet Depth — recessed conversation canvas. Only the scroll viewport gets
+   the layered background; bubbles, composer, layout and scrolling stay intact.
+   Semantic tokens follow dark, light and system mode. */
+.sd-app #single_room #messages {
+  padding: 6px 4px 8px;
+  scrollbar-width: thin;
+  background-color: var(--sd-chat-depth-floor);
+  background-image:
+    radial-gradient(ellipse at 50% 0%, var(--sd-chat-depth-glow) 0%, transparent 64%),
+    linear-gradient(180deg, var(--sd-chat-depth-mid) 0%, var(--sd-chat-depth-floor) 80%);
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-attachment: scroll;
+}
 .sd-app #messages-container .sd-message { padding: 3px 8px; }
 .sd-app #messages-container .sd-message-bubble {
   max-width: min(68%, 620px); width: fit-content;

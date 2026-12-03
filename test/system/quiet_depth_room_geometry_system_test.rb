@@ -18,6 +18,38 @@ class QuietDepthRoomGeometrySystemTest < ApplicationSystemTestCase
     visit room_path(room)
 
     assert_selector "#single_room .sd-conversation-header"
+    depth = page.evaluate_script(<<~JS)
+      (() => {
+        const root = document.documentElement
+        const original = root.getAttribute("data-theme")
+        const viewport = document.querySelector("#messages")
+        const composer = document.querySelector(".sd-message-composer")
+        try {
+          return ["dark", "light"].map(theme => {
+            root.setAttribute("data-theme", theme)
+            const style = getComputedStyle(viewport)
+            return {
+              theme,
+              color: style.backgroundColor,
+              radial: style.backgroundImage.includes("radial-gradient"),
+              linear: style.backgroundImage.includes("linear-gradient"),
+              scrolls: style.overflowY === "auto",
+              composerUnaffected: !getComputedStyle(composer).backgroundImage.includes("radial-gradient")
+            }
+          })
+        } finally {
+          if (original === null) root.removeAttribute("data-theme")
+          else root.setAttribute("data-theme", original)
+        }
+      })()
+    JS
+    assert_equal ["rgb(5, 8, 16)", "rgb(223, 230, 239)"], depth.map { |row| row.fetch("color") }
+    depth.each do |row|
+      %w[radial linear scrolls composerUnaffected].each do |key|
+        assert_equal true, row.fetch(key), row.inspect
+      end
+    end
+
     grip_selector = '.sd-composer-editor-field .sd-quick-beautify-grip[data-resize-editor="manual"]'
     assert_selector grip_selector, visible: true
 
