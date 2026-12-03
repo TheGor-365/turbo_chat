@@ -326,7 +326,12 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     find("#ai-room-settings .sd-room-settings-fold--display > summary").click
     find("input[data-simple-chat-target='detailToggle']").check
     click_button "Close writing settings"
+    # The close action must complete synchronously, including focus restoration.
+    # No waiting for a CSS transition: typing immediately is a real user flow.
+    assert_equal false, page.evaluate_script('document.querySelector("#ai-room-settings").open')
+    assert_equal false, page.evaluate_script('document.querySelector("#ai-room-settings").hasAttribute("data-closing")')
     fill_in "chat-text", with: "This is my private unsent draft"
+    assert_field "chat-text", with: "This is my private unsent draft"
     attach_file "message_attachments", Rails.root.join("test/fixtures/files/upload_note.txt"), make_visible: true
     original_count = room.messages.count
 

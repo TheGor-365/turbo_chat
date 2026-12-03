@@ -146,7 +146,6 @@ export default class extends Controller {
     this.sourceReviewEpoch += 1
     document.removeEventListener("keydown", this.boundSheetKeydown)
     window.removeEventListener("resize", this.boundPositionSheet)
-    window.clearTimeout(this.sheetCloseTimer)
     window.clearInterval(this.consentTimer)
     if (this.consentVisibility) document.removeEventListener("visibilitychange", this.consentVisibility)
     this.consentReadVersion += 1
@@ -849,17 +848,7 @@ export default class extends Controller {
       this.element, "ai-answer-entry")?.hidePlan()
   }
 
-  // A new click during a 180-ms exit transition supersedes the old close.
-  // Never let deferred finishClose clear a reopened editor and its draft.
-  cancelPendingClose() {
-    if (!this.closingSheet) return
-    window.clearTimeout(this.sheetCloseTimer)
-    delete this.closingSheet.dataset.closing
-    this.closingSheet = null
-  }
-
   showSettings() {
-    this.cancelPendingClose()
     this.hideOverlappingPlan()
     this.settingsPanelTarget.dataset.view = "room"
     const title = this.settingsPanelTarget.querySelector("#ai-room-settings-title")
@@ -879,7 +868,6 @@ export default class extends Controller {
   }
 
   showEditor() {
-    this.cancelPendingClose()
     this.hideOverlappingPlan()
     this.settingsPanelTarget.hidden = true
     this.panelTarget.hidden = false
@@ -1110,7 +1098,6 @@ export default class extends Controller {
   }
 
   toggle() {
-    if (this.closingSheet) return this.showEditor()
     if (!this.panelTarget.hidden || !this.settingsPanelTarget.hidden) return this.close()
     this.showEditor()
   }
@@ -2319,18 +2306,10 @@ export default class extends Controller {
 
   close(event) {
     if (event && ["keydown", "cancel"].includes(event.type)) event.preventDefault()
-    if (this.closingSheet) return
-    const active = this.activeSheet
-    if (active?.open && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      this.closingSheet = active
-      active.dataset.closing = "true"
-      this.sheetCloseTimer = window.setTimeout(() => {
-        delete active.dataset.closing
-        this.closingSheet = null
-        this.finishClose()
-      }, 180)
-      return
-    }
+    // Close and restore focus in the user's click/keyboard event. These
+    // sheets are non-modal (show()), so a delayed focus() can interrupt
+    // typing in the still-accessible composer during the exit animation.
+    // No scheduled callback may steal focus or discard a reopened editor.
     this.finishClose()
   }
 
