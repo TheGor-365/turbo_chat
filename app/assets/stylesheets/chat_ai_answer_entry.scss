@@ -777,3 +777,7 @@
 
 /* Same request-only disclosure vocabulary inside the manual working copy. */
 .sd-app .sd-ai-manual-one-shot {margin:8px 0 12px;min-width:0;}
+
+.sd-app .sd-ai-manual-request-preview {border:1px solid var(--sd-border);border-radius:12px;padding:10px;margin:8px 0;min-width:0;}
+.sd-app .sd-ai-manual-request-preview[hidden] {display:none!important;}
+.sd-app .sd-ai-manual-preview-draft {white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;font:inherit;}

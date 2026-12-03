@@ -111,3 +111,6 @@ Latest UX5b.1 core server exact 56fc907 CI GREEN; 9a26e60 all five workflows SUC
 
 
 Latest continuation: ea800a1 dedicated Answer UI scenario PASS, full CI reaction recovery failure open. Manual request-only candidate committed; exact CI pending, no repeat Answer or accepted Custom. Manual working-copy preview/public audit still open; combine owner no-migration sync only on green SHA.
+
+
+Latest continuation: working-copy preview/public own-draft scope and late-response regression candidate committed. Inspect exact CI and prior 4e3f14c full CI, keep reaction recovery blocker until verified. No repeat accepted Custom, UX4/UX5a engineering or Answer server. Combined owner sync only on green runtime.

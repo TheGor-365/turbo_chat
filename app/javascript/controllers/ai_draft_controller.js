@@ -1,5 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { prependLanguageFlag } from "../lib/language_flag"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { renderDeliverablePreview, safeSourceLink } from "../lib/ai_deliverable_preview"
 import { briefSessionKey, storeBrief, readBrief, discardBrief } from "../lib/ai_brief_session_cache"
 import { localTemplateKey, validAuthorNote, normalizedTemplate, readLocalTemplates,
@@ -33,6 +34,7 @@ export default class extends Controller {
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
     "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualSaved", "manualReset",
+    "manualPreviewButton", "manualPreviewStatus", "manualPreview", "manualPreviewDraft", "manualPreviewFacts", "manualPreviewRules",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
@@ -84,6 +86,8 @@ export default class extends Controller {
     if (this.customRevision === 0 && this.selectedProfileId === null &&
         (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
     this.manualEpoch = 0
+    this.manualPreviewEpoch = 0
+    this.manualPreviewSnapshot = null
     this.sourceText = null
     this.editorTouched = false
     this.internalUpdate = false
@@ -149,6 +153,7 @@ export default class extends Controller {
 
   disconnect() {
     ++this.manualEpoch
+    ++this.manualPreviewEpoch
     this.profileAnimation?.cancel()
     this.element.removeEventListener("shared-writing-defaults:confirmed", this.boundSharedDefaults)
     this.sharedPreferenceRead?.abort()
@@ -1252,6 +1257,7 @@ export default class extends Controller {
 
   editWorking() {
     ++this.manualEpoch
+    this.invalidateManualPreview()
     if (this.previewKind === "client_brief" && this.contextReady && this.briefRecoveryKey) {
       const stored = readBrief(window.sessionStorage, this.briefRecoveryKey)
       if (stored) {
@@ -1412,7 +1418,89 @@ export default class extends Controller {
       this.manualEffectiveOptions()])
   }
 
+  manualPreviewKey() {
+    return JSON.stringify([this.bodyTarget.value, this.editorTarget.value,
+      this.sourceText, this.manualPreferenceKey(), this.element.dataset.personalAiEnabled])
+  }
+
+  invalidateManualPreview() {
+    ++this.manualPreviewEpoch
+    this.manualPreviewSnapshot = null
+    if (!this.hasManualPreviewTarget) return
+    this.manualPreviewTarget.hidden = true
+    this.manualPreviewStatusTarget.textContent = ""
+    this.manualPreviewDraftTarget.textContent = ""
+    this.manualPreviewFactsTarget.textContent = ""
+    this.manualPreviewRulesTarget.replaceChildren()
+  }
+
+  manualRequestOptions() {
+    const options = this.manualEffectiveOptions()
+    return {preset_id: options.preset, writing_language: options.language, writing_tone: options.tone}
+  }
+
+  canPreviewManual() {
+    return this.hasManualPreviewButtonTarget &&
+      this.element.dataset.personalAiEnabled === "true" && !this.generating &&
+      !this.panelTarget.hidden && this.sourceText !== null &&
+      this.bodyTarget.value === this.sourceText && this.valid(this.editorTarget.value)
+  }
+
+  async inspectManualRequest() {
+    if (!this.canPreviewManual()) return
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+    const url = this.element.dataset.aiDraftWorkingPreviewUrl
+    if (!csrf || !url) return
+    this.invalidateManualPreview()
+    const epoch = this.manualPreviewEpoch
+    const key = this.manualPreviewKey()
+    this.manualPreviewSnapshot = key
+    const draft = this.editorTarget.value
+    const options = this.manualRequestOptions()
+    const copy = JSON.parse(this.element.dataset.quickBeautifyCopy || "{}")
+    this.manualPreviewStatusTarget.textContent = copy.manualPreviewChecking
+    try {
+      const response = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf},
+        body: JSON.stringify({preview: {mode: "beautify", working_copy: true, draft_text: draft, ...options}})
+      })
+      const data = await response.json()
+      if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
+          !this.canPreviewManual() || key !== this.manualPreviewKey()) return
+      const plan = data.effective_plan
+      const actual = plan?.one_shot_options
+      if (!response.ok || data.mode !== "beautify" || plan?.schema_version !== 1 ||
+          data.provider_called !== false || data.budget_reserved !== false ||
+          data.message_sent !== false || data.automatic_send_active !== false ||
+          plan.context?.policy !== "own_draft_only" || plan.context.included !== 0 ||
+          !Array.isArray(data.source_ids) || data.source_ids.length ||
+          !Array.isArray(data.sources) || data.sources.length ||
+          typeof data.draft_preview !== "string" ||
+          !Object.entries(options).every(([field, value]) => actual?.[field] === value) ||
+          !plan.provider_request?.request_metadata) throw new Error("invalid preview")
+      const provider = plan.provider_request
+      this.manualPreviewDraftTarget.textContent = data.draft_preview
+      this.manualPreviewFactsTarget.textContent = [
+        provider.model, options.preset_id, options.writing_language, options.writing_tone,
+        provider.request_metadata.reasoning_effort
+      ].join(" · ")
+      renderPromptTree(this.manualPreviewRulesTarget, provider.request_metadata, copy)
+      this.manualPreviewTarget.hidden = false
+      this.manualPreviewStatusTarget.textContent = copy.manualPreviewReady
+    } catch (_) {
+      if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
+          key !== this.manualPreviewKey()) return
+      this.manualPreviewStatusTarget.textContent = copy.manualPreviewFailed
+    }
+  }
+
   renderManualOptions() {
+    if (this.manualPreviewSnapshot !== null &&
+        (this.manualPreviewSnapshot !== this.manualPreviewKey() || !this.canPreviewManual())) {
+      this.invalidateManualPreview()
+    }
+    if (this.hasManualPreviewButtonTarget) this.manualPreviewButtonTarget.disabled = !this.canPreviewManual()
     const options = this.manualEffectiveOptions()
     if (this.hasGenerateLabelTarget && !this.generating) {
       this.generateLabelTarget.textContent =
@@ -1436,11 +1524,13 @@ export default class extends Controller {
 
   changeManualOptions() {
     ++this.manualEpoch
+    this.invalidateManualPreview()
     this.renderManualOptions()
   }
 
   clearManualOverrides() {
     ++this.manualEpoch
+    this.invalidateManualPreview()
     if (!this.hasManualOptionsTarget) return
     for (const input of [this.manualPresetTarget, this.manualLanguageTarget, this.manualToneTarget]) {
       input.value = ""
@@ -1475,7 +1565,7 @@ export default class extends Controller {
     const draft = this.editorTarget.value
     const priorBody = this.bodyTarget.value
     const priorStyle = this.selectedPresetId
-    const options = this.manualEffectiveOptions()
+    const options = this.manualRequestOptions()
     const preferenceKey = this.manualPreferenceKey()
     const epoch = ++this.manualEpoch
     const selectedLocale = selectedPreset === TRANSLATION_ID ? this.targetLocaleTarget.value : null
@@ -1491,6 +1581,7 @@ export default class extends Controller {
     }
 
     this.generating = true
+    this.invalidateManualPreview()
     if (this.hasProviderCostTarget) {
       this.providerCostTarget.hidden = true
       this.providerCostTarget.textContent = ""
@@ -1506,8 +1597,8 @@ export default class extends Controller {
       if (selectedPreset === TRANSLATION_ID) {
         payload.target_locale = selectedLocale
       } else {
-        payload.writing_language = options.language
-        payload.writing_tone = options.tone
+        payload.writing_language = options.writing_language
+        payload.writing_tone = options.writing_tone
       }
       const response = await fetch(this.element.dataset.aiDraftGenerateUrl, {
         method: "POST",

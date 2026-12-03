@@ -192,6 +192,50 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_equal 1, @room.messages.count
   end
 
+  test "public working-copy preview is own draft only and requires current member and personal AI" do
+    sign_in @alice
+    room = Room.create!(name: "public-working-copy-preview")
+    room.joinables.create!(user: @alice)
+    room.joinables.create!(user: @bob)
+    room.messages.create!(user: @bob, body: "Private-to-this-test history sentinel")
+    url = room_ai_generation_input_preview_path(room)
+    input = {mode: "beautify", working_copy: true, draft_text: "Edited working buffer.",
+      preset_id: "concise", writing_language: "ru", writing_tone: "warm"}
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      post url, params: {preview: input}, as: :json
+      assert_response :success
+      data = response.parsed_body
+      assert_equal input[:draft_text], data.fetch("draft_preview")
+      assert_equal [], data.fetch("sources")
+      assert_equal [], data.fetch("source_ids")
+      assert_equal "own_draft_only", data.dig("effective_plan", "context", "policy")
+      assert_equal false, data.fetch("provider_called")
+      assert_equal false, data.fetch("budget_reserved")
+      assert_not_includes response.body, "Private-to-this-test history sentinel"
+      prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: room,
+        draft_text: input[:draft_text], preset_id: input[:preset_id],
+        writing_language: input[:writing_language], writing_tone: input[:writing_tone], approved_preview: true)
+      metadata = AiWorkspace::Providers::XaiResponses.compile_own_draft(prepared).fetch(:request_metadata)
+      assert_equal metadata.deep_stringify_keys, data.dig("effective_plan", "provider_request", "request_metadata")
+      post url, params: {preview: input.merge(contextual: true)}, as: :json
+      assert_response :forbidden
+      post url, params: {preview: input.merge(mode: "answer", draft_text: "", expected_goal_revision: 1)}, as: :json
+      assert_response :forbidden
+      post url, params: {preview: input.merge(source_token: "forged")}, as: :json
+      assert_response :unprocessable_entity
+      post url, params: {preview: input.except(:working_copy)}, as: :json
+      assert_response :forbidden
+      AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false, expected_revision: 0)
+      post url, params: {preview: input}, as: :json
+      assert_response :unprocessable_entity
+      room.joinables.find_by!(user: @alice).destroy!
+      post url, params: {preview: input}, as: :json
+      assert_response :forbidden
+    end
+    assert_equal 1, room.messages.count
+    assert_equal 0, AiUsageReservation.count
+  end
+
   test "tampered payload, nonempty answer and missing draft are denied" do
     sign_in @alice
     grant_context

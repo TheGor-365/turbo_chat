@@ -158,6 +158,63 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "manual free preview compiles the working copy and late generation cannot overwrite a reopened editor" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    original = "Original composer text."
+    working = "Revised working copy only."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      login_as_owner(alice)
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      open_message_settings_from_launcher
+      fill_in "Editable working copy", with: working
+      page.execute_script(<<~JS)
+        window.__manualPreviewCalls = []
+        window.__manualGenerationCalls = []
+        const nativeFetch = window.fetch.bind(window)
+        const form = document.querySelector(".msg-form")
+        window.fetch = (url, options) => {
+          if (String(url).includes(form.dataset.aiDraftWorkingPreviewUrl)) {
+            window.__manualPreviewCalls.push(JSON.parse(options.body).preview)
+          }
+          if (String(url).includes(form.dataset.aiDraftGenerateUrl)) {
+            window.__manualGenerationCalls.push(JSON.parse(options.body).draft)
+            return new Promise(resolve => { window.__resolveLateManual = () => resolve({
+              ok: true, json: async () => ({text: "Late output must not appear.", cost_usd: "0.000210"})
+            }) })
+          }
+          return nativeFetch(url, options)
+        }
+      JS
+      find(".sd-ai-manual-one-shot > summary").click
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
+      click_button "Preview next manual edit (free)"
+      assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
+      assert_selector ".sd-ai-manual-preview-draft", exact_text: working
+      assert_equal 0, page.evaluate_script("window.__manualGenerationCalls.length")
+      assert_equal 0, AiUsageReservation.count
+      click_button "Shorten with AI"
+      assert_equal 1, page.evaluate_script("window.__manualGenerationCalls.length")
+      preview = page.evaluate_script("window.__manualPreviewCalls[0]")
+      paid = page.evaluate_script("window.__manualGenerationCalls[0]")
+      assert_equal preview.fetch("draft_text"), paid.fetch("text")
+      assert_equal preview.slice("preset_id", "writing_language", "writing_tone"), paid.slice("preset_id", "writing_language", "writing_tone")
+      click_button "Close draft review"
+      open_message_settings_from_launcher
+      fill_in "Editable working copy", with: working
+      page.execute_script("window.__resolveLateManual()")
+      assert_button "Improve with AI", disabled: false, wait: 10
+      assert_field "Editable working copy", with: working
+      assert_field "chat-text", with: original
+      assert_no_selector ".sd-ai-manual-request-preview:not([hidden])"
+      assert_equal 0, room.messages.count
+      assert_equal 0, AiUsageReservation.count
+    end
+  end
+
   test "manual temporary choices are isolated from saved profile and separate translation operation" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],

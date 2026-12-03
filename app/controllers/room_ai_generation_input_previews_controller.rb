@@ -15,13 +15,21 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     return head :unprocessable_entity unless raw.is_a?(ActionController::Parameters)
     mode = raw[:mode]
     return head :unprocessable_entity unless %w[answer beautify].include?(mode)
+    working_copy = raw[:working_copy] == true
+    if raw.key?(:working_copy)
+      return head :unprocessable_entity unless working_copy && mode == "beautify" &&
+        !raw.key?(:contextual) && %w[preset_id writing_language writing_tone].all? { |key| raw[key].instance_of?(String) }
+      return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.enabled?
+    end
+    # Public membership alone does not authorize any historical context.
+    return head :forbidden unless @room.is_private? || working_copy
     if Rails.env.production?
       available = mode == "answer" ? AiWorkspace::AnswerGeneration.live_enabled? : AiWorkspace::ManualDraftGeneration.enabled?
       return head :service_unavailable unless available
     end
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides] :
-      %w[draft_text mode preset_id writing_language writing_tone contextual]
+      %w[draft_text mode preset_id writing_language writing_tone contextual working_copy]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
     draft = raw[:draft_text]
@@ -149,6 +157,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       raise AiWorkspace::Errors::InvalidSelection unless
         fresh_input.fingerprint == compiled.fingerprint
     end
+    if working_copy
+      raise AiWorkspace::Errors::Unauthorized unless @room.reload.accessible_to?(current_user)
+      AiWorkspace::PersonalEnablement.authorize!(actor: current_user)
+    end
     render json: {
       mode: compiled.mode, contract_version: compiled.version,
       source_token: source_token,
@@ -202,8 +214,13 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
   def load_authorized_room!
     @room = Room.find_by(id: params[:room_id])
     return head :not_found unless @room
-    return head :forbidden unless @room.is_private? &&
-      @room.accessible_to?(current_user)
+    return head :forbidden unless @room.accessible_to?(current_user)
+    unless @room.is_private?
+      raw = params[:preview]
+      return head :forbidden unless raw.is_a?(ActionController::Parameters) &&
+        raw[:mode] == "beautify" && raw[:working_copy] == true &&
+        !raw.key?(:contextual)
+    end
 
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
