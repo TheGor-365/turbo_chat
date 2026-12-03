@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { prependLanguageFlag } from "../lib/language_flag"
 import { renderDeliverablePreview, safeSourceLink } from "../lib/ai_deliverable_preview"
 import { briefSessionKey, storeBrief, readBrief, discardBrief } from "../lib/ai_brief_session_cache"
 import { localTemplateKey, validAuthorNote, normalizedTemplate, readLocalTemplates,
@@ -1156,6 +1157,7 @@ export default class extends Controller {
       const language = [...this.languageSelectTarget.options].find(
         option => option.value === this.selectedLanguage)
       this.roomSummaryLanguageTarget.textContent = language?.textContent?.trim() || this.selectedLanguage
+      prependLanguageFlag(this.roomSummaryLanguageTarget, this.selectedLanguage)
     }
     if (this.hasGenerateLabelTarget && !this.generating) {
       this.generateLabelTarget.textContent =

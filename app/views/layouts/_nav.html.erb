@@ -25,15 +25,15 @@
         <summary class="sd-icon-button sd-nav__locale-trigger"
                  title="<%= t("ui.nav.language") %>"
                  aria-label="<%= t("ui.nav.language") %>">
-          <%= sd_icon("globe", size: 18) %>
-          <span><%= I18n.locale.to_s.upcase %></span>
+          <span><span class="sd-language-flag" data-language-flag="<%= I18n.locale %>" aria-hidden="true"></span><%= I18n.locale.to_s.upcase %></span>
         </summary>
         <div class="sd-nav__language-menu" aria-label="<%= t("ui.nav.language") %>">
           <% I18n.available_locales.each do |locale| %>
-            <%= link_to t("ui.languages.#{locale}"),
-              url_for(request.path_parameters.merge(ui_locale: locale, only_path: true)),
+            <%= link_to url_for(request.path_parameters.merge(ui_locale: locale, only_path: true)),
               lang: locale, hreflang: locale,
-              aria: { current: (I18n.locale == locale ? "page" : nil) } %>
+              aria: { current: (I18n.locale == locale ? "page" : nil) } do %>
+              <span><span class="sd-language-flag" data-language-flag="<%= locale %>" aria-hidden="true"></span><%= t("ui.languages.#{locale}") %></span>
+            <% end %>
           <% end %>
         </div>
       </details>
@@ -81,9 +81,11 @@
             <div class="sd-nav__account-languages" aria-label="<%= t("ui.nav.language") %>">
               <%= sd_icon("globe", size: 17) %>
               <% I18n.available_locales.each do |locale| %>
-                <%= link_to locale.to_s.upcase, url_for(request.path_parameters.merge(ui_locale: locale, only_path: true)),
+                <%= link_to url_for(request.path_parameters.merge(ui_locale: locale, only_path: true)),
                     lang: locale, hreflang: locale,
-                    aria: { current: (I18n.locale == locale ? "page" : nil) } %>
+                    aria: { current: (I18n.locale == locale ? "page" : nil) } do %>
+                  <span><span class="sd-language-flag" data-language-flag="<%= locale %>" aria-hidden="true"></span><%= locale.to_s.upcase %></span>
+                <% end %>
               <% end %>
             </div>
             <%= button_to destroy_user_session_path, method: :delete,

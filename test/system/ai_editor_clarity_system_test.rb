@@ -44,6 +44,12 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
       assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
       assert_selector "#ai-draft-panel .sd-writing-translation-action [data-ai-draft-target='translateButton']", count: 1
+      # Language flags are decorative: native option labels/values remain exact.
+      assert_selector "select[data-ai-draft-target='languageSelect'][data-language-select]", visible: :all
+      assert_selector "#ai-draft-panel .sd-ai-room-preference-grid [data-language-select] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 4, visible: :all
+      assert_selector "#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 3, visible: :all
+      assert_no_selector "#ai-draft-panel [data-language-flag='auto']", visible: :all
+      assert_selector ".sd-nav__language-menu a[hreflang='en'] [data-language-flag='en'][aria-hidden='true']", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-ui-section--actions", text: "AI actions"
       assert_selector "#ai-draft-panel .sd-ai-ui-action-grid .sd-ai-custom-instructions"
       # Context Studio owns visible source selection; legacy H3 evidence DOM is
@@ -86,6 +92,8 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-room-settings [data-ai-draft-target='languageSelect']", visible: :all
       assert_no_selector "#ai-room-settings [data-ai-draft-target='toneSelect']", visible: :all
       assert_selector "#ai-room-settings .sd-ai-room-group--options", text: "Writing assistance"
+      assert_selector "#ai-room-settings select[data-incoming-translation-target='locale'] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 11, visible: :all
+      assert_selector "#ai-room-settings select[data-incoming-translation-target='source'] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 10, visible: :all
       assert_selector "#ai-room-settings .sd-ai-room-option--spell [role='switch']", count: 1
       assert_selector "#ai-room-settings .sd-ai-room-option--smart [role='switch']", count: 1
       assert_selector "#ai-room-settings .sd-ai-room-option--auto [role='switch']", count: 1

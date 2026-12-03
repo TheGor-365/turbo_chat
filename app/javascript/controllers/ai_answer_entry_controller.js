@@ -1,5 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
+import { prependLanguageFlag } from "../lib/language_flag"
 
 // Human-reviewed contextual AI Answer with budget/consent preflight; the user
 // selects either independent Send. No automatic publication or repeat billing.
@@ -413,10 +414,11 @@ export default class extends Controller {
     return body
   }
 
-  planPair(parent, label, value, mono = false) {
+  planPair(parent, label, value, mono = false, language = null) {
     const row = this.planElement("div", "sd-ai-plan-pair")
-    row.append(this.planElement("span", "sd-ai-plan-pair__label", label),
-      this.planElement(mono ? "code" : "span", "sd-ai-plan-pair__value", value ?? "—"))
+    const valueNode = this.planElement(mono ? "code" : "span", "sd-ai-plan-pair__value", value ?? "—")
+    prependLanguageFlag(valueNode, language)
+    row.append(this.planElement("span", "sd-ai-plan-pair__label", label), valueNode)
     parent.append(row)
   }
 
@@ -561,7 +563,7 @@ export default class extends Controller {
       this.planPair(settings, copy.profile, prefs.profile_id
         ? this.planOptionLabel("profiles", prefs.profile_id) : copy.customProfile)
       this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
-      this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language))
+      this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language), false, prefs.language)
       this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
       this.planMessageSettingsLink(settings, copy.openMessageSettings)
 
@@ -582,7 +584,7 @@ export default class extends Controller {
       const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
       this.planPair(current, copy.language,
-        this.planOptionLabel("languages", options.writing_language))
+        this.planOptionLabel("languages", options.writing_language), false, options.writing_language)
       this.planPair(current, copy.tone,
         this.planOptionLabel("tones", options.writing_tone))
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
@@ -655,7 +657,8 @@ export default class extends Controller {
     this.planPair(overview, labels.source_count, display(details?.source_count))
     const prefs = this.planCard(grid, "palette", this.planCopyValue.preferences, "violet")
     for (const field of ["preset_id", "writing_language", "writing_tone"]) {
-      this.planPair(prefs, labels[field], display(details?.[field]))
+      this.planPair(prefs, labels[field], display(details?.[field]), false,
+        field === "writing_language" ? details?.[field] : null)
     }
     const usage = this.planCard(grid, "wallet", copy.cost, "amber")
     this.planPair(usage, labels.input_tokens, display(details?.input_tokens))
@@ -940,6 +943,7 @@ export default class extends Controller {
         const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
         node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
           value == null ? this.inspectorCopyValue.unknown : (labels[String(value)] || String(value))
+        if (field === "writing_language") prependLanguageFlag(node, value)
       })
     }
     panel.hidden = !opening

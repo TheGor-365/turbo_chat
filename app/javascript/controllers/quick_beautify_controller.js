@@ -1,5 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
+import { prependLanguageFlag } from "../lib/language_flag"
 
 // Each arrow sends exactly one version through the canonical message form.
 // Only Beautify makes one explicit paid request; neither Send invokes Grok.
@@ -87,6 +88,7 @@ export default class extends Controller {
       const labels = this.copyValue.inspectorValues || {}
       node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
         value == null ? this.copyValue.unknown : (labels[String(value)] || String(value))
+      if (field === "writing_language") prependLanguageFlag(node, value)
     })
   }
 

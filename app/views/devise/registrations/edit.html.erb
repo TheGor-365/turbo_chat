@@ -133,7 +133,7 @@
             <%= ai.select :language,
               AiRoomWritingPreference::LANGUAGES.map { |id| [t("ui.chat_compose.room_pref_lang_#{id}"), id] },
               { selected: (saved_ai_defaults&.language || "auto") },
-              { id: "account-ai-language", data: { controller: "ui-select" } } %>
+              { id: "account-ai-language", data: { controller: "ui-select", language_select: true } } %>
           </label>
           <label for="account-ai-tone">
             <span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>

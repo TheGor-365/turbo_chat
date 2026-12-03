@@ -25,7 +25,7 @@
       <% end %>
     </select></div>
     <div class="sd-shared-defaults-field"><label for="shared-default-language"><span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span></label>
-    <select data-controller="ui-select" id="shared-default-language" class="sd-account-input" disabled data-shared-writing-defaults-target="language">
+    <select data-controller="ui-select" data-language-select id="shared-default-language" class="sd-account-input" disabled data-shared-writing-defaults-target="language">
       <% AiRoomWritingPreference::LANGUAGES.each do |id| %>
         <option value="<%= id %>"><%= t("ui.chat_compose.room_pref_lang_#{id}") %></option>
       <% end %>
