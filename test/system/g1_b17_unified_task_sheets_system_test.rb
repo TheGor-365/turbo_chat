@@ -111,7 +111,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     sign_in_member
     visit room_path(room)
     fill_in "chat-text", with: "B17 visual contract — do not send"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel[open]"
     page.execute_script(<<~JS)
       document.querySelector("#ai-draft-panel")

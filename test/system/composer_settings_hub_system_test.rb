@@ -103,7 +103,7 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-composer-status-pill[data-composer-setting='consent'][title*='permission']", wait: 10
     assert_no_selector ".sd-composer-status-pill[title*='Room settings']"
     fill_in "chat-text", with: "Keep this draft unsent"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     assert_selector "#ai-room-settings[open][data-view='room']", wait: 10
     assert_field "chat-text", with: "Keep this draft unsent"

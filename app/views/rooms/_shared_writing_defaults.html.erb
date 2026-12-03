@@ -12,7 +12,7 @@
     <select data-controller="ui-select" id="shared-default-profile" class="sd-account-input" disabled
             data-shared-writing-defaults-target="profile" data-action="change->shared-writing-defaults#profileChanged">
       <option value=""><%= t("ui.account_ai_defaults.custom") %></option>
-      <% AiWorkspace::ConversationExperienceV1::PROFILES.keys.each do |id| %>
+      <% AiWorkspace::ConversationExperienceV1::PROFILES.except("personal").keys.each do |id| %>
         <% settings = AiWorkspace::ConversationExperienceV1.resolve(profile_id: id).settings %>
         <option value="<%= id %>" data-style="<%= settings.fetch(:writing_style) %>" data-tone="<%= settings.fetch(:tone) %>"><%= t("ui.chat_compose.quick_profile_#{id}") %></option>
       <% end %>

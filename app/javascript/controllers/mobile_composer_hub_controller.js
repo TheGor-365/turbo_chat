@@ -269,7 +269,10 @@ export default class extends Controller {
   }
 
   closeStatus() {
-    if (this.hasStatusDialogTarget && this.statusDialogTarget.open) this.statusDialogTarget.close()
+    if (this.hasStatusDialogTarget && this.statusDialogTarget.open) {
+      this.statusDialogTarget.close()
+      this.element.querySelector(".sd-g1-workspace-launch")?.setAttribute("aria-expanded", "false")
+    }
   }
 
   closeAttachments() {
@@ -336,6 +339,7 @@ export default class extends Controller {
     const aiDisclosure = this.inspectors.querySelector(".sd-composer-disclosure--ai")
     if (aiDisclosure) aiDisclosure.open = false
     this.statusDialogTarget.show()
+    this.element.querySelector(".sd-g1-workspace-launch")?.setAttribute("aria-expanded", "true")
     this.markActive("status")
     this.statusDialogTarget.querySelector(".sd-mobile-workspace__close")?.focus()
   }

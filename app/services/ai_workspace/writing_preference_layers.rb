@@ -23,8 +23,13 @@ module AiWorkspace
     # Read compatibility only: preserve language/tone and scope, never
     # mutate the legacy record or infer the lost previous style.
     def self.normalize_legacy_translation(snapshot)
-      return snapshot unless snapshot[:writing_style] == "translate_preserving_tone"
-      snapshot.merge(profile_id: nil, writing_style: "polish_clarity")
+      if snapshot[:writing_style] == "translate_preserving_tone"
+        snapshot.merge(profile_id: nil, writing_style: "polish_clarity")
+      elsif snapshot[:profile_id] == "personal"
+        snapshot.merge(profile_id: nil)
+      else
+        snapshot
+      end
     end
 
     def self.validate!(snapshot)

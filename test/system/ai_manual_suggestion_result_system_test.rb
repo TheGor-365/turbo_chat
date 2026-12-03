@@ -23,7 +23,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel:not([hidden]) .sd-ai-manual-generate"
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
@@ -62,7 +62,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
         window.fetch = async () => {
@@ -120,7 +120,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__styleCalls = []
         window.__originalFetch = window.fetch.bind(window)
@@ -168,7 +168,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: input
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       expand_ai_style(:draft)
       find("#ai-draft-panel .sd-ai-draft-presets [data-preset-id='friendly']").click
       assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"

@@ -24,7 +24,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
     assert_no_selector ".message-composer > .sd-composer-inspectors--unified", visible: true
     assert_selector ".sd-message", text: @original
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
     find("#ai-room-settings .sd-room-settings-fold--display > summary").click
     assert_selector "#ai-room-settings .sd-chat-simple-preferences", visible: true
@@ -67,7 +67,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
       })
     JS
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
 
     # Source language is explicit, so test is deterministic without downloads
@@ -101,7 +101,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
     JS
     assert_equal @original, @message.reload.body
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
     unless page.has_css?("#ai-room-settings .sd-room-settings-fold--translation[open]", visible: :all)
       find("#ai-room-settings .sd-room-settings-fold--translation > summary").click

@@ -54,7 +54,7 @@ class UnifiedToggleSystemTest < ApplicationSystemTestCase
       "private_#{[users(:one).id, users(:two).id].sort.join('_')}")
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Keep this unsent."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     find("#ai-room-settings .sd-room-settings-fold--translation > summary").click
     assert_toggle_style "input[data-incoming-translation-target='toggle']"

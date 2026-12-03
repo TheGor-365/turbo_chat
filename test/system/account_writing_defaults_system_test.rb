@@ -40,7 +40,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
 
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "A synthetic unsent client request."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     expand_writing_profiles
     assert_selector ".sd-ai-room-preference-origin", text: "Inherited from account", visible: :all
     assert_equal "ru", find("select[data-ai-draft-target='languageSelect']", visible: :all).value
@@ -92,7 +92,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     login(member)
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Keep this unsent note intact."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     expand_writing_profiles
     assert_selector ".sd-ai-room-preference-origin",
       text: "Inherited from room defaults", visible: :all
@@ -207,7 +207,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     login owner
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Keep owner draft."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     within "#shared-writing-defaults" do
       assert_button "Save room defaults", disabled: false, wait: 10
@@ -241,7 +241,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     login member
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Keep member draft."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     within "#shared-writing-defaults" do
       assert_selector "#shared-default-language + .sd-ui-select .sd-ui-select__trigger:disabled", wait: 10

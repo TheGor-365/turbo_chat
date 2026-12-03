@@ -15,6 +15,10 @@ class LocalizedComposerPrimaryTest < ActionDispatch::IntegrationTest
       assert_select "button.composer-send[aria-label=?]", I18n.t("ui.chat_compose.send", locale: locale)
       assert_select "#ai-room-option-title", text: I18n.t("ui.chat_compose.assistance", locale: locale)
       assert_select "#ai-draft-actions-heading", text: I18n.t("ui.chat_compose.ai_actions", locale: locale)
+      assert_select ".composer-controls button.sd-g1-workspace-launch[data-ai-draft-target=toggle]", count: 1
+      assert_select ".composer-controls button.sd-ai-draft-toggle", count: 0
+      assert_select "#ai-draft-panel [data-profile-id=custom]", count: 1
+      assert_select "#ai-draft-panel [data-profile-id=personal]", count: 0
       assert_select "button.sd-ai-draft-preset", count: 5
       assert_select "#ai-draft-panel .sd-ai-draft-presets > button", count: 5
       %w[polish_clarity professional_client_reply friendly concise technical_summary].each do |preset|

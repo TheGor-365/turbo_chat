@@ -14,7 +14,7 @@ class QuietDepthMessageSettingsSystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "Draft stays unsent."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel[open] #ai-draft-title", text: "Message settings"
     reservation_count = AiUsageReservation.count
     assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts, #ai-draft-panel .sd-ai-style-details", visible: :all

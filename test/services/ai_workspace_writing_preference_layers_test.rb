@@ -42,6 +42,13 @@ class AiWorkspaceWritingPreferenceLayersTest < ActiveSupport::TestCase
     assert_equal "translate_preserving_tone", old[:writing_style]
   end
 
+  test "legacy personal profile reads as Custom without discarding its choices" do
+    original = snapshot("hy").merge(profile_id: "personal", writing_style: "friendly", tone: "warm")
+    result = AiWorkspace::WritingPreferenceLayers.resolve(personal: original)
+    assert_equal({profile_id: nil, writing_style: "friendly", language: "hy", tone: "warm"}, result.effective)
+    assert_equal "personal", original[:profile_id]
+  end
+
   test "unknown fields partial snapshots invalid values and mismatched profile are rejected" do
     resolver = AiWorkspace::WritingPreferenceLayers
     [snapshot("xx"), snapshot("en").merge(enabled: true),

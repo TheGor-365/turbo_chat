@@ -28,7 +28,7 @@ class AiCoveragePreviewSystemTest < ApplicationSystemTestCase
       find(".sd-g1-workspace-launch").click
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
     else
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
     end
     assert_selector "#ai-draft-panel[open]"
     # The old H3 coverage/evidence backend remains security-critical until
@@ -173,7 +173,7 @@ class AiCoveragePreviewSystemTest < ApplicationSystemTestCase
     login(users(:one))
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       visit room_path(room, ui_locale: :en)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5, visible: true
       assert_no_selector "#ai-draft-panel .sd-ai-style-details", visible: :all
       draft_geometry = page.evaluate_script(<<~JS)

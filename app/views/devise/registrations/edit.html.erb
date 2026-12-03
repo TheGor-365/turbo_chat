@@ -109,12 +109,12 @@
           <label for="account-ai-profile">
             <span class="sd-ai-select-caption"><%= sd_icon("users", size: 16) %><%= t("ui.account_ai_defaults.profile") %></span>
             <%= ai.select :profile_id,
-              [["— #{t("ui.account_ai_defaults.custom")} —", ""]] +
-              AiWorkspace::ConversationExperienceV1::PROFILES.keys.map { |id|
+              [[t("ui.account_ai_defaults.custom"), ""]] +
+              AiWorkspace::ConversationExperienceV1::PROFILES.except("personal").keys.map { |id|
                 [t("ui.chat_compose.quick_profile_#{id}"), id,
                   { "data-style" => AiWorkspace::ConversationExperienceV1.resolve(profile_id: id).settings.fetch(:writing_style),
                     "data-tone" => AiWorkspace::ConversationExperienceV1.resolve(profile_id: id).settings.fetch(:tone) }]
-              }, { selected: (saved_ai_defaults ? (saved_ai_defaults.profile_id || "") : "universal") },
+              }, { selected: (saved_ai_defaults ? (saved_ai_defaults.public_snapshot.fetch(:profile_id) || "") : "universal") },
               { id: "account-ai-profile", data: { controller: "ui-select",
                 account_writing_preferences_target: "profile",
                 action: "change->account-writing-preferences#profileChanged" } } %>

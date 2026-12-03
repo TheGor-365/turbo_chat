@@ -766,3 +766,20 @@
 @media(prefers-reduced-motion:reduce) {
   .sd-app #ai-draft-panel .sd-writing-profile-options > summary > .sd-icon {transition:none;}
 }
+
+/* Owner polish: one full-width profile grid with durable Custom choice. */
+.sd-app #ai-draft-panel .sd-writing-profile-options {margin-top:22px;}
+.sd-app #ai-draft-panel .sd-writing-profile-options .sd-writing-profile-content {overflow:hidden;}
+.sd-app #ai-draft-panel .sd-writing-profile-options .sd-ai-experience-profiles__choices {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(108px,100%),1fr));gap:8px;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options button.sd-ai-experience-profiles__choice {
+  display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;
+  min-width:0;width:100%;min-height:62px;white-space:normal;overflow-wrap:anywhere;
+  border:2px solid transparent;border-radius:10px;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options button.sd-ai-experience-profiles__choice[aria-pressed="true"] {
+  border-color:#16a34a!important;background:color-mix(in srgb,#16a34a 18%,var(--sd-surface-3))!important;color:var(--sd-text)!important;
+}
+.sd-app #ai-draft-panel .sd-writing-profile-options > summary > .sd-icon:first-child {color:var(--sd-accent);}
+.sd-app #ai-draft-panel .sd-writing-profile-options[open] > summary > .sd-icon:first-child {transform:none;}

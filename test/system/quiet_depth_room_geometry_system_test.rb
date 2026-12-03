@@ -69,7 +69,7 @@ class QuietDepthRoomGeometrySystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
     visit room_path(room, ui_locale: :en)
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     assert_selector "#ai-room-settings[open]", wait: 10
     assert_selector "#ai-room-settings .sd-ai-room-group--options", visible: true

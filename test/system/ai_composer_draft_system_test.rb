@@ -36,7 +36,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal parent.id.to_s, original_reply
     count = room.messages.count
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel:not([hidden])", wait: 10
     assert_field "Editable working copy", with: original
     assert_no_selector "#ai-draft-panel img"
@@ -70,7 +70,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     visit room_path(room)
     count = room.messages.count
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel .sd-ai-policy-card--work li", text: /Edits your unsent draft/, visible: :all
     assert_selector "#ai-draft-panel .sd-ai-draft-feedback:empty", visible: :all
     assert_selector "#ai-draft-panel .sd-ai-draft-result[hidden]", visible: :all
@@ -109,7 +109,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     attach_file "message_attachments", fixture, make_visible: true
     count = room.messages.count
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_field "Editable working copy", with: "How you deals"
     fill_in "Editable working copy", with: "How are you doing?"
     assert_button "Apply to message", disabled: false
@@ -143,7 +143,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     login_user(jack)
     visit room_path(room)
     fill_in "chat-text", with: "First wording"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     fill_in "Editable working copy", with: "Proposed replacement"
     page.execute_script("document.querySelector('#chat-text').value = 'Newer human wording'; document.querySelector('#chat-text').dispatchEvent(new Event('input', { bubbles: true }))")
     assert_button "Apply to message", disabled: true
@@ -168,13 +168,13 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
 
     # The two compact inspectors replace the removed status strip. Detailed
     # mode remains a browser preference, not a permission gate.
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     find("#ai-room-settings .sd-room-settings-fold--display > summary").click
     find("input[data-simple-chat-target='detailToggle']").check
     click_button "Close writing settings"
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel[open]", wait: 10
     assert_selector ".sd-composer-inspector--message [data-ai-draft-target='aiIndicator']",
       text: "AI OFF", visible: :all
@@ -186,7 +186,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal "true", find("#chat-text")[:spellcheck]
 
     assert_no_selector "#ai-room-settings-toggle", visible: :all
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     assert_selector "#ai-room-settings:not([hidden])"
     assert_no_selector "#ai-room-settings .sd-ai-room-context", visible: :all
@@ -222,7 +222,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-composer-inspector--room [data-ai-draft-target='autoIndicator']", text: "AUTO OFF", visible: :all
     assert_equal "false", find("#chat-text")[:spellcheck]
     fill_in "chat-text", with: "Unsent local text"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     expand_ai_style(:draft)
     assert_selector "#ai-draft-panel button[data-preset-id='friendly'][aria-pressed='true']"
     assert_equal "false", find("#ai-draft-edit")[:spellcheck]
@@ -248,7 +248,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     visit room_path(room)
     fill_in "chat-text", with: "Unsent message stays unchanged"
     before = room.messages.count
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     expand_writing_profiles
     assert_selector ".sd-ai-experience-profiles__choice", count: 5
     within("#ai-draft-panel .sd-ai-experience-profiles") do
@@ -267,7 +267,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal "professional_client_reply", saved.fetch("preset")
     click_button "Close draft review"
     visit room_path(room)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     expand_writing_profiles
     assert_selector ".sd-ai-experience-profiles__choice[data-profile-id='business'][aria-pressed='true']"
     expand_ai_style(:draft)
@@ -286,7 +286,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
 
     assert_selector "#ai-draft-toggle", count: 1
     assert_no_selector "#ai-room-settings-toggle", visible: :all
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel:not([hidden])"
     assert_selector "#ai-room-settings[hidden]", visible: :all
     fill_in "Editable working copy", with: "My revised but unsent text"
@@ -319,7 +319,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     room = dm_for(jack, eric)
     login_user(jack)
     visit room_path(room)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     find("#ai-room-settings .sd-room-settings-fold--display > summary").click
     find("input[data-simple-chat-target='detailToggle']").check
@@ -329,7 +329,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     original_count = room.messages.count
 
     assert_no_selector "#ai-room-settings-toggle", visible: :all
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     within "#ai-room-settings" do
       find("button.sd-ai-room-switch--locked[aria-checked='false']").click
@@ -357,7 +357,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     login_user(jack)
     visit room_path(room)
     fill_in "chat-text", with: "Only the ordinary Send action persists this"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_field "Editable working copy", with: "Only the ordinary Send action persists this"
     click_button "Close draft review"
     assert_difference("Message.count", 1) do
@@ -376,7 +376,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "A draft that must remain unchanged"
     before = room.messages.count
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     assert_selector "#ai-draft-panel:not([hidden])"
     assert_equal "dialog", find("#ai-draft-panel").tag_name
     assert_equal true, page.evaluate_script("document.querySelector('#ai-draft-panel').open")
@@ -476,7 +476,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     visit room_path(room)
     fill_in "chat-text", with: text
     before = room.messages.count
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Preview locally"
     assert_selector "#ai-draft-panel .sd-ai-deliverable-preview[open]"
     assert_selector "#ai-draft-panel .sd-ai-deliverable-preview h4", text: "Review"

@@ -36,6 +36,13 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   setup { Capybara.reset_sessions! }
 
   # One canonical personal editor. Legacy room picker must not exist.
+  def open_message_settings_from_launcher
+    find(".composer-controls .sd-g1-workspace-launch").click
+    assert_selector "#sd-mobile-workspace[open]"
+    find("#sd-mobile-workspace [data-workspace-tab='message']").click
+    assert_selector "#ai-draft-panel[open]"
+  end
+
   def expand_ai_style(panel)
     raise ArgumentError, "Use Message settings for writing preferences" unless panel == :draft
     assert_selector "#ai-draft-panel .sd-ai-draft-presets > button", count: 5

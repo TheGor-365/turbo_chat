@@ -25,7 +25,7 @@ class G2D32SingleDraftSystemTest < ApplicationSystemTestCase
       find(".sd-g1-workspace-launch").click
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
     else
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
     end
     assert_selector "#ai-draft-panel[open]"
   end

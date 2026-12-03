@@ -32,7 +32,7 @@ export default class extends Controller {
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
-    "translationControls", "targetLocale", "translateButton", "profileCurrent",
+    "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
     "replyButton", "replyLabel", "contextSources",
     "taskControls", "taskSelect", "taskButton", "taskLabel", "contextAvailability",
@@ -72,6 +72,9 @@ export default class extends Controller {
     this.storageAvailable = true
     this.restoreRoomPreferences()
     this.restoreServerRoomPreferences()
+    this.customWriting = this.readCustomWriting()
+    if (this.selectedProfileId === null &&
+        (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
     this.sourceText = null
     this.editorTouched = false
     this.internalUpdate = false
@@ -136,6 +139,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    this.profileAnimation?.cancel()
     this.element.removeEventListener("shared-writing-defaults:confirmed", this.boundSharedDefaults)
     this.sharedPreferenceRead?.abort()
     this.sourceReviewEpoch += 1
@@ -364,6 +368,56 @@ export default class extends Controller {
       : null
   }
 
+  get customWritingKey() {
+    return this.roomPreferenceKey ? this.roomPreferenceKey + ":custom:v1" : null
+  }
+
+  readCustomWriting() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(this.customWritingKey) || "null")
+      if (saved && this.presetTargets.some(item => item.dataset.presetId === saved.style) &&
+          ["auto", "ru", "en", "hy", "es"].includes(saved.language) &&
+          ["neutral", "professional", "warm", "technical"].includes(saved.tone)) return saved
+    } catch (_) {}
+    return null
+  }
+
+  rememberCustomWriting() {
+    this.customWriting = { style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone }
+    try {
+      if (!this.customWritingKey) throw new Error("Invalid room scope")
+      window.localStorage.setItem(this.customWritingKey, JSON.stringify(this.customWriting))
+    } catch (_) {
+      // Keep the current custom snapshot in memory, but report persistence
+      // limitations when the user explicitly changes a preference.
+      return false
+    }
+    return true
+  }
+
+  toggleProfiles(event) {
+    if (!this.hasProfileDisclosureTarget || !this.hasProfileContentTarget ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        !this.profileContentTarget.animate) return
+    event.preventDefault()
+    const details = this.profileDisclosureTarget
+    const content = this.profileContentTarget
+    const opening = this.profileAnimation ? !this.profileOpening : !details.open
+    const from = content.getBoundingClientRect().height
+    this.profileAnimation?.cancel()
+    this.profileOpening = opening
+    if (opening) details.open = true
+    const to = opening ? content.scrollHeight : 0
+    const animation = content.animate([{height: from + "px", opacity: opening ? .6 : 1},
+      {height: to + "px", opacity: opening ? 1 : 0}], {duration: 190, easing: "ease-in-out"})
+    this.profileAnimation = animation
+    animation.onfinish = () => {
+      if (this.profileAnimation !== animation) return
+      if (!opening) details.open = false
+      this.profileAnimation = null
+    }
+  }
+
   restoreRoomPreferences() {
     try {
       const key = this.roomPreferenceKey
@@ -415,6 +469,7 @@ export default class extends Controller {
       // Legacy translation snapshots were saved as a style. Read them as
       // the neutral writing fallback; never rewrite a row simply by opening UI.
       if (saved.writing_style === TRANSLATION_ID) saved = {...saved, writing_style: "polish_clarity", profile_id: null}
+      if (saved.profile_id === "personal") saved = {...saved, profile_id: null}
       const styleAllowed = this.presetTargets.some(button => button.dataset.presetId === saved.writing_style)
       const profileAllowed = saved.profile_id === null ||
         this.profileTargets.some(button => button.dataset.profileId === saved.profile_id &&
@@ -479,7 +534,10 @@ export default class extends Controller {
     }
     // Only explicit changes to writing choices contact the server. Native
     // browser spellcheck and inactive editor drafts remain device-local.
-    if (syncServer) this.queueServerRoomPreferences()
+    if (syncServer) {
+      if (this.selectedProfileId === null) this.rememberCustomWriting()
+      this.queueServerRoomPreferences()
+    }
     return this.storageAvailable
   }
 
@@ -620,6 +678,8 @@ export default class extends Controller {
     const value = event.currentTarget.value
     if (!["auto", "ru", "en", "hy", "es"].includes(value)) return
     this.selectedLanguage = value
+    this.selectedProfileId = null
+    this.renderExperienceProfileState()
     this.saveRoomPreferences(true)
     this.selectVisualState()
     this.element.dispatchEvent(new CustomEvent("ai-draft:preset-change", {bubbles: true}))
@@ -640,10 +700,10 @@ export default class extends Controller {
   renderExperienceProfileState() {
     if (!this.hasProfileSummaryTarget) return
     this.profileTargets.forEach(item => {
-      item.setAttribute("aria-pressed", String(item.dataset.profileId === this.selectedProfileId))
+      item.setAttribute("aria-pressed", String(item.dataset.profileId === (this.selectedProfileId || "custom")))
     })
     const active = this.profileTargets.find(item =>
-      item.dataset.profileId === this.selectedProfileId)
+      item.dataset.profileId === (this.selectedProfileId || "custom"))
     const name = active?.textContent?.trim()
     if (this.hasProfileCurrentTarget) this.profileCurrentTarget.textContent = name || this.profileCurrentTarget.dataset.custom || this.aiText("experience_profile_custom")
     this.profileSummaryTarget.textContent = name
@@ -659,12 +719,21 @@ export default class extends Controller {
     const button = event.currentTarget
     const profile = button.dataset.profileId
     const style = button.dataset.profileStyle
-    if (!this.profileTargets.includes(button) ||
-        !profile || !this.presetTargets.some(item => item.dataset.presetId === style)) return
-
-    this.selectedProfileId = profile
-    this.selectedPresetId = style
-    this.selectedTone = button.dataset.profileTone || "neutral"
+    if (!this.profileTargets.includes(button) || !profile) return
+    if (profile !== "custom" && !this.presetTargets.some(item => item.dataset.presetId === style)) return
+    if (this.selectedProfileId === null &&
+        (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
+    if (profile === "custom") {
+      const custom = this.customWriting || {style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
+      this.selectedProfileId = null
+      this.selectedPresetId = custom.style
+      this.selectedLanguage = custom.language
+      this.selectedTone = custom.tone
+    } else {
+      this.selectedProfileId = profile
+      this.selectedPresetId = style
+      this.selectedTone = button.dataset.profileTone || "neutral"
+    }
     this.element.dispatchEvent(new CustomEvent("ai-draft:preset-change", {bubbles:true}))
     this.hasSavedPreset = true
     this.manuallySelectedPreset = true

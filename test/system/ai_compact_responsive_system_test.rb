@@ -235,7 +235,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       sign_in_jack
       visit room_path(room)
       fill_in "chat-text", with: "Synthetic unsent text"
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel[role='dialog'][aria-modal='false']:not([hidden])"
       assert_equal "dialog", find("#ai-draft-panel").tag_name
       assert_equal true, page.evaluate_script("document.querySelector('#ai-draft-panel').open")
@@ -268,7 +268,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       sign_in_jack
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure:not([open])", count: 3
       assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
@@ -314,7 +314,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in_jack
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel .sd-ai-workspace-topbar"
       assert_selector "#ai-draft-panel .sd-unified-sheet__heading", text: "Message settings", visible: true
       assert_operator page.evaluate_script(
@@ -367,7 +367,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_equal "none", focus_state.fetch("outline")
       assert_not_equal "none", focus_state.fetch("shadow")
 
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       metrics = page.evaluate_script(<<~JS)
         (() => {
           const sheet = document.querySelector("#ai-draft-panel").getBoundingClientRect()

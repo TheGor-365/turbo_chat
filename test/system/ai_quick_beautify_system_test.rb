@@ -376,7 +376,9 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: "Draft needs polishing."
       assert_selector ".sd-adaptive-ai-action .sd-quick-beautify-trigger",
         visible: true, wait: 10
-      assert_includes order[2], "sd-g1-workspace-launch"
+      assert_includes order[1], "sd-g1-workspace-launch"
+      assert_no_selector ".composer-controls .sd-ai-draft-toggle", visible: :all
+      assert_selector ".composer-controls .sd-g1-workspace-launch", count: 1, visible: true
       assert_selector ".sd-g1-workspace-launch", visible: true
       # Existing authorized attachment input/camera actions still exist.
       assert_selector ".composer-controls .composer-attach", visible: true

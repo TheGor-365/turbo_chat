@@ -30,7 +30,8 @@ class G1B18ComposerRoomHierarchySystemTest < ApplicationSystemTestCase
     visit room_path(private_group, ui_locale: :en)
     fill_in "chat-text", with: "B18 do not Send"
 
-    assert_selector ".composer-controls .sd-g1-workspace-launch", visible: true
+    assert_selector ".composer-controls .sd-g1-workspace-launch", count: 1, visible: true
+    assert_no_selector ".composer-controls .sd-ai-draft-toggle", visible: :all
     assert_no_selector ".message-composer > .sd-composer-inspectors--unified", visible: true
     assert_no_selector ".sd-mobile-composer-toolbar", visible: true
 

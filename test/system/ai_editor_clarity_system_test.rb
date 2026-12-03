@@ -22,7 +22,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       find(".sd-g1-workspace-launch").click
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
     else
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
     end
     assert_selector "#ai-draft-panel[open]"
   end
@@ -318,7 +318,24 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_equal "technical_summary", preference.writing_style
     assert_equal "ru", preference.language
     assert_equal "warm", preference.tone
+    assert_selector "#ai-draft-panel [data-profile-id='custom'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel [data-ai-draft-target='profileCurrent']", text: "Custom"
+    assert_no_selector "#ai-draft-panel [data-profile-id='personal']", visible: :all
     assert_equal 0, room.messages.count
+    reservations = AiUsageReservation.count
+    click_button "Business"
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    visit room_path(room, ui_locale: :en)
+    open_message_editor
+    expand_writing_profiles
+    click_button "Custom"
+    assert_selector "#ai-draft-panel [data-profile-id='custom'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_equal "technical_summary", preference.reload.writing_style
+    assert_equal "ru", preference.language
+    assert_equal "warm", preference.tone
+    assert_equal reservations, AiUsageReservation.count
     visit room_path(room, ui_locale: :en)
     open_message_editor
     expand_writing_profiles
