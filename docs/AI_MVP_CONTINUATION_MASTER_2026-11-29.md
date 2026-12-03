@@ -2,6 +2,9 @@
 Дата 29.11.2026. **LATEST OWNER DECISION: local real AI browser acceptance FIRST.**
 This section supersedes all earlier immediate-start instructions (including production-first semantic QA), but not the normative product contract, ACL/privacy or outstanding MVP gates. Historical handoff preserved below.
 
+## 2026-12-03 — latest owner handoff (supersedes older next steps)
+Read the [ACTIVE EXECUTION CHECKLIST in the implementation master](AI_MVP_IMPLEMENTATION_MASTER.md#2026-12-03--active-execution-checklist-owner-instruction-do-not-repeat-closed-work) first. Closed steps are checked at evidence level. QA eb9a98e sync complete. Server Custom exact code 46231ff CI and synthetic migration drill green; next SC3a private QA-only backup/preflight, then guarded clone migration and free visual acceptance. No B01 or prior B02 repeat, no old environment setup, no repeated eb9a98e checkout. GitHub Actions checked remotely by assistant. Earlier instructions below are historical wherever they contradict this queue. No production change.
+
 ## 2026-11-30 — current execution checkpoint
 Read the latest 30 November entry in [AI_MVP_LIVE_STATUS.md](AI_MVP_LIVE_STATUS.md) first. It supersedes older immediate-start steps below: current verified local QA is c3c0048; code checkpoint is 679c3aa; SEC.01 passed security/image/smoke/focused CI, baseline main job pending at observation. Next is read-only QA image/mount/disk preflight before isolated dependency update, then free visual acceptance. B02 professional preset remains untested; no additional paid requests until explicit owner acceptance and budget verification. Keep all existing ACL, privacy, no-production-change and release gates.
 
@@ -57,7 +60,7 @@ For each case give: ID, user/room, exact click path, exact text to copy, expecte
 
 ## 8. Remaining order to MVP (not production-first)
 0 Local safe sync and preflight. 1 Real browser core B/U/A tests; semantic corrections + regression; 2 translation/context studio/shared defaults/origin/ACL/UX matrix; 3 existing tasks/documents and missing Finalizer functionality; 4 safe Dialogue OFF/SUGGEST/DRY-RUN and all remaining G gates incl canonical context inventory/versioning, multilingual/knowledge/export as actual R1 contract; 5 exact-head full CI, completed owner acceptance, production security and migration audit, provider terms, runbook and explicitly accepted no-backup risk; 6 separate approved dark release AI OFF, verify ordinary chat; 7 restricted pilot configuration and user-initiated real production smoke, not primary QA; 8 R1 sign-off, actual screenshots/portfolio. Post-R1 super input and monetization separate. Do not merge/deploy without exact user approval; no production writes now. No CI-only acceptance, no roadmap-only loops.
-Start next chat with a read-only QA sync preflight and then first B01; do not ask for existing passwords or repeat completed infrastructure setup.
+~~Start next chat with a read-only QA sync preflight and then first B01.~~ REPLACED_BY the 2026-12-03 active execution checklist above. Do not ask for existing passwords or repeat completed infrastructure setup.
 
 ---
 

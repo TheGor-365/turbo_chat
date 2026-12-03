@@ -4,6 +4,34 @@
 Активная интеграционная ветка на дату составления: `feat/ai-answer-readiness-master-2026-11-20`, draft PR https://github.com/TheGor-365/turbo_chat/pull/8.
 **Операционная точка входа и текущие доказательства:** [AI_MVP_LIVE_STATUS.md](./AI_MVP_LIVE_STATUS.md). Её обязательно читать после получения текущего GitHub HEAD/CI. Этот master фиксирует *что нужно*, но никогда не подменяет проверку *что сделано*.
 
+## 2026-12-03 — ACTIVE EXECUTION CHECKLIST (owner instruction: do not repeat closed work)
+
+**Operational authority:** this checklist and the newest LIVE_STATUS supersede ALL older immediate-start sequences below. Historical S/T/D IDs remain normative requirements, not instructions to restart development. Read open stacked PR #21 and #22, exact HEAD Actions, and the latest local evidence before choosing the first unchecked task. Update the checkbox only at its stated evidence level; distinguish implementation, CI, local owner acceptance and production deployment. Reopen completed slices only with a concrete regression or changed requirement. Never ask owner for GitHub Actions screenshots: query GitHub remotely.
+
+### Closed engineering / verification steps (do not repeat)
+- [x] Prior isolated QA clone, users/corpus, network/TLS and previous migrations set up; retain existing environment, no reseed.
+- [x] B01 and prior B02 paid experiments executed; B02.2–B02.5 transport and ledger correlation recorded, #7/#9 uncertain unchanged. Do not blindly repeat orders prompt or re-run paid calls. **B02 semantic acceptance remains open**, not a PASS.
+- [x] U3/UX1–UX3 engineering: five visible writing styles, single personal editor, distinct shared defaults, incoming translation one switch, outgoing translation separated from saved style; legacy translation IDs normalized on read.
+- [x] U3 profile/launcher engineering: named profile preserved on language change, missing SVG fixed, Custom label/active card and canonical launcher tests. Exact b565fbf CI PASS; QA sync PASS.
+- [x] U3 language flags and synchronous settings close/focus correction: exact eb9a98e (PR #21) all 10 workflows SUCCESS; no schema changes.
+- [x] Local guarded sync to eb9a98e: owner terminal QA_SYNC_PASS, /up HTTP 200, 51 messages, 13 reservations unchanged (including #7/#9 uncertain), identical web/DB/Redis containers and original schema checksum. Do not repeat sync to eb9a98e.
+- [x] SC1 independent Custom model, migration, schema and scoped revisioned service implemented.
+- [x] SC2 existing API/Stimulus integration, atomic writes, Custom revision conflict, reset retains slot, verified legacy active Custom preservation, localized warning, cleared-storage browser regression implemented.
+- [x] SC1/SC2 exact-code CI: 46231ff761ec33568f9b03b9c53d2937f5aaeb48 (PR #22) all five triggered workflows SUCCESS; baseline 47119178991 Rails 792/12231/0 failures/0 errors/3 skips, Full System 214/3875/0 failures/0 errors; Redis, focused Chrome, image, security, locale PASS. Four migration drills PASS. Earlier presence count failure did not recur; no confirmed root cause or permanent fix.
+- [x] SC3 synthetic migration roundtrip job 144298271773 seed/up/down/up PASS; ten prior table hashes preserved, new index/FKs/check/revision/no-backfill verified. This is CI-only evidence, not local/production migration.
+
+### Remaining executable queue (start with first open gate)
+- [ ] SC3a — **CURRENT NEXT ACTION:** read-only clone identity, disk, exact target/diff, existing migration state, create and validate private fresh QA-only pg_dump before migration. Local original worktree/schema and production untouched. Exact runtime target 46231ff; subsequent docs-only child must not be mistaken for tested runtime SHA.
+- [ ] SC3b — after backup/preflight PASS, guarded clone-only migration 20261203140000 and code sync; verify old table digests/ledger/flags/container identities/original schema, HTTP, one new empty Custom table, tracked schema consistency. No automatic backfill or migration on original/production.
+- [ ] SC3c — owner free browser acceptance: flags (selected and dropdown, all scopes), immediate close/type without lost chars, single launcher and mobile; Custom → Business language change → reload/cleared storage or second device → Custom restored; reset inheritance preserves slot, conflict visible/no overwrite, user/room isolation. No Send/inference; read-only counts after.
+- [ ] UX4 — audit legacy Chat display/Undo and remove only redundant UI; retain working undo.
+- [ ] UX5 — separate saved settings from request-only options; check translation/Answer and inheritance; use existing UI, no duplicate controls.
+- [ ] B02 quality blocker and B03 independent Friendly/Concise diagnostic, B04/A01/Answer/contextual Beautify; semantic rubric, receipt/ledger and permissions. B02.5 expanded actual receipt missing; do not regenerate merely to obtain it. Paid calls only individually owner-authorized.
+- [ ] Finalizer / AI Dialogue / Finisher Auto separate gated implementation and acceptance; complete remaining S/T/D/G and security/production runbook gates from normative master.
+- [ ] Production parity/release: current confirmed deployment 577a919 (23 Nov); no backup confirmed, owner previously declined production backup. Separate explicitly approved exact deployment/migration/irreversible-risk gate, restricted dark release then pilot; no automatic merge/deploy or paid production call. Do not confuse local success with R1 release.
+
+**Current code vs environment:** PR #21 eb9a98e fully green and QA-synced; PR #22 exact tested code 46231ff fully green, not locally migrated, not owner-accepted, not deployed. Original 13562c1 dirty schema is protected. Docs updates may trigger CI on their own SHA; do not relabel them as tested code. Never use this checklist to mark unverified full U3/SC/R1 accepted.
+
 ## 0. Правило приоритета источников и работы новых чатов
 1. Сначала GitHub: `get_repo`, head текущей рабочей ветки/PR, последние commits, `git diff`, изменённые files и Actions на **точном SHA**; затем существующий код, тесты, Rails routes и миграции. Проверить, не ушёл ли PR вперёд и нет ли другого активного потока разработки.
 2. Затем `docs/AI_MVP_LIVE_STATUS.md` и этот master; затем [existing ADR 2026-11-20](./ADR/2026-11-20_SHARED_AI_ENGINE_MASTER_V1.md), ранее принятые ADR и дизайн Signal Deck 2 / Quiet Depth (спецификация пользователя от 17.11, не считать автоматически загруженной в GitHub).
