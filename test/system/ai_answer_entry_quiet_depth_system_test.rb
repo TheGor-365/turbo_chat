@@ -143,9 +143,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     # its cancellable entrance is still running. Interact with the settled
     # canonical panel, not a summary from an intermediate animation frame.
     assert_selector ".sd-ai-effective-plan[data-motion='open']", wait: 10
-    assert_selector ".sd-ai-plan-task-details:not([open])", wait: 10
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot):not([open])", wait: 10
     find(".sd-ai-plan-task-details summary", text: "What this model task means").click
-    assert_selector ".sd-ai-plan-task-details[open]",
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot)[open]",
       text: "suggest_reply_for_human_review", wait: 10
     # Source excerpts are no longer duplicated inside AI Plan: the one
     # read/write source surface is Context Studio, while Plan stays a dry-run.
@@ -164,9 +164,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-effective-plan__body",
       text: "Polish your unsent draft"
     assert_selector ".sd-ai-effective-plan[data-motion='open']", wait: 10
-    assert_selector ".sd-ai-plan-task-details:not([open])", wait: 10
-    find(".sd-ai-plan-task-details summary").click
-    assert_selector ".sd-ai-plan-task-details[open]",
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot):not([open])", wait: 10
+    find(".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot) > summary", text: "What this model task means").click
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot)[open]",
       text: "beautify_own_unsent_draft", wait: 10
     assert_selector ".sd-ai-effective-plan__body",
       text: "Please fix Rails copy."

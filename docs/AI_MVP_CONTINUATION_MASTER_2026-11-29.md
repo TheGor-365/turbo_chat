@@ -96,3 +96,6 @@ D. Semantic corpus: existing Jack customer/Eric Rails developer story. Landing H
 
 ## 6. Reporting contract
 Every meaningful step: exact SHA, changed files, observed evidence, PASS/PARTIAL/FAIL/NOT_TESTED, cost if real AI, blocker, next 1–3 actions. No repetitive full roadmap in every reply. Confirm actual remote updates. Documentation-only HEAD must be separately verified; do not unnecessarily restart CI per poll. Preserve original dirty schema and QA corpus. Begin with first real Beautify now, not another provider onboarding or migration.
+
+
+Latest continuation: UX5a dedicated browser regression PASS on 9f19dca; shared Plan test selector repair pending exact CI. UX5b compiler/proof audit completed; follow AI_UX5B_REQUEST_SCOPE_CONTRACT_2026-12-03.md. UX4/UX5a local acceptance remains; Custom already accepted. Do not repeat SC3.
