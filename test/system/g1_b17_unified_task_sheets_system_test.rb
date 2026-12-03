@@ -147,7 +147,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
-  test "390px light and dark keep six task routes and distinct conversation gradients" do
+  test "390px light and dark keep six task routes and a seamless rounded conversation canvas" do
     page.current_window.resize_to(390, 844)
     sign_in_member
     visit room_path(room)
@@ -168,7 +168,11 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
           container.append(incoming, outgoing)
           const result = {
             canvas: getComputedStyle(document.querySelector("#room_container")).backgroundImage,
+            viewport: getComputedStyle(document.querySelector("#messages")).backgroundImage,
             list: getComputedStyle(container).backgroundImage,
+            listColor: getComputedStyle(container).backgroundColor,
+            rounded: ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius",
+              "borderBottomRightRadius"].every(key => getComputedStyle(document.querySelector("#messages"))[key] === "16px"),
             incoming: getComputedStyle(incoming.firstElementChild).backgroundImage,
             outgoing: getComputedStyle(outgoing.firstElementChild).backgroundImage
           }
@@ -178,7 +182,11 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
         })()
       JS
       assert_includes palette[theme].fetch("canvas"), "linear-gradient"
-      assert_includes palette[theme].fetch("list"), "linear-gradient"
+      assert_includes palette[theme].fetch("viewport"), "linear-gradient"
+      assert_includes palette[theme].fetch("viewport"), "radial-gradient"
+      assert_equal "none", palette[theme].fetch("list")
+      assert_equal "rgba(0, 0, 0, 0)", palette[theme].fetch("listColor")
+      assert_equal true, palette[theme].fetch("rounded")
       assert_includes palette[theme].fetch("incoming"), "linear-gradient"
       assert_includes palette[theme].fetch("outgoing"), "linear-gradient"
       assert_not_equal palette[theme].fetch("incoming"), palette[theme].fetch("outgoing")
@@ -204,6 +212,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     end
 
     assert_not_equal palette.fetch("dark").fetch("canvas"), palette.fetch("light").fetch("canvas")
+    assert_not_equal palette.fetch("dark").fetch("viewport"), palette.fetch("light").fetch("viewport")
     assert_not_equal palette.fetch("dark").fetch("incoming"), palette.fetch("light").fetch("incoming")
     assert_equal 0, room.messages.count
     assert_equal 0, AiUsageReservation.count
