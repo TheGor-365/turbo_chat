@@ -125,6 +125,16 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal count, room.messages.count
     fill_in "Editable working copy", with: "How are things going?"
     click_button "Apply to message"
+    click_button "Close draft review"
+    assert_selector "button[data-ai-draft-target='quickUndo']", visible: true
+    find("button[data-ai-draft-target='quickUndo']").click
+    assert_field "chat-text", with: "How you deals"
+    assert_selector ".composer-preview", text: "upload_note.txt"
+    assert_equal message.id.to_s, find('input[name="message[reply_to_id]"]', visible: :all).value
+    assert_equal count, room.messages.count
+    open_message_settings_from_launcher
+    fill_in "Editable working copy", with: "How are things going?"
+    click_button "Apply to message"
     # A native modal deliberately prevents typing into the composer behind it.
     # Model an out-of-band edit to verify that newer content invalidates Undo.
     page.execute_script(<<~JS)
@@ -166,12 +176,10 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-g1-workspace-launch", visible: true
     assert_no_selector ".message-composer > .sd-composer-inspectors--unified", visible: true
 
-    # The two compact inspectors replace the removed status strip. Detailed
-    # mode remains a browser preference, not a permission gate.
+    # Canonical inspectors do not depend on a legacy display preference.
     open_message_settings_from_launcher
     click_button "Room settings"
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    find("input[data-simple-chat-target='detailToggle']").check
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
     click_button "Close writing settings"
 
     open_message_settings_from_launcher
@@ -323,8 +331,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     visit room_path(room)
     open_message_settings_from_launcher
     click_button "Room settings"
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    find("input[data-simple-chat-target='detailToggle']").check
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
     click_button "Close writing settings"
     # The close action must complete synchronously, including focus restoration.
     # No waiting for a CSS transition: typing immediately is a real user flow.

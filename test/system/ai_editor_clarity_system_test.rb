@@ -153,8 +153,8 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_selector "#ai-room-settings .sd-ai-room-option--auto [role='switch']", count: 1
 
     assert_selector "#ai-room-settings .sd-room-settings-fold--translation:not([open])"
-    assert_selector "#ai-room-settings .sd-room-settings-fold--display:not([open])"
-    assert_selector "#ai-room-settings .sd-room-settings-fold__icon .sd-icon", count: 2
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
+    assert_selector "#ai-room-settings .sd-room-settings-fold__icon .sd-icon", count: 1
     open_personal_writing_from_room
     assert_selector "#ai-draft-panel [data-ai-draft-target='languageSelect']", count: 1, visible: :all
     assert_selector "#ai-draft-panel [data-ai-draft-target='toneSelect']", count: 1, visible: :all
@@ -196,8 +196,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       })()
     JS
 
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    assert_selector "input[data-simple-chat-target='detailToggle']", visible: true
+    assert_no_selector "input[data-simple-chat-target='detailToggle']", visible: :all
     click_button "Close writing settings"
     assert_field "chat-text", with: "Keep this draft"
     assert_equal 0, room.messages.count
@@ -246,13 +245,13 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       "getComputedStyle(document.querySelector('#ai-room-settings .sd-ai-workspace-topbar')).position"
     )
 
-    # Fixed columns avoid sideways repositioning of the other card on expansion.
+    # The sole remaining translation disclosure occupies the full width.
     assert_equal true, page.evaluate_script(<<~JS)
       (() => {
         const group = document.querySelector("#ai-room-settings .sd-room-settings-more")
         const fold = group.querySelector(".sd-room-settings-fold--translation")
         const style = getComputedStyle(fold, "::details-content")
-        return getComputedStyle(group).gridTemplateColumns.split(" ").length === 2 &&
+        return getComputedStyle(group).gridTemplateColumns.split(" ").length === 1 &&
           getComputedStyle(fold).gridColumnEnd === "auto" &&
           style.transitionProperty.includes("block-size")
       })()
@@ -264,10 +263,8 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     find("#ai-room-settings .sd-room-settings-fold--translation > summary").click
     assert_selector "#ai-room-settings .sd-room-settings-fold--translation:not([open])"
 
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    assert_selector "input[data-simple-chat-target='detailToggle']", visible: true
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    assert_selector "#ai-room-settings .sd-room-settings-fold--display:not([open])"
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
+    assert_no_selector "input[data-simple-chat-target='detailToggle']", visible: :all
 
     assert_field "chat-text", with: "Keep this message unsent"
     assert_equal 0, room.messages.count

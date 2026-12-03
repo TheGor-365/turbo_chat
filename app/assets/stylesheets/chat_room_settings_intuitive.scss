@@ -114,7 +114,7 @@
 /* Secondary settings are discoverable at a glance, not always expanded. */
 .sd-app #ai-room-settings .sd-room-settings-more {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 13px;
   margin: 0 0 12px;
 }
@@ -124,8 +124,7 @@
   background: var(--sd-surface-2);
   border-radius: 15px;
 }
-/* Keep the two compact tiles anchored while content grows.
-   Re-spanning the grid on [open] caused an immediate sideways jump. */
+/* Keep the translation disclosure anchored while content grows. */
 .sd-app #ai-room-settings .sd-room-settings-fold {
   align-self: start;
   interpolate-size: allow-keywords;
@@ -191,10 +190,7 @@
 .sd-app #ai-room-settings .sd-room-settings-fold[open] .sd-room-settings-fold__summary > .sd-icon:last-child {
   transform: rotate(180deg);
 }
-.sd-app #ai-room-settings .sd-room-settings-fold :is(
-  .sd-chat-translation-settings,
-  .sd-chat-simple-preferences
-) {
+.sd-app #ai-room-settings .sd-room-settings-fold .sd-chat-translation-settings {
   margin: 0 13px 13px;
   border-radius: 11px;
   padding: 14px;

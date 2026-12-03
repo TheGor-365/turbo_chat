@@ -26,7 +26,7 @@
 
 ### Remaining executable queue (start with first open gate)
 - [ ] SC3c — **CURRENT NEXT ACTION:** owner free browser acceptance: flags (selected and dropdown, all scopes), immediate close/type without lost chars, single launcher and mobile; Custom → Business language change → reload/cleared storage or second device → Custom restored; reset inheritance preserves slot, conflict visible/no overwrite, user/room isolation. No Send/inference; read-only counts after.
-- [ ] UX4 — audit legacy Chat display/Undo and remove only redundant UI; retain working undo.
+- [ ] UX4 — implementation candidate: obsolete Chat display fold/controller registration/body mode and legacy hiding rules removed; translation disclosure full width, canonical Undo untouched, added composer quickUndo regression. Exact CI and owner browser acceptance pending. Do not reintroduce toggle to satisfy obsolete tests. Full cross-tree dependency scan was incomplete; CI must catch residual contracts.
 - [ ] UX5 — separate saved settings from request-only options; check translation/Answer and inheritance; use existing UI, no duplicate controls.
 - [ ] B02 quality blocker and B03 independent Friendly/Concise diagnostic, B04/A01/Answer/contextual Beautify; semantic rubric, receipt/ledger and permissions. B02.5 expanded actual receipt missing; do not regenerate merely to obtain it. Paid calls only individually owner-authorized.
 - [ ] Finalizer / AI Dialogue / Finisher Auto separate gated implementation and acceptance; complete remaining S/T/D/G and security/production runbook gates from normative master.

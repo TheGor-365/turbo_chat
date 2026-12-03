@@ -11,7 +11,9 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
       get room_path(room), params: { ui_locale: locale }
       assert_response :success
       assert_select "#incoming-translation-heading", text: I18n.t("ui.chat_compose.incoming_title", locale: locale)
-      assert_select ".sd-chat-simple-preferences strong", text: I18n.t("ui.chat_compose.detailed", locale: locale)
+      assert_select ".sd-chat-simple-preferences", count: 0
+      assert_select "body[data-chat-ui-mode]", count: 0
+      assert_select "button[data-ai-draft-target=quickUndo]", count: 1
       assert_select ".sd-chat-translation-settings select[data-incoming-translation-target=locale]", count: 1
       assert_select "input[data-incoming-translation-target=toggle][type=checkbox]", count: 1
       assert_select "#chat-text", count: 1

@@ -952,25 +952,6 @@
       </section>
 
           </details>
-          <details class="sd-room-settings-fold sd-room-settings-fold--display">
-            <summary class="sd-room-settings-fold__summary">
-              <span class="sd-room-settings-fold__icon" aria-hidden="true"><%= sd_icon("monitor", size: 21) %></span>
-              <span class="sd-room-settings-fold__copy"><strong><%= t("ui.chat_compose.chat_display") %></strong>
-                <small><%= t("ui.chat_compose.chat_display_sub") %></small></span>
-              <%= sd_icon("chevron-down", size: 17) %>
-            </summary>
-      <section class="sd-chat-simple-preferences" aria-label="<%= t("ui.chat_compose.chat_prefs") %>">
-        <label class="sd-chat-setting-switch">
-          <input type="checkbox" class="sd-toggle" role="switch" data-simple-chat-target="detailToggle"
-                 data-action="change->simple-chat#change"
-                 aria-label="<%= t("ui.chat_compose.show_detailed") %>">
-          <span><strong><%= t("ui.chat_compose.detailed") %></strong>
-            <small><%= t("ui.chat_compose.detailed_sub") %></small></span>
-        </label>
-      </section>
-
-
-          </details>
         </div>
       </div>
       <p class="sd-ai-room-feedback" role="status" aria-live="polite" data-ai-draft-target="roomFeedback"></p>
