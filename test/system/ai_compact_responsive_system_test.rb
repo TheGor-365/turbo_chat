@@ -42,7 +42,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
       assert_selector "#ai-draft-panel:not([hidden])"
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5
       assert_selector "#ai-draft-panel .sd-ai-provider-details:not([open])", visible: :all
       assert_no_selector "#ai-draft-panel .sd-ai-manual-generate .sd-ai-consent-note"
       assert_selector "#ai-draft-panel .sd-ai-policy-card--cost li", text: /Each paid action is explicit/, visible: :all
@@ -60,7 +60,9 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_operator metrics.fetch("left"), :>=, -1
       assert_operator metrics.fetch("right"), :<=, metrics.fetch("windowWidth") + 1
       assert_operator metrics.fetch("height"), :<=, metrics.fetch("innerHeight") - 16
-      assert_operator metrics.fetch("editorHeight"), :<=, 236
+      # getBoundingClientRect may report fractional CSS pixels (236.000015).
+      # Allow 0.01px numerical noise, not an extra layout pixel.
+      assert_operator metrics.fetch("editorHeight"), :<=, 236.01
       assert_equal 0, room.messages.count
     end
   ensure
@@ -112,7 +114,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
 
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 4
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='plan']", visible: true
     appearance = page.evaluate_script(<<~JS)
       (() => {
@@ -233,7 +235,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       sign_in_jack
       visit room_path(room)
       fill_in "chat-text", with: "Synthetic unsent text"
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel[role='dialog'][aria-modal='false']:not([hidden])"
       assert_equal "dialog", find("#ai-draft-panel").tag_name
       assert_equal true, page.evaluate_script("document.querySelector('#ai-draft-panel').open")
@@ -251,8 +253,8 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_operator metrics["right"], :<=, metrics["roomRight"]
       assert_operator metrics["height"], :<, metrics["viewportHeight"] * 0.85
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-preset-glyph", count: 6
-      find("#ai-draft-panel .sd-ai-style-summary").send_keys(:escape)
+      assert_selector "#ai-draft-panel .sd-ai-preset-glyph", count: 5
+      find("#ai-draft-panel .sd-ai-draft-presets [data-preset-id='polish_clarity']").send_keys(:escape)
       assert_selector "#ai-draft-panel[hidden]", visible: :all
       assert_selector ".sd-ai-sheet-backdrop[hidden]", visible: :all
       assert_equal "ai-draft-toggle", page.evaluate_script("document.activeElement.id")
@@ -266,10 +268,10 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       sign_in_jack
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure:not([open])", count: 3
-      expand_ai_style(:room)
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
       assert_no_selector "#ai-room-settings .sd-ai-room-option-description", visible: true
       assert_no_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
       assert_no_selector "#ai-room-settings #ai-room-auto-explanation", visible: true
@@ -312,7 +314,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in_jack
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel .sd-ai-workspace-topbar"
       assert_selector "#ai-draft-panel .sd-unified-sheet__heading", text: "Message settings", visible: true
       assert_operator page.evaluate_script(
@@ -365,7 +367,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       assert_equal "none", focus_state.fetch("outline")
       assert_not_equal "none", focus_state.fetch("shadow")
 
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       metrics = page.evaluate_script(<<~JS)
         (() => {
           const sheet = document.querySelector("#ai-draft-panel").getBoundingClientRect()
@@ -375,16 +377,13 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       JS
       assert_operator metrics.fetch("actionWidth"), :<, metrics.fetch("sheetWidth") / 2
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
-      expand_ai_style(:room)
-      assert_selector "#ai-room-settings section.sd-ai-room-group--style[aria-label='Preferred writing style']"
-      assert_selector "#ai-room-settings .sd-ai-room-group--style h4", text: "Writing style"
-      assert_no_selector "#ai-room-settings .sd-ai-room-style-summary svg", visible: :all
-      assert_selector "#ai-room-settings .sd-ai-room-style-summary", text: "Polish / Clarity"
-      assert_selector "#ai-room-settings .sd-ai-room-presets button", count: 6
-      within "#ai-room-settings .sd-ai-room-presets" do
+      assert_no_selector "#ai-room-settings .sd-ai-room-group--style", visible: :all
+      open_personal_writing_from_room
+      assert_selector "#ai-draft-panel [data-preset-id='polish_clarity'][aria-pressed='true']"
+      within "#ai-draft-panel .sd-ai-draft-presets" do
         click_button "Friendly"
       end
-      assert_selector "#ai-room-settings .sd-ai-room-style-summary", text: "Friendly"
+      assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
       assert_equal 0, room.messages.count
     end
   ensure
@@ -400,7 +399,7 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     # One real composer status strip temporarily moves into the six-tab shell.
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 4
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='context']", visible: true
 
     find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='context']").click
@@ -435,6 +434,55 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     assert_field "chat-text", with: "QA — DO NOT SEND"
     assert_equal 0, room.messages.count
   ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  test "message origin marks remain visible and labeled across narrow viewports and themes" do
+    actor = users(:one)
+    conversation = room
+    records = {
+      "manual" => ["manual", false],
+      "ai_edited" => ["ai_edited", true],
+      "ai_generated" => ["ai_generated", true],
+      "ai_assisted_legacy" => [nil, true],
+      "synthetic" => ["synthetic", true],
+      "unknown" => [nil, false]
+    }.transform_values.with_index do |(origin, assisted), index|
+      conversation.messages.create!(user: actor, body: "Origin example #{index}",
+        origin: origin, ai_assisted: assisted)
+    end
+    sign_in_jack
+    [360, 390, 400].each do |width|
+      page.current_window.resize_to(width, 844)
+      %w[light dark].each do |theme|
+        page.execute_script("localStorage.setItem('turbo-chat:signal-deck-theme', arguments[0])", theme)
+        visit room_path(conversation, ui_locale: "en")
+        assert_selector "html[data-theme='#{theme}']", visible: :all, wait: 10
+        records.each do |kind, message|
+          label = I18n.t("ui.chat_messages.origin.#{kind}", locale: :en)
+          selector = "#message_#{message.id} [data-message-origin='#{kind}']"
+          mark = find(selector, visible: true)
+          assert_equal "img", mark["role"]
+          assert_equal label, mark["aria-label"]
+          assert_equal label, mark["title"]
+          assert_selector "#{selector} svg", visible: true
+          geometry = page.evaluate_script(<<~JS, selector)
+            ((selector) => {
+              const mark = document.querySelector(selector)
+              const rect = mark.getBoundingClientRect()
+              return {left: rect.left, right: rect.right, width: rect.width,
+                height: rect.height, viewport: innerWidth}
+            })(arguments[0])
+          JS
+          assert_operator geometry.fetch("width"), :>, 0
+          assert_operator geometry.fetch("height"), :>, 0
+          assert_operator geometry.fetch("left"), :>=, -1
+          assert_operator geometry.fetch("right"), :<=, geometry.fetch("viewport") + 1
+        end
+      end
+    end
+  ensure
+    page.execute_script("localStorage.removeItem('turbo-chat:signal-deck-theme')")
     page.current_window.resize_to(1400, 1000)
   end
 

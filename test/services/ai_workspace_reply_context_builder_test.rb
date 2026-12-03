@@ -181,6 +181,33 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     assert_not_includes bundle.rows.map(&:text).join(" "), "confidential schedule"
   end
 
+  test "draft retrieval selects only relevant permitted history and never unrelated fallback" do
+    grant(@bob)
+    withheld = @room.messages.create!(user: @alice,
+      body: "Orders quantity internal confidential estimate.")
+    relevant = @room.messages.create!(user: @bob,
+      body: "Orders quantity omitted by controller filtering; production cause unknown.")
+    flagged = @room.messages.create!(user: @bob,
+      body: "Orders quantity contact unsafe@example.test")
+    unrelated = @room.messages.create!(user: @bob,
+      body: "Landing page typography and navigation.")
+    builder = AiWorkspace::ReplyContextBuilder.new(access: AiWorkspace::RoomContextAccess::Independent.new)
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      bundle = builder.build(room: @room, actor: @alice,
+        draft_text: "orders quantity controller filtering needs investigation.")
+      assert_equal [relevant.id], bundle.source_ids
+      assert_equal "draft_keyword_match", bundle.selection_reasons.fetch(relevant.id)
+      assert_not_includes bundle.source_ids, withheld.id
+      assert_not_includes bundle.source_ids, flagged.id
+      assert_not_includes bundle.source_ids, unrelated.id
+      empty = builder.build(room: @room, actor: @alice, draft_text: "Astronomy telescope.")
+      assert_empty empty.rows
+      AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+      revoked = builder.build(room: @room, actor: @alice, draft_text: "orders quantity")
+      assert_empty revoked.rows
+    end
+  end
+
   test "the retrieval window is finite and repeated calls are deterministic" do
     grant(@alice)
     grant(@bob)

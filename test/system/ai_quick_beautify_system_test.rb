@@ -34,6 +34,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
             json: async () => ({
               text: #{source_text.to_json},
               cost_usd: "0.000366",
+              generation_details: {version:1, model:"grok-4.3", mode:"own_draft", preset_id:"polish_clarity", writing_language:"auto", writing_tone:"neutral", source_count:0, input_tokens:35, output_tokens:10},
               provenance_token: #{proof.to_json}
             })
           })
@@ -45,6 +46,58 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
 
   def beautify
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
+  end
+
+  test "contextual Beautify previews for free and requires a separate paid confirmation" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(users(:one))
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: "Orders quantity needs review."
+        page.execute_script(<<~JS)
+          window.__previewCalls = 0
+          window.__paidCalls = 0
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
+              window.__previewCalls++
+              return Promise.resolve({ok:true,json:async()=>({
+                context_status:"ready", context_token:"synthetic-preview-token",
+                source_ids:[123]
+              })})
+            }
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__paidCalls++
+              window.__paidPayload = JSON.parse(options.body)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:"The orders quantity needs review.", outcome:"changed",
+                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only"
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        beautify
+        assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Permitted sources: 1/
+        assert_equal 1, page.evaluate_script("window.__previewCalls")
+        assert_equal 0, page.evaluate_script("window.__paidCalls")
+        fill_in "chat-text", with: "Orders quantity needs further review."
+        assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+        assert_equal 0, page.evaluate_script("window.__paidCalls")
+        beautify
+        assert_button "Generate with context", disabled: false
+        click_button "Generate with context"
+        assert_selector "#quick-ai-text", visible: true
+        assert_equal 2, page.evaluate_script("window.__previewCalls")
+        assert_equal 1, page.evaluate_script("window.__paidCalls")
+        assert_equal "synthetic-preview-token", page.evaluate_script("window.__paidPayload.draft.context_token")
+        assert_equal "Orders quantity needs further review.", page.evaluate_script("window.__paidPayload.draft.text")
+        assert_field "chat-text", with: "Orders quantity needs further review."
+        assert_equal 0, room.messages.count
+        assert_equal 0, AiUsageReservation.count
+      end
+    end
   end
 
   test "AI arrow sends edited candidate, stamps provenance, and keeps two arrows separate" do
@@ -94,11 +147,14 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_equal 0, room.messages.count
       find("#quick-ai-text").set(improved + " I will send an update.")
       click_button "Send AI version"
-      assert_selector ".sd-ai-message-mark[aria-label='AI-assisted']", wait: 10
+      assert_selector ".sd-message-origin-mark[data-message-origin=ai_edited]", wait: 10
       assert_equal 1, room.messages.count
       message = room.messages.order(:id).last
       assert_equal improved + " I will send an update.", message.body
       assert message.ai_assisted?
+      assert_equal "ai_edited", message.origin
+      mark = find("#message_#{message.id} [data-message-origin=ai_edited][role=img]", match: :one)
+      assert_equal I18n.t("ui.chat_messages.origin.ai_edited", locale: :en), mark["aria-label"]
       assert_equal 1, page.evaluate_script("window.__grokCalls")
       assert_field "chat-text", with: ""
     end
@@ -121,7 +177,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       message = room.messages.order(:id).last
       assert_equal original, message.body
       assert_not message.ai_assisted?
-      assert_no_selector "#message_#{message.id} .sd-ai-message-mark"
+      assert_equal "manual", message.origin
+      mark = find("#message_#{message.id} [data-message-origin=manual][role=img]", match: :one)
+      assert_equal I18n.t("ui.chat_messages.origin.manual", locale: :en), mark["aria-label"]
+      assert_no_selector "#message_#{message.id} [data-message-origin]:not([data-message-origin=manual])"
       assert_equal 1, page.evaluate_script("window.__grokCalls")
     end
   end
@@ -221,44 +280,83 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "quick regeneration requires changed one-shot options and never sends a message" do
-    original = "I can send the report tomorrow."
-    improved = "I will send the report tomorrow."
+  test "completed Beautify settings are read-only and do not trigger another paid call" do
+    original = "Please check report."
+    improved = "Please check the report."
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in(users(:one))
       visit room_path(room, ui_locale: :en)
       fill_in "chat-text", with: original
       mock_beautify(improved)
       beautify
-      assert_equal improved, find("#quick-ai-text").value
-      assert_selector ".sd-quick-beautify-panel:not([hidden])"
+      assert_selector "#quick-ai-text", visible: true
+      find('[data-quick-beautify-target="settingsToggle"]').click
+      assert_selector "#sd-ai-effective-plan:not([hidden]) [data-generation-heading]", text: "Generation details"
+      within "#sd-ai-effective-plan" do
+        assert_selector ".sd-ai-plan-pair", text: /\AModel\s+grok-4\.3\z/
+        assert_selector ".sd-ai-plan-pair", text: /\ASources\s+0\z/
+        assert_selector ".sd-ai-plan-pair", text: /\ATone\s+Neutral\z/
+        assert_no_selector "select", visible: :all
+      end
+      assert_no_selector "#quick-generation-settings:not([hidden])"
+      assert_selector '[data-quick-beautify-target="settingsToggle"][aria-expanded="true"]'
+      find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+      assert_selector '[data-quick-beautify-target="settingsToggle"][aria-expanded="false"]'
+      find('[data-quick-beautify-target="settingsToggle"]').click
+      assert_selector "#sd-ai-effective-plan:not([hidden]) [data-generation-heading]", text: "Generation details"
+      assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: true
       assert_equal 1, page.evaluate_script("window.__grokCalls")
-      assert find('[data-quick-beautify-target="regenerate"]', visible: :all).disabled?
-      assert_equal "Generation settings", find('[data-quick-beautify-target="settingsToggle"]', visible: :all)["aria-label"]
-      find('[data-quick-beautify-target="settingsToggle"]', visible: :all).click
-      assert_selector "#quick-generation-settings:not([hidden])"
-      assert_equal "neutral", find("#quick-tone", visible: :all).value
-      find("#quick-tone + .sd-ui-select .sd-ui-select__trigger").click
-      find("#quick-tone + .sd-ui-select .sd-ui-select__option", text: "Warm", visible: true).click
-      assert_not find('[data-quick-beautify-target="regenerate"]', visible: :all).disabled?
-      assert_button "Send AI version", disabled: true
-      assert_equal 1, page.evaluate_script("window.__grokCalls")
-      find("#quick-tone + .sd-ui-select .sd-ui-select__trigger").click
-      find("#quick-tone + .sd-ui-select .sd-ui-select__option", text: "Neutral", visible: true).click
-      assert find('[data-quick-beautify-target="regenerate"]', visible: :all).disabled?
-      assert_button "Send AI version", disabled: false
-      find("#quick-tone + .sd-ui-select .sd-ui-select__trigger").click
-      find("#quick-tone + .sd-ui-select .sd-ui-select__option", text: "Warm", visible: true).click
-      find('[data-quick-beautify-target="regenerate"]', visible: :all).click
-      assert_equal 2, page.evaluate_script("window.__grokCalls")
-      assert_equal "warm", page.evaluate_script("window.__lastGrokRequest.draft.writing_tone")
-      assert_equal "auto", page.evaluate_script("window.__lastGrokRequest.draft.writing_language")
-      # Re-generation intentionally closes its one-message settings drawer.
-      assert_selector "#quick-generation-settings[hidden]", visible: :all
-      assert find('[data-quick-beautify-target="regenerate"]', visible: :all).disabled?
-      assert_button "Send AI version", disabled: false
       assert_field "chat-text", with: original
       assert_equal improved, find("#quick-ai-text").value
+      assert_equal 0, room.messages.count
+    end
+  end
+
+  test "failed Beautify preserves human draft and hides orphan AI resize grip" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(users(:one))
+      visit room_path(room, ui_locale: :en)
+      original = "Please check my order."
+      fill_in "chat-text", with: original
+      page.execute_script(<<~JS)
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = (url, options) => String(url).includes(endpoint)
+          ? Promise.resolve({ok:false, status:503})
+          : nativeFetch(url, options)
+      JS
+      beautify
+      assert_selector ".sd-quick-beautify-status", text: "AI request failed", wait: 10
+      assert_no_selector "#quick-ai-text", visible: true
+      assert_no_selector '[data-resize-editor="ai"]', visible: true
+      assert_selector '[data-resize-editor="manual"]', visible: true
+      assert_field "chat-text", with: original
+      assert_equal 0, room.messages.count
+      assert_equal 0, AiUsageReservation.count
+    end
+  end
+
+  test "next Beautify shows canonical choices before paid request" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(users(:one))
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: "Please review the order."
+      assert_selector ".sd-next-generation-options:not([hidden])", text: "Polish / Clarity"
+      mock_beautify("Please review the order details.")
+      find(".sd-next-generation-options").click
+      assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
+      assert_selector "#sd-ai-effective-plan .sd-workspace-tabs [data-workspace-tab='plan'][aria-current='page']"
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: "Please review the order."
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, AiUsageReservation.count
+      find("#sd-ai-effective-plan [data-workspace-tab='room']").click
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
+      open_personal_writing_from_room
+      find("#ai-draft-panel [data-preset-id='professional_client_reply']").click
+      assert_selector ".sd-next-generation-options", text: "Professional Client Reply", visible: :all
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
       assert_equal 0, room.messages.count
     end
   end
@@ -278,12 +376,16 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: "Draft needs polishing."
       assert_selector ".sd-adaptive-ai-action .sd-quick-beautify-trigger",
         visible: true, wait: 10
-      assert_includes order[2], "sd-g1-workspace-launch"
+      assert_includes order[1], "sd-g1-workspace-launch"
+      assert_no_selector ".composer-controls .sd-ai-draft-toggle", visible: :all
+      assert_selector ".composer-controls .sd-g1-workspace-launch", count: 1, visible: true
       assert_selector ".sd-g1-workspace-launch", visible: true
       # Existing authorized attachment input/camera actions still exist.
       assert_selector ".composer-controls .composer-attach", visible: true
       assert_selector ".composer-controls .sd-g1-attachments-launch", visible: :all
-      assert_selector ".sd-quick-beautify-identity button", count: 2, visible: :all
+      assert_selector ".sd-quick-beautify-identity button", count: 1, visible: :all
+      assert_selector '.sd-quick-beautify-identity [data-quick-beautify-target="settingsToggle"]', count: 1, visible: :all
+      assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: :all
       assert_equal 0, room.messages.count
     end
   end

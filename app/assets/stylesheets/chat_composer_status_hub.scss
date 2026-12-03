@@ -557,3 +557,98 @@
   .sd-app .sd-mobile-attachment-grid {margin-bottom:0;}
 }
 @media(prefers-reduced-motion:reduce) {.sd-app .sd-mobile-hub-trigger {transition:none;}}
+
+/* Room defaults belong only to Room settings. */
+.sd-app #ai-room-settings[data-view="instructions"] #shared-writing-defaults { display:none!important; }
+
+/* Server-reported generation facts, no interactive or paid controls. */
+.sd-app .sd-generation-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-top:12px;}
+.sd-app .sd-generation-fact {display:grid;gap:7px;min-width:0;padding:12px;border:1px solid var(--sd-border);border-radius:10px;background:var(--sd-surface);}
+.sd-app .sd-generation-fact span {display:flex;align-items:center;gap:7px;color:var(--sd-muted);font-size:12px;}
+.sd-app .sd-generation-fact svg {color:var(--sd-accent);}
+.sd-app .sd-generation-fact strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;color:var(--sd-text);}
+
+.sd-app .sd-quick-beautify-settings details.sd-generation-fact {margin-top:10px;}
+.sd-app .sd-generation-fact summary {cursor:pointer;color:var(--sd-text);font-weight:600;}
+.sd-app .sd-generation-fact p {margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;}
+
+/* One compact shortcut to the canonical room settings; never a second editor. */
+.sd-app .sd-next-generation-options {display:flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:100%;margin:4px 0;padding:6px 9px;border:1px solid var(--sd-border);border-radius:9px;background:var(--sd-surface-2);color:var(--sd-text);text-align:left;font-size:12px;}
+.sd-app .sd-next-generation-options[hidden] {display:none!important;}
+.sd-app .sd-next-generation-options svg {flex-shrink:0;color:var(--sd-accent);}
+.sd-app .sd-next-generation-label {color:var(--sd-muted);}
+.sd-app .sd-next-generation-options strong {min-width:0;overflow-wrap:anywhere;font-weight:600;}
+.sd-app .sd-next-generation-options:focus-visible {outline:2px solid var(--sd-accent);outline-offset:2px;}
+
+/* Shared completed-result disclosures: one horizontal heading, native keyboard
+   semantics, right-aligned chevron, graceful instant fallback on older engines. */
+.sd-app details.sd-generation-fact {display:block;interpolate-size:allow-keywords;}
+.sd-app details.sd-generation-fact > summary {
+  display:flex;align-items:center;gap:9px;min-height:32px;list-style:none;
+  border-radius:5px;cursor:pointer;font-size:13px;line-height:1.4;
+}
+.sd-app details.sd-generation-fact > summary::-webkit-details-marker {display:none;}
+.sd-app details.sd-generation-fact > summary::marker {content:"";}
+.sd-app details.sd-generation-fact > summary > svg {flex:0 0 16px;}
+.sd-app details.sd-generation-fact > summary::after {
+  content:"";width:8px;height:8px;flex:0 0 8px;margin-inline-start:auto;
+  border-inline-end:1.5px solid currentColor;border-block-end:1.5px solid currentColor;
+  transform:rotate(-45deg);transition:transform 240ms cubic-bezier(.2,.8,.2,1);
+}
+.sd-app details.sd-generation-fact[open] > summary::after {transform:rotate(45deg);}
+.sd-app details.sd-generation-fact > summary:hover {color:var(--sd-accent);}
+.sd-app details.sd-generation-fact > summary:focus-visible {outline:2px solid var(--sd-focus);outline-offset:3px;}
+.sd-app details.sd-generation-fact::details-content {
+  block-size:0;opacity:0;overflow:clip;
+  transition:block-size 280ms cubic-bezier(.22,.8,.22,1),opacity 200ms ease,content-visibility 280ms allow-discrete;
+}
+.sd-app details.sd-generation-fact[open]::details-content {block-size:auto;opacity:1;}
+/* Compact live status: actual control state mirrors, not a second preference store. */
+.sd-app .sd-composer-live-status {display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;margin-bottom:3px;}
+.sd-app .sd-composer-live-status #personal-ai-status {display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;}
+.sd-app .sd-composer-live-status [hidden] {display:none!important;}
+.sd-app .sd-composer-indicator-group {display:inline-flex;align-items:center;gap:3px;padding-inline-start:5px;border-inline-start:1px solid var(--sd-border);}
+.sd-app .sd-composer-indicator {
+  --indicator-color:#d5b178;position:relative;display:inline-flex;align-items:center;justify-content:center;
+  width:26px;height:25px;padding:4px;flex:0 0 auto;border:1px solid transparent;
+  border-radius:7px;background:transparent;color:var(--indicator-color);
+  cursor:pointer;transition:color 180ms ease,background-color 180ms ease,border-color 180ms ease;
+}
+.sd-app .sd-composer-indicator[data-state="on"] {--indicator-color:#45c99a;}
+.sd-app .sd-composer-indicator[data-state="off"] {--indicator-color:#ef8395;}
+.sd-app .sd-composer-indicator[data-state="locked"] {--indicator-color:var(--sd-muted);}
+.sd-app .sd-composer-indicator svg {width:15px;height:15px;color:inherit;display:block;}
+.sd-app .sd-composer-indicator-dot {position:absolute;bottom:2px;inset-inline-end:2px;width:5px;height:5px;background:currentColor;border-radius:50%;pointer-events:none;}
+.sd-app .sd-composer-indicator:hover {background:var(--sd-surface-hover);border-color:var(--sd-border);}
+.sd-app .sd-composer-indicator:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-composer-context-notice[data-state="own_draft"] {
+  position:absolute!important;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+@media(max-width:620px) {
+  .sd-app .sd-composer-indicator {width:34px;height:32px;}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app details.sd-generation-fact::details-content,
+  .sd-app details.sd-generation-fact > summary::after,
+  .sd-app .sd-composer-indicator {transition:none!important;}
+}
+
+/* One prompt tree for plan and receipt, with quick semantic scan + exact rule. */
+.sd-app .sd-prompt-tree {display:grid;gap:6px;min-width:0;}
+.sd-app details.sd-prompt-tree__branch {margin:0;padding:8px 12px;background:var(--sd-surface);min-width:0;}
+.sd-app details.sd-prompt-tree__branch > summary {display:flex;align-items:center;gap:10px;min-height:36px;}
+.sd-app .sd-prompt-tree__icon {display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:7px;background:rgba(153,125,245,.12);color:var(--sd-accent);}
+.sd-app .sd-prompt-tree__icon svg {width:16px;height:16px;color:inherit;}
+.sd-app .sd-prompt-tree__label {display:grid;gap:3px;flex:1;min-width:0;}
+.sd-app .sd-prompt-tree__label strong {font-size:13px;line-height:1.35;color:var(--sd-text);}
+.sd-app .sd-prompt-tree__label .sd-prompt-tree__summary {display:block;font-size:11px;line-height:1.4;color:var(--sd-muted);overflow-wrap:anywhere;}
+.sd-app .sd-prompt-tree__exact {font-size:12px;line-height:1.6;color:var(--sd-muted);white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 0 3px;margin:7px 0 0;border-top:1px solid var(--sd-border);}
+.sd-app .sd-generation-prompt-panel {display:grid;gap:9px;margin-top:12px;min-width:0;}
+.sd-app .sd-generation-prompt-panel h3 {display:flex;align-items:center;gap:8px;font-size:13px;margin:0;}
+.sd-app .sd-generation-prompt-panel h3 svg {color:var(--sd-accent);}
+.sd-app .sd-quick-beautify-settings [data-generation-source-branch][hidden] {display:none!important;}
+
+/* Beautify plan/receipt: do not stretch the budget card beside a long tree. */
+.sd-app .sd-ai-plan-grid--beautify {align-items:start;grid-auto-rows:auto;}
+.sd-app .sd-ai-plan-grid--beautify .sd-ai-plan-card--wide {grid-column:1 / -1;}
+.sd-app .sd-ai-plan-grid--beautify .sd-ai-plan-card {min-height:0;}

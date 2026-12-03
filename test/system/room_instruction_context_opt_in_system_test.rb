@@ -23,7 +23,7 @@ class RoomInstructionContextOptInSystemTest < ApplicationSystemTestCase
       click_button "Log in"
       assert_current_path root_path, ignore_query: true, wait: 10
       visit room_path(room, ui_locale: :en)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
 
       toggle = "input[data-ai-draft-target='roomInstructionToggle']"
       assert_selector toggle, visible: true

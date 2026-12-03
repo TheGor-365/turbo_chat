@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { prependLanguageFlag } from "../lib/language_flag"
 
 // Native-backed Signal Deck combobox. The real select retains form semantics,
 // Rails/Stimulus change events and no-JavaScript fallback. The custom list is
@@ -145,6 +146,7 @@ export default class extends Controller {
       const text = document.createElement("span")
       text.className = "sd-ui-select__option-label"
       text.textContent = option.label || option.textContent
+      if (this.native.hasAttribute("data-language-select")) prependLanguageFlag(content, option.value)
       content.append(text)
       const check = document.createElement("span")
       check.className = "sd-ui-select__check"
@@ -164,6 +166,9 @@ export default class extends Controller {
     if (!this.opened) this.activeIndex = index
     this.valueLabel.textContent = this.native.options[index]?.label || this.native.options[index]?.textContent || ""
     this.trigger.setAttribute("aria-label", this.nameText + ": " + this.valueLabel.textContent)
+    if (this.native.hasAttribute("data-language-select")) {
+      prependLanguageFlag(this.valueLabel, this.native.options[index]?.value)
+    }
     this.trigger.disabled = this.native.disabled
     this.items.forEach((item, i) => {
       item.setAttribute("aria-selected", String(i === index))

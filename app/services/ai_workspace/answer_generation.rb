@@ -2,12 +2,12 @@
 
 module AiWorkspace
   # An explicit paid, user-initiated ANSWER only. Never publishes a Message.
-  # Development-only until production privacy, secrets and billing gates pass.
+  # Live mode requires development or an explicitly authorized production pilot.
   class AnswerGeneration
     Result = Struct.new(:text, :model, :cost_ticks, :source_ids,
-      :goal_revision, :request_id, :fingerprint, :synthetic, keyword_init: true)
+      :goal_revision, :request_id, :fingerprint, :synthetic, :generation_details, keyword_init: true)
 
-    # Two mutually exclusive modes, both forbidden in production.
+    # Synthetic mode remains development-only.
     # A synthetic demo NEVER contacts xAI or consumes a budget reservation.
     def self.synthetic_enabled?
       Rails.env.development? &&
@@ -19,7 +19,7 @@ module AiWorkspace
     end
 
     def self.live_enabled?
-      Rails.env.development? &&
+      (Rails.env.development? || ProductionPilot.enabled?) &&
         ENV["XAI_ANSWER_GENERATION_ENABLED"] == "1" &&
         ENV["TURBO_CHAT_AI_ANSWER_SYNTHETIC"] != "1" &&
         ENV["XAI_API_KEY"].to_s.start_with?("xai-") &&
@@ -32,7 +32,7 @@ module AiWorkspace
       synthetic_enabled? || live_enabled?
     end
 
-    def initialize(planner: GenerationOrchestrator.new,
+    def initialize(planner: GenerationOrchestrator.new(access: RoomContextAccess::Independent.new),
       ledger: PostgresUsageLedger.new,
       provider_factory: ->(key) { Providers::XaiResponses.new(api_key: key) })
       @planner = planner
@@ -43,6 +43,9 @@ module AiWorkspace
     def call(actor:, room:, request_id:, expected_goal_revision:,
       confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
+      ProductionPilot.authorize!(actor: actor)
+      raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
+      personal_revision = PersonalEnablement.authorize!(actor: actor).revision
       request = GenerationOrchestrator::Request.new(
         mode: "answer", actor: actor, room: room, draft_text: draft_text,
         request_id: request_id, confirmed: confirmed,
@@ -52,7 +55,9 @@ module AiWorkspace
         reply_target_id: reply_target_id
       )
       before, = compile!(request)
-      return generate_synthetic!(request: request, before: before) if self.class.synthetic_enabled?
+      PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      return generate_synthetic!(request: request, before: before,
+        personal_revision: personal_revision) if self.class.synthetic_enabled?
 
       reservation = @ledger.reserve!(actor: actor, room: room,
         request_id: request_id, purpose: "contextual_answer")
@@ -64,6 +69,9 @@ module AiWorkspace
         raise Errors::InvalidSelection, "Input changed before generation." unless
           current.fingerprint == before.fingerprint
 
+        PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        ProductionPilot.authorize!(actor: actor)
+        raise Errors::ProviderUnavailable if Rails.env.production? && !self.class.live_enabled?
         provider_started = true
         output = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
           .generate_compiled!(current)
@@ -76,11 +84,13 @@ module AiWorkspace
         raise Errors::InvalidSelection, "Room context changed." unless
           fresh.fingerprint == before.fingerprint
         validate_output!(text: output.text, plan: plan)
+        PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
 
         Result.new(text: output.text, model: output.model,
           cost_ticks: output.cost_in_usd_ticks, source_ids: fresh.source_ids,
           goal_revision: fresh.goal_revision, request_id: request_id,
-          fingerprint: fresh.fingerprint, synthetic: false).freeze
+          fingerprint: fresh.fingerprint, synthetic: false,
+          generation_details: generation_details(current, output, synthetic: false)).freeze
       rescue Providers::XaiResponses::ProviderUnavailable
         raise Errors::ProviderUnavailable, "AI provider unavailable."
       ensure
@@ -101,11 +111,12 @@ module AiWorkspace
     # This path is deliberately independent of xAI credentials and the money
     # ledger. Same code-owned compiled envelope, same consent / ACL / goal
     # checks, same output guard, same Send-time fingerprint validation.
-    def generate_synthetic!(request:, before:)
+    def generate_synthetic!(request:, before:, personal_revision:)
       current, = compile!(request)
       raise Errors::InvalidSelection, "Input changed before generation." unless
         current.fingerprint == before.fingerprint
 
+      PersonalEnablement.authorize!(actor: request.actor, expected_revision: personal_revision)
       output = SyntheticAnswer.new.generate_compiled!(current)
 
       fresh, plan = compile!(request)
@@ -113,10 +124,35 @@ module AiWorkspace
         fresh.fingerprint == before.fingerprint
       validate_output!(text: output.text, plan: plan)
 
+      PersonalEnablement.authorize!(actor: request.actor, expected_revision: personal_revision)
       Result.new(text: output.text, model: output.model, cost_ticks: 0,
         source_ids: fresh.source_ids, goal_revision: fresh.goal_revision,
         request_id: request.request_id, fingerprint: fresh.fingerprint,
-        synthetic: true).freeze
+        synthetic: true, generation_details: generation_details(current, output, synthetic: true)).freeze
+    end
+
+    # Read-only facts from the exact compiled request, returned only after
+    # post-generation ACL, consent and fingerprint revalidation.
+    # Do not return excerpts, provenance secrets or the raw compiled payload.
+    def generation_details(compiled, output, synthetic:)
+      payload = JSON.parse(compiled.user_content)
+      preferences = payload.fetch("writing_preferences")
+      goal = payload.fetch("personal_goal")
+      {
+        version: 1, mode: "answer", synthetic: synthetic, model: output.model,
+        preset_id: preferences.fetch("writing_style"),
+        writing_language: preferences.fetch("language"), writing_tone: preferences.fetch("tone"),
+        profile_id: preferences.fetch("profile_id"),
+        goal_revision: compiled.goal_revision,
+        reply_to_ref: payload.fetch("reply_to_ref"),
+        source_count: compiled.source_ids.size,
+        source_refs: compiled.source_ids.map { |id| "M#{id}".freeze }.freeze,
+        room_instruction: goal["scope"] == "room_instructions" ? goal.fetch("text").freeze : nil,
+        input_tokens: synthetic ? nil : output.input_tokens,
+        output_tokens: synthetic ? nil : output.output_tokens,
+        cost_ticks: synthetic ? 0 : output.cost_in_usd_ticks,
+        request_metadata: synthetic ? nil : output.request_metadata
+      }.freeze
     end
 
     def validate_output!(text:, plan:)

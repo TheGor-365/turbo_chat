@@ -37,3 +37,33 @@
 @media(prefers-reduced-motion:reduce) {
   .sd-app .sd-account-ai-reset,.sd-app .sd-ai-room-preference-reset {transition:none;}
 }
+
+/* Shared room defaults: reuse the native-backed Signal Deck picker. */
+.sd-app .sd-shared-defaults-grid {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));
+  gap:16px;margin:20px 0 16px;
+}
+.sd-app .sd-shared-defaults-field {display:grid;gap:8px;min-width:0;align-content:start;}
+.sd-app .sd-shared-defaults-field .sd-ai-select-caption,
+.sd-app .sd-ai-room-preference-grid .sd-ai-select-caption {
+  font-size:14px;font-weight:500;line-height:1.5;
+}
+.sd-app .sd-shared-defaults-field .sd-ai-select-caption .sd-icon {width:18px;height:18px;}
+.sd-app :is(.sd-shared-defaults-field,.sd-ai-room-preference-grid) .sd-ui-select__trigger {
+  min-height:44px;font-size:14px;font-weight:500;
+}
+.sd-app :is(.sd-shared-defaults-field,.sd-ai-room-preference-grid) .sd-ui-select__option {
+  min-height:44px;font-size:14px;
+}
+.sd-app .sd-shared-defaults-status {color:var(--sd-muted);font-size:13px;margin:12px 0;}
+.sd-app .sd-shared-defaults-status:empty {margin:0;}
+.sd-app .sd-shared-defaults-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;}
+.sd-app .sd-shared-defaults-save:not([hidden]) {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;
+  background:color-mix(in srgb,var(--sd-ai) 16%,var(--sd-surface-3));color:var(--sd-text);
+  border:1px solid var(--sd-control-boundary);font-size:14px;font-weight:600;
+}
+.sd-app .sd-shared-defaults-save:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--sd-ai) 25%,var(--sd-surface-3));color:var(--sd-text);
+}
+.sd-app .sd-shared-defaults-save .sd-icon {color:var(--sd-ai);}

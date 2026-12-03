@@ -129,6 +129,7 @@ export default class extends Controller {
     if (!this.hasSummaryStateTarget) return
     this.summaryStateTarget.textContent = this.enabled ? this.copyValue.on : this.copyValue.off
     this.summaryStateTarget.dataset.enabled = String(this.enabled)
+    this.element.dispatchEvent(new CustomEvent("incoming-translation:preference", {bubbles: true}))
   }
 
   status(message) {

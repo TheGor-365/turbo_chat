@@ -7,7 +7,7 @@ on:
       - 'script/check_locale_syntax.rb'
       - '.github/workflows/locale-integrity.yml'
   push:
-    branches: [main, feat/ai-answer-readiness-master-2026-11-20]
+    branches: [main, feat/ai-answer-readiness-master-2026-11-20, feat/ai-personal-policy-2026-11-24]
     paths:
       - 'config/locales/**'
       - 'script/check_locale_syntax.rb'
@@ -24,3 +24,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate all locale YAML before Rails boot
         run: ruby script/check_locale_syntax.rb
+
+# AI settings feature branch: validate consolidated UI regression contracts.

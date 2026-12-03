@@ -1,9 +1,12 @@
 <% writing_room_peer = @single_room.direct_message? ? @single_room.participants.find { |entry| entry.user_id != current_user.id }&.user : nil %>
 <% room_writing_preference = AiRoomWritingPreference.find_by(room_id: @single_room.id, user_id: current_user.id) %>
 <% account_writing_preference = AiAccountWritingPreference.find_by(user_id: current_user.id) %>
+<% writing_resolution = AiWorkspace::WritingPreferenceResolver.for(user: current_user, room: @single_room) %>
 <% writing_room_label = writing_room_peer&.chat_label || (@single_room.direct_message? ? t("ui.conversation.direct_conversation") : @single_room.name) %>
-<% manual_ai_available = AiWorkspace::ManualDraftGeneration.enabled? %>
-<% contextual_ai_available = AiWorkspace::ContextReplyGeneration.enabled? && @single_room.is_private? %>
+<% personal_ai_enabled = AiWorkspace::PersonalEnablement.read(actor: current_user).enabled %>
+<% pilot_access = !Rails.env.production? || AiWorkspace::ProductionPilot.allowed?(actor: current_user) %>
+<% manual_ai_available = pilot_access && personal_ai_enabled && AiWorkspace::ManualDraftGeneration.enabled? %>
+<% contextual_ai_available = personal_ai_enabled && AiWorkspace::ContextReplyGeneration.enabled? && @single_room.is_private? %>
 <% context_tasks_available = AiWorkspace::ContextTaskGeneration.enabled? && contextual_ai_available %>
 <% ai_style_icons = {
   "polish_clarity" => "sparkles", "professional_client_reply" => "mail",
@@ -18,7 +21,7 @@
   "translate_preserving_tone" => "Keep the tone",
   "technical_summary" => "Key technical points"
 }.freeze %>
-<div class="msg-form sd-composer-dock" data-controller="ai-draft quick-beautify mobile-composer-hub composer-settings-hub<%= " ai-answer-entry ai-context-studio" if @single_room.is_private? %>"
+<div class="msg-form sd-composer-dock" data-controller="ai-draft quick-beautify mobile-composer-hub composer-settings-hub personal-ai-readiness<%= " ai-answer-entry ai-context-studio" if @single_room.is_private? %>"
      <% if @single_room.is_private? %>
      data-ai-context-studio-url-value="<%= room_ai_context_messages_path(@single_room) %>"
      data-ai-context-studio-room-id-value="<%= @single_room.id %>"
@@ -31,13 +34,13 @@
      data-ai-answer-entry-preview-url-value="<%= room_ai_generation_input_preview_path(@single_room) %>"
      data-ai-answer-entry-instructions-url-value="<%= room_ai_instructions_path(@single_room) %>"
      data-ai-answer-entry-preference-options-value="<%= {
-       profiles: AiWorkspace::ConversationExperienceV1::PROFILES.keys.map { |id|
+       profiles: AiWorkspace::ConversationExperienceV1::PROFILES.except("personal").keys.map { |id|
          experience = AiWorkspace::ConversationExperienceV1.resolve(profile_id: id)
          { id: id, label: t("ui.chat_compose.quick_profile_#{id}"),
            style: experience.settings.fetch(:writing_style),
            tone: experience.settings.fetch(:tone) }
        },
-       styles: AiWorkspace::PresetRegistry.bundled.all.map { |preset|
+       styles: AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.id == "translate_preserving_tone" }.map { |preset|
          { id: preset.id, label: t("ui.chat_compose.#{preset.id}") }
        },
        languages: AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).map { |id|
@@ -48,11 +51,18 @@
        }
      }.to_json %>"
      data-ai-answer-entry-synthetic-value="<%= AiWorkspace::AnswerGeneration.synthetic_enabled? ? 'true' : 'false' %>"
-     <% if AiWorkspace::AnswerGeneration.enabled? %>data-ai-answer-entry-generate-url-value="<%= generate_room_ai_answer_path(@single_room) %>"<% end %>
+     <% if pilot_access && personal_ai_enabled && AiWorkspace::AnswerGeneration.enabled? %>data-ai-answer-entry-generate-url-value="<%= generate_room_ai_answer_path(@single_room) %>"<% end %>
+     data-personal-ai-enabled="<%= personal_ai_enabled %>"
+     data-personal-ai-readiness-url-value="<%= account_ai_enablement_path %>"
+     data-personal-ai-readiness-initial-enabled-value="<%= personal_ai_enabled %>"
+     data-personal-ai-readiness-labels-value="<%= t("ui.personal_ai_enablement.messages").slice(:off, :unknown, :on, :answer_off, :beautify_off, :reload_required, :unknown_status).to_json %>"
+     data-personal-ai-off-label="<%= t("ui.personal_ai_enablement.messages.off") %>"
+     data-ai-answer-entry-inspector-copy-value="<%= t("ui.chat_compose.quick").to_json %>"
      data-ai-answer-entry-copy-value="<%= t("ui.ai_answer_entry").to_json %>"
      data-ai-answer-entry-plan-copy-value="<%= t("ui.ai_generation_preview").to_json %>"
      data-quick-beautify-copy-value="<%= t("ui.chat_compose.quick").to_json %>"
      <% if manual_ai_available %>data-quick-beautify-url="<%= generate_room_ai_draft_path(@single_room) %>"<% end %>
+     <% if manual_ai_available && @single_room.is_private? && AiWorkspace::ManualDraftGeneration.contextual_enabled? %>data-quick-beautify-context-preview-url="<%= room_ai_generation_input_preview_path(@single_room) %>"<% end %>
      data-ai-draft-copy-value="<%= t("ui.chat_runtime.ai").to_json %>"
      data-ai-draft-room-preference-copy-value="<%= {
        syncing: t("ui.chat_compose.room_pref_syncing"),
@@ -62,7 +72,10 @@
      data-ai-draft-user-id="<%= current_user.id %>" data-ai-draft-room-id="<%= @single_room.id %>"
      data-ai-draft-saved-preference="<%= room_writing_preference&.public_snapshot.to_json %>"
      data-ai-draft-account-preference="<%= account_writing_preference&.public_snapshot.to_json %>"
-     data-ai-draft-preference-source="<%= room_writing_preference ? "room" : (account_writing_preference ? "account" : "system") %>"
+     data-ai-draft-effective-preference="<%= writing_resolution.effective.to_json %>"
+     data-ai-draft-preference-source="<%= writing_resolution.source %>"
+     data-ai-draft-shared-revision="<%= writing_resolution.shared_revision %>"
+     data-ai-draft-effective-preference-url="<%= room_ai_effective_writing_preference_path(@single_room) %>"
      data-ai-draft-room-preference-url="<%= room_ai_writing_preference_path(@single_room) %>"
      data-ai-draft-room-path="<%= room_path(@single_room) %>"
      <% if manual_ai_available %>data-ai-draft-generate-url="<%= generate_room_ai_draft_path(@single_room) %>"<% end %>
@@ -107,15 +120,13 @@
           ["spelling", "check-check"],
           ["consent", "shield-check"],
           ["contextReady", "users"],
-          ["auto", "zap"],
-          ["translation", "globe"],
-          ["detailed", "monitor"]
+          ["auto", "zap"]
         ].each do |key, symbol| %>
           <button type="button" class="sd-composer-status-pill" data-composer-setting="<%= key %>"
                   data-state="<%= key == 'auto' ? 'locked' : 'pending' %>"
                   data-action="click->composer-settings-hub#activate"
                   data-label="<%= t("ui.composer_hub.#{key}") %>"
-                  data-help="<%= key == 'translation' ? t("ui.composer_hub.translationHelp") : (key == 'consent' ? t("ui.composer_hub.consentHelp") : '') %>"
+                  data-help="<%= key == 'consent' ? t("ui.composer_hub.consentHelp") : '' %>"
                   data-on="<%= t("ui.composer_hub.on") %>"
                   data-off="<%= t("ui.composer_hub.off") %>"
                   data-pending="<%= t("ui.composer_hub.pending") %>"
@@ -236,17 +247,11 @@
       </div>
       <div class="sd-quick-beautify-ai-row" data-quick-beautify-target="aiRow">
         <div class="sd-quick-beautify-identity" role="group" aria-label="<%= t("ui.chat_compose.quick.aiActions") %>">
-          <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="regenerate"
-                  data-action="click->quick-beautify#regenerate"
-                  aria-label="<%= t("ui.chat_compose.quick.regenerate") %>"
-                  title="<%= t("ui.chat_compose.quick.regenerateHint") %>" disabled>
-            <%= sd_icon("refresh-cw", size: 17) %>
-          </button>
           <button type="button" class="sd-quick-beautify-tool" data-quick-beautify-target="settingsToggle"
                   data-action="click->quick-beautify#toggleSettings"
                   aria-label="<%= t("ui.chat_compose.quick.settings") %>"
                   title="<%= t("ui.chat_compose.quick.settings") %>"
-                  aria-controls="quick-generation-settings" aria-expanded="false">
+                  aria-controls="<%= @single_room.is_private? ? 'sd-ai-effective-plan' : 'quick-generation-settings' %>" aria-expanded="false">
             <%= sd_icon("sliders-horizontal", size: 17) %>
           </button>
         </div>
@@ -271,35 +276,40 @@
       <div id="quick-generation-settings" class="sd-quick-beautify-settings"
            data-quick-beautify-target="settingsPanel" role="group"
            aria-label="<%= t("ui.chat_compose.quick.settings") %>" hidden>
-        <div class="sd-quick-beautify-options">
-          <label for="quick-style"><span class="sd-ai-select-caption"><%= sd_icon("palette", size: 16) %><%= t("ui.chat_compose.writing_style") %></span>
-            <select data-controller="ui-select" id="quick-style" data-quick-beautify-target="presetSelect"
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.operation == "translate" }.each do |preset| %>
-                <option value="<%= preset.id %>"><%= t("ui.chat_compose.#{preset.id}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label for="quick-language"><span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
-            <select data-controller="ui-select" id="quick-language" data-quick-beautify-target="languageSelect"
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label for="quick-tone"><span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
-            <select data-controller="ui-select" id="quick-tone" data-quick-beautify-target="toneSelect"
-                    data-action="change->quick-beautify#settingsChanged">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
+        <% unless @single_room.is_private? %>
+        <div class="sd-generation-facts">
+          <% [["sparkles", "Model", "model"], ["settings", "Mode", "mode"],
+                ["palette", "Preset", "preset_id"], ["globe", "Language", "writing_language"],
+                ["sliders-horizontal", "Tone", "writing_tone"], ["messages", "Sources", "source_count"],
+                ["file-text", "Input tokens", "input_tokens"], ["file-text", "Output tokens", "output_tokens"],
+                ["sliders-horizontal", "Reasoning", "request.reasoning_effort"], ["file-text", "Requested output limit", "request.max_output_tokens"],
+                ["file-text", "Prompt version", "request.prompt_version"], ["shield-check", "Provider storage", "request.provider_storage"],
+                ["wrench", "External tools", "request.external_tools"], ["file-text", "Room instructions included", "request.room_instructions_included"]].each do |symbol, label, field| %>
+            <div class="sd-generation-fact">
+              <span><%= sd_icon(symbol, size: 16) %><%= t("ui.chat_compose.quick.inspectorLabels.#{field.tr('.', '_')}") %></span>
+              <strong data-generation-field="<%= field %>">—</strong>
+            </div>
+          <% end %>
         </div>
-        <p class="sd-quick-beautify-settings-hint"><%= t("ui.chat_compose.quick.settingsHint") %></p>
-        <p class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="settingsStatus"
-           role="status" aria-live="polite"></p>
+        <section class="sd-generation-prompt-panel">
+          <h3><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.editorial") %></h3>
+          <div data-generation-prompt-tree></div>
+        </section>
+        <details class="sd-generation-fact" data-generation-source-branch hidden>
+          <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.source_count") %></summary>
+          <p data-generation-field="source_refs">—</p>
+        </details>
+        <% end %>
+      </div>
+      <div class="sd-quick-beautify-settings-feedback" data-quick-beautify-target="contextReview" hidden>
+        <p role="status" aria-live="polite">
+          <%= sd_icon("shield-check", size: 15) %>
+          <span data-quick-beautify-target="contextSummary"></span>
+        </p>
+        <button type="button" class="sd-quick-beautify-tool"
+                data-quick-beautify-target="contextConfirm" data-action="click->quick-beautify#confirmContext" disabled>
+          <%= sd_icon("sparkles", size: 15) %> <%= t("ui.chat_compose.quick.contextConfirm") %>
+        </button>
       </div>
       <p class="sd-quick-beautify-status" role="status" aria-live="polite"
          data-quick-beautify-target="status" hidden></p>
@@ -316,7 +326,7 @@
           <span aria-hidden="true"></span>
         </button>
         <div class="sd-ai-effective-plan__head">
-          <strong><%= sd_icon("file-text", size: 16) %> <%= t("ui.ai_generation_preview.title") %></strong>
+          <strong><%= sd_icon("file-text", size: 16) %> <span data-generation-heading><%= t("ui.ai_generation_preview.title") %></span></strong>
           <button type="button" class="sd-ai-effective-plan__close"
                   data-action="click->ai-answer-entry#hidePlan"
                   aria-label="<%= t("ui.ai_generation_preview.closePlan") %>">
@@ -372,17 +382,12 @@
           <div class="sd-ai-answer-tools" role="toolbar"
                aria-label="<%= t("ui.ai_answer_entry.toolActions") %>">
             <span class="sd-ai-answer-composer-mark" title="AI Answer" aria-hidden="true"><%= sd_icon("sparkles", size: 16) %></span>
-            <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-regenerate"
-                    data-ai-answer-entry-target="regenerate"
-                    data-action="click->ai-answer-entry#regenerate"
-                    aria-label="<%= t("ui.ai_answer_entry.regenerate") %>"
-                    title="<%= t("ui.ai_answer_entry.regenerateOnlyAfterSettings") %>"
-                    disabled><%= sd_icon("refresh-cw", size: 17) %></button>
             <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-settings"
                     data-ai-answer-entry-target="settings"
-                    data-action="click->ai-answer-entry#editSettings"
-                    aria-label="<%= t("ui.ai_answer_entry.editSettings") %>"
-                    title="<%= t("ui.ai_answer_entry.editSettings") %>"><%= sd_icon("sliders-horizontal", size: 17) %></button>
+                    data-action="click->ai-answer-entry#toggleInspector"
+                    aria-controls="answer-generation-inspector" aria-expanded="false"
+                    aria-label="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>"
+                    title="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>"><%= sd_icon("sliders-horizontal", size: 17) %></button>
             <button type="button" class="sd-icon-button sd-quiet-action sd-ai-answer-discard"
                     data-action="click->ai-answer-entry#discard"
                     aria-label="<%= t("ui.ai_answer_entry.discard") %>"
@@ -414,12 +419,87 @@
             <%= sd_icon("sparkles", size: 11) %>
           </button>
         </div>
+        <p class="sd-ai-answer-stale-notice" data-ai-answer-entry-target="staleNotice" role="status" hidden><%= t("ui.chat_compose.quick.inspectorLabels.stale") %></p>
+        <section id="answer-generation-inspector" class="sd-ai-answer-inspector" data-ai-answer-entry-target="inspector"
+                 aria-label="<%= t("ui.chat_compose.quick.inspectorLabels.title") %>" hidden>
+          <div class="sd-generation-facts">
+            <% [["sparkles","model"],["settings","mode"],["palette","preset_id"],["globe","writing_language"],
+                  ["sliders-horizontal","writing_tone"],["file-text","goal_revision"],["reply","reply_to_ref"],
+                  ["messages","source_count"],["file-text","input_tokens"],["file-text","output_tokens"],
+                  ["settings","request.reasoning_effort"],["file-text","request.max_output_tokens"],
+                  ["file-text","request.prompt_version"],["shield-check","request.provider_storage"],
+                  ["wrench","request.external_tools"],["file-text","request.room_instructions_included"],
+                  ["info","synthetic"]].each do |symbol, field| %>
+              <div class="sd-generation-fact">
+                <span><%= sd_icon(symbol, size: 16) %><%= t("ui.chat_compose.quick.inspectorLabels.#{field.tr('.', '_')}") %></span>
+                <strong data-answer-generation-field="<%= field %>">—</strong>
+              </div>
+            <% end %>
+          </div>
+          <details class="sd-generation-fact">
+            <summary><%= sd_icon("file-text", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.room_instruction") %></summary>
+            <p data-answer-generation-field="room_instruction">—</p>
+          </details>
+          <details class="sd-generation-fact">
+            <summary><%= sd_icon("messages", size: 16) %> <%= t("ui.chat_compose.quick.inspectorLabels.source_count") %></summary>
+            <p data-answer-generation-field="source_refs">—</p>
+          </details>
+        </section>
       </section>
     <% end %>
+      <div class="sd-composer-live-status">
+        <small id="personal-ai-status" tabindex="-1" role="status" aria-live="polite"
+               class="sd-account-hint" data-personal-ai-off-notice
+               data-personal-ai-readiness-target="notice" data-state="<%= personal_ai_enabled ? "on" : "off" %>">
+          <%= link_to edit_user_registration_path, class: "sd-composer-indicator sd-personal-ai-indicator",
+                target: "_blank", rel: "noopener noreferrer",
+                title: t("ui.personal_ai_enablement.title") do %>
+            <span aria-hidden="true" data-personal-ai-readiness-target="indicator" style="color:<%= personal_ai_enabled ? "#45c99a" : "#ef8395" %>"><%= sd_icon("shield-check", size: 15) %></span>
+            <span class="sd-visually-hidden"><%= t("ui.personal_ai_enablement.title") %></span>
+          <% end %>
+          <span class="sd-visually-hidden" data-personal-ai-readiness-target="label"><%= t(personal_ai_enabled ? "ui.personal_ai_enablement.messages.on" : "ui.personal_ai_enablement.messages.off") %></span>
+          <span data-personal-ai-readiness-target="actionHint" hidden></span>
+          <span data-personal-ai-readiness-target="reloadHint" hidden><%= t("ui.personal_ai_enablement.refresh") %></span>
+        </small>
+        <% indicator_groups = [
+          ["room", @single_room.is_private? ? [["consent", "shield-check"], ["contextReady", "users"]] : []],
+          ["local", [["spelling", "check-check"]]]
+        ] %>
+        <% indicator_groups.each do |scope, indicators| %>
+          <% next if indicators.empty? %>
+          <div class="sd-composer-indicator-group" role="group"
+               aria-label="<%= t("ui.chat_compose.quick.indicatorGroups.#{scope}") %>">
+            <% indicators.each do |key, symbol| %>
+              <button type="button" class="sd-composer-indicator" data-composer-setting="<%= key %>"
+                      data-state="pending" data-action="click->composer-settings-hub#activate"
+                      data-label="<%= t("ui.composer_hub.#{key}") %>"
+                      data-help="<%= key == 'consent' ? t("ui.composer_hub.consentHelp") : '' %>"
+                      data-on="<%= t("ui.composer_hub.on") %>" data-off="<%= t("ui.composer_hub.off") %>"
+                      data-pending="<%= t("ui.composer_hub.pending") %>" data-locked="<%= t("ui.composer_hub.locked") %>"
+                      aria-label="<%= t("ui.composer_hub.#{key}") %>" aria-pressed="false">
+                <%= sd_icon(symbol, size: 15) %>
+                <span class="sd-composer-indicator-dot" aria-hidden="true"></span>
+              </button>
+            <% end %>
+          </div>
+        <% end %>
+        <small class="sd-account-hint sd-composer-context-notice" role="status" aria-live="polite"
+               data-quick-beautify-target="contextIndicator" data-state="unchecked"></small>
+      </div>
+    <button type="button" class="sd-next-generation-options"
+            data-quick-beautify-target="nextOptions"
+            data-action="click->mobile-composer-hub#openDraftPlan"
+            aria-controls="<%= @single_room.is_private? ? 'sd-ai-effective-plan' : 'ai-room-settings' %>" hidden>
+      <%= sd_icon("sliders-horizontal", size: 15) %>
+      <span class="sd-next-generation-label"><%= t("ui.chat_compose.quick.nextOptions") %></span>
+      <strong data-quick-beautify-target="nextOptionsText" aria-live="polite"></strong>
+      <%= sd_icon("chevron-down", size: 14) %>
+    </button>
     <div class="composer-controls">
       <div class="sd-adaptive-ai-action">
       <% if @single_room.is_private? %>
         <button type="button" class="sd-ai-answer-entry"
+                aria-describedby="personal-ai-status"
                 data-ai-answer-entry-target="trigger"
                 data-action="click->ai-answer-entry#open"
                 title="<%= t("ui.ai_answer_entry.buttonHint") %>"
@@ -432,26 +512,17 @@
         <span class="sd-ai-answer-status sd-visually-hidden"
               data-ai-answer-entry-target="status" role="status" aria-live="polite"><%= t("ui.ai_answer_entry.checking") %></span>
       <% end %>
-      <button type="button" class="sd-quick-beautify-trigger" data-quick-beautify-target="generate"
+      <button type="button" class="sd-quick-beautify-trigger"
+              aria-describedby="personal-ai-status" data-quick-beautify-target="generate"
               data-action="click->quick-beautify#generate"
               title="<%= t("ui.chat_compose.quick.hint") %>"
               aria-label="<%= t("ui.chat_compose.quick.hint") %>">
         <%= sd_icon("sparkles", size: 16) %> <span><%= t("ui.chat_compose.quick.action") %></span>
       </button>
       </div>
-      <button type="button" id="ai-draft-toggle"
-              class="sd-icon-button sd-quiet-action sd-ai-draft-toggle"
-              title="<%= t("ui.chat_compose.edit_unsent") %>" aria-label="<%= t("ui.chat_compose.edit_unsent") %>"
-              aria-controls="ai-draft-panel ai-room-settings" aria-expanded="false"
-              data-ai-draft-target="toggle" data-action="click->ai-draft#toggle">
-        <%= sd_icon("sparkles", size: 18) %>
-      </button>
-      <%# G1/B18: single explicit entry to the six canonical AI task sheets.
-          Existing fast Edit/Beautify operations are not replaced by a second
-          preference owner; this button only opens read-only Status navigation. %>
-      <button type="button" class="sd-icon-button sd-quiet-action sd-g1-workspace-launch"
-              data-action="click->mobile-composer-hub#openStatus"
-              aria-controls="sd-mobile-workspace" aria-haspopup="dialog"
+      <button type="button" id="ai-draft-toggle" class="sd-icon-button sd-quiet-action sd-g1-workspace-launch"
+              data-ai-draft-target="toggle" data-action="click->mobile-composer-hub#openStatus"
+              aria-controls="sd-mobile-workspace ai-draft-panel ai-room-settings" aria-expanded="false" aria-haspopup="dialog"
               aria-label="<%= t("ui.composer_hub.aiSettings") %>"
               title="<%= t("ui.composer_hub.aiSettings") %>">
         <%= sd_icon("sliders-horizontal", size: 19) %><span class="sd-g1-launch-label"><%= t("ui.composer_hub.aiSettings") %></span>
@@ -488,9 +559,6 @@
         <%= sd_icon("mic", size: 19) %>
       </button>
 
-      <span class="sd-composer-human-icon" title="<%= t("ui.chat_compose.quick.humanIdentity") %>" aria-hidden="true">
-        <%= sd_icon("pencil", size: 14) %>
-      </span>
       <div class="sd-composer-editor-field">
 <%= f.text_area :body, id: "chat-text", class: "sd-composer-input msg-content sd-composer-multiline",
           rows: 1, placeholder: t("ui.chat_compose.write_message"), autocomplete: "off",
@@ -555,6 +623,9 @@
         </div>
       </div>
       </section>
+      <% if @single_room.private_group? %>
+        <%= render "rooms/shared_writing_defaults", room: @single_room %>
+      <% end %>
       <div class="sd-room-settings-content" aria-label="<%= t("ui.chat_compose.conversation_preferences") %>">
         <% if @single_room.is_private? %>
           <% instruction_latest = @single_room.ai_instruction_revisions.order(revision_number: :desc).first %>
@@ -720,79 +791,6 @@
           </section>
         <% end %>
 
-      <section class="sd-ai-experience-profiles sd-ai-ui-section sd-ai-ui-section--quick" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
-        <div class="sd-ai-ui-heading">
-          <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("sliders-horizontal", size: 19) %></span>
-          <div><h4><%= t("ui.chat_compose.quick_profile_title") %></h4></div>
-        </div>
-        <div class="sd-ai-experience-profiles__choices" role="group" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
-          <% AiWorkspace::ConversationExperienceV1::PROFILES.each_key do |profile_id| %>
-            <button type="button" class="sd-ai-experience-profiles__choice"
-                    data-ai-draft-target="profile" data-action="click->ai-draft#chooseExperienceProfile"
-                    data-profile-id="<%= profile_id %>"
-                    data-profile-style="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:writing_style) %>"
-                    data-profile-tone="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:tone) %>"
-                    aria-pressed="<%= profile_id == "universal" %>">
-              <%= t("ui.chat_compose.quick_profile_#{profile_id}") %>
-            </button>
-          <% end %>
-        </div>
-        <p class="sd-ai-experience-profiles__status sd-visually-hidden" data-ai-draft-target="profileSummary" aria-live="polite"></p>
-        <div class="sd-ai-room-preference-grid">
-          <label>
-            <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
-            <select data-controller="ui-select" data-ai-draft-target="languageSelect" data-action="change->ai-draft#changeRoomLanguage">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-          <label>
-            <span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
-            <select data-controller="ui-select" data-ai-draft-target="toneSelect" data-action="change->ai-draft#changeRoomTone">
-              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
-                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
-              <% end %>
-            </select>
-          </label>
-        </div>
-        <div class="sd-ai-room-preference-actions">
-          <p class="sd-ai-room-preference-sync sd-visually-hidden" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
-          <p class="sd-ai-room-preference-origin sd-visually-hidden" data-ai-draft-target="preferenceOrigin"
-             data-room="<%= t("ui.account_ai_defaults.origin_room") %>"
-             data-account="<%= t("ui.account_ai_defaults.origin_account") %>"
-             data-system="<%= t("ui.account_ai_defaults.origin_system") %>"><%= t("ui.account_ai_defaults.origin_#{room_writing_preference ? "room" : (account_writing_preference ? "account" : "system")}") %></p>
-          <button type="button" class="sd-ai-room-preference-reset"
-                  data-ai-draft-target="resetRoomDefaults"
-                  data-action="click->ai-draft#resetRoomWritingOverrides"
-                  <%= "disabled" unless room_writing_preference %>>
-            <%= sd_icon("refresh-cw", size: 15) %>
-            <%= t("ui.account_ai_defaults.use_account") %>
-          </button>
-        </div>
-      </section>
-      <section class="sd-ai-room-group sd-ai-room-group--style sd-ai-ui-section sd-ai-ui-section--compact" aria-label="<%= t("ui.chat_compose.preferred_style") %>">
-        <div class="sd-ai-ui-heading">
-          <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("palette", size: 19) %></span>
-          <div><h4><%= t("ui.chat_compose.writing_style") %></h4></div>
-        </div>
-        <details class="sd-ai-room-style-picker">
-          <summary class="sd-ai-room-style-summary">
-            <span><%= t("ui.chat_compose.current") %> <strong data-ai-draft-target="roomStyleLabel"><%= t("ui.chat_compose.polish_clarity") %></strong></span>
-          </summary>
-          <div class="sd-ai-room-presets" role="group" aria-label="<%= t("ui.chat_compose.preferred_style") %>">
-          <% AiWorkspace::PresetRegistry.bundled.all.each_with_index do |preset, index| %>
-            <button type="button" class="sd-ai-draft-preset" data-ai-draft-target="preset"
-                    data-action="click->ai-draft#choosePreset" data-preset-id="<%= preset.id %>"
-                    aria-pressed="<%= index.zero? %>" aria-label="<%= t("ui.chat_compose.#{preset.id}") %>">
-              <span class="sd-ai-preset-glyph"><%= sd_icon(ai_style_icons.fetch(preset.id), size: 20) %></span>
-              <span class="sd-ai-preset-name"><%= t("ui.chat_compose.#{preset.id}") %></span>
-              <span class="sd-ai-preset-caption"><%= t("ui.chat_compose.desc_#{preset.id}") %></span></button>
-          <% end %>
-          </div>
-        </details>
-      </section>
-
       <section class="sd-ai-room-group sd-ai-room-group--options sd-ai-ui-section" aria-labelledby="ai-room-option-title">
         <div class="sd-ai-ui-heading">
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("wrench", size: 19) %></span>
@@ -907,7 +905,7 @@
         </label>
         <label class="sd-chat-translation-settings__select">
           <span><%= t("ui.chat_compose.incoming_lang") %></span>
-          <select data-controller="ui-select" data-incoming-translation-target="locale"
+          <select data-controller="ui-select" data-language-select data-incoming-translation-target="locale"
                   data-action="change->incoming-translation#changeLocale" aria-label="<%= t("ui.chat_compose.language_label") %>">
             <option value="ru">Русский</option>
             <option value="en">English</option>
@@ -927,7 +925,7 @@
           <p><%= t("ui.chat_compose.incoming_advanced") %></p>
           <label class="sd-chat-translation-settings__select">
             <span><%= t("ui.chat_compose.incoming_source") %></span>
-            <select data-controller="ui-select" data-incoming-translation-target="source"
+            <select data-controller="ui-select" data-language-select data-incoming-translation-target="source"
                     data-action="change->incoming-translation#changeSource"
                     aria-label="<%= t("ui.chat_compose.source_label") %>">
               <option value="auto"><%= t("ui.chat_compose.incoming_auto") %></option>
@@ -1004,49 +1002,96 @@
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("palette", size: 19) %></span>
           <div><h4 id="ai-draft-style-heading"><%= t("ui.chat_compose.writing_style") %></h4></div>
         </div>
-        <%# Existing preset targets; fast choices use the same selection handler. %>
-        <div class="sd-ai-style-shortcuts" role="group" aria-label="<%= t("ui.chat_compose.writing_style") %>">
-          <% AiWorkspace::PresetRegistry.bundled.all.first(3).each_with_index do |preset, index| %>
-            <button type="button" class="sd-ai-preset-shortcut"
-                    data-ai-draft-target="preset" data-preset-id="<%= preset.id %>"
-                    data-action="click->ai-draft#choosePreset"
-                    aria-pressed="<%= index.zero? %>" aria-label="<%= t("ui.chat_compose.#{preset.id}") %>">
-              <span class="sd-ai-preset-glyph"><%= sd_icon(ai_style_icons.fetch(preset.id), size: 18) %></span>
-              <span class="sd-ai-preset-name"><%= t("ui.chat_compose.#{preset.id}") %></span>
-            </button>
-          <% end %>
-        </div>
-      <details class="sd-ai-style-details sd-ai-room-style-picker" data-ai-draft-target="styleDetails">
-        <summary class="sd-ai-style-summary sd-ai-room-style-summary">
-          <span class="sd-ai-style-current"><%= t("ui.chat_compose.current") %> <strong data-ai-draft-target="styleLabel"><%= t("ui.chat_compose.polish_clarity") %></strong></span>
-        </summary>
         <div class="sd-ai-draft-presets sd-ai-room-presets" role="group" aria-label="<%= t("ui.chat_compose.presets") %>">
-          <% AiWorkspace::PresetRegistry.bundled.all.each_with_index do |preset, index| %>
+          <% AiWorkspace::PresetRegistry.bundled.all.reject { |preset| preset.id == "translate_preserving_tone" }.each_with_index do |preset, index| %>
             <button type="button" class="sd-ai-draft-preset" data-ai-draft-target="preset"
                     data-action="click->ai-draft#choosePreset"
                     data-preset-id="<%= preset.id %>" aria-pressed="<%= index.zero? %>" aria-label="<%= t("ui.chat_compose.#{preset.id}") %>">
               <span class="sd-ai-preset-glyph"><%= sd_icon(ai_style_icons.fetch(preset.id), size: 20) %></span>
               <span class="sd-ai-preset-name"><%= t("ui.chat_compose.#{preset.id}") %></span>
-              <span class="sd-ai-preset-caption"><%= t("ui.chat_compose.desc_#{preset.id}") %></span></button>
+              <span class="sd-ai-preset-caption"><%= t("ui.chat_compose.desc_#{preset.id}") %></span>
+            </button>
           <% end %>
         </div>
-      </details>
+        <div class="sd-ai-experience-profiles sd-writing-personal-fields">
+        <div class="sd-ai-room-preference-grid">
+          <label>
+            <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("ui.chat_compose.room_pref_language") %></span>
+            <select data-controller="ui-select" data-language-select data-ai-draft-target="languageSelect" data-action="change->ai-draft#changeRoomLanguage">
+              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:language).each do |code| %>
+                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
+              <% end %>
+            </select>
+          </label>
+          <label>
+            <span class="sd-ai-select-caption"><%= sd_icon("sliders-horizontal", size: 16) %><%= t("ui.chat_compose.room_pref_tone") %></span>
+            <select data-controller="ui-select" data-ai-draft-target="toneSelect" data-action="change->ai-draft#changeRoomTone">
+              <% AiWorkspace::ConversationExperienceV1::FIELD_VALUES.fetch(:tone).each do |code| %>
+                <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_tone_#{code}") %></option>
+              <% end %>
+            </select>
+          </label>
+        </div>
+        <div class="sd-ai-room-preference-actions">
+          <p class="sd-ai-room-preference-sync sd-visually-hidden" data-ai-draft-target="roomSyncStatus" role="status" aria-live="polite"><%= t("ui.chat_compose.room_pref_status") %></p>
+          <p class="sd-ai-room-preference-origin sd-visually-hidden" data-ai-draft-target="preferenceOrigin"
+             data-room="<%= t("ui.account_ai_defaults.origin_room") %>"
+             data-shared="<%= t("ui.account_ai_defaults.origin_shared") %>"
+             data-account="<%= t("ui.account_ai_defaults.origin_account") %>"
+             data-system="<%= t("ui.account_ai_defaults.origin_system") %>"><%= t("ui.account_ai_defaults.origin_#{writing_resolution.source}") %></p>
+          <button type="button" class="sd-ai-room-preference-reset"
+                  data-ai-draft-target="resetRoomDefaults"
+                  data-action="click->ai-draft#resetRoomWritingOverrides"
+                  <%= "disabled" unless room_writing_preference %>>
+            <%= sd_icon("refresh-cw", size: 15) %>
+            <%= t("ui.writing_settings_scope.inherit") %>
+          </button>
+        </div>
+          <details class="sd-writing-profile-options" data-ai-draft-target="profileDisclosure">
+            <summary data-action="click->ai-draft#toggleProfiles"><%= sd_icon("users", size: 16) %><span><%= t("ui.account_ai_defaults.profile") %></span><strong data-ai-draft-target="profileCurrent" data-custom="<%= t("ui.account_ai_defaults.custom") %>"><%= t("ui.account_ai_defaults.custom") %></strong><%= sd_icon("chevron-down", size: 15) %></summary>
+        <div class="sd-writing-profile-content" data-ai-draft-target="profileContent">
+        <div class="sd-ai-experience-profiles__choices" role="group" aria-label="<%= t("ui.chat_compose.quick_profile_title") %>">
+          <% profile_icons = {"universal" => "globe", "business" => "briefcase", "dating" => "heart", "development" => "code"} %>
+          <button type="button" class="sd-ai-experience-profiles__choice"
+                  data-ai-draft-target="profile" data-action="click->ai-draft#chooseExperienceProfile"
+                  data-profile-id="custom" aria-pressed="false">
+            <%= sd_icon("sliders-horizontal", size: 19) %><span><%= t("ui.account_ai_defaults.custom") %></span>
+          </button>
+          <% AiWorkspace::ConversationExperienceV1::PROFILES.except("personal").each_key do |profile_id| %>
+            <button type="button" class="sd-ai-experience-profiles__choice"
+                    data-ai-draft-target="profile" data-action="click->ai-draft#chooseExperienceProfile"
+                    data-profile-id="<%= profile_id %>"
+                    data-profile-style="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:writing_style) %>"
+                    data-profile-tone="<%= AiWorkspace::ConversationExperienceV1.resolve(profile_id: profile_id).settings.fetch(:tone) %>"
+                    aria-pressed="<%= profile_id == "universal" %>">
+              <%= sd_icon(profile_icons.fetch(profile_id), size: 19) %><span><%= t("ui.chat_compose.quick_profile_#{profile_id}") %></span>
+            </button>
+          <% end %>
+        </div>
+        <p class="sd-ai-experience-profiles__status sd-visually-hidden" data-ai-draft-target="profileSummary" aria-live="polite"></p>
+        </div>
+          </details>
+        </div>
       </section>
       <section class="sd-ai-ui-section sd-ai-ui-section--working" aria-label="<%= t("ui.chat_compose.working_section") %>">
         <div class="sd-ai-ui-heading">
           <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("file-pen-line", size: 19) %></span>
           <div><h4><%= t("ui.chat_compose.working_copy") %></h4></div>
         </div>
-      <div class="sd-ai-translation-controls" data-ai-draft-target="translationControls" hidden>
+      <div class="sd-ai-translation-controls sd-writing-translation-action" data-ai-draft-target="translationControls">
         <label for="ai-draft-target-locale"><%= sd_icon("globe", size: 16) %> <%= t("ui.chat_compose.translate_to") %></label>
-        <select data-controller="ui-select" id="ai-draft-target-locale" data-ai-draft-target="targetLocale"
-                data-action="change->ai-draft#changeTargetLocale" disabled
+        <select data-controller="ui-select" data-language-select id="ai-draft-target-locale" data-ai-draft-target="targetLocale"
+                data-action="change->ai-draft#changeTargetLocale"
                 aria-label="<%= t("ui.chat_compose.target_lang") %>">
           <option value=""><%= t("ui.chat_compose.choose_lang") %></option>
           <option value="en">English</option>
           <option value="ru">Русский</option>
           <option value="hy">Հայերեն</option>
         </select>
+        <button type="button" class="sd-ai-generate-button sd-writing-translate" data-ai-draft-target="translateButton"
+                data-action="click->ai-draft#translate" disabled>
+          <%= sd_icon("globe", size: 16) %> <span><%= t("ui.chat_runtime.ai.gen_translate") %></span>
+        </button>
       </div>
       <div class="sd-ai-draft-result" data-ai-draft-target="result" hidden>
         <div class="sd-ai-compare-original" data-ai-draft-target="comparison" hidden>
@@ -1344,7 +1389,7 @@
             <span class="sd-ai-ui-heading__icon" aria-hidden="true"><%= sd_icon("messages", size: 19) %></span>
             <div><h4><%= t("ui.chat_compose.work_conversation") %></h4></div>
           </div>
-          <div class="sd-ai-dialogue-workflows__actions">
+          <div class="sd-ai-dialogue-workflows__actions" style="align-items:stretch">
           <button type="button" class="sd-ai-context-redirect"
                   data-action="click->ai-draft#openContextStudio">
             <%= sd_icon("messages", size: 16) %>
@@ -1397,7 +1442,7 @@
             </button>
           </div>
           <%= link_to new_room_ai_deliverable_review_path(@single_room),
-            class: "sd-h4-composer-link",
+            class: "sd-h4-composer-link", style: "align-self:stretch;margin-block:0",
             title: t("ui.chat_compose.review_task"), data: { turbo: false, action: "click->review-sheet#open" } do %>
             <span class="sd-ai-ui-action-icon" aria-hidden="true"><%= sd_icon("check-check", size: 19) %></span>
              <span class="sd-ai-ui-action-label"><strong><%= t("ui.chat_compose.review_brief") %></strong><small><%= t("ui.chat_compose.review_hint") %></small></span>

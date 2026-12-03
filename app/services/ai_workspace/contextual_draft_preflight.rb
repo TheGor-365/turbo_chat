@@ -1,0 +1,82 @@
+# frozen_string_literal: true
+
+require "json"
+require "openssl"
+
+module AiWorkspace
+  # Read-only snapshot for contextual editing. No provider, ledger or Send.
+  # An empty bundle is explicitly different from an authorized contextual edit.
+  class ContextualDraftPreflight
+    Snapshot = Struct.new(:bundle, :input, :grant_fingerprint, :personal_revision,
+      keyword_init: true)
+
+    def initialize(policy: ContextAuthorPolicy.new, builder: nil)
+      @policy = policy
+      @builder = builder || ReplyContextBuilder.new(access: RoomContextAccess::Independent.new,
+        author_policy: policy)
+    end
+
+    def prepare(actor:, room:, prepared:)
+      ActiveRecord::Base.uncached do
+        revision = PersonalEnablement.authorize!(actor: actor).revision
+        room.reload
+        fingerprint = @policy.fingerprint(room: room, actor: actor)
+        unless prepared.is_a?(ContentPipeline::Prepared) && prepared.source == "own_draft" &&
+            prepared.rows.size == 1 && prepared.rows.first.source_id.nil? &&
+            prepared.rows.first.warnings.empty? &&
+            %w[beautify suggest_reply].include?(prepared.operation)
+          raise Errors::InvalidSelection, "Invalid contextual draft."
+        end
+        bundle = @builder.build(room: room, actor: actor, draft_text: prepared.rows.first.text)
+        input = if bundle.rows.any?
+          DraftPromptV1.contextual_input(prepared: prepared, bundle: bundle,
+            room_id: room.id, actor_id: actor.id)
+        end
+        PersonalEnablement.authorize!(actor: actor, expected_revision: revision)
+        unless @policy.fingerprint(room: room.reload, actor: actor) == fingerprint
+          raise Errors::InvalidSelection, "Context permissions changed."
+        end
+        Snapshot.new(bundle: bundle, input: input, grant_fingerprint: fingerprint,
+          personal_revision: revision).freeze
+      end
+    end
+
+    # Opaque, short-lived preview proof. No source text or draft in token.
+    def issue_token(snapshot:, actor:, room:)
+      raise Errors::InvalidSelection unless snapshot.input
+      verifier.generate({ "actor" => actor.id, "room" => room.id,
+        "digest" => digest(snapshot) }, purpose: "contextual-draft-preview", expires_in: 5.minutes)
+    end
+
+    def verify_token!(token:, actor:, room:, prepared:)
+      raise Errors::InvalidSelection unless token.is_a?(String) && token.bytesize.between?(20, 4000)
+      proof = verifier.verified(token, purpose: "contextual-draft-preview")
+      snapshot = prepare(actor: actor, room: room, prepared: prepared)
+      unless snapshot.input && proof == { "actor" => actor.id, "room" => room.id,
+          "digest" => digest(snapshot) }
+        raise Errors::InvalidSelection, "Context preview changed or expired."
+      end
+      snapshot
+    end
+
+    def revalidate!(snapshot:, actor:, room:, prepared:)
+      fresh = prepare(actor: actor, room: room, prepared: prepared)
+      unless snapshot.is_a?(Snapshot) && fresh == snapshot
+        raise Errors::InvalidSelection, "Draft context changed."
+      end
+      fresh
+    end
+
+    private
+
+    def digest(snapshot)
+      OpenSSL::HMAC.hexdigest("SHA256", Rails.application.key_generator.generate_key("contextual-draft-preview-digest", 32),
+        JSON.generate([snapshot.input, snapshot.grant_fingerprint, snapshot.personal_revision]))
+    end
+
+    def verifier
+      ActiveSupport::MessageVerifier.new(Rails.application.key_generator.generate_key("contextual-draft-preview-token", 32),
+        digest: "SHA256", serializer: JSON)
+    end
+  end
+end

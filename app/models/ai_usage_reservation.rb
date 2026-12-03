@@ -11,6 +11,7 @@ class AiUsageReservation < ApplicationRecord
   belongs_to :room
 
   validates :request_key_hash, format: { with: SHA }, uniqueness: true
+  validates :operation_fingerprint, format: { with: SHA }, allow_nil: true
   validates :purpose, inclusion: { in: PURPOSES }
   validates :state, inclusion: { in: STATES }
   validates :reserved_ticks, numericality: { only_integer: true, greater_than: 0 }
@@ -22,7 +23,7 @@ class AiUsageReservation < ApplicationRecord
 
   # Identity and scope are immutable. State/cost may change only in the ledger.
   attr_readonly :request_key_hash, :user_id, :room_id, :purpose,
-    :reserved_ticks, :day_utc, :month_utc
+    :reserved_ticks, :day_utc, :month_utc, :operation_fingerprint
 
   private
 

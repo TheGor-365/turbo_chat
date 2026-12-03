@@ -1,4 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
+import { prependLanguageFlag } from "../lib/language_flag"
 
 // Each arrow sends exactly one version through the canonical message form.
 // Only Beautify makes one explicit paid request; neither Send invokes Grok.
@@ -11,19 +13,19 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
-    "generate", "sendAi", "aiRow", "regenerate", "settingsToggle", "settingsPanel",
-    "presetSelect", "languageSelect", "toneSelect", "settingsStatus"]
+    "generate", "sendAi", "aiRow", "settingsToggle", "settingsPanel",
+    "contextReview", "contextSummary", "contextConfirm", "contextIndicator", "nextOptions", "nextOptionsText"]
   static values = { copy: Object }
 
   connect() {
+    this.contextApproval = null
     this.epoch = 0
     this.pending = false
     this.sending = false
     this.source = null
     this.preset = null
     this.lastGenerated = null
-    this.manualOverrides = false
-    this.manualOptions = null
+    this.generationDetails = null
     this.modelText = null
     this.provenance = null
     this.aiSubmission = null
@@ -33,14 +35,18 @@ export default class extends Controller {
     this.boundResize = () => this.resizeEditors()
     this.form?.addEventListener("formdata", this.boundFormData)
     window.addEventListener("resize", this.boundResize)
+    this.alignmentObserver = window.ResizeObserver ? new ResizeObserver(() => this.alignEditors()) : null
+    this.alignmentObserver?.observe(this.bodyTarget)
     this.refresh()
   }
 
   disconnect() {
     clearTimeout(this.settingsCloseTimer)
+    clearTimeout(this.contextExpiryTimer)
     ++this.epoch
     this.form?.removeEventListener("formdata", this.boundFormData)
     window.removeEventListener("resize", this.boundResize)
+    this.alignmentObserver?.disconnect()
   }
 
   editor() {
@@ -58,7 +64,6 @@ export default class extends Controller {
 
   // Explicit, one-message options, never persisted as room/account defaults.
   currentOptions() {
-    if (this.manualOverrides && this.manualOptions) return {...this.manualOptions}
     const editor = this.editor()
     return {preset: editor?.selectedPresetId || "polish_clarity",
       language: editor?.selectedLanguage || "auto",
@@ -69,27 +74,32 @@ export default class extends Controller {
     return JSON.stringify([options.preset, options.language, options.tone])
   }
 
-  canRegenerate() {
-    const current = this.currentOptions()
-    return this.lastGenerated !== null && !this.pending && !this.sending &&
-      !this.editor()?.generating && this.valid(this.bodyTarget.value) &&
-      this.bodyTarget.value === this.source &&
-      this.optionsKey(current) !== this.optionsKey(this.lastGenerated) &&
-      PRESETS.includes(current.preset) && Boolean(this.element.dataset.quickBeautifyUrl)
-  }
-
   syncSettingsControls() {
-    const options = this.currentOptions()
-    this.presetSelectTarget.value = options.preset
-    this.languageSelectTarget.value = options.language
-    this.toneSelectTarget.value = options.tone
-    for (const control of [this.presetSelectTarget, this.languageSelectTarget, this.toneSelectTarget]) {
-      control.dispatchEvent(new Event("ui-select:sync"))
-    }
+    const details = this.generationDetails
+    const tree = this.settingsPanelTarget.querySelector("[data-generation-prompt-tree]")
+    const template = this.element.querySelector("template[data-ai-plan-icons]")
+    renderPromptTree(tree, details?.request_metadata, this.copyValue, name =>
+      template?.content.querySelector('[data-plan-icon="' + name + '"] svg')?.cloneNode(true))
+    const sources = this.settingsPanelTarget.querySelector("[data-generation-source-branch]")
+    if (sources) sources.hidden = !(details?.source_count > 0)
+    this.settingsPanelTarget.querySelectorAll("[data-generation-field]").forEach(node => {
+      const field = node.dataset.generationField
+      const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
+      const labels = this.copyValue.inspectorValues || {}
+      node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
+        value == null ? this.copyValue.unknown : (labels[String(value)] || String(value))
+      if (field === "writing_language") prependLanguageFlag(node, value)
+    })
   }
 
   toggleSettings() {
-    if (this.pending || this.sending) return
+    if (this.pending || this.sending || !this.lastGenerated) return
+    const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
+    if (plan?.hasPlanPanelTarget) {
+      plan.openBeautifyReceipt(this)
+      return
+    }
+    // Public rooms do not yet have the canonical Plan workspace.
     const opening = this.settingsPanelTarget.hidden
     if (opening) {
       clearTimeout(this.settingsCloseTimer)
@@ -100,7 +110,7 @@ export default class extends Controller {
       this.hideSettings()
     }
     this.settingsToggleTarget.setAttribute("aria-expanded", String(opening))
-    if (opening) this.settingsPanelTarget.querySelector(".sd-ui-select__trigger")?.focus()
+    if (opening) this.settingsToggleTarget.focus()
   }
 
   hideSettings() {
@@ -116,25 +126,9 @@ export default class extends Controller {
     }, 190)
   }
 
-  settingsChanged() {
-    this.manualOverrides = true
-    this.manualOptions = {
-      preset: this.presetSelectTarget.value,
-      language: this.languageSelectTarget.value,
-      tone: this.toneSelectTarget.value
-    }
-    this.settingsStatusTarget.textContent = this.canRegenerate()
-      ? this.copyValue.changedSettings : this.copyValue.sameSettings
-    this.refresh()
-  }
-
-  async regenerate() {
-    if (!this.canRegenerate()) return
-    await this.performGeneration(true)
-  }
-
   canAiSend() {
-    return !this.pending && !this.sending && this.source !== null &&
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.sending && this.source !== null &&
       this.source === this.bodyTarget.value &&
       this.lastGenerated !== null &&
       this.optionsKey() === this.optionsKey(this.lastGenerated) &&
@@ -143,17 +137,32 @@ export default class extends Controller {
       this.candidateTarget.value !== this.bodyTarget.value
   }
 
+  renderNextOptions() {
+    if (!this.hasNextOptionsTarget || !this.hasNextOptionsTextTarget) return
+    const editor = this.editor()
+    const options = this.currentOptions()
+    const labels = this.copyValue.inspectorValues || {}
+    this.nextOptionsTarget.hidden = !editor || !this.bodyTarget.value.trim() ||
+      this.element.dataset.personalAiEnabled !== "true"
+    this.nextOptionsTextTarget.textContent = [options.preset, options.language, options.tone]
+      .map(value => labels[value] || value).join(" · ")
+  }
+
   refresh() {
     if (!this.hasGenerateTarget) return
+    this.renderNextOptions()
+    const personalOff = this.element.dataset.personalAiEnabled !== "true"
+    if (personalOff && this.contextApproval) this.clearContextApproval()
+    this.renderContextIndicator()
     this.generateTarget.disabled = this.pending || this.sending ||
-      this.lastGenerated !== null || this.editor()?.generating ||
-      !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value) ||
-      !this.element.dataset.quickBeautifyUrl
-    if (this.hasRegenerateTarget) this.regenerateTarget.disabled = !this.canRegenerate()
+      (!personalOff && (this.lastGenerated !== null || this.editor()?.generating ||
+      !PRESETS.includes(this.currentOptions().preset) || !this.valid(this.bodyTarget.value)))
+    this.settingsToggleTarget.disabled = !this.lastGenerated || this.pending || this.sending
     this.sendAiTarget.disabled = !this.canAiSend()
   }
 
   changed() {
+    this.clearContextApproval()
     if (this.source !== null && this.bodyTarget.value !== this.source) {
       this.discard(this.copyValue.stale, true)
     }
@@ -161,17 +170,20 @@ export default class extends Controller {
   }
 
   presetChanged() {
-    if (!this.manualOverrides && !this.settingsPanelTarget.hidden) this.syncSettingsControls()
+    this.clearContextApproval()
+    if (!this.settingsPanelTarget.hidden) this.syncSettingsControls()
     this.refresh()
   }
 
   discard(message = "", keepNotice = false) {
+    const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
+    if (plan?.planKind === "beautify_receipt" && plan.planOpen) plan.hidePlan()
+    this.clearContextApproval()
     ++this.epoch
     this.source = null
     this.preset = null
     this.lastGenerated = null
-    this.manualOverrides = false
-    this.manualOptions = null
+    this.generationDetails = null
     this.modelText = null
     this.provenance = null
     this.candidateTarget.value = ""
@@ -234,6 +246,19 @@ export default class extends Controller {
       this.sendAiTarget.getBoundingClientRect().width - 2 * gap - minEditorWidth)
     row.style.setProperty("--sd-quick-ai-label-width",
       Math.min(Math.max(0, desired), available) + "px")
+    const humanGrip = this.form?.querySelector('[data-resize-editor="manual"]')
+    const aiGrip = row.querySelector('[data-resize-editor="ai"]')
+    const field = aiGrip?.parentElement
+    if (humanGrip && aiGrip && field) {
+      const human = humanGrip.getBoundingClientRect()
+      const bounds = field.getBoundingClientRect()
+      const center = human.left + human.width / 2 - bounds.left
+      if (human.width > 0 && center >= 0 && center <= bounds.width) {
+        aiGrip.style.left = center + "px"
+      } else {
+        aiGrip.style.removeProperty("left")
+      }
+    }
   }
 
   editorForGrip(grip) {
@@ -283,13 +308,53 @@ export default class extends Controller {
   }
 
   async generate() {
+    if (this.element.dataset.personalAiEnabled !== "true") {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "personal-ai-readiness")?.explain("beautify")
+      return
+    }
     if (this.generateTarget.disabled || this.lastGenerated !== null) return
     await this.performGeneration(false)
   }
 
-  async performGeneration(isRetry) {
+  renderContextIndicator() {
+    if (!this.hasContextIndicatorTarget) return
+    const enabled = this.element.dataset.personalAiEnabled === "true"
+    const supported = Boolean(this.element.dataset.quickBeautifyContextPreviewUrl) &&
+      this.currentOptions().preset !== "technical_summary"
+    const ready = enabled && supported && this.contextApproval && Date.now() < this.contextApproval.expiresAt
+    const state = !enabled ? "blocked" : !supported ? "own_draft" : ready ? "previewed" : "unchecked"
+    this.contextIndicatorTarget.dataset.state = state
+    this.contextIndicatorTarget.textContent = ready
+      ? this.copyValue.contextReady.replace("{count}", String(this.contextApproval.count))
+      : this.copyValue[({blocked:"contextIndicatorBlocked",own_draft:"contextIndicatorOwn",unchecked:"contextIndicatorUnchecked"})[state]]
+  }
+
+  clearContextApproval() {
+    clearTimeout(this.contextExpiryTimer)
+    this.contextApproval = null
+    if (this.hasContextReviewTarget) this.contextReviewTarget.hidden = true
+    if (this.hasContextConfirmTarget) this.contextConfirmTarget.disabled = true
+    this.renderContextIndicator()
+  }
+
+  async confirmContext() {
+    const approval = this.contextApproval
+    if (!approval || this.pending || this.sending) return
+    if (this.element.dataset.personalAiEnabled !== "true" ||
+        approval.draft !== this.bodyTarget.value || approval.options !== this.optionsKey() ||
+        Date.now() >= approval.expiresAt) {
+      this.clearContextApproval()
+      this.statusTarget.textContent = this.copyValue.contextStale
+      this.statusTarget.hidden = false
+      return
+    }
+    await this.performGeneration(approval.retry, approval)
+  }
+
+  async performGeneration(isRetry, approval = null) {
     const editor = this.editor()
-    if (this.pending || this.sending || editor?.generating || !this.valid(this.bodyTarget.value)) return
+    if (this.element.dataset.personalAiEnabled !== "true" || this.pending || this.sending || editor?.generating || !this.valid(this.bodyTarget.value)) return
     const original = this.bodyTarget.value
     const options = this.currentOptions()
     const preset = options.preset
@@ -307,6 +372,12 @@ export default class extends Controller {
       this.discard(this.copyValue.unavailable, true)
       return
     }
+    const previewUrl = this.element.dataset.quickBeautifyContextPreviewUrl
+    const contextual = Boolean(previewUrl) && preset !== "technical_summary"
+    if (approval && (!contextual || approval !== this.contextApproval ||
+        approval.draft !== original || approval.options !== this.optionsKey(options) ||
+        Date.now() >= approval.expiresAt)) return
+    this.clearContextApproval()
     const epoch = ++this.epoch
     this.source = original
     this.preset = preset
@@ -327,33 +398,66 @@ export default class extends Controller {
     this.statusTarget.hidden = false
     this.statusTarget.textContent = this.copyValue.working
     this.pending = true
-    editor.generating = true
-    editor.updateButtons()
+    if (editor) { editor.generating = true; editor.updateButtons() }
     this.resizeEditors()
     this.refresh()
     try {
+      if (contextual && !approval) {
+        this.statusTarget.textContent = this.copyValue.contextChecking
+        const response = await fetch(previewUrl, {
+          method: "POST", credentials: "same-origin",
+          headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
+          body: JSON.stringify({preview: {mode:"beautify", contextual:true, draft_text:original,
+            preset_id:preset, writing_language:options.language, writing_tone:options.tone}})
+        })
+        if (!response.ok) throw new Error("preview_failed")
+        const plan = await response.json()
+        if (epoch !== this.epoch || !this.element.isConnected || this.bodyTarget.value !== original ||
+            this.optionsKey() !== this.optionsKey(options) || this.element.dataset.personalAiEnabled !== "true") return
+        if (plan.context_status === "no_relevant_context") {
+          this.statusTarget.textContent = this.copyValue.contextEmpty
+          return
+        }
+        if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
+            !Array.isArray(plan.source_ids) || !plan.source_ids.length || !this.hasContextReviewTarget ||
+            !this.hasContextConfirmTarget || !this.hasContextSummaryTarget) throw new Error("invalid_preview")
+        this.contextApproval = {token:plan.context_token, draft:original,
+          options:this.optionsKey(options), retry:isRetry, count:plan.source_ids.length, expiresAt:Date.now()+240000}
+        this.contextExpiryTimer = setTimeout(() => {
+          this.clearContextApproval()
+          this.statusTarget.textContent = this.copyValue.contextStale
+          this.statusTarget.hidden = false
+        }, 240000)
+        this.contextSummaryTarget.textContent = this.copyValue.contextReady.replace("{count}", String(plan.source_ids.length))
+        this.contextReviewTarget.hidden = false
+        this.contextConfirmTarget.disabled = false
+        this.statusTarget.hidden = true
+        return
+      }
       const response = await fetch(endpoint, {
         method: "POST", credentials: "same-origin",
         headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
         body: JSON.stringify({draft:{
           text: original, preset_id: preset, consent:"1",
           writing_language: options.language, writing_tone: options.tone,
-          request_id: globalThis.crypto.randomUUID()
+          request_id: globalThis.crypto.randomUUID(),
+          ...(approval ? {context_token: approval.token} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
       const result = await response.json()
       if (!this.valid(result.text)) throw new Error("invalid_result")
       if (epoch !== this.epoch || !this.element.isConnected ||
-          this.bodyTarget.value !== original) return
+          this.bodyTarget.value !== original || this.element.dataset.personalAiEnabled !== "true") return
       if (this.optionsKey() !== this.optionsKey(options)) {
         this.statusTarget.textContent = this.copyValue.staleSettings
         return
       }
       this.lastGenerated = {...options}
+      this.generationDetails = result.generation_details ? Object.freeze({...result.generation_details}) : null
       this.costTarget.textContent = "$" + String(result.cost_usd ?? this.copyValue.unknown)
       this.costTarget.hidden = false
-      if (result.text === original) {
+      if (result.outcome === "unchanged" || result.text === original) {
         this.modelText = null
         this.provenance = null
         this.candidateTarget.value = ""
@@ -378,8 +482,7 @@ export default class extends Controller {
       }
     } finally {
       this.pending = false
-      editor.generating = false
-      editor.updateButtons()
+      if (editor) { editor.generating = false; editor.updateButtons() }
       this.refresh()
     }
   }

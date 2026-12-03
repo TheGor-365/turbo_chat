@@ -21,15 +21,20 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "QA: no chat message must be sent."
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector ".sd-composer-status-pill", count: 6
+    assert_selector ".sd-composer-status-pill", count: 4
+    assert_no_selector "[data-composer-setting='translation']", visible: :all
+    assert_selector "input[data-incoming-translation-target='toggle']", count: 1, visible: :all
     assert_selector ".sd-composer-status-pill[data-composer-setting='auto'][data-state='locked']"
     assert_selector ".sd-composer-status-pill[data-composer-setting='spelling'][data-state='on']", wait: 10
     find(".sd-composer-status-pill[data-composer-setting='spelling']").click
     assert_selector ".sd-composer-status-pill[data-composer-setting='spelling'][data-state='off']", wait: 10
     assert_equal "false", find("[data-ai-draft-target='spellToggle']", visible: :all)["aria-checked"]
+    assert_selector ".sd-composer-live-status [data-composer-setting='spelling'][data-state='off']", visible: :all
     find(".sd-composer-status-pill[data-composer-setting='spelling']").click
     assert_selector ".sd-composer-status-pill[data-composer-setting='spelling'][data-state='on']", wait: 10
     assert_equal "true", find("[data-ai-draft-target='spellToggle']", visible: :all)["aria-checked"]
+    assert_selector ".sd-composer-live-status [data-composer-setting='spelling'][data-state='on']", visible: :all
+    assert_no_selector ".sd-composer-status-pill[data-composer-setting='detailed']", visible: :all
     assert_field "chat-text", with: "QA: no chat message must be sent."
     assert_equal 0, @room.messages.count
   end
@@ -79,7 +84,7 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
 
     find(".sd-g1-workspace-launch").click
     assert_selector "#sd-mobile-workspace[open][data-mode='status']"
-    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 6
+    assert_selector "#sd-mobile-workspace .sd-composer-status-pill", count: 4
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='status'][aria-current='page']"
     assert_selector "#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='room']", visible: true
     find("#sd-mobile-workspace [data-workspace-tab='plan']").click
@@ -98,7 +103,7 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-composer-status-pill[data-composer-setting='consent'][title*='permission']", wait: 10
     assert_no_selector ".sd-composer-status-pill[title*='Room settings']"
     fill_in "chat-text", with: "Keep this draft unsent"
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     click_button "Room settings"
     assert_selector "#ai-room-settings[open][data-view='room']", wait: 10
     assert_field "chat-text", with: "Keep this draft unsent"

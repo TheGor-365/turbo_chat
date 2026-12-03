@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class XaiResponsesAdapterTest < ActiveSupport::TestCase
   FakeResponse = Struct.new(:code, :body)
@@ -37,6 +38,7 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_equal false, payload["store"]
     assert_equal [], payload["tools"]
     assert_equal 800, payload["max_output_tokens"]
+    assert_equal({ "effort" => "low" }, payload["reasoning"])
     assert_equal "system", payload["input"][0]["role"]
     assert_equal "user", payload["input"][1]["role"]
     assert_equal "Please check my draft.", payload["input"][1]["content"]
@@ -44,8 +46,25 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_includes payload["input"][0]["content"], "do not return an unchanged copy"
     assert_includes payload["input"][0]["content"], "If the draft is already correct"
     assert_not_includes transmitted.body, "xai-test-key-never-real"
+    compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(@prepared)
+    assert_equal compiled.fetch(:body), transmitted.body
+    assert_equal compiled.fetch(:request_metadata), output.request_metadata
+    assert_equal payload.fetch("input").first.fetch("content"), output.request_metadata.fetch(:system_instruction)
+    assert compiled.frozen?
+    assert compiled.fetch(:body).frozen?
+    assert output.request_metadata.fetch(:system_instruction).frozen?
+    assert_equal payload.fetch("input").first.fetch("content"),
+      output.request_metadata.fetch(:prompt_sections).map { |part| part.fetch(:text) }.join(" ")
     assert_equal "Please review my draft.", output.text
     assert_equal 162500, output.cost_in_usd_ticks
+    assert_equal "low", output.request_metadata.fetch(:reasoning_effort)
+    assert_equal 800, output.request_metadata.fetch(:max_output_tokens)
+    assert_equal false, output.request_metadata.fetch(:provider_storage)
+    assert_equal false, output.request_metadata.fetch(:room_instructions_included)
+    assert_includes output.request_metadata.fetch(:editorial_instruction), "Correct spelling, grammar"
+    assert_nil output.request_metadata.fetch(:context_instruction)
+    assert_not_includes output.request_metadata.to_json, "Please check my draft."
+    assert_not_includes output.request_metadata.to_json, "xai-test-key-never-real"
     assert_not AiWorkspace::Gateway.configured?
   end
 
@@ -81,7 +100,53 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       assert_equal false, sent.fetch("store")
       assert_equal [], sent.fetch("tools")
       assert_equal 2, sent.fetch("input").size
+      assert_equal({ "effort" => (%w[polish_clarity professional_client_reply].include?(preset_id) ? "low" : "none") }, sent.fetch("reasoning"))
     end
+  end
+
+  test "B02 professional Russian draft compiles exact request and receipt without live transport" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    draft = "по заказам сначала диагностика. по qa quantity=2 не попало в разрешенные параметры. причина в проде пока не ясна. пришлите обезличенный payload и шаги воспроизведения. цену и сроки после ревью. пятница только предложение по отчету."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: alice, room: room,
+      draft_text: draft, preset_id: "professional_client_reply", approved_preview: true,
+      writing_language: "ru", writing_tone: "professional")
+    calls = 0
+    adapter = AiWorkspace::Providers::XaiResponses.new(api_key: "xai-test-key-never-real",
+      transport: ->(request) {
+        calls += 1
+        payload = JSON.parse(request.body)
+        assert_equal "grok-4.3", payload.fetch("model")
+        assert_equal({"effort" => "low"}, payload.fetch("reasoning"))
+        assert_equal draft, payload.fetch("input").last.fetch("content")
+        assert_includes payload.fetch("input").first.fetch("content"), "Russian"
+        assert_includes payload.fetch("input").first.fetch("content"), "professional and businesslike"
+        assert_includes payload.fetch("input").first.fetch("content"), "quote is a price estimate or quotation, not a textual citation"
+        assert_includes payload.fetch("input").first.fetch("content"), "do not weaken an exclusive restriction into a mere sequence or heading"
+        assert_equal false, payload.fetch("store")
+        assert_equal [], payload.fetch("tools")
+        response = JSON.parse(provider_response(text: "Сначала необходимо провести диагностику заказов."))
+        response.fetch("output").unshift({ "type" => "reasoning",
+          "encrypted_content" => "synthetic-opaque-reasoning-not-for-receipt" })
+        FakeResponse.new("200", response.to_json)
+      })
+    result = adapter.generate!(prepared)
+    assert_equal 1, calls
+    assert_equal "low", result.request_metadata.fetch(:reasoning_effort)
+    assert_equal 3, result.request_metadata.fetch(:prompt_version)
+    assert_equal "Сначала необходимо провести диагностику заказов.", result.text
+    assert_not_includes result.request_metadata.to_json, "synthetic-opaque-reasoning-not-for-receipt"
+    assert_not_includes result.text, "synthetic-opaque-reasoning-not-for-receipt"
+    compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(prepared)
+    assert_equal compiled.fetch(:request_metadata), result.request_metadata
+    assert_equal({ "effort" => "low" }, JSON.parse(compiled.fetch(:body)).fetch("reasoning"))
+    assert_includes result.request_metadata.fetch(:system_instruction), "quote is a price estimate or quotation, not a textual citation"
+    assert_includes result.request_metadata.fetch(:system_instruction), "do not weaken an exclusive restriction into a mere sequence or heading"
+    assert_includes result.request_metadata.fetch(:system_instruction), "must remain a request, not a task or promise by the author"
+    assert_equal result.request_metadata.fetch(:system_instruction),
+      result.request_metadata.fetch(:prompt_sections).map { |part| part.fetch(:text) }.join(" ")
+    assert_equal 162500, result.cost_in_usd_ticks
   end
 
   test "forged operations and locale cannot reach external transport" do
@@ -146,6 +211,60 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     end
   end
 
+  test "failure diagnostics distinguish invalid payload from network timeout without leaking contents" do
+    cases = [
+      ["invalid_json", ->(_request) { FakeResponse.new("200", "{private malformed content") }],
+      ["response_not_completed", ->(_request) { FakeResponse.new("200", provider_response(status: "incomplete")) }],
+      ["read_timeout", ->(_request) { raise Net::ReadTimeout, "private transport content" }]
+    ]
+    cases.each do |reason, transport|
+      adapter = AiWorkspace::Providers::XaiResponses.new(
+        api_key: "xai-test-key-never-real", transport: transport)
+      error = assert_raises(AiWorkspace::Providers::XaiResponses::ProviderUnavailable) do
+        adapter.generate!(@prepared)
+      end
+      assert_equal reason, error.reason
+      assert_nil error.http_status
+      assert_equal "Provider unavailable.", error.message
+    end
+  end
+
+  test "native open timeout before request is proven unsent; after request entry remains unknown" do
+    klass = AiWorkspace::Providers::XaiResponses
+    adapter = klass.new(api_key: "xai-test-key-never-real")
+    starts = 0
+    timeout = ->(*_args, **options, &_block) {
+      starts += 1
+      assert_equal 15, options.fetch(:open_timeout)
+      raise Net::OpenTimeout
+    }
+    Net::HTTP.stub(:start, timeout) do
+      error = assert_raises(klass::ProviderUnavailable) { adapter.generate!(@prepared) }
+      assert_equal "connect_timeout", error.reason
+      assert error.request_not_sent?
+    end
+    assert_equal 1, starts
+
+    connection = Struct.new(:max_retries).new
+    calls = 0
+    connection.define_singleton_method(:request) do |_request|
+      calls += 1
+      raise Net::OpenTimeout
+    end
+    Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(connection) }) do
+      error = assert_raises(klass::ProviderUnavailable) { adapter.generate!(@prepared) }
+      assert_equal "connect_timeout", error.reason
+      assert_not error.request_not_sent?
+    end
+    assert_equal 1, calls
+    assert_equal 0, connection.max_retries
+
+    injected = klass.new(api_key: "xai-test-key-never-real",
+      transport: ->(_request) { raise Net::OpenTimeout })
+    error = assert_raises(klass::ProviderUnavailable) { injected.generate!(@prepared) }
+    assert_not error.request_not_sent?
+  end
+
   test "fails closed for HTTP refusal and refuses silent auto retry" do
     calls = 0
     adapter = AiWorkspace::Providers::XaiResponses.new(
@@ -158,6 +277,9 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       adapter.generate!(@prepared)
     end
     assert_equal "Provider unavailable.", error.message
+    assert_equal "http_error", error.reason
+    assert_equal 429, error.http_status
+    assert_not_includes error.message, "Do not leak me"
     assert_equal 1, calls
   end
 end

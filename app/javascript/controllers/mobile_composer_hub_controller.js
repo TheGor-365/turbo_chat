@@ -269,7 +269,10 @@ export default class extends Controller {
   }
 
   closeStatus() {
-    if (this.hasStatusDialogTarget && this.statusDialogTarget.open) this.statusDialogTarget.close()
+    if (this.hasStatusDialogTarget && this.statusDialogTarget.open) {
+      this.statusDialogTarget.close()
+      this.element.querySelector(".sd-g1-workspace-launch")?.setAttribute("aria-expanded", "false")
+    }
   }
 
   closeAttachments() {
@@ -291,6 +294,27 @@ export default class extends Controller {
     document.body.classList.remove("sd-ai-sheet-open")
     const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
     if (plan?.planOpen) plan.hidePlan()
+  }
+
+  // The draft-specific settings chip opens the actual free request preview.
+  // Keep the general Status launcher and explicit Room tab independent.
+  openDraftPlan(event) {
+    event?.preventDefault()
+    const plan = this.application.getControllerForElementAndIdentifier(
+      this.element, "ai-answer-entry")
+    if (!plan?.hasPlanPanelTarget || !plan.hasPlanButtonTarget) {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "ai-draft")?.openComposerRoom(event)
+      return
+    }
+    if (plan.pending || plan.planSaving) return
+    if (plan.planOpen && plan.planKind !== "beautify_receipt") {
+      plan.hidePlan()
+      return
+    }
+    this.closeExisting()
+    this.markActive("plan")
+    plan.inspectPlan()
   }
 
   openStatus(event) { this.openInspector(event, "status") }
@@ -315,6 +339,7 @@ export default class extends Controller {
     const aiDisclosure = this.inspectors.querySelector(".sd-composer-disclosure--ai")
     if (aiDisclosure) aiDisclosure.open = false
     this.statusDialogTarget.show()
+    this.element.querySelector(".sd-g1-workspace-launch")?.setAttribute("aria-expanded", "true")
     this.markActive("status")
     this.statusDialogTarget.querySelector(".sd-mobile-workspace__close")?.focus()
   }

@@ -3,20 +3,25 @@
 # S3: an explicit per-room dry-run of the server-owned input contract.
 # Never calls a provider, reserves budget, creates a message or triggers Send.
 # Private source excerpts are returned ONLY to a currently authorized member
-# after every present participant has opted into contextual processing.
+# only for authors with current individual history grants.
 class RoomAiGenerationInputPreviewsController < ApplicationController
   before_action :authenticate_user!
   before_action :load_authorized_room!
   before_action :limit_previews
 
   def create
+    AiWorkspace::ProductionPilot.authorize!(actor: current_user)
     raw = params[:preview]
     return head :unprocessable_entity unless raw.is_a?(ActionController::Parameters)
     mode = raw[:mode]
     return head :unprocessable_entity unless %w[answer beautify].include?(mode)
+    if Rails.env.production?
+      available = mode == "answer" ? AiWorkspace::AnswerGeneration.live_enabled? : AiWorkspace::ManualDraftGeneration.enabled?
+      return head :service_unavailable unless available
+    end
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id] :
-      %w[draft_text mode preset_id writing_language writing_tone]
+      %w[draft_text mode preset_id writing_language writing_tone contextual]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
     draft = raw[:draft_text]
@@ -57,13 +62,20 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       selected_ids: (mode == "answer" ? raw[:selected_ids] : nil),
       reply_target_id: (mode == "answer" ? raw[:reply_target_id] : nil)
     )
-    plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
+    if raw.key?(:contextual)
+      return head :unprocessable_entity unless mode == "beautify" && raw[:contextual] == true
+      return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
+      return render_contextual_preview(request)
+    end
+    access = AiWorkspace::RoomContextAccess::Independent.new
+    planner = AiWorkspace::GenerationOrchestrator.new(access: access)
+    plan = planner.prepare(request: request)
     compiled = AiWorkspace::GenerationInputContract.build!(
       plan: plan, request: request)
 
     # Repeat the actual authority gate before serializing any excerpts.
     if mode == "answer"
-      AiWorkspace::RoomContextAccess.new.authorize!(
+      access.authorize!(
         room: @room.reload, actor: current_user)
       latest = if raw[:goal_source] == "room_instructions"
         AiWorkspace::RoomInstructionGoal.load!(room: @room, actor: current_user,
@@ -111,9 +123,26 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       on_paid_request_reservation_usd: "0.100000",
       separate_manual_send_required: true
     }
+    # This is the actual own-draft transport compiler, not the illustrative
+    # orchestration JSON envelope. Project only code-owned rules and settings;
+    # never expose headers, body, credentials or an authorization token.
+    if mode == "beautify"
+      transport = AiWorkspace::Providers::XaiResponses.compile_own_draft(plan.prepared)
+      effective[:provider_request] = {
+        model: transport.fetch(:model),
+        request_metadata: transport.fetch(:request_metadata)
+      }
+    end
     source_token = if mode == "answer"
       raw[:source_token] || AiWorkspace::SourceSelection.issue(
-        room: @room, actor: current_user, bundle: plan.prepared, hint: "")
+        room: @room, actor: current_user, bundle: plan.prepared, hint: "", access: access)
+    end
+    if mode == "answer"
+      fresh_plan = planner.prepare(request: request)
+      fresh_input = AiWorkspace::GenerationInputContract.build!(
+        plan: fresh_plan, request: request)
+      raise AiWorkspace::Errors::InvalidSelection unless
+        fresh_input.fingerprint == compiled.fingerprint
     end
     render json: {
       mode: compiled.mode, contract_version: compiled.version,
@@ -134,11 +163,36 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
   rescue AiWorkspace::Errors::ConsentRequired
     render json: { error: "context_consent_required" }, status: :unprocessable_entity
   rescue AiWorkspace::Errors::InvalidSelection,
-    AiWorkspace::Errors::InvalidPreset
+    AiWorkspace::Errors::InvalidPreset,
+    AiWorkspace::Providers::XaiResponses::ProviderUnavailable
     render json: { error: "invalid_or_stale_input" }, status: :unprocessable_entity
   end
 
   private
+
+  def render_contextual_preview(request)
+    plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
+    service = AiWorkspace::ContextualDraftPreflight.new
+    snapshot = service.prepare(actor: current_user, room: @room, prepared: plan.prepared)
+    bundle = snapshot.bundle
+    token = snapshot.input ? service.issue_token(snapshot: snapshot, actor: current_user, room: @room) : nil
+    service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
+    render json: {
+      mode: "beautify", context_token: token,
+      context_status: token ? "ready" : "no_relevant_context",
+      source_ids: bundle.source_ids,
+      sources: bundle.rows.map { |row| { ref: "M#{row.message_id}", speaker: row.speaker, text: row.text } },
+      draft_preview: plan.prepared.rows.first.text,
+      effective_plan: { context: { policy: "draft_reference_context",
+        scanned: bundle.scanned_messages, included: bundle.rows.size,
+        max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
+        max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
+        full_history_covered: false }, provider_called: false, budget_reserved: false,
+        on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
+      provider_called: false, budget_reserved: false, message_sent: false,
+      automatic_send_active: false
+    }
+  end
 
   def load_authorized_room!
     @room = Room.find_by(id: params[:room_id])

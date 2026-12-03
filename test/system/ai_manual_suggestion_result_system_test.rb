@@ -23,7 +23,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel:not([hidden]) .sd-ai-manual-generate"
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
@@ -62,7 +62,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
         window.fetch = async () => {
@@ -120,7 +120,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: original
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__styleCalls = []
         window.__originalFetch = window.fetch.bind(window)
@@ -168,11 +168,15 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       login_as_owner(alice)
       visit room_path(room)
       fill_in "chat-text", with: input
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       expand_ai_style(:draft)
-      within "#ai-draft-panel .sd-ai-draft-presets" do
-        click_button "Translate Preserving Tone"
-      end
+      find("#ai-draft-panel .sd-ai-draft-presets [data-preset-id='friendly']").click
+      assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
+      assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+      preference = AiRoomWritingPreference.find_by!(user: alice, room: room)
+      before = preference.attributes
+      reservation_count = AiUsageReservation.count
+      assert_no_selector "#ai-draft-panel [data-preset-id='translate_preserving_tone']", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-translation-controls:not([hidden])"
       assert_button "Translate with AI", disabled: true
       assert_equal false, page.evaluate_script("document.querySelector('#ai-draft-target-locale').disabled")
@@ -180,6 +184,9 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option",
         text: "Русский", visible: true).click
       assert_button "Translate with AI", disabled: false
+      assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
+      assert_equal before, preference.reload.attributes
+      assert_equal reservation_count, AiUsageReservation.count
       page.execute_script(<<~JS)
         window.__h3f3Calls = 0
         window.fetch = async (_url, options) => {
@@ -198,6 +205,11 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal "1", page.evaluate_script("window.__h3f3Payload.draft.consent")
       assert_equal input, page.evaluate_script("window.__h3f3Payload.draft.text")
       assert_equal 1, page.evaluate_script("window.__h3f3Calls")
+      assert_selector "#ai-draft-panel [data-preset-id='friendly'][aria-pressed='true']"
+      assert_button "Translate with AI", disabled: true
+      assert_equal "", page.evaluate_script("document.querySelector('#ai-draft-target-locale').value")
+      assert_equal before, preference.reload.attributes
+      assert_equal reservation_count, AiUsageReservation.count
       assert_field "chat-text", with: input
       assert_field "Editable working copy", with: translated
       assert_equal 0, room.messages.count

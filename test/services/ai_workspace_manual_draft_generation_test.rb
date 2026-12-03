@@ -35,6 +35,16 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
           assert_equal "A polished test sentence.", result.text
           assert_equal "own_draft", fake.seen.source
           assert_equal 500_000, result.cost_ticks
+          details = result.generation_details
+          assert_equal "own_draft", details.fetch(:mode)
+          assert_equal "polish_clarity", details.fetch(:preset_id)
+          assert_equal 0, details.fetch(:source_count)
+          assert_equal 35, details.fetch(:input_tokens)
+          assert_equal 10, details.fetch(:output_tokens)
+          assert_equal 500_000, details.fetch(:cost_ticks)
+          assert details.frozen?
+          assert_not_includes details.to_json, "A safe dummy text."
+          assert_not_includes details.to_json, "A polished test sentence."
         end
       end
       assert_equal original_count, Message.count
@@ -112,6 +122,182 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
         end
       end
       assert_not File.exist?(ledger_path)
+    end
+  end
+
+  test "personal OFF blocks only that actor before budget and dispatch" do
+    AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false, expected_revision: 0)
+    Dir.mktmpdir("personal_ai") do |dir|
+      path = File.join(dir, "ledger.json")
+      fake = FakeXai.new
+      service = AiWorkspace::ManualDraftGeneration.new(
+        ledger: AiWorkspace::LocalBudgetLedger.new(path: path),
+        provider_factory: ->(_key) { fake })
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        ENV.stub(:fetch, "xai-test-only-no-real-key") do
+          args = {room: @room, draft_text: "Safe dummy.", preset_id: "polish_clarity", confirmed: "1"}
+          assert_raises(AiWorkspace::Errors::ConsentRequired) do
+            service.call(**args, actor: @alice, request_id: SecureRandom.uuid)
+          end
+          assert_not File.exist?(path)
+          assert_nil fake.seen
+          assert_equal "A polished test sentence.", service.call(**args,
+            actor: @bob, request_id: SecureRandom.uuid).text
+        end
+      end
+    end
+  end
+
+  test "identical operations with fresh request IDs cannot cause repeat spending in the cooldown" do
+    Dir.mktmpdir("draft_duplicate") do |dir|
+      path = File.join(dir, "ledger.json")
+      now = Time.utc(2026, 11, 29, 12, 0, 0)
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path, clock: -> { now })
+      calls = 0
+      fake = FakeXai.new
+      service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger,
+        provider_factory: ->(_key) { calls += 1; fake })
+      args = {actor: @alice, room: @room, draft_text: "Safe synthetic draft.",
+        preset_id: "polish_clarity", confirmed: "1"}
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        ENV.stub(:fetch, "xai-test-only-no-real-key") do
+          service.call(**args, request_id: SecureRandom.uuid)
+          assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+            service.call(**args, request_id: SecureRandom.uuid)
+          end
+          assert_equal 1, calls
+          assert_equal 1, JSON.parse(File.read(path)).fetch("entries").size
+          service.call(**args.merge(writing_tone: "professional"), request_id: SecureRandom.uuid)
+          assert_equal 2, calls
+          now += 61
+          service.call(**args, request_id: SecureRandom.uuid)
+          assert_equal 3, calls
+          assert_not_includes File.read(path), args.fetch(:draft_text)
+        end
+      end
+    end
+  end
+
+  test "contextual dispatch requires enabled flag and fresh approved sources and settles measured cost" do
+    grant = AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob)
+    grant.grant!
+    source = @room.messages.create!(user: @bob, body: "Orders quantity filtering needs investigation.")
+    draft = "orders quantity filtering review."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+      draft_text: draft, preset_id: "polish_clarity", approved_preview: true)
+    snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: @alice, room: @room, prepared: prepared)
+    Dir.mktmpdir("contextual_dispatch") do |dir|
+      path = File.join(dir, "ledger.json")
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path)
+      calls = []
+      fake = Object.new
+      fake.define_singleton_method(:generate_contextual_draft!) do |input, bundle:, room_id:, actor_id:|
+        calls << [input.rows.first.text, bundle.source_ids, room_id, actor_id]
+        AiWorkspace::Providers::XaiResponses::Result.new(
+          text: "Review the orders quantity filtering.", model: "grok-4.3",
+          cost_in_usd_ticks: 500_000)
+      end
+      service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger, provider_factory: ->(_key) { fake })
+      args = {actor: @alice, room: @room, draft_text: draft, preset_id: "polish_clarity",
+        confirmed: "1", context_snapshot: snapshot}
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, false) do
+          assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+            service.call(**args, request_id: SecureRandom.uuid)
+          end
+        end
+        assert_not File.exist?(path)
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+          ENV.stub(:fetch, "xai-test-only-no-real-key") do
+            assert_no_difference "Message.count" do
+              result = service.call(**args, request_id: SecureRandom.uuid)
+              assert_equal [source.id], result.source_ids
+              assert_equal 500_000, result.cost_ticks
+            end
+            grant.revoke!
+            assert_raises(AiWorkspace::Errors::InvalidSelection) do
+              service.call(**args, request_id: SecureRandom.uuid)
+            end
+          end
+        end
+      end
+      assert_equal [[draft, [source.id], @room.id, @alice.id]], calls
+      entries = JSON.parse(File.read(path)).fetch("entries").values
+      assert_equal [500_000], entries.map { |entry| entry.fetch("charged_ticks") }
+      assert_not_includes File.read(path), draft
+    end
+  end
+
+  test "contextual edit rejects new commercial amounts even when mentioned in history and records actual cost" do
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    @room.messages.create!(user: @bob, body: "Orders quantity investigation proposed at $1200.")
+    draft = "orders quantity investigation. budget not approved."
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+      draft_text: draft, preset_id: "polish_clarity", approved_preview: true)
+    snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: @alice, room: @room, prepared: prepared)
+    Dir.mktmpdir("contextual_output_guard") do |dir|
+      path = File.join(dir, "ledger.json")
+      fake = Object.new
+      fake.define_singleton_method(:generate_contextual_draft!) do |*args, **kwargs|
+        AiWorkspace::Providers::XaiResponses::Result.new(
+          text: "The orders quantity investigation is approved at $1200.",
+          model: "grok-4.3", cost_in_usd_ticks: 500_000)
+      end
+      service = AiWorkspace::ManualDraftGeneration.new(
+        ledger: AiWorkspace::LocalBudgetLedger.new(path: path), provider_factory: ->(_key) { fake })
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+          ENV.stub(:fetch, "xai-test-only-no-real-key") do
+            assert_no_difference "Message.count" do
+              assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+                service.call(actor: @alice, room: @room, draft_text: draft,
+                  preset_id: "polish_clarity", request_id: SecureRandom.uuid,
+                  confirmed: "1", context_snapshot: snapshot)
+              end
+            end
+          end
+        end
+      end
+      entries = JSON.parse(File.read(path)).fetch("entries").values
+      assert_equal [500_000], entries.map { |entry| entry.fetch("charged_ticks") }
+      assert_equal ["settled"], entries.map { |entry| entry.fetch("state") }
+    end
+  end
+
+  test "durable draft ledger settles only proven native pre-dispatch timeout at zero" do
+    provider = AiWorkspace::Providers::XaiResponses
+    service = AiWorkspace::ManualDraftGeneration.new(
+      provider_factory: ->(_key) { provider.new(api_key: "xai-test-key-never-real") })
+    args = {actor: @alice, room: @room, draft_text: "Safe synthetic draft.",
+      preset_id: "professional_client_reply", confirmed: "1"}
+    connection = Struct.new(:max_retries).new
+    connection.define_singleton_method(:request) { |_request| raise Net::ReadTimeout }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      ENV.stub(:fetch, "xai-test-key-never-real") do
+        assert_no_difference "Message.count" do
+          Net::HTTP.stub(:start, ->(*_args, **_options, &_block) { raise Net::OpenTimeout }) do
+            assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+              service.call(**args, request_id: SecureRandom.uuid)
+            end
+          end
+          first = AiUsageReservation.order(:id).last
+          assert_equal "settled", first.state
+          assert_equal 0, first.actual_ticks
+          assert_equal 0, first.allocated_ticks
+
+          Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(connection) }) do
+            assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+              service.call(**args.merge(draft_text: "Different safe synthetic draft."),
+                request_id: SecureRandom.uuid)
+            end
+          end
+          second = AiUsageReservation.order(:id).last
+          assert_equal "uncertain", second.state
+          assert_nil second.actual_ticks
+          assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, second.allocated_ticks
+          assert_equal 0, first.reload.actual_ticks
+        end
+      end
     end
   end
 

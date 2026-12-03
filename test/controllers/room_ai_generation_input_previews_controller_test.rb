@@ -30,13 +30,13 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_response :not_found
   end
 
-  test "answer preview requires consent and current goal, never dispatches provider or Send" do
+  test "answer preview requires eligible incoming source and current goal, never dispatches provider or Send" do
     sign_in @alice
     payload = { preview: { mode: "answer", draft_text: "",
       expected_goal_revision: 1 } }
     post @url, params: payload, as: :json
     assert_response :unprocessable_entity
-    assert_equal "context_consent_required", response.parsed_body.fetch("error")
+    assert_equal "invalid_or_stale_input", response.parsed_body.fetch("error")
     grant_context
     post @url, params: payload, as: :json
     assert_response :success
@@ -141,6 +141,27 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_equal "professional_client_reply", effective.dig("one_shot_options", "preset_id")
     assert_equal "ru", effective.dig("one_shot_options", "writing_language")
     assert_equal "neutral", effective.dig("one_shot_options", "writing_tone")
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+      draft_text: "Please check the Rails scope.", preset_id: "professional_client_reply",
+      writing_language: "ru", writing_tone: "neutral", approved_preview: true)
+    compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(prepared)
+    provider = effective.fetch("provider_request")
+    assert_equal compiled.fetch(:model), provider.fetch("model")
+    assert_equal compiled.fetch(:request_metadata).deep_stringify_keys, provider.fetch("request_metadata")
+    assert_equal 3, provider.dig("request_metadata", "prompt_version")
+    assert_equal "low", provider.dig("request_metadata", "reasoning_effort")
+    assert_equal({ "effort" => "low" }, JSON.parse(compiled.fetch(:body)).fetch("reasoning"))
+    assert_includes provider.dig("request_metadata", "system_instruction"), "quote is a price estimate or quotation, not a textual citation"
+    assert_includes provider.dig("request_metadata", "system_instruction"), "do not weaken an exclusive restriction into a mere sequence or heading"
+    assert_equal JSON.parse(compiled.fetch(:body)).fetch("input").first.fetch("content"),
+      provider.dig("request_metadata", "system_instruction")
+    assert_not_includes provider.to_json, "Please check the Rails scope."
+    assert_not_includes provider.to_json, @incoming.body
+    assert_not provider.key?("body")
+    assert_equal %w[scope trust fidelity output task language tone],
+      provider.dig("request_metadata", "prompt_sections").map { |part| part.fetch("id") }
+    assert_equal provider.dig("request_metadata", "system_instruction"),
+      provider.dig("request_metadata", "prompt_sections").map { |part| part.fetch("text") }.join(" ")
     assert_equal [], response.parsed_body.fetch("source_ids")
     assert_equal false, effective.fetch("provider_called")
     assert_equal 0, AiUsageReservation.count

@@ -347,7 +347,7 @@
 }
 .sd-app .sd-ai-context-board__row {
   display:grid;
-  grid-template-columns:20px minmax(110px,.85fr) minmax(120px,1.65fr) max-content;
+  grid-template-columns:20px minmax(110px,34%) minmax(0,1fr) minmax(0,25%);
   align-items:center;column-gap:10px;
   padding:9px 10px;min-height:42px;
   border-radius:10px;color:var(--sd-text-secondary);
@@ -373,7 +373,7 @@
 }
 .sd-app .sd-ai-context-board__state {
   font-size:11px;text-align:right;
-  white-space:nowrap;color:var(--sd-muted);border-radius:999px;
+  white-space:normal;overflow-wrap:anywhere;justify-self:end;max-width:100%;color:var(--sd-muted);border-radius:999px;
   padding:5px 8px;background:var(--sd-surface-2);
 }
 .sd-app .sd-ai-context-board__state[data-state="applied"] {

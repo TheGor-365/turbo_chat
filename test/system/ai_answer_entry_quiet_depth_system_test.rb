@@ -290,26 +290,29 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
   end
 
-  test "AI plan links to canonical room writing preferences instead of duplicate editor" do
+  test "AI plan links to canonical personal writing preferences instead of duplicate editor" do
     save_instruction
     grant_all
     open_room
     open_plan_via_workspace
     assert_no_selector ".sd-ai-plan-preferences", visible: :all
     within ".sd-ai-effective-plan__body" do
-      click_button "Edit in room settings"
+      click_button "Message settings"
     end
-    assert_selector "#ai-room-settings[open]", wait: 10
+    assert_selector "#ai-draft-panel[open]", wait: 10
+    expand_writing_profiles
     find(".sd-ai-experience-profiles__choice[data-profile-id='business']").click
     page.execute_script(<<~JS)
       const language = document.querySelector(
-        '#ai-room-settings select[data-ai-draft-target="languageSelect"]')
+        '#ai-draft-panel select[data-ai-draft-target="languageSelect"]')
       language.value = 'ru'
       language.dispatchEvent(new Event('change', {bubbles:true}))
       language.dispatchEvent(new Event('ui-select:sync'))
     JS
     assert_selector ".sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+      text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel [data-ai-draft-target='profileCurrent']", text: "Business"
     assert_equal "business",
       AiRoomWritingPreference.find_by!(room: @room, user: @alice).profile_id
     assert_equal "professional_client_reply",
@@ -320,7 +323,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 1, @room.messages.count
   end
 
-  test "Beautify Plan links message settings and includes saved instructions without Send" do
+  test "Beautify Plan shows only actual writing settings and prompt sections without Send" do
     save_instruction
     grant_all
     open_room
@@ -328,9 +331,13 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     open_plan_via_workspace
     assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
     within ".sd-ai-effective-plan__body" do
-      assert_selector ".sd-ai-plan-card--violet", text: "One-shot overrides"
-      assert_selector ".sd-ai-plan-card", text: "AI instructions"
-      assert_selector ".sd-ai-plan-instruction-text"
+      assert_selector ".sd-ai-plan-card--violet", text: "Effective preferences"
+      assert_no_selector ".sd-ai-plan-card--violet", text: "One-shot overrides"
+      assert_no_selector ".sd-ai-plan-instruction-text"
+      assert_selector ".sd-prompt-tree [data-prompt-section='scope']"
+      assert_selector ".sd-prompt-tree [data-prompt-section='fidelity']"
+      find(".sd-prompt-tree [data-prompt-section='fidelity'] summary").click
+      assert_selector ".sd-prompt-tree [data-prompt-section='fidelity'][open]", text: "Preserve given facts"
       click_button "Message settings"
     end
     assert_selector "#ai-draft-panel[open]", wait: 10
@@ -347,9 +354,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     fill_in "chat-text", with: "This draft must stay unsent"
     open_plan_via_workspace
     assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
-    within ".sd-ai-effective-plan__body" do
-      click_button "Edit AI instructions"
-    end
+    assert_no_selector ".sd-ai-effective-plan__body .sd-ai-plan-instruction-text"
+    find("#sd-ai-effective-plan [data-workspace-tab='instructions']").click
     assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
     assert_no_selector "#sd-ai-effective-plan:not([hidden])"
     find("#ai-room-settings .sd-workspace-tabs [data-workspace-tab='plan']").click
@@ -397,6 +403,12 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       visible: :all, wait: 10
     assert_selector ".sd-ai-context-studio__board .sd-ai-context-board__row",
       count: 5, wait: 10
+    columns = page.evaluate_script(<<~JS)
+      Array.from(document.querySelectorAll(".sd-ai-context-board__selection"),
+        el => el.getBoundingClientRect().left)
+    JS
+    assert_equal 5, columns.length
+    assert_operator columns.max - columns.min, :<=, 1, columns.inspect
     assert_selector ".sd-ai-context-studio__stats .sd-ai-context-stat",
       count: 4, wait: 10
     assert_equal 0, AiUsageReservation.count
@@ -675,9 +687,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] pre", visible: true
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] .sd-ai-answer-result-head", visible: true
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
-        assert_equal "Regenerate AI answer",
-          find(".sd-ai-answer-regenerate", visible: :all)["aria-label"]
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
         assert_selector ".sd-ai-answer-result[data-mode='candidate'] .sd-ai-answer-composer:not([hidden])", wait: 10
         # Pixel-accurate twin: fields, two paper planes and top-edge resize
         # handles share X coordinates. The AI toolbar is confined LEFT of text.
@@ -730,7 +740,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "new AI regeneration is locked until settings are explicitly saved" do
+  test "completed Answer inspector stays read-only and stale settings require discard" do
     save_instruction
     grant_all
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
@@ -738,26 +748,28 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
-        assert_selector ".sd-ai-answer-candidate-head:not([hidden])"
-        assert_selector ".sd-ai-answer-cost:not([hidden])", text: "$0.000000"
-        assert_selector ".sd-ai-answer-entry .sd-ai-answer-readiness-indicator svg", visible: true
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
+        find(".sd-ai-answer-settings").click
+        assert_selector "#answer-generation-inspector:not([hidden])"
+        assert_selector "[data-answer-generation-field=model]", text: "synthetic-local-no-ai"
+        assert_selector "[data-answer-generation-field=synthetic]", text: "Yes"
+        assert_selector "[data-answer-generation-field=goal_revision]", text: "1"
+        assert_no_selector "#answer-generation-inspector select", visible: :all
+        assert_no_selector "#ai-room-settings[open]"
         assert_button "Send test answer", disabled: false
-
-        # This event is emitted ONLY upon successful PATCH of writing settings.
         page.execute_script(<<~JS)
           document.querySelector(".msg-form").dispatchEvent(
             new CustomEvent("ai-draft:preferences-saved", {bubbles:true}))
         JS
-        assert_not find(".sd-ai-answer-regenerate", visible: :all).disabled?
         assert_button "Send test answer", disabled: true
-        assert_equal 0, AiUsageReservation.count
-        accept_confirm { find(".sd-ai-answer-regenerate", visible: :all).click }
-        assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
-        assert find(".sd-ai-answer-regenerate", visible: :all).disabled?
-        assert_button "Send test answer", disabled: false
+        assert_selector ".sd-ai-answer-stale-notice", visible: true
+        assert_selector "[data-answer-generation-field=goal_revision]", text: "1"
+        assert_no_selector ".sd-ai-answer-regenerate", visible: :all
         assert_equal 1, @room.messages.count
         assert_equal 0, AiUsageReservation.count
+        find(".sd-ai-answer-discard").click
+        assert_selector "#answer-generation-inspector[hidden]", visible: :all
+        assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
       end
     end
   end

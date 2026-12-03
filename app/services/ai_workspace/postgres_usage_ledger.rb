@@ -29,7 +29,8 @@ module AiWorkspace
       @clock = clock
     end
 
-    def reserve!(actor:, room:, request_id:, purpose:)
+    def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
+      deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
       at = @clock.call.utc
       today = at.to_date
@@ -42,6 +43,10 @@ module AiWorkspace
         # across room/purpose is never an authorization to repeat a call.
         deny! if AiUsageReservation.exists?(request_key_hash: key)
         deny! unless room.reload.accessible_to?(actor)
+        if operation_fingerprint
+          deny! if AiUsageReservation.where(user_id: actor.id, operation_fingerprint: operation_fingerprint)
+            .where("created_at > ?", at - 60.seconds).exists?
+        end
 
         scopes = AiUsageReservation
         monthly = scopes.where(month_utc: month)
@@ -61,7 +66,8 @@ module AiWorkspace
 
         row = AiUsageReservation.create!(user: actor, room: room, purpose: purpose,
           request_key_hash: key, state: "reserved", day_utc: today, month_utc: month,
-          reserved_ticks: REQUEST_TICKS, allocated_ticks: REQUEST_TICKS)
+          reserved_ticks: REQUEST_TICKS, allocated_ticks: REQUEST_TICKS,
+          operation_fingerprint: operation_fingerprint, created_at: at)
         result = Reservation.new(id: row.id, request_key_hash: key,
           reserved_ticks: REQUEST_TICKS, state: "reserved").freeze
       end

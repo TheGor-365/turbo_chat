@@ -22,12 +22,12 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       find(".sd-g1-workspace-launch").click
       find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
     else
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
     end
     assert_selector "#ai-draft-panel[open]"
   end
 
-  test "work styles are visible as six icon cards, with a clear hierarchy and unchanged writing switches" do
+  test "work styles are visible as five icon cards and a separate translation action, with a clear hierarchy and unchanged writing switches" do
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       login_for_editor(users(:one))
@@ -38,9 +38,18 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       assert_selector "#ai-draft-panel .sd-ai-ui-section--styles .sd-ai-ui-heading h4",
         text: "Writing style"
       expand_ai_style(:draft)
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6, visible: true
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-glyph", count: 6
-      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-caption", count: 6
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5, visible: true
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-glyph", count: 5
+      assert_selector "#ai-draft-panel .sd-ai-draft-presets .sd-ai-preset-caption", count: 5
+      assert_no_selector "#ai-draft-panel .sd-ai-style-shortcuts", visible: :all
+      assert_no_selector "#ai-draft-panel .sd-ai-draft-presets [data-preset-id='translate_preserving_tone']", visible: :all
+      assert_selector "#ai-draft-panel .sd-writing-translation-action [data-ai-draft-target='translateButton']", count: 1
+      # Language flags are decorative: native option labels/values remain exact.
+      assert_selector "select[data-ai-draft-target='languageSelect'][data-language-select]", visible: :all
+      assert_selector "#ai-draft-panel .sd-ai-room-preference-grid [data-language-select] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 4, visible: :all
+      assert_selector "#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 3, visible: :all
+      assert_no_selector "#ai-draft-panel [data-language-flag='auto']", visible: :all
+      assert_selector ".sd-nav__language-menu a[hreflang='en'] [data-language-flag='en'][aria-hidden='true']", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-ui-section--actions", text: "AI actions"
       assert_selector "#ai-draft-panel .sd-ai-ui-action-grid .sd-ai-custom-instructions"
       # Context Studio owns visible source selection; legacy H3 evidence DOM is
@@ -76,14 +85,15 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
         click_button "Friendly"
       end
       assert_selector "#ai-draft-panel button[data-preset-id='friendly'][aria-pressed='true']"
-      assert_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Friendly"
-      assert_no_selector "#ai-draft-panel summary.sd-ai-style-summary", text: "Warm and natural"
+      assert_no_selector "#ai-draft-panel .sd-ai-style-summary", visible: :all
 
       click_button "Room settings"
-      expand_ai_style(:room)
-      assert_selector "#ai-room-settings .sd-ai-room-presets button", count: 6, visible: true
-      assert_selector "#ai-room-settings .sd-ai-room-presets .sd-ai-preset-glyph", count: 6
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='languageSelect']", visible: :all
+      assert_no_selector "#ai-room-settings [data-ai-draft-target='toneSelect']", visible: :all
       assert_selector "#ai-room-settings .sd-ai-room-group--options", text: "Writing assistance"
+      assert_selector "#ai-room-settings select[data-incoming-translation-target='locale'] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 11, visible: :all
+      assert_selector "#ai-room-settings select[data-incoming-translation-target='source'] + .sd-ui-select .sd-ui-select__option [data-language-flag]", count: 10, visible: :all
       assert_selector "#ai-room-settings .sd-ai-room-option--spell [role='switch']", count: 1
       assert_selector "#ai-room-settings .sd-ai-room-option--smart [role='switch']", count: 1
       assert_selector "#ai-room-settings .sd-ai-room-option--auto [role='switch']", count: 1
@@ -103,7 +113,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     open_message_editor
 
     expand_ai_style(:draft)
-    assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 6, visible: true
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets button", count: 5, visible: true
     assert_equal true, page.evaluate_script(<<~JS)
       (() => {
         const panel = document.querySelector("#ai-draft-panel")
@@ -124,7 +134,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
   ensure
     page.current_window.resize_to(*original) if original
   end
-  test "room settings show consistent icon sections and a responsive six-column style grid" do
+  test "room settings keep distinct assistance and translation; personal styles stay in Message settings" do
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       login_for_editor(users(:one))
       visit room_path(room)
@@ -133,13 +143,10 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     click_button "Room settings"
 
     assert_selector "#ai-room-settings .sd-room-settings-content"
-    # The redundant introductory box is intentionally gone. Keep one
-    # accessible heading and an icon-led six-card selector instead.
     assert_no_selector "#ai-room-settings .sd-room-settings-intro"
-    assert_selector "#ai-room-settings .sd-ai-room-group--style .sd-ai-ui-heading__icon .sd-icon"
-    assert_no_selector "#ai-room-settings .sd-ai-room-group--style .sd-ai-ui-heading p"
-    expand_ai_style(:room)
-    assert_selector "#ai-room-settings .sd-ai-room-presets button", count: 6, visible: true
+    assert_no_selector "#ai-room-settings .sd-ai-room-group--style", visible: :all
+    assert_no_selector "#ai-room-settings .sd-ai-experience-profiles", visible: :all
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
     assert_selector "#ai-room-settings .sd-ai-room-group--options", text: "Writing assistance"
     assert_selector "#ai-room-settings .sd-ai-room-option--spell [role='switch']", count: 1
     assert_selector "#ai-room-settings .sd-ai-room-option--smart [role='switch']", count: 1
@@ -148,40 +155,24 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_selector "#ai-room-settings .sd-room-settings-fold--translation:not([open])"
     assert_selector "#ai-room-settings .sd-room-settings-fold--display:not([open])"
     assert_selector "#ai-room-settings .sd-room-settings-fold__icon .sd-icon", count: 2
-    # Verify actual card layout rather than parsing grid-template-columns,
-    # which may serialize differently across browser engines and widths.
-    layout = page.evaluate_script(<<~JS)
+    open_personal_writing_from_room
+    assert_selector "#ai-draft-panel [data-ai-draft-target='languageSelect']", count: 1, visible: :all
+    assert_selector "#ai-draft-panel [data-ai-draft-target='toneSelect']", count: 1, visible: :all
+    assert_selector "#ai-draft-panel .sd-ai-draft-presets [aria-pressed='true']", count: 1
+    assert_equal true, page.evaluate_script(<<~JS)
       (() => {
-        const content = document.querySelector("#ai-room-settings .sd-room-settings-content")
-        const main = document.querySelector("#ai-room-settings")
-        const cards = Array.from(document.querySelectorAll("#ai-room-settings .sd-ai-room-presets > button"))
-        const rects = cards.map(card => card.getBoundingClientRect())
-        // Hover/focus transitions shift individual cards by several pixels.
-        // The actual grid column positions and card containment define layout.
-        const tolerance = 2
-        const expectedColumns = window.innerWidth <= 620 ? 2 : (window.innerWidth <= 920 ? 3 : 6)
-        const xPositions = [...new Set(cards.map(card => Math.round(card.offsetLeft)))]
-        const columnWidths = getComputedStyle(document.querySelector("#ai-room-settings .sd-ai-room-presets")).gridTemplateColumns.split(" ").filter(Boolean)
-        const sameRow = xPositions.length === expectedColumns && columnWidths.length === expectedColumns
-        const nextRow = rects.every(rect => rect.left >= content.getBoundingClientRect().left - tolerance &&
-          rect.right <= content.getBoundingClientRect().right + tolerance)
-        return {
-          fitsContent: content.getBoundingClientRect().width <= main.getBoundingClientRect().width + tolerance,
-          fitsDialog: content.getBoundingClientRect().right <= main.getBoundingClientRect().right + tolerance,
-          sameRow,
-          nextRow,
-          expectedColumns,
-          gridColumns: getComputedStyle(document.querySelector("#ai-room-settings .sd-ai-room-presets")).gridTemplateColumns,
-          xPositions,
-          paintedTops: rects.map(rect => Math.round(rect.top)),
-          viewport: window.innerWidth
-        }
+        const panel = document.querySelector("#ai-draft-panel")
+        const grid = panel.querySelector(".sd-ai-draft-presets")
+        const cards = [...grid.children]
+        const bounds = grid.getBoundingClientRect()
+        return cards.length === 5 &&
+          cards.every(card => {
+            const r = card.getBoundingClientRect()
+            return r.width > 0 && r.left >= bounds.left - 1 && r.right <= bounds.right + 1
+          }) && grid.scrollWidth <= grid.clientWidth + 1
       })()
     JS
-    assert_equal true, layout.fetch("fitsContent"), layout.inspect
-    assert_equal true, layout.fetch("fitsDialog"), layout.inspect
-    assert_equal true, layout.fetch("sameRow"), layout.inspect
-    assert_equal true, layout.fetch("nextRow"), layout.inspect
+    click_button "Room settings"
 
     find("#ai-room-settings .sd-room-settings-fold--translation > summary").click
     assert_selector "#ai-room-settings .sd-room-settings-fold--translation[open]"
@@ -213,7 +204,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "320px room settings keep categories and cards inside the viewport" do
+  test "320px room settings keep categories inside viewport without duplicate writing controls" do
     original = page.current_window.size
     page.current_window.resize_to(320, 720)
     login_for_editor(users(:one))
@@ -223,39 +214,18 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_selector "#ai-room-settings[open]"
 
     assert_selector "#ai-room-settings .sd-room-settings-content"
-    expand_ai_style(:room)
-    geometry = page.evaluate_script(<<~JS)
+    assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
+    assert_equal true, page.evaluate_script(<<~JS)
       (() => {
-        const dialog = document.querySelector("#ai-room-settings").getBoundingClientRect()
-        const content = document.querySelector("#ai-room-settings .sd-room-settings-content").getBoundingClientRect()
-        const presets = [...document.querySelectorAll("#ai-room-settings .sd-ai-room-presets button")]
-        const columns = getComputedStyle(document.querySelector("#ai-room-settings .sd-ai-room-presets")).gridTemplateColumns
-        const rowOffsets = presets.map(el => el.offsetTop)
-        const distinctLefts = [...new Set(presets.map(el => Math.round(el.offsetLeft)))]
-        // Hover/focus moves an individual card by up to 6px; only check
-        // that the three pairs occupy successive rows with two columns.
-        const twoColumns = presets.length === 6 && distinctLefts.length === 2 &&
-          Math.abs(rowOffsets[0] - rowOffsets[1]) <= 9 &&
-          Math.abs(rowOffsets[2] - rowOffsets[3]) <= 9 &&
-          Math.abs(rowOffsets[4] - rowOffsets[5]) <= 9 &&
-          Math.min(rowOffsets[2], rowOffsets[3]) > Math.max(rowOffsets[0], rowOffsets[1]) + 30 &&
-          Math.min(rowOffsets[4], rowOffsets[5]) > Math.max(rowOffsets[2], rowOffsets[3]) + 30
-        const fits = presets.every(el => {
-          const r = el.getBoundingClientRect()
-          return r.left >= content.left - 1 && r.right <= content.right + 1
-        })
-        return {
-          valid: dialog.left >= -1 && dialog.right <= innerWidth + 1 &&
-            content.left >= dialog.left - 1 && content.right <= dialog.right + 1 &&
-            twoColumns && fits,
-          viewport: innerWidth, columns, rowOffsets, distinctLefts,
-          dialog: [dialog.left, dialog.right],
-          content: [content.left, content.right],
-          presets: presets.map(el => [el.getBoundingClientRect().left, el.getBoundingClientRect().right])
-        }
+        const dialog = document.querySelector("#ai-room-settings")
+        const content = dialog.querySelector(".sd-room-settings-content")
+        const bounds = dialog.getBoundingClientRect()
+        const body = content.getBoundingClientRect()
+        return bounds.left >= -1 && bounds.right <= innerWidth + 1 &&
+          body.left >= bounds.left - 1 && body.right <= bounds.right + 1 &&
+          dialog.scrollWidth <= dialog.clientWidth + 1
       })()
     JS
-    assert_equal true, geometry.fetch("valid"), geometry.inspect
     click_button "Close writing settings"
   ensure
     page.current_window.resize_to(*original) if original
@@ -308,12 +278,12 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     login_for_editor(users(:one))
     visit room_path(room, ui_locale: :en)
     open_message_editor
-    click_button "Room settings"
-    within("#ai-room-settings .sd-ai-experience-profiles__choices") do
+    expand_writing_profiles
+    within("#ai-draft-panel .sd-ai-experience-profiles__choices") do
       click_button "Business"
     end
-    assert_selector "#ai-room-settings .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
+      text: "Saved to your account for this room", visible: :all, wait: 10
     assert_equal "business",
       AiRoomWritingPreference.find_by!(user: users(:one), room: room).profile_id
     assert_equal "professional_client_reply",
@@ -324,10 +294,10 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     visit rooms_path
     visit room_path(room, ui_locale: :en)
     open_message_editor
-    click_button "Room settings"
-    assert_selector "#ai-room-settings button[data-profile-id='business'][aria-pressed='true']"
-    expand_ai_style(:room)
-    assert_selector "#ai-room-settings button[data-preset-id='professional_client_reply'][aria-pressed='true']"
+    expand_writing_profiles
+    assert_selector "#ai-draft-panel button[data-profile-id='business'][aria-pressed='true']"
+    expand_ai_style(:draft)
+    assert_selector "#ai-draft-panel button[data-preset-id='professional_client_reply'][aria-pressed='true']"
     assert_equal 0, room.messages.count
   end
 
@@ -335,13 +305,13 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     login_for_editor(users(:one))
     visit room_path(room, ui_locale: :en)
     open_message_editor
-    click_button "Room settings"
-    within("#ai-room-settings .sd-ai-experience-profiles__choices") do
+    expand_writing_profiles
+    within("#ai-draft-panel .sd-ai-experience-profiles__choices") do
       click_button "Development"
     end
-    assert_selector "#ai-room-settings .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
-    within("#ai-room-settings .sd-ai-room-preference-grid") do
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
+      text: "Saved to your account for this room", visible: :all, wait: 10
+    within("#ai-draft-panel .sd-ai-room-preference-grid") do
       find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__trigger").click
       find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__option",
         text: "Russian", visible: true).click
@@ -349,21 +319,47 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
       find("select[data-ai-draft-target='toneSelect'] + .sd-ui-select .sd-ui-select__option",
         text: "Warm", visible: true).click
     end
-    assert_selector "#ai-room-settings .sd-ai-room-preference-sync",
-      text: "Saved to your account for this room", wait: 10
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync",
+      text: "Saved to your account for this room", visible: :all, wait: 10
     preference = AiRoomWritingPreference.find_by!(user: users(:one), room: room)
     assert_nil preference.profile_id
     assert_equal "technical_summary", preference.writing_style
     assert_equal "ru", preference.language
     assert_equal "warm", preference.tone
+    assert_selector "#ai-draft-panel [data-profile-id='custom'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel [data-ai-draft-target='profileCurrent']", text: "Custom"
+    assert_no_selector "#ai-draft-panel [data-profile-id='personal']", visible: :all
     assert_equal 0, room.messages.count
+    reservations = AiUsageReservation.count
+    click_button "Business"
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    within("#ai-draft-panel .sd-ai-room-preference-grid") do
+      find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__trigger").click
+      find("select[data-ai-draft-target='languageSelect'] + .sd-ui-select .sd-ui-select__option",
+        text: "English", exact_text: true, visible: true).click
+    end
+    assert_selector "#ai-draft-panel [data-profile-id='business'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_equal "business", preference.reload.profile_id
+    assert_equal "en", preference.language
     visit room_path(room, ui_locale: :en)
     open_message_editor
-    click_button "Room settings"
-    assert_equal "ru", find("#ai-room-settings select[data-ai-draft-target='languageSelect']", visible: :all).value
-    assert_equal "warm", find("#ai-room-settings select[data-ai-draft-target='toneSelect']", visible: :all).value
-    expand_ai_style(:room)
-    assert_selector "#ai-room-settings button[data-preset-id='technical_summary'][aria-pressed='true']"
+    expand_writing_profiles
+    click_button "Custom"
+    assert_selector "#ai-draft-panel [data-profile-id='custom'][aria-pressed='true']"
+    assert_selector "#ai-draft-panel .sd-ai-room-preference-sync", text: "Saved to your account for this room", visible: :all, wait: 10
+    assert_equal "technical_summary", preference.reload.writing_style
+    assert_equal "ru", preference.language
+    assert_equal "warm", preference.tone
+    assert_equal reservations, AiUsageReservation.count
+    visit room_path(room, ui_locale: :en)
+    open_message_editor
+    expand_writing_profiles
+    assert_equal "ru", find("#ai-draft-panel select[data-ai-draft-target='languageSelect']", visible: :all).value
+    assert_equal "warm", find("#ai-draft-panel select[data-ai-draft-target='toneSelect']", visible: :all).value
+    expand_ai_style(:draft)
+    assert_selector "#ai-draft-panel button[data-preset-id='technical_summary'][aria-pressed='true']"
     assert_equal 0, room.messages.count
   end
 

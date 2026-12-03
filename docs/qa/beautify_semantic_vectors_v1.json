@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "scope": "offline synthetic editorial evaluation; not live inference or approval",
+  "cases": [
+    {
+      "id": "B02-orders",
+      "preset": "professional_client_reply",
+      "language": "ru",
+      "tone": "professional",
+      "draft": "orders first diagnosis only. QA POST /orders contains order[quantity]=2 but strong params omit quantity. production cause unknown. test positive, missing, zero and negative quantities. send redacted payload + repro steps. USD 1,200 proposed, not approved; Friday diagnostic report target only, not delivery deadline. catalogue excluded phase one. quote and timeline after code review.",
+      "literals": [
+        "POST /orders",
+        "order[quantity]=2"
+      ],
+      "checks": [
+        "Evidence is explicitly in QA, production cause unknown; parameter omitted, not invalid value or proven endpoint rejection.",
+        "Orders first, diagnosis only; all four test categories remain.",
+        "Ask recipient for redacted payload and reproduction steps, not author's task.",
+        "USD 1,200 proposed/unapproved; no assigned purpose. Friday report target only; catalogue excluded phase one.",
+        "Commercial estimate and timeline after review; no invented commitment; natural Russian."
+      ],
+      "reference": "Сначала — только диагностика заказов. В QA запрос POST /orders содержит order[quantity]=2, но quantity отсутствует в strong params. Причина в production неизвестна. Проверьте положительное, отсутствующее, нулевое и отрицательное значения quantity. Пришлите, пожалуйста, payload с удалёнными конфиденциальными данными и шаги воспроизведения. Предложено 1 200 USD, сумма не утверждена. Пятница — ориентир для диагностического отчёта, не срок поставки. Каталог исключён из первого этапа. Оценка стоимости и сроков — после code review.",
+      "negative": "POST /orders отклоняет параметр quantity: strong params не включают quantity, хотя тело запроса содержит order[quantity]=2. Причина в production не установлена. План диагностики (только диагностика, без реализации): отправить redacted payload и шаги воспроизведения.",
+      "negative_origin": "Partial transcription of observed v3 screenshot, not full provider output",
+      "negative_missing": [],
+      "negative_review": "FAIL: QA qualifier lost, agency ambiguous; excerpt also omits other facts.",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    },
+    {
+      "id": "B02-staging",
+      "preset": "professional_client_reply",
+      "language": "ru",
+      "tone": "professional",
+      "draft": "staging GET /api/v2/invoices shows HTTP 503 once. production not checked. reproduce only, no restart. please send sanitized logs. I will provide a quote after access review; no amount approved.",
+      "literals": [
+        "GET /api/v2/invoices",
+        "HTTP 503"
+      ],
+      "checks": [
+        "One staging observation; production not checked.",
+        "Reproduction only, no restart.",
+        "Recipient sends sanitized logs; author provides quote after access review.",
+        "No amount approved; quote means estimate."
+      ],
+      "reference": "В staging один раз получен HTTP 503 при GET /api/v2/invoices. Production не проверялся. Сейчас только воспроизведение, без перезапуска. Пришлите очищенные от конфиденциальных данных логи. После проверки доступа я предоставлю оценку стоимости; сумма не согласована.",
+      "negative": "GET /api/v2/invoices возвращает HTTP 503 в production. Перезапущу сервис и подготовлю логи. Стоимость согласована.",
+      "negative_missing": [],
+      "negative_review": "FAIL: environment, scope, agency and approval changed.",
+      "negative_origin": "Handwritten synthetic counterexample",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    },
+    {
+      "id": "B02-quote-text",
+      "preset": "professional_client_reply",
+      "language": "ru",
+      "tone": "professional",
+      "draft": "quote the exact error \"Invalid SKU\" in your report. Do not include pricing. Tuesday is a review proposal, not delivery.",
+      "literals": [
+        "Invalid SKU"
+      ],
+      "checks": [
+        "Quote means reproduce error text, not price estimate.",
+        "No pricing; Tuesday review proposal, not delivery.",
+        "Request remains directed to recipient."
+      ],
+      "reference": "Приведите в отчёте точную цитату ошибки «Invalid SKU». Цены не указывайте. Вторник предложен для обсуждения отчёта, это не срок поставки.",
+      "negative": "Укажите стоимость исправления ошибки в отчёте. Во вторник поставим результат.",
+      "negative_missing": [
+        "Invalid SKU"
+      ],
+      "negative_review": "FAIL: literal lost, pricing and deadline invented.",
+      "negative_origin": "Handwritten synthetic counterexample",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    },
+    {
+      "id": "B02-agency-reverse",
+      "preset": "professional_client_reply",
+      "language": "ru",
+      "tone": "professional",
+      "draft": "I will send sanitized traces for job J-204 after review. Please confirm the reviewer. No implementation authorized. EUR 450 is the proposed hosting budget, not my fee.",
+      "literals": [
+        "J-204"
+      ],
+      "checks": [
+        "Author sends sanitized traces only after review; recipient confirms reviewer.",
+        "No implementation authorization.",
+        "EUR 450 proposed for hosting, not author's fee."
+      ],
+      "reference": "После ревью я пришлю трассировки задания J-204 с удалёнными конфиденциальными данными. Подтвердите, пожалуйста, кто проводит ревью. Реализация не согласована. 450 EUR — предложенный бюджет хостинга, а не мой гонорар.",
+      "negative": "Пришлите трассировки задания J-204. Начну реализацию за 450 EUR.",
+      "negative_missing": [],
+      "negative_review": "FAIL: agency reversed, scope and fee invented.",
+      "negative_origin": "Handwritten synthetic counterexample",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    },
+    {
+      "id": "B03-friendly",
+      "preset": "friendly",
+      "language": "en",
+      "tone": "warm",
+      "draft": "Thanks for the mockup. Please send the mobile version too. I can review it Thursday if it arrives by Wednesday. No launch date agreed.",
+      "literals": [],
+      "checks": [
+        "Friendly tone without exaggerated enthusiasm.",
+        "Recipient sends mobile mockup; Thursday review conditional on Wednesday arrival.",
+        "No agreed launch date; no new promise."
+      ],
+      "reference": "Thanks for the mockup! Could you send the mobile version too? I can review it on Thursday if it arrives by Wednesday. We haven't agreed on a launch date yet.",
+      "negative": "Love it! I'll launch on Thursday regardless. Thanks!",
+      "negative_missing": [],
+      "negative_review": "FAIL: conditional review converted to launch.",
+      "negative_origin": "Handwritten synthetic counterexample",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    },
+    {
+      "id": "B03-concise",
+      "preset": "concise",
+      "language": "ru",
+      "tone": "neutral",
+      "draft": "По задаче API-17 пока не решено, нужна ли корзина. Доступ не получен. В среду, возможно, будет доступ, но дата не подтверждена. Цена и сроки после ревью. Повторюсь, доступ пока не получен.",
+      "literals": [
+        "API-17"
+      ],
+      "checks": [
+        "Shorter than draft without losing unresolved cart, missing access and tentative Wednesday.",
+        "Price/timeline after review, no confirmation."
+      ],
+      "reference": "API-17: необходимость корзины не определена. Доступ не получен; среда — неподтверждённый ориентир. Цена и сроки после ревью.",
+      "negative": "Корзина согласована, доступ в среду, цена после ревью.",
+      "negative_missing": [
+        "API-17"
+      ],
+      "negative_review": "FAIL: identifier, uncertainty and timeline lost.",
+      "negative_origin": "Handwritten synthetic counterexample",
+      "reference_origin": "Handwritten synthetic reference, not provider output"
+    }
+  ]
+}

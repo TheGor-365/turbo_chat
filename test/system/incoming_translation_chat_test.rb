@@ -24,7 +24,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
     assert_no_selector ".message-composer > .sd-composer-inspectors--unified", visible: true
     assert_selector ".sd-message", text: @original
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
     find("#ai-room-settings .sd-room-settings-fold--display > summary").click
     assert_selector "#ai-room-settings .sd-chat-simple-preferences", visible: true
@@ -67,7 +67,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
       })
     JS
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
 
     # Source language is explicit, so test is deterministic without downloads
@@ -101,7 +101,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
     JS
     assert_equal @original, @message.reload.body
 
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
     unless page.has_css?("#ai-room-settings .sd-room-settings-fold--translation[open]", visible: :all)
       find("#ai-room-settings .sd-room-settings-fold--translation > summary").click
@@ -115,8 +115,8 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
   test "unsupported browser preserves original and explains limitation in settings" do
     visit room_path(@room, ui_locale: :ru)
     page.execute_script('Object.defineProperty(window, "Translator", {configurable:true,value:undefined})')
-    # Buttons are localized server-side; use the active Russian labels.
-    click_button I18n.t("ui.chat_compose.edit_unsent", locale: :ru)
+    # Use the single launcher; the destination button still uses Russian.
+    open_message_settings_from_launcher
     within("#ai-draft-panel") do
       click_button I18n.t("ui.chat_compose.room_settings", locale: :ru)
     end

@@ -8,7 +8,7 @@ on:
       - 'test/system/**'
       - '.github/workflows/ai-answer-focused.yml'
   push:
-    branches: [feat/ai-answer-quiet-depth-2026-11-19]
+    branches: [feat/ai-answer-quiet-depth-2026-11-19, feat/ai-personal-policy-2026-11-24]
 
 jobs:
   test:

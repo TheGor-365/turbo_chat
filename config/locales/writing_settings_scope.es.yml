@@ -1,0 +1,7 @@
+es:
+  ui:
+    writing_settings_scope:
+      personal_title: "Mis preferencias de escritura en esta sala"
+      personal_note: "El estilo, el idioma de salida y el tono se guardan solo para ti en esta sala. Cambiarlos no llama a la IA."
+      inherit: "Usar preferencias heredadas"
+      outgoing_translation: "Operación de IA separada: traduce tu borrador tras elegir el idioma de destino. La generación es de pago; la traducción entrante es local."

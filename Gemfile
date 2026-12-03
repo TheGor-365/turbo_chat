@@ -4,6 +4,8 @@ git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 ruby "3.4.13"
 
 gem "rails", "~> 8.1.0", ">= 8.1.4.1"
+# GHSA-pf93-24xc-xgxc: keep Action Cable above the vulnerable driver series.
+gem "websocket-driver", ">= 0.9.0", "< 1.0", require: false
 gem "sprockets-rails"
 gem "pg", "~> 1.1"
 gem "puma", "~> 8.0", ">= 8.0.4"

@@ -6,6 +6,7 @@ class RoomAiAnswersController < ApplicationController
   before_action :limit_requests
 
   def create
+    AiWorkspace::ProductionPilot.authorize!(actor: current_user)
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return render(json: { error: "ai_not_enabled" },
@@ -53,8 +54,10 @@ class RoomAiAnswersController < ApplicationController
       budget_reserved: result.synthetic != true,
       cost_usd: format("%.6f", result.cost_ticks / 10_000_000_000.0),
       source_ids: result.source_ids, goal_revision: result.goal_revision,
+      generation_details: result.generation_details,
       provenance_token: AiWorkspace::DraftProvenance.issue(
         actor: current_user, room: room, source_text: result.text,
+        workflow: result.synthetic == true ? "synthetic_answer" : "model_answer",
         answer_context: {
           "request_id" => result.request_id,
           "goal_revision" => result.goal_revision,

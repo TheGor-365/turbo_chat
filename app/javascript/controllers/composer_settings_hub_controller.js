@@ -8,9 +8,7 @@ const SOURCES = {
   spelling: "[data-ai-draft-target='spellToggle']",
   consent: "[data-ai-draft-target='smartReplyToggle']",
   auto: ".sd-ai-room-switch--locked",
-  contextReady: ".msg-form",
-  translation: "[data-incoming-translation-target='toggle']",
-  detailed: "[data-simple-chat-target='detailToggle']"
+  contextReady: ".msg-form"
 }
 
 export default class extends Controller {
@@ -57,7 +55,7 @@ export default class extends Controller {
   }
 
   source(key) {
-    // The translation and display controllers may be mounted above the dock.
+    // A setting source may be mounted outside the dock.
     if (key === "contextReady") return this.room
     return (this.room || document).querySelector(SOURCES[key]) ||
       document.querySelector(SOURCES[key])

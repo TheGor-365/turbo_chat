@@ -760,3 +760,10 @@
   .sd-app .sd-ai-plan-task-details summary::after,
   .sd-app .sd-ai-plan-task-details::details-content {transition:none;}
 }
+
+/* Completed Answer facts share the Beautify inspector vocabulary. */
+.sd-app .sd-ai-answer-inspector {padding:10px;margin-top:8px;max-height:min(44dvh,360px);overflow:auto;border:1px solid var(--sd-border);border-radius:12px;background:var(--sd-surface-2);}
+.sd-app .sd-ai-answer-inspector[hidden],.sd-app .sd-ai-answer-stale-notice[hidden] {display:none!important;}
+.sd-app .sd-ai-answer-inspector .sd-generation-facts {margin-top:0;}
+.sd-app .sd-ai-answer-inspector details.sd-generation-fact {margin-top:10px;}
+.sd-app .sd-ai-answer-stale-notice {margin:5px 0;color:var(--sd-muted);font-size:12px;}

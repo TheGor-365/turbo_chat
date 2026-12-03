@@ -23,7 +23,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room, ui_locale: :en)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
 
         switch = "#ai-room-settings [data-ai-draft-target='smartReplyToggle']"
@@ -54,7 +54,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       login_as(alice)
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_button "Suggest reply with AI", disabled: false, wait: 10
       page.execute_script(<<~JS)
         window.__h3gCount = 0
@@ -199,7 +199,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       login_as(alice)
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       assert_selector "#ai-room-settings [data-ai-draft-target='smartReplyStatus']",
         text: /Awaiting other participants/, wait: 10
@@ -221,7 +221,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
           login_as(alice)
           visit room_path(room)
           fill_in "chat-text", with: "A public-room test draft."
-          click_button "Edit unsent message"
+          open_message_settings_from_launcher
           assert_selector "#ai-draft-panel .sd-ai-context-unavailable",
             text: /This is a public room/
           assert_no_selector "#ai-draft-panel [data-ai-draft-target='replyButton']", visible: :all
@@ -247,7 +247,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         assert_selector "#ai-draft-panel [data-ai-draft-target='contextAvailability']",
           text: /at least two members/i, wait: 10
         assert_button "Suggest reply with AI", disabled: true
@@ -274,7 +274,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       login_as(alice)
       visit room_path(room)
       # Keep this permission-refresh test in user-enabled Detailed mode.
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       find("#ai-room-settings .sd-room-settings-fold--display > summary").click
       find("input[data-simple-chat-target='detailToggle']").check
@@ -285,7 +285,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         text: alice.chat_label, visible: :all, wait: 10
       assert_selector ".sd-ai-member-chip.is-on",
         text: bob.chat_label, visible: :all, wait: 10
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel[open]", wait: 10
       assert_button "Suggest reply with AI", disabled: false, wait: 10
 
@@ -317,7 +317,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         assert_selector "#ai-draft-panel .sd-ai-context-task-controls:not([hidden])", wait: 10
       assert_button "Generate with AI", disabled: true
       assert_selector "#ai-draft-panel .sd-ai-task-picker:not([open])"
@@ -388,7 +388,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         assert_button "Suggest reply with AI", disabled: false, wait: 10
         page.execute_script(<<~JS)
           window.__realFlowCalls = []
@@ -452,7 +452,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         assert_button "Generate with AI", disabled: true
         find("#ai-draft-panel .sd-ai-task-picker-trigger").click
         within "#ai-draft-panel .sd-ai-task-picker-menu" do
@@ -554,7 +554,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         key = "turbo-chat:ai-instructions:v1:user:#{alice.id}:room:#{room.id}"
         page.execute_script("localStorage.removeItem(arguments[0])", key)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         assert_button "Generate with AI", disabled: true
         find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
         fill_in "Custom instruction for contextual AI", with: instruction
@@ -576,7 +576,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         click_button "Save template"
         assert_selector "#ai-draft-panel .sd-ai-local-template", count: 1
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
         assert_selector "#ai-draft-panel .sd-ai-local-template", text: "Scope review"
         find("#ai-draft-panel .sd-ai-local-template__summary").click
@@ -637,7 +637,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         page.execute_script("localStorage.removeItem(arguments[0])", key)
       end
       visit room_path(first)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
       fill_in "Custom instruction for contextual AI", with: "Send my email to client@example.com"
       fill_in "Template name", with: "Invalid"
@@ -652,11 +652,11 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel .sd-ai-custom-instructions img", visible: :all
       assert_nil page.evaluate_script("window.__unsafeTemplate")
       visit room_path(second)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
       assert_no_selector "#ai-draft-panel .sd-ai-local-template"
       visit room_path(first)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
       assert_selector "#ai-draft-panel .sd-ai-local-template", count: 1
       find("#ai-draft-panel .sd-ai-local-template__summary").click
@@ -694,7 +694,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       login_as(alice)
       visit room_path(room)
-      click_button "Edit unsent message"
+      open_message_settings_from_launcher
       assert_selector "#ai-draft-panel .sd-ai-source-review", visible: :all
       open_legacy_source_review_for_contract_test
       assert_button "Review sources", disabled: false, wait: 10
@@ -741,7 +741,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         login_as(alice)
         visit room_path(room)
-        click_button "Edit unsent message"
+        open_message_settings_from_launcher
         open_legacy_source_review_for_contract_test
         assert_button "Review sources", disabled: false, wait: 10
         before = Message.count

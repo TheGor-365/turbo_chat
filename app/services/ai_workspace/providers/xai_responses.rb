@@ -12,12 +12,27 @@ module AiWorkspace
       ENDPOINT = URI("https://api.x.ai/v1/responses")
       MODEL = "grok-4.3"
       OUTPUT_TOKENS = 800
+      OPEN_TIMEOUT = 15
       MAX_RESPONSE_BYTES = 64_000
       SystemInstruction = DraftPromptV1::POLISH
       Result = Struct.new(:text, :model, :input_tokens, :output_tokens,
-        :cost_in_usd_ticks, keyword_init: true)
+        :cost_in_usd_ticks, :request_metadata, keyword_init: true)
 
-      class ProviderUnavailable < StandardError; end
+      class ProviderUnavailable < StandardError
+        attr_reader :reason, :http_status
+
+        def initialize(message = "Provider unavailable.", reason: "unknown", http_status: nil,
+          request_not_sent: false)
+          super(message)
+          @reason = reason
+          @http_status = http_status
+          @request_not_sent = request_not_sent == true
+        end
+
+        def request_not_sent?
+          @request_not_sent
+        end
+      end
 
       def initialize(api_key:, transport: nil)
         raise ProviderUnavailable, "Provider unavailable." unless api_key.is_a?(String) &&
@@ -27,28 +42,91 @@ module AiWorkspace
         @transport = transport
       end
 
-      def generate!(prepared)
+      # Pure compiler shared by authorized preview and paid dispatch.
+      # Contains no credential, authorization header, network or ledger action.
+      # Callers must independently authorize the prepared input.
+      def self.compile_own_draft(prepared)
         draft, prompt = validate_prepared!(prepared)
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        # B02.5 bounded evaluation: change only professional own-draft effort.
+        # This feature-branch experiment is not production acceptance.
+        effort = %w[polish_clarity professional_client_reply].include?(prepared.preset_snapshot.fetch("id")) ? "low" : "none"
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: prompt },
             { role: "user", content: draft }
           ],
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
-          reasoning: { effort: "none" }
-        )
+          reasoning: { effort: effort }
+        ).freeze
+        {
+          body: body, draft: draft.freeze, model: MODEL,
+          request_metadata: draft_request_metadata(prepared, effort, system_instruction: prompt)
+        }.freeze
+      end
 
+      def generate!(prepared)
+        compiled = self.class.compile_own_draft(prepared)
+        draft = compiled.fetch(:draft)
+        metadata = compiled.fetch(:request_metadata)
+        effort = metadata.fetch(:reasoning_effort)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = compiled.fetch(:body)
+
+        response = @transport ? @transport.call(request) : send_request(request)
+        validate_http_response!(response)
+        body = response.body
+        fail_provider!("response_size") unless body.is_a?(String) &&
+          body.bytesize.between?(1, MAX_RESPONSE_BYTES)
+        result = parse_response(JSON.parse(body), request_metadata: metadata)
+        if Rails.env.development?
+          Rails.logger.info({ event: "ai_own_draft_result", model: MODEL,
+            preset: prepared.preset_snapshot.fetch("id"), reasoning_effort: effort,
+            unchanged: result.text == draft, input_characters: draft.length,
+            output_characters: result.text.length, input_tokens: result.input_tokens,
+            output_tokens: result.output_tokens, cost_ticks: result.cost_in_usd_ticks,
+            source_count: 0 }.to_json)
+        end
+        result
+      rescue JSON::ParserError
+        fail_provider!("invalid_json")
+      rescue Net::OpenTimeout
+        fail_provider!("connect_timeout")
+      rescue Net::ReadTimeout
+        fail_provider!("read_timeout")
+      rescue OpenSSL::SSL::SSLError
+        fail_provider!("tls_error")
+      rescue SocketError
+        fail_provider!("dns_error")
+      rescue Timeout::Error, IOError, SystemCallError
+        fail_provider!("transport_error")
+      end
+
+      # Internal adapter only. Caller must enforce current author grants,
+      # budget, explicit request consent and post-response revalidation.
+      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:)
+        input = DraftPromptV1.contextual_input(prepared: prepared, bundle: bundle,
+          room_id: room_id, actor_id: actor_id)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = JSON.generate(model: MODEL,
+          input: [
+            { role: "system", content: input.fetch(:system_instruction) },
+            { role: "user", content: input.fetch(:user_content) }
+          ],
+          store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
+          reasoning: { effort: "none" })
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body))
+        parse_response(JSON.parse(body), request_metadata: self.class.draft_request_metadata(prepared, "none", contextual: true, system_instruction: input.fetch(:system_instruction)))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -144,7 +222,11 @@ module AiWorkspace
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body))
+        parse_response(JSON.parse(body), request_metadata: {
+          reasoning_effort: "none", max_output_tokens: 384,
+          prompt_version: compiled.version, provider_storage: false,
+          external_tools: false, room_instructions_included: true
+        }.freeze)
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -172,7 +254,7 @@ module AiWorkspace
 
       end
 
-      def validate_prepared!(prepared)
+      def self.validate_prepared!(prepared)
         unless prepared.is_a?(AiWorkspace::ContentPipeline::Prepared) &&
             prepared.source == "own_draft" &&
             prepared.rows.size == 1 && prepared.rows.first.source_id.nil?
@@ -197,17 +279,62 @@ module AiWorkspace
       end
 
       def send_request(request)
+        dispatch_entered = false
         Net::HTTP.start(ENDPOINT.host, ENDPOINT.port, use_ssl: true,
-          open_timeout: 5, read_timeout: 30, write_timeout: 5) do |connection|
+          open_timeout: OPEN_TIMEOUT, read_timeout: 30, write_timeout: 5) do |connection|
+          # Never permit a transport-level automatic replay of a paid request.
+          connection.max_retries = 0
+          dispatch_entered = true
           connection.request(request)
         end
+      rescue Net::OpenTimeout
+        # The native start block runs only after connection establishment.
+        # Once request() is entered, even an OpenTimeout is not proof of
+        # non-dispatch. Injected transports never get this classification.
+        raise ProviderUnavailable.new(reason: "connect_timeout",
+          request_not_sent: !dispatch_entered)
       end
 
-      def parse_response(data)
-        raise ProviderUnavailable, "Provider unavailable." unless data.is_a?(Hash) &&
-          data["status"] == "completed" && data["model"] == MODEL
+      def self.draft_request_metadata(prepared, effort, contextual: false, system_instruction:)
+        preset = PresetRegistry.bundled.fetch(prepared.preset_snapshot.fetch("id"))
+        sections = DraftPromptV1.sections(preset: preset, target_locale: prepared.target_locale,
+          writing_language: prepared.writing_language, writing_tone: prepared.writing_tone,
+          contextual: contextual)
+        # A receipt may never describe rules different from the actual wire prompt.
+        raise ProviderUnavailable, "Provider unavailable." unless
+          sections.map { |section| section.fetch(:text) }.join(" ") == system_instruction
+        {
+          reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
+          prompt_version: DraftPromptV1.prompt_revision(preset.id), provider_storage: false,
+          external_tools: false, room_instructions_included: false,
+          editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
+          context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,
+          system_instruction: system_instruction.dup.freeze,
+          prompt_sections: sections
+        }.freeze
+      end
+
+      private_class_method :validate_prepared!
+
+      # Only a numeric status and fixed reason codes cross the diagnostic boundary.
+      # Never log the provider response body, request headers or exception message.
+      def fail_provider!(reason, http_status: nil)
+        raise ProviderUnavailable.new(reason: reason, http_status: http_status)
+      end
+
+      def validate_http_response!(response)
+        status = response.code.to_s
+        return if status == "200"
+        safe_status = status.match?(/\A[1-5]\d{2}\z/) ? status.to_i : nil
+        fail_provider!("http_error", http_status: safe_status)
+      end
+
+      def parse_response(data, request_metadata: nil)
+        fail_provider!("invalid_envelope") unless data.is_a?(Hash)
+        fail_provider!("response_not_completed") unless data["status"] == "completed"
+        fail_provider!("model_mismatch") unless data["model"] == MODEL
         messages = data["output"]
-        raise ProviderUnavailable, "Provider unavailable." unless messages.is_a?(Array)
+        fail_provider!("invalid_output") unless messages.is_a?(Array)
         text_segments = messages.filter_map do |item|
           next unless item.is_a?(Hash) && item["type"] == "message" && item["role"] == "assistant"
           next unless item["content"].is_a?(Array)
@@ -215,21 +342,22 @@ module AiWorkspace
             segment["text"] if segment.is_a?(Hash) && segment["type"] == "output_text"
           end
         end.flatten
-        raise ProviderUnavailable, "Provider unavailable." unless text_segments.size == 1
+        fail_provider!("invalid_output") unless text_segments.size == 1
         result = AiWorkspace::Preprocessors::Text.call(text_segments.first)
         usage = data["usage"]
-        raise ProviderUnavailable, "Provider unavailable." unless usage.is_a?(Hash)
+        fail_provider!("invalid_usage") unless usage.is_a?(Hash)
         input_tokens = usage["input_tokens"]
         output_tokens = usage["output_tokens"]
         cost_ticks = usage["cost_in_usd_ticks"]
         unless [input_tokens, output_tokens, cost_ticks].all? { |v| v.is_a?(Integer) && v >= 0 }
-          raise ProviderUnavailable, "Provider unavailable."
+          fail_provider!("invalid_usage")
         end
 
         Result.new(text: result.text, model: MODEL, input_tokens: input_tokens,
-          output_tokens: output_tokens, cost_in_usd_ticks: cost_ticks).freeze
+          output_tokens: output_tokens, cost_in_usd_ticks: cost_ticks,
+          request_metadata: request_metadata).freeze
       rescue AiWorkspace::Errors::InvalidSelection
-        raise ProviderUnavailable, "Provider unavailable."
+        fail_provider!("invalid_output")
       end
     end
   end

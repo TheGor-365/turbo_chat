@@ -1,15 +1,18 @@
 import { Controller } from "@hotwired/stimulus"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
+import { prependLanguageFlag } from "../lib/language_flag"
 
 // Human-reviewed contextual AI Answer with budget/consent preflight; the user
 // selects either independent Send. No automatic publication or repeat billing.
 export default class extends Controller {
-  static targets = ["trigger", "status", "consent", "consentStatus", "result", "resultText", "resultHeading", "candidateHead", "cost", "candidate", "candidateLabel", "composer", "sendAi", "body", "regenerate", "settings", "grip", "readiness", "readinessText", "readinessAction", "previewAction", "planButton", "planPanel", "planBody", "planStatus"]
-  static values = { goalUrl: String, consentUrl: String, previewUrl: String, generateUrl: String, synthetic: Boolean, copy: Object, planCopy: Object, preferenceOptions: Object, instructionsUrl: String }
+  static targets = ["trigger", "status", "consent", "consentStatus", "result", "resultText", "resultHeading", "candidateHead", "cost", "candidate", "candidateLabel", "composer", "sendAi", "body", "settings", "inspector", "staleNotice", "grip", "readiness", "readinessText", "readinessAction", "previewAction", "planButton", "planPanel", "planBody", "planStatus"]
+  static values = { goalUrl: String, consentUrl: String, previewUrl: String, generateUrl: String, synthetic: Boolean, copy: Object, planCopy: Object, preferenceOptions: Object, instructionsUrl: String, inspectorCopy: Object }
 
   connect() {
     this.epoch = 0
     this.planEpoch = 0
     this.planOpen = false
+    this.planKind = "prepared"
     this.planMotion = null
     this.planMotionId = 0
     this.planDrag = null
@@ -121,11 +124,15 @@ export default class extends Controller {
   }
 
   render() {
-    this.triggerTarget.disabled = this.pending
+    const personalOff = this.element.dataset.personalAiEnabled !== "true"
+    this.triggerTarget.disabled = this.pending || this.planSaving || Boolean(this.generated && !this.editor().value.trim())
     this.updateAiActions()
     const draft = this.editor().value.trim()
     let label, state
-    if (!this.goal || !this.access) {
+    if (personalOff) {
+      label = this.element.querySelector("[data-personal-ai-readiness-target='label']")?.textContent || this.element.dataset.personalAiOffLabel
+      state = "personal"
+    } else if (!this.goal || !this.access) {
       label = this.text("checking")
       state = "checking"
     } else if (draft) {
@@ -217,7 +224,12 @@ export default class extends Controller {
   }
 
   async open() {
-    if (this.pending || this.planSaving) return
+    if (this.pending || this.planSaving || this.generated) return
+    if (this.element.dataset.personalAiEnabled !== "true") {
+      this.application.getControllerForElementAndIdentifier(
+        this.element, "personal-ai-readiness")?.explain("answer")
+      return
+    }
     if (this.editor().value.trim()) {
       this.statusTarget.textContent = this.text("emptyEditor")
       this.editor().focus()
@@ -348,6 +360,8 @@ export default class extends Controller {
     if (!this.planOpen) return
     this.planOpen = false
     this.planEpoch += 1
+    this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
+      ?.setAttribute("aria-expanded", "false")
     if (this.hasPlanPanelTarget) this.animatePlan(false)
     if (this.hasPlanButtonTarget) {
       this.planButtonTarget.setAttribute("aria-expanded", "false")
@@ -359,7 +373,7 @@ export default class extends Controller {
     if (!this.planOpen || !this.hasPlanPanelTarget) return
     if (this.planPanelTarget.contains(event.target) ||
         this.planButtonTarget.contains(event.target) ||
-        event.target.closest?.(".sd-ai-context-launch")) return
+        event.target.closest?.('.sd-ai-context-launch, .sd-next-generation-options, [data-quick-beautify-target="settingsToggle"]')) return
     this.hidePlan()
   }
 
@@ -367,8 +381,11 @@ export default class extends Controller {
     if (event.key !== "Escape" || !this.planOpen ||
         !this.hasPlanPanelTarget) return
     event.preventDefault()
+    const trigger = this.planKind === "beautify_receipt"
+      ? this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
+      : this.planButtonTarget
     this.hidePlan()
-    this.planButtonTarget.focus({preventScroll: true})
+    trigger?.focus({preventScroll: true})
   }
 
   planElement(tag, className = "", value = null) {
@@ -397,10 +414,11 @@ export default class extends Controller {
     return body
   }
 
-  planPair(parent, label, value, mono = false) {
+  planPair(parent, label, value, mono = false, language = null) {
     const row = this.planElement("div", "sd-ai-plan-pair")
-    row.append(this.planElement("span", "sd-ai-plan-pair__label", label),
-      this.planElement(mono ? "code" : "span", "sd-ai-plan-pair__value", value ?? "—"))
+    const valueNode = this.planElement(mono ? "code" : "span", "sd-ai-plan-pair__value", value ?? "—")
+    prependLanguageFlag(valueNode, language)
+    row.append(this.planElement("span", "sd-ai-plan-pair__label", label), valueNode)
     parent.append(row)
   }
 
@@ -530,26 +548,25 @@ export default class extends Controller {
     const ctx = plan.context || {}
     const prefs = plan.writing_preferences || {}
     const mode = data.mode
-    const grid = this.planElement("div", "sd-ai-plan-grid")
+    const grid = this.planElement("div", "sd-ai-plan-grid" +
+      (mode === "beautify" ? " sd-ai-plan-grid--beautify" : ""))
 
     const overview = this.planCard(grid, "file-text", copy.mode, "blue")
     this.planPair(overview, copy.mode, mode === "answer" ? copy.modeAnswer : copy.modeBeautify)
     this.planPair(overview, copy.task,
       mode === "answer" ? copy.taskReadableAnswer : copy.taskReadableBeautify)
     this.planTaskDetails(overview, plan.task, mode, copy)
-    this.planPair(overview, copy.preferenceSource,
-      this.planPreferenceOrigin(plan.preference_origin, copy))
-
-    const settings = this.planCard(grid, "sliders-horizontal", copy.preferences, "violet")
-    this.planPair(settings, copy.profile, prefs.profile_id
-      ? this.planOptionLabel("profiles", prefs.profile_id) : copy.customProfile)
-    this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
-    this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language))
-    this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
-    this.planCanonicalLink(settings, copy.openCanonicalRoomSettings,
-      ".sd-ai-experience-profiles", ".sd-ai-experience-profiles__choice")
-
     if (mode === "answer") {
+      this.planPair(overview, copy.preferenceSource,
+        this.planPreferenceOrigin(plan.preference_origin, copy))
+      const settings = this.planCard(grid, "sliders-horizontal", copy.preferences, "violet")
+      this.planPair(settings, copy.profile, prefs.profile_id
+        ? this.planOptionLabel("profiles", prefs.profile_id) : copy.customProfile)
+      this.planPair(settings, copy.style, this.planOptionLabel("styles", prefs.writing_style))
+      this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language), false, prefs.language)
+      this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
+      this.planMessageSettingsLink(settings, copy.openMessageSettings)
+
       const goal = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(goal, mode, plan, copy)
 
@@ -563,17 +580,31 @@ export default class extends Controller {
 
     } else {
       const options = plan.one_shot_options || {}
-      const current = this.planCard(grid, "palette", copy.oneShot, "violet")
+      overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
+      const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
       this.planPair(current, copy.language,
-        this.planOptionLabel("languages", options.writing_language))
+        this.planOptionLabel("languages", options.writing_language), false, options.writing_language)
       this.planPair(current, copy.tone,
         this.planOptionLabel("tones", options.writing_tone))
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
-      const instructions = this.planCard(grid, "file-text", copy.instructionsTitle, "blue")
-      this.planInstructionsPreview(instructions, mode, plan, copy)
+      const provider = plan.provider_request
+      if (provider?.request_metadata) {
+        const labels = this.inspectorCopyValue.inspectorLabels || {}
+        const values = this.inspectorCopyValue.inspectorValues || {}
+        const request = provider.request_metadata
+        const model = this.planCard(grid, "sliders-horizontal", labels.model, "blue")
+        this.planPair(model, labels.model, provider.model)
+        for (const field of ["reasoning_effort", "max_output_tokens", "prompt_version", "provider_storage", "external_tools", "room_instructions_included"]) {
+          const value = request[field]
+          this.planPair(model, labels["request_" + field],
+            value == null ? "—" : (values[String(value)] || String(value)))
+        }
+        const rules = this.planCard(grid, "file-text", labels.editorial, "violet", true)
+        renderPromptTree(rules, request, this.inspectorCopyValue, name => this.planIcon(name))
+      }
     }
 
     const cost = this.planCard(grid, "wallet", copy.budget, "amber")
@@ -585,7 +616,76 @@ export default class extends Controller {
     this.planPair(safety, copy.provider, copy.no)
     this.planPair(safety, copy.autoSend, copy.no)
 
+    if (mode === "beautify") {
+      const treeCard = grid.querySelector(".sd-ai-plan-card--wide")
+      if (treeCard) grid.append(treeCard)
+    }
     this.planBodyTarget.replaceChildren(grid)
+  }
+
+  setPlanHeading(title) {
+    const heading = this.planPanelTarget.querySelector("[data-generation-heading]")
+    if (heading) heading.textContent = title
+    this.planPanelTarget.setAttribute("aria-label", title)
+  }
+
+  // Same workspace as the free plan. Only the accepted result's server
+  // receipt is used here; never recompile using today's room preferences.
+  openBeautifyReceipt(quick) {
+    if (!this.hasPlanPanelTarget || !this.hasPlanBodyTarget ||
+        !quick.lastGenerated || quick.pending || quick.sending) return
+    if (this.planOpen && this.planKind === "beautify_receipt") {
+      this.hidePlan()
+      return
+    }
+    const hub = this.application.getControllerForElementAndIdentifier(
+      this.element, "mobile-composer-hub")
+    hub?.closeExisting()
+    ++this.planEpoch
+    this.planKind = "beautify_receipt"
+    const copy = this.inspectorCopyValue
+    const labels = copy.inspectorLabels || {}
+    const values = copy.inspectorValues || {}
+    const details = quick.generationDetails
+    const request = details?.request_metadata
+    const display = value => value == null ? copy.unknown :
+      (values[String(value)] || String(value))
+    const grid = this.planElement("div", "sd-ai-plan-grid sd-ai-plan-grid--beautify")
+    const overview = this.planCard(grid, "file-text", labels.title, "blue")
+    this.planPair(overview, labels.mode, display(details?.mode))
+    this.planPair(overview, labels.model, display(details?.model))
+    this.planPair(overview, labels.source_count, display(details?.source_count))
+    const prefs = this.planCard(grid, "palette", this.planCopyValue.preferences, "violet")
+    for (const field of ["preset_id", "writing_language", "writing_tone"]) {
+      this.planPair(prefs, labels[field], display(details?.[field]), false,
+        field === "writing_language" ? details?.[field] : null)
+    }
+    const usage = this.planCard(grid, "wallet", copy.cost, "amber")
+    this.planPair(usage, labels.input_tokens, display(details?.input_tokens))
+    this.planPair(usage, labels.output_tokens, display(details?.output_tokens))
+    usage.append(this.planElement("p", "sd-ai-plan-tip", quick.costTarget.textContent))
+    const model = this.planCard(grid, "sliders-horizontal", labels.model, "blue")
+    for (const field of ["reasoning_effort", "max_output_tokens", "prompt_version",
+      "provider_storage", "external_tools", "room_instructions_included"]) {
+      this.planPair(model, labels["request_" + field], display(request?.[field]))
+    }
+    if (Array.isArray(details?.source_refs) && details.source_refs.length) {
+      const sources = this.planCard(grid, "messages", labels.source_count, "blue")
+      sources.append(this.planElement("p", "", details.source_refs.join(", ")))
+    }
+    const rules = this.planCard(grid, "file-text", labels.editorial, "violet", true)
+    renderPromptTree(rules, request, copy, name => this.planIcon(name))
+    this.planBodyTarget.replaceChildren(grid)
+    this.planBodyTarget.scrollTop = 0
+    this.setPlanHeading(labels.title)
+    this.planStatusTarget.textContent = quick.modelText === null ? copy.unchanged : copy.ready
+    this.planOpen = true
+    this.positionPlan()
+    this.animatePlan(true)
+    this.planButtonTarget.setAttribute("aria-expanded", "true")
+    this.planButtonTarget.classList.add("is-active")
+    quick.settingsToggleTarget.setAttribute("aria-expanded", "true")
+    hub?.markActive("plan")
   }
 
   async inspectPlan() {
@@ -597,6 +697,9 @@ export default class extends Controller {
       this.hidePlan()
       return
     }
+    this.planKind = "prepared"
+    this.setPlanHeading(this.planCopyValue.title)
+    this.planBodyTarget.replaceChildren()
     this.planOpen = true
     this.positionPlan()
     this.animatePlan(true)
@@ -606,7 +709,8 @@ export default class extends Controller {
   }
 
   async reloadPlan(proposedSelection = null, {allowClosed = false} = {}) {
-    if ((!this.planOpen && !allowClosed) || this.pending) return false
+    if ((!this.planOpen && !allowClosed) || this.pending ||
+        (this.planOpen && this.planKind === "beautify_receipt")) return false
     const nonce = ++this.planEpoch
     const draft = this.editor().value
     const mode = draft.trim() ? "beautify" : "answer"
@@ -802,7 +906,8 @@ export default class extends Controller {
 
   canSend() {
     const candidate = this.hasCandidateTarget ? this.candidateTarget.value : ""
-    return !this.pending && !this.needsRegeneration &&
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.needsRegeneration &&
       this.generated !== null && candidate.trim().length > 0 &&
       candidate.length <= 5000 && new TextEncoder().encode(candidate).length <= 20000
   }
@@ -813,37 +918,36 @@ export default class extends Controller {
   }
 
   updateAiActions() {
-    if (this.hasRegenerateTarget) {
-      this.regenerateTarget.disabled = this.pending || !this.generated ||
-        !this.needsRegeneration || !this.goal?.configured || !this.access?.ready
-    }
+    if (this.hasStaleNoticeTarget) this.staleNoticeTarget.hidden = !this.generated || !this.needsRegeneration
     if (this.hasSendAiTarget) this.sendAiTarget.disabled = !this.canSend()
   }
 
-  // Only successfully persisted instruction/preference changes authorize
-  // offering a NEW (explicit, chargeable) generation; editing candidate text
-  // alone never unlocks regeneration.
+  // Persisted preference changes invalidate Send, not the historical snapshot.
   settingsChanged() {
-    if (this.planOpen && !this.planSaving) void this.reloadPlan()
+    if (this.planOpen && this.planKind === "prepared" && !this.planSaving) void this.reloadPlan()
     if (this.generated) {
       this.needsRegeneration = true
       this.updateAiActions()
     }
   }
 
-  editSettings() {
-    const draft = this.application.getControllerForElementAndIdentifier(
-      this.element, "ai-draft")
-    draft?.showSettings()
-  }
-
-  async regenerate() {
-    if (!this.generated || !this.needsRegeneration || this.pending || this.planSaving) return
-    await this.refresh()
-    if (!this.goal?.configured || !this.access?.ready) return
-    if (!window.confirm(this.text(
-      this.syntheticValue ? "confirmSynthetic" : "confirmSpend"))) return
-    await this.generate()
+  toggleInspector() {
+    if (!this.generated || !this.hasInspectorTarget) return
+    const panel = this.inspectorTarget
+    const opening = panel.hidden
+    if (opening) {
+      const details = this.generated.details
+      const labels = this.inspectorCopyValue.inspectorValues || {}
+      panel.querySelectorAll("[data-answer-generation-field]").forEach(node => {
+        const field = node.dataset.answerGenerationField
+        const value = field.startsWith("request.") ? details?.request_metadata?.[field.slice(8)] : details?.[field]
+        node.textContent = Array.isArray(value) ? (value.length ? value.join(", ") : (labels.none || "—")) :
+          value == null ? this.inspectorCopyValue.unknown : (labels[String(value)] || String(value))
+        if (field === "writing_language") prependLanguageFlag(node, value)
+      })
+    }
+    panel.hidden = !opening
+    this.settingsTarget.setAttribute("aria-expanded", String(opening))
   }
 
   // Mirror the lower human composer: Enter sends the explicitly selected AI
@@ -928,6 +1032,12 @@ export default class extends Controller {
 
   discard() {
     this.generated = null
+    if (this.hasInspectorTarget) {
+      this.inspectorTarget.hidden = true
+      this.inspectorTarget.querySelectorAll("[data-answer-generation-field]").forEach(node => { node.textContent = "—" })
+      this.inspectorTarget.querySelectorAll("details").forEach(node => { node.open = false })
+    }
+    if (this.hasSettingsTarget) this.settingsTarget.setAttribute("aria-expanded", "false")
     this.needsRegeneration = false
     this.customAiHeight = false
     this.aiSubmission = null
@@ -953,7 +1063,7 @@ export default class extends Controller {
 
   async generate() {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (!csrf || !globalThis.crypto?.randomUUID || !this.hasGenerateUrlValue ||
+    if (this.element.dataset.personalAiEnabled !== "true" || !csrf || !globalThis.crypto?.randomUUID || !this.hasGenerateUrlValue ||
         this.planSaving || !this.goal?.configured || !this.access?.ready) return
     const goalRevision = this.goal.current_revision
     const selection = this.answerSelection?.goalRevision === goalRevision ?
@@ -995,7 +1105,8 @@ export default class extends Controller {
         throw new Error("provider_unavailable")
       }
       this.generated = {source: data.text, proof: data.provenance_token,
-        goalRevision, sourceIds: data.source_ids}
+        goalRevision, sourceIds: data.source_ids,
+        details: data.generation_details ? Object.freeze({...data.generation_details}) : null}
       this.resultHeadingTarget.textContent =
         this.text(this.syntheticValue ? "syntheticResultTitle" : "aiResultTitle")
       this.resultTextTarget.textContent =
@@ -1005,7 +1116,7 @@ export default class extends Controller {
         })
       // The diagnostics remain available on hover, not above the editor.
       if (this.hasSettingsTarget) {
-        this.settingsTarget.title = this.text("editSettings") + " · " +
+        this.settingsTarget.title = this.inspectorCopyValue.inspectorLabels.title + " · " +
           this.text("auditTooltip", {model: data.model, cost: data.cost_usd,
             count: data.source_ids.length})
       }

@@ -65,3 +65,17 @@
 @media(max-width:480px) {
   .sd-app .sd-chat-translation-settings__select .sd-ui-select {width:100%;flex:1 1 100%;}
 }
+
+/* Decorative language markers. Auto/blank have no national flag. */
+.sd-language-flag {display:inline-block;white-space:nowrap;vertical-align:baseline;margin-inline-end:.45em;font-family:"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji",sans-serif;font-weight:400;line-height:1;flex:none;}
+.sd-language-flag[data-language-flag="ru"]::before {content:"🇷🇺";}
+.sd-language-flag[data-language-flag="en"]::before {content:"🇬🇧";}
+.sd-language-flag[data-language-flag="hy"]::before {content:"🇦🇲";}
+.sd-language-flag[data-language-flag="es"]::before {content:"🇪🇸";}
+.sd-language-flag[data-language-flag="fr"]::before {content:"🇫🇷";}
+.sd-language-flag[data-language-flag="de"]::before {content:"🇩🇪";}
+.sd-language-flag[data-language-flag="pt"]::before {content:"🇵🇹";}
+.sd-language-flag[data-language-flag="uk"]::before {content:"🇺🇦";}
+.sd-language-flag[data-language-flag="ar"]::before {content:"🇸🇦";}
+.sd-language-flag[data-language-flag="zh"]::before {content:"🇨🇳";}
+.sd-language-flag[data-language-flag="ja"]::before {content:"🇯🇵";}

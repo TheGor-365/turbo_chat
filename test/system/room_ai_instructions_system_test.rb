@@ -24,7 +24,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
     login alice
     visit room_path(room, ui_locale: :en)
     fill_in "chat-text", with: "This chat message must stay unsent."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
     find(".sd-room-ai-instructions__summary").click
@@ -78,7 +78,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
       content: "Full original instructions.")
     login alice
     visit room_path(room, ui_locale: :en)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
     assert_field "room-ai-instruction-text-#{room.id}", with: ""
@@ -114,7 +114,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
       "private_#{[alice.id, bob.id].sort.join('_')}")
     login alice
     visit room_path(room, ui_locale: :en)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     # Room/recipient identity is now exclusive to the conversation header.
     # Instructions/Room sheets contain only actual settings.
@@ -143,7 +143,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
     click_button "Custom instruction templates"
     assert_selector ".sd-room-ai-instructions__history-entry", text: "Verified project brief"
     visit room_path(room, ui_locale: :en)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
     click_button "Custom instruction templates"
@@ -161,7 +161,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
       revision_number: 1, content: "Use proposal, no confirmed cost.")
     login bob
     visit room_path(group, ui_locale: :en)
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
     assert_selector ".sd-room-ai-instructions__textarea[readonly][hidden]", visible: :all
@@ -188,7 +188,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
     login alice
     visit room_path(source, ui_locale: :en)
     fill_in "chat-text", with: "Keep this chat draft unsent."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
 
@@ -211,7 +211,7 @@ class RoomAiInstructionsSystemTest < ApplicationSystemTestCase
 
     visit room_path(destination, ui_locale: :en)
     fill_in "chat-text", with: "Still unsent in second room."
-    click_button "Edit unsent message"
+    open_message_settings_from_launcher
     find("#ai-draft-panel .sd-workspace-tabs button[data-workspace-tab='instructions']").click
     assert_selector ".sd-room-ai-instructions__fold[open]"
     assert_field "room-ai-instruction-text-#{destination.id}", with: ""
