@@ -23,3 +23,7 @@ Free preview equals compiled dispatch and immutable receipt; valid signed result
 
 
 Regression checkpoint: independent selected-source + writing_overrides proof and explicit test Send, in-flight masked saved preference change, historical fingerprint formula and canonical delta ordering now covered by new tests; exact new CI pending. No claim of real provider semantic acceptance.
+
+
+### 2026-12-03 — UX5b.1 server CI PASS; UX5b.2a Answer Plan candidate
+9a26e60 all five workflows SUCCESS. Core server checked off; remaining test gate tracked separately. UX5b.2a candidate uses existing proven server contract and reuses the Quick Beautify Plan renderer with separate Answer memory state. Explicit apply/reset, inherited labels and flags; free preview/explicit generation delta, confirmation summary, returned receipt delta equality, clear on discard/send or unused mode switch and goal/consent invalidation. Candidate kept independently while human draft is typed. Browser synthetic regression covers saved active/Custom unchanged, separate Beautify and discard reset; no real provider/ledger/Send. Exact new CI pending. Manual/public remain open. Preview-to-dispatch signed fingerprint binding not introduced. Local QA remains 46231ff. No migration or production changes.

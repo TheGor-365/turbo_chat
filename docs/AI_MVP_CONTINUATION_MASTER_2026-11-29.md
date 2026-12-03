@@ -105,3 +105,6 @@ Latest continuation: UX5a engineering CI GREEN at 3ac01af; owner sync/UX4+UX5a a
 
 
 UX5b.1 server code and remaining regression cases are committed; inspect exact HEAD CI before UX5b.2. UX4/UX5a green code at 3ac01af, local acceptance pending, no repeat Custom or migration.
+
+
+Latest UX5b.1 core server exact 56fc907 CI GREEN; 9a26e60 all five workflows SUCCESS. UX5b.2a Answer UI candidate committed; inspect exact CI before local QA. Manual/public remains open, Custom accepted, no repeat migration.

@@ -257,6 +257,8 @@ ru:
           local: "Локальное редактирование и отображение"
         nextOptions: "Следующий Beautify"
         oneShotTitle: "Только для следующего Beautify"
+        answerOneShotTitle: "Только для следующего Answer"
+        answerOneShotHelp: "Разовые параметры этого ответа. Сохранённые настройки и Custom не меняются."
         oneShotHelp: "Разовые параметры этого черновика. Сохранённые настройки и Custom не меняются."
         oneShotInherit: "Использовать сохранённое"
         oneShotSaved: "Сохранено"

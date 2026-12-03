@@ -20,6 +20,7 @@ export default class extends Controller {
     this.planFullSources = null
     this.planSourceToken = null
     this.answerSelection = null
+    this.answerOverrides = Object.freeze({})
     this.pending = false
     this.goal = null
     this.access = null
@@ -77,7 +78,10 @@ export default class extends Controller {
     // already reviewed AI candidate or steal its separate Send.
     if (this.pending) ++this.epoch
     this.hidePlan()
-    if (this.editor().value.trim()) this.hideReadiness()
+    if (this.editor().value.trim()) {
+      this.hideReadiness()
+      if (!this.generated) this.answerOverrides = Object.freeze({})
+    }
     this.element.dataset.aiComposerMode =
       this.editor().value.trim() ? "beautify" : "answer"
     this.render()
@@ -85,6 +89,7 @@ export default class extends Controller {
 
   async refresh() {
     const epoch = ++this.epoch
+    const previousRevision = this.goal?.current_revision
     this.goal = null
     this.access = null
     this.render()
@@ -106,6 +111,9 @@ export default class extends Controller {
       this.goal = goal
       this.access = access
       if (this.generated && !access.ready) this.discard()
+      if (!access.ready || (previousRevision != null && previousRevision !== goal.current_revision)) {
+        this.answerOverrides = Object.freeze({})
+      }
       if (!access.ready || (this.answerSelection &&
           goal.current_revision !== this.answerSelection.goalRevision)) {
         this.answerSelection = null
@@ -157,8 +165,10 @@ export default class extends Controller {
     this.statusTarget.dataset.state = state
     const hint = !this.hasGenerateUrlValue ? "buttonHint" :
       (this.syntheticValue ? "syntheticButtonHint" : "paidButtonHint")
-    this.triggerTarget.title = this.text(hint) + " · " + label
-    this.triggerTarget.setAttribute("aria-label", this.text("button") + " · " + label)
+    const temporary = this.answerOverrideSummary()
+    const suffix = temporary ? " · " + temporary : ""
+    this.triggerTarget.title = this.text(hint) + " · " + label + suffix
+    this.triggerTarget.setAttribute("aria-label", this.text("button") + " · " + label + suffix)
     this.triggerTarget.dataset.state = state
     this.element.dataset.aiComposerMode =
       this.editor().value.trim() ? "beautify" : "answer"
@@ -252,7 +262,10 @@ export default class extends Controller {
       return
     }
     this.hideReadiness()
-    if (!window.confirm(this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend"))) return
+    const temporary = this.answerOverrideSummary()
+    const confirmation = this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend") +
+      (temporary ? "\n\n" + temporary : "")
+    if (!window.confirm(confirmation)) return
     await this.generate()
   }
 
@@ -496,24 +509,66 @@ export default class extends Controller {
     parent.append(button)
   }
 
-  // Optional request delta in the existing Plan, not another saved editor.
+  answerOverrideSummary() {
+    const entries = Object.entries(this.answerOverrides || {})
+    if (!entries.length || this.editor().value.trim()) return ""
+    const groups = {writing_style: "styles", language: "languages", tone: "tones"}
+    return this.inspectorCopyValue.answerOneShotTitle + ": " +
+      entries.map(([key, value]) => this.planOptionLabel(groups[key], value)).join(" · ")
+  }
+
+  answerOverridePayload() {
+    return Object.keys(this.answerOverrides).length ?
+      {writing_overrides: this.answerOverrides} : {}
+  }
+
+  canChangeAnswerOverrides() {
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.planSaving && !this.generated &&
+      !this.editor().value.trim() && this.goal?.configured && this.access?.ready
+  }
+
+  setAnswerOverrides(delta) {
+    if (!this.canChangeAnswerOverrides() || !delta || typeof delta !== "object") return false
+    const groups = {writing_style: "styles", language: "languages", tone: "tones"}
+    if (!Object.entries(delta).every(([key, value]) =>
+        Object.hasOwn(groups, key) && this.preferenceOptionsValue[groups[key]]?.some(item => item.id === value))) return false
+    this.answerOverrides = Object.freeze({...delta})
+    this.render()
+    return true
+  }
+
+  // Reuse one renderer for the two independent in-memory request owners.
   planBeautifyOverrides(parent, quick, copy) {
     if (!quick?.canChangeRequestOverrides()) return
-    const labels = quick.copyValue
+    this.planRequestOverrides(parent, {mode: "beautify", labels: quick.copyValue,
+      title: quick.copyValue.oneShotTitle, help: quick.copyValue.oneShotHelp,
+      delta: quick.requestOverrides, saved: quick.savedOptions(),
+      fields: [["preset", "styles", copy.preset], ["language", "languages", copy.language], ["tone", "tones", copy.tone]],
+      commit: delta => quick.setRequestOverrides(delta)})
+  }
+
+  planAnswerOverrides(parent, plan, copy) {
+    if (!this.canChangeAnswerOverrides()) return
+    const labels = this.inspectorCopyValue
+    this.planRequestOverrides(parent, {mode: "answer", labels,
+      title: labels.answerOneShotTitle, help: labels.answerOneShotHelp,
+      delta: this.answerOverrides, saved: plan.saved_writing_preferences || plan.writing_preferences,
+      fields: [["writing_style", "styles", copy.style], ["language", "languages", copy.language], ["tone", "tones", copy.tone]],
+      commit: delta => this.setAnswerOverrides(delta)})
+  }
+
+  planRequestOverrides(parent, {mode, labels, title, help, delta, saved, fields, commit}) {
     const details = this.planElement("details", "sd-ai-plan-task-details sd-ai-plan-one-shot")
-    details.open = Object.keys(quick.requestOverrides).length > 0
-    details.append(this.planElement("summary", "", labels.oneShotTitle),
-      this.planElement("p", "sd-ai-plan-tip", labels.oneShotHelp))
+    details.dataset.requestMode = mode
+    details.open = Object.keys(delta).length > 0
+    details.append(this.planElement("summary", "", title),
+      this.planElement("p", "sd-ai-plan-tip", help))
     const inputs = {}
-    const saved = quick.savedOptions()
-    for (const [key, group, label] of [
-      ["preset", "styles", copy.preset],
-      ["language", "languages", copy.language],
-      ["tone", "tones", copy.tone]
-    ]) {
+    for (const [key, group, label] of fields) {
       const row = this.planElement("div", "sd-ai-plan-one-shot__row")
       const select = this.planElement("select", "")
-      select.id = "sd-next-beautify-" + key
+      select.id = "sd-next-" + mode + "-" + key
       select.setAttribute("aria-label", label)
       select.dataset.controller = "ui-select"
       if (key === "language") select.setAttribute("data-language-select", "")
@@ -525,7 +580,7 @@ export default class extends Controller {
         option.value = item.id
         select.append(option)
       }
-      select.value = quick.requestOverrides[key] || ""
+      select.value = delta[key] || ""
       inputs[key] = select
       const caption = this.planElement("label", "", label)
       caption.htmlFor = select.id
@@ -543,16 +598,16 @@ export default class extends Controller {
     const apply = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotApply)
     const reset = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotReset)
     apply.type = reset.type = "button"
-    const commit = delta => {
-      if (!quick.setRequestOverrides(delta)) return
+    const applyDelta = value => {
+      if (!commit(value)) return
       // The previous preview is no longer valid. Don't display old compiled
       // settings if the new free preview fails or a response arrives late.
       this.planBodyTarget.replaceChildren()
       void this.reloadPlan()
     }
-    apply.addEventListener("click", () => commit(Object.fromEntries(
+    apply.addEventListener("click", () => applyDelta(Object.fromEntries(
       Object.entries(inputs).filter(([, input]) => input.value).map(([key, input]) => [key, input.value]))))
-    reset.addEventListener("click", () => commit({}))
+    reset.addEventListener("click", () => applyDelta({}))
     const actions = this.planElement("div", "sd-ai-plan-one-shot__actions")
     actions.append(apply, reset)
     details.append(actions)
@@ -629,6 +684,7 @@ export default class extends Controller {
       this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language), false, prefs.language)
       this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
       this.planMessageSettingsLink(settings, copy.openMessageSettings)
+      this.planAnswerOverrides(settings, plan, copy)
 
       const goal = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(goal, mode, plan, copy)
@@ -796,7 +852,7 @@ export default class extends Controller {
         if (!this.goal?.configured) throw new Error("goalMissing")
         if (!this.access?.ready) throw new Error("consentMissing")
         preview = {...preview, goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision}
+          expected_goal_revision: this.goal.current_revision, ...this.answerOverridePayload()}
         const selected = proposedSelection || this.answerSelection
         if (selected) {
           preview.source_token = selected.sourceToken
@@ -926,7 +982,7 @@ export default class extends Controller {
     const original = this.editor().value
     this.pending = true
     this.render()
-    this.discard()
+    this.discard({preserveOverrides: true})
     this.resultHeadingTarget.textContent = this.text("privacy")
     this.statusTarget.textContent = this.text("preparing")
     try {
@@ -936,7 +992,7 @@ export default class extends Controller {
           "X-CSRF-Token": csrf},
         body: JSON.stringify({preview: {mode: "answer", draft_text: original,
           goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision}})
+          expected_goal_revision: this.goal.current_revision, ...this.answerOverridePayload()}})
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "unavailable")
@@ -1098,7 +1154,11 @@ export default class extends Controller {
     this.setAiHeight(next)
   }
 
-  discard() {
+  discard({preserveOverrides = false} = {}) {
+    if (!preserveOverrides) {
+      this.answerOverrides = Object.freeze({})
+      if (this.planOpen && this.planKind === "prepared") this.hidePlan()
+    }
     this.generated = null
     if (this.hasInspectorTarget) {
       this.inspectorTarget.hidden = true
@@ -1127,6 +1187,7 @@ export default class extends Controller {
       this.resultTarget.hidden = true
       delete this.resultTarget.dataset.mode
     }
+    if (!preserveOverrides) this.render()
   }
 
   async generate() {
@@ -1136,9 +1197,11 @@ export default class extends Controller {
     const goalRevision = this.goal.current_revision
     const selection = this.answerSelection?.goalRevision === goalRevision ?
       {...this.answerSelection} : null
+    const overrides = this.answerOverridePayload()
     const epoch = ++this.epoch
     this.pending = true
-    this.discard()
+    this.discard({preserveOverrides: true})
+    this.hidePlan()
     this.render()
     this.statusTarget.textContent = this.text("generating")
     try {
@@ -1149,6 +1212,7 @@ export default class extends Controller {
         body: JSON.stringify({answer: {
           confirmed: "1", draft_text: "", goal_source: "room_instructions",
           expected_goal_revision: goalRevision, request_id: crypto.randomUUID(),
+          ...overrides,
           ...(selection ? {source_token: selection.sourceToken,
             selected_ids: selection.ids, reply_target_id: selection.targetId} : {})
         }})
@@ -1171,6 +1235,13 @@ export default class extends Controller {
       if (!this.syntheticValue &&
           (data.provider_called !== true || data.budget_reserved !== true)) {
         throw new Error("provider_unavailable")
+      }
+      if (overrides.writing_overrides) {
+        const returned = data.generation_details?.writing_overrides
+        if (!returned || Object.keys(returned).length !== Object.keys(overrides.writing_overrides).length ||
+            !Object.entries(overrides.writing_overrides).every(([key, value]) => returned[key] === value)) {
+          throw new Error("invalid_or_stale_input")
+        }
       }
       this.generated = {source: data.text, proof: data.provenance_token,
         goalRevision, sourceIds: data.source_ids,

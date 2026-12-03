@@ -740,6 +740,60 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "temporary Answer choices use free preview and synthetic receipt without persisting or leaking to Beautify" do
+    save_instruction
+    grant_all
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: @alice, room: @room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [active.attributes, custom.attributes]
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        find(".sd-ai-plan-one-shot[data-request-mode='answer'] > summary").click
+        {"writing_style" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+          find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+          find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+        end
+        click_button "Apply temporary choices"
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        within ".sd-ai-effective-plan__body" do
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Concise"
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Russian"
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Warm"
+        end
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 1, @room.messages.count
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
+        find(".sd-ai-answer-settings").click
+        assert_selector "[data-answer-generation-field=writing_language]", text: /Russian|ru/
+        assert_button "Send test answer", disabled: false
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        fill_in "chat-text", with: "A separate human draft."
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional Client Reply"
+        assert_no_selector ".sd-ai-plan-one-shot[data-request-mode='answer']", visible: :all
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        find(".sd-ai-answer-discard").click
+        fill_in "chat-text", with: ""
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "English"
+        assert_selector ".sd-ai-plan-one-shot[data-request-mode='answer']:not([open])"
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        assert_equal 1, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+      end
+    end
+  end
+
   test "completed Answer inspector stays read-only and stale settings require discard" do
     save_instruction
     grant_all

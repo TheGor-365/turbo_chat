@@ -257,6 +257,8 @@ es:
           local: "Edición y visualización locales"
         nextOptions: "Siguiente Beautify"
         oneShotTitle: "Solo para el siguiente Beautify"
+        answerOneShotTitle: "Solo para el siguiente Answer"
+        answerOneShotHelp: "Opciones temporales de esta respuesta. Los ajustes guardados y Custom no cambian."
         oneShotHelp: "Opciones temporales de este borrador. Los ajustes guardados y Custom no cambian."
         oneShotInherit: "Usar valor guardado"
         oneShotSaved: "Guardado"

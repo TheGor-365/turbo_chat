@@ -257,6 +257,8 @@ hy:
           local: "Տեղային խմբագրում և ցուցադրում"
         nextOptions: "Հաջորդ Beautify"
         oneShotTitle: "Միայն հաջորդ Beautify-ի համար"
+        answerOneShotTitle: "Միայն հաջորդ Answer-ի համար"
+        answerOneShotHelp: "Այս պատասխանի ժամանակավոր ընտրություններն են։ Պահված կարգավորումներն ու Custom-ը չեն փոխվում։"
         oneShotHelp: "Այս սևագրի ժամանակավոր ընտրություններն են։ Պահված կարգավորումներն ու Custom-ը չեն փոխվում։"
         oneShotInherit: "Օգտագործել պահվածը"
         oneShotSaved: "Պահված"

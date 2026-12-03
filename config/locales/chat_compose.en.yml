@@ -257,6 +257,8 @@ en:
           local: "Local editing and display"
         nextOptions: "Next Beautify"
         oneShotTitle: "For next Beautify only"
+        answerOneShotTitle: "For next Answer only"
+        answerOneShotHelp: "Temporary choices for this Answer. Saved writing preferences and Custom stay unchanged."
         oneShotHelp: "Temporary choices for this draft. Saved writing preferences and Custom stay unchanged."
         oneShotInherit: "Use saved value"
         oneShotSaved: "Saved"
