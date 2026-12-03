@@ -58,8 +58,7 @@ class UnifiedToggleSystemTest < ApplicationSystemTestCase
     click_button "Room settings"
     find("#ai-room-settings .sd-room-settings-fold--translation > summary").click
     assert_toggle_style "input[data-incoming-translation-target='toggle']"
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    assert_toggle_style "input[data-simple-chat-target='detailToggle']"
+    assert_no_selector "input[data-simple-chat-target='detailToggle']", visible: :all
     # Paid context tasks are feature-flag gated; a disabled development setup
     # must not render their consent control or allow a provider request.
     assert_no_selector "input[data-ai-draft-target='briefSpendConsent']", visible: :all

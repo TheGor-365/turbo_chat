@@ -273,11 +273,10 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       login_as(alice)
       visit room_path(room)
-      # Keep this permission-refresh test in user-enabled Detailed mode.
+      # Consent refresh must work without the retired presentation mode.
       open_message_settings_from_launcher
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
-      find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-      find("input[data-simple-chat-target='detailToggle']").check
+      assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
       click_button "Close writing settings"
       # Consent state remains controller-owned; the composer no longer opens
       # a second status dropdown. Visible consent controls live in Room settings.
