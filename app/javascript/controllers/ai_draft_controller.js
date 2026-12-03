@@ -1427,6 +1427,7 @@ export default class extends Controller {
     ++this.manualPreviewEpoch
     this.manualPreviewSnapshot = null
     if (!this.hasManualPreviewTarget) return
+    this.cancelPreviewEntrance(this.manualPreviewTarget)
     this.manualPreviewTarget.hidden = true
     this.manualPreviewStatusTarget.textContent = ""
     this.manualPreviewDraftTarget.textContent = ""
@@ -1489,6 +1490,7 @@ export default class extends Controller {
       renderPromptTree(this.manualPreviewRulesTarget, provider.request_metadata, copy)
       this.manualPreviewTarget.hidden = false
       this.manualPreviewStatusTarget.textContent = copy.manualPreviewReady
+      this.animatePreviewEntrance(this.manualPreviewTarget)
     } catch (_) {
       if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
           key !== this.manualPreviewKey()) return
@@ -2185,14 +2187,39 @@ export default class extends Controller {
     this.evidenceReviewTarget.hidden = false
   }
 
+  // Entrance is purely visual: no delayed visibility or focus changes, so
+  // a stale animation can never reopen an invalidated preview.
+  cancelPreviewEntrance(panel) {
+    panel.getAnimations?.().filter(animation => animation.id === "sd-preview-entrance")
+      .forEach(animation => animation.cancel())
+  }
+
+  animatePreviewEntrance(panel, fromHeight = 0) {
+    this.cancelPreviewEntrance(panel)
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        typeof panel.animate !== "function") return
+    const height = panel.getBoundingClientRect().height
+    if (height <= fromHeight + 0.5) return
+    const animation = panel.animate([
+      {height: fromHeight + "px", minHeight: "0px", boxSizing: "border-box",
+        overflow: "hidden", opacity: fromHeight ? 1 : 0, transform: "translateY(5px)"},
+      {height: height + "px", minHeight: "0px", boxSizing: "border-box",
+        overflow: "hidden", opacity: 1, transform: "translateY(0px)"}
+    ], {duration: 240, easing: "cubic-bezier(.2,.75,.2,1)"})
+    animation.id = "sd-preview-entrance"
+  }
+
   previewLocalDraft() {
     if (this.panelTarget.hidden || !this.valid(this.editorTarget.value)) return
+    const entering = this.previewTarget.hidden || !this.previewTarget.open
+    const fromHeight = this.previewTarget.hidden ? 0 : this.previewTarget.getBoundingClientRect().height
     if (this.previewKind) {
       this.previewTarget.open = true
       this.renderPreview()
     } else {
       this.preparePreview("draft", {})
     }
+    if (entering) this.animatePreviewEntrance(this.previewTarget, fromHeight)
     this.setStatus("Local formatted preview · Not sent. Apply and Send are separate.")
   }
 
@@ -2277,6 +2304,7 @@ export default class extends Controller {
       this.structuredReviewTarget.replaceChildren()
     }
     if (!this.hasPreviewTarget) return
+    this.cancelPreviewEntrance(this.previewTarget)
     this.previewTarget.hidden = true
     this.previewTarget.open = false
     this.previewBodyTarget.replaceChildren()

@@ -158,6 +158,44 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "local formatted preview has a bounded entrance and preserves the unsent draft" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    original = "Review the quantity validation before estimating the work."
+    reservations = AiUsageReservation.count
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      login_as_owner(alice)
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      open_message_settings_from_launcher
+      page.execute_script(<<~JS)
+        window.__previewEntrances = []
+        const nativeAnimate = Element.prototype.animate
+        const nativeMatchMedia = window.matchMedia.bind(window)
+        window.matchMedia = query => query === "(prefers-reduced-motion: reduce)" ?
+          {matches: false} : nativeMatchMedia(query)
+        Element.prototype.animate = function(frames, options) {
+          if (this.matches("[data-ai-draft-target=preview]")) {
+            window.__previewEntrances.push({frames, options})
+          }
+          return nativeAnimate.call(this, frames, options)
+        }
+      JS
+      click_button "Preview locally"
+      assert_selector ".sd-ai-deliverable-preview[open]:not([hidden]) .sd-ai-deliverable-preview__body", text: original
+      entry = page.evaluate_script("window.__previewEntrances[0]")
+      assert_equal 240, entry.fetch("options").fetch("duration")
+      assert_equal "0px", entry.fetch("frames").first.fetch("height")
+      assert_equal 1, entry.fetch("frames").last.fetch("opacity")
+      assert_field "Editable working copy", with: original
+      assert_field "chat-text", with: original
+      assert_button "Apply to message", disabled: true
+      assert_equal 0, room.messages.count
+      assert_equal reservations, AiUsageReservation.count
+    end
+  end
+
   test "manual free preview compiles the working copy and late generation cannot overwrite a reopened editor" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
