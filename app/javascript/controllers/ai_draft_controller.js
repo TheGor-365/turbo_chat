@@ -1457,7 +1457,8 @@ export default class extends Controller {
     this.manualPreviewSnapshot = key
     const draft = this.editorTarget.value
     const options = this.manualRequestOptions()
-    const copy = JSON.parse(this.element.dataset.quickBeautifyCopy || "{}")
+    // Stimulus value attributes include the -value suffix in dataset.
+    const copy = JSON.parse(this.element.dataset.quickBeautifyCopyValue || "{}")
     this.manualPreviewStatusTarget.textContent = copy.manualPreviewChecking
     try {
       const response = await fetch(url, {

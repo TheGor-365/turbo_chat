@@ -50,6 +50,67 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
     assert_no_selector "#message_#{deleted.id}", wait: 10
     assert_current_path room_path(room), ignore_query: true
   end
+  test "manual sync during an older in-flight sync queues a fresh reaction snapshot" do
+    jack, eric = users(:one), users(:two)
+    room = Room.create!(name: "queued-reaction-sync-#{SecureRandom.hex(4)}")
+    room.joinables.create!(user: jack)
+    room.joinables.create!(user: eric)
+    message = room.messages.create!(user: jack, body: "Queued reaction recovery")
+    Capybara.current_session.reset!
+    visit root_path
+    page.driver.browser.manage.delete_all_cookies
+    visit new_user_session_path
+    assert_field "Email", wait: 10
+    fill_in "Email", with: eric.email
+    fill_in "Password", with: "test-password-123"
+    click_button "Log in"
+    assert_current_path root_path, ignore_query: true, wait: 10
+    visit room_path(room)
+    assert_selector "#message_#{message.id}", text: "Queued reaction recovery", wait: 15
+    assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]",
+      visible: :all, wait: 15
+    assert_selector "[data-realtime-health-target='syncButton'][aria-busy='false']", visible: :all, wait: 15
+
+    page.execute_script(<<~JS)
+      const source = document.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      source.remove()
+      const nativeFetch = window.fetch.bind(window)
+      const root = document.querySelector("[data-realtime-health-sync-url-value]")
+      const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
+      window.__recoveryReads = 0
+      window.fetch = async (url, options) => {
+        if (new URL(url, location.origin).pathname !== endpoint) return nativeFetch(url, options)
+        const read = ++window.__recoveryReads
+        const response = await nativeFetch(url, options)
+        if (read === 1) {
+          // Capture an actual server response BEFORE the reaction is written.
+          // Hold only its delivery to simulate the in-flight older read.
+          return new Promise(resolve => {
+            window.__releaseOlderSync = () => resolve(response)
+            root.dataset.testOlderSyncReady = "true"
+          })
+        }
+        return response
+      }
+      // Trigger the normal background entrypoint, without a manual click.
+      window.dispatchEvent(new Event("online"))
+    JS
+    assert_selector "[data-test-older-sync-ready='true']", visible: :all, wait: 10
+    message.message_reactions.create!(user: jack, emoji: "👍")
+    assert_no_selector "#message_#{message.id} .reaction-chip"
+    click_button "Conversation tools"
+    assert_button "Sync messages", disabled: false
+    click_button "Sync messages"
+    click_button "Conversation tools"
+    click_button "Sync messages"
+    assert_equal 1, page.evaluate_script("window.__recoveryReads")
+    page.execute_script("window.__releaseOlderSync()")
+    assert_selector "#message_#{message.id} .reaction-chip[aria-label='React 👍']", wait: 15
+    assert_selector "[data-realtime-health-target='syncButton'][aria-busy='false']", visible: :all, wait: 10
+    assert_equal 2, page.evaluate_script("window.__recoveryReads")
+    assert_current_path room_path(room), ignore_query: true
+  end
+
   test "reactions missed during disconnected room stream reconcile after HTTP sync" do
     jack, eric = users(:one), users(:two)
     room = Room.create!(name: "reaction-reconnect-#{SecureRandom.hex(4)}")

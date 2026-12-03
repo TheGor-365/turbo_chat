@@ -194,6 +194,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       click_button "Preview next manual edit (free)"
       assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
       assert_selector ".sd-ai-manual-preview-draft", exact_text: working
+      assert_selector ".sd-ai-manual-request-preview [data-prompt-section=task]"
+      assert_selector ".sd-ai-manual-request-preview [data-prompt-section=language]"
+      assert_selector ".sd-ai-manual-request-preview [data-prompt-section=tone]"
+      assert_equal 1, page.evaluate_script("window.__manualPreviewCalls.length")
       assert_equal 0, page.evaluate_script("window.__manualGenerationCalls.length")
       assert_equal 0, AiUsageReservation.count
       click_button "Shorten with AI"
