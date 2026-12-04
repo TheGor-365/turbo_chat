@@ -45,7 +45,6 @@ ru:
       reload: "Загрузить заново"
       preview: "Предпросмотр"
       apply: "Применить к сообщению"
-      apply_translation: "Применить перевод"
       send_manual: "Отправка только вручную."
       polish_clarity: "Ясность текста"
       professional_client_reply: "Ответ клиенту"
