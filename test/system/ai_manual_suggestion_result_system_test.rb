@@ -313,7 +313,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_selector "[data-ai-draft-target=translationPreviewStatus]", text: "Prepared locally", wait: 10
       assert_selector ".sd-ai-translation-request-preview pre", exact_text: working
       assert_selector ".sd-ai-translation-request-preview [data-prompt-section=task]"
-      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language]", text: "Spanish"
+      assert_selector "[data-ai-draft-target=translationPreviewFacts]", text: "Español"
+      find(".sd-ai-translation-request-preview [data-prompt-section=language] > summary").click
+      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language][open] .sd-prompt-tree__exact",
+        exact_text: "Target language: Spanish."
       assert_no_selector ".sd-ai-translation-request-preview [data-prompt-section=tone]"
       payload = page.evaluate_script("window.__translationPreviewCalls[0]")
       assert_equal({"mode" => "beautify", "working_copy" => true, "draft_text" => working,
@@ -332,7 +335,11 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector ".sd-ai-translation-request-preview:not([hidden])"
       page.execute_script("window.__holdTranslationPreview = false")
       click_button "Preview translation (free)"
-      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language]", text: "Russian", wait: 10
+      assert_selector "[data-ai-draft-target=translationPreviewStatus]", text: "Prepared locally", wait: 10
+      assert_selector "[data-ai-draft-target=translationPreviewFacts]", text: "Русский"
+      find(".sd-ai-translation-request-preview [data-prompt-section=language] > summary").click
+      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language][open] .sd-prompt-tree__exact",
+        exact_text: "Target language: Russian."
       assert_equal "ru", page.evaluate_script("window.__translationPreviewCalls[2].target_locale")
       assert_equal 0, page.evaluate_script("window.__translationPaidCalls")
       assert_field "chat-text", with: original
