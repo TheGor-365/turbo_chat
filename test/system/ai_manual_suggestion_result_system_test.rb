@@ -14,10 +14,28 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
   end
 
-  def review_then_generate(label, translation: false)
-    click_button label
+  # Prepared status is rendered before the bounded height entrance ends.
+  # Wait for real browser animation completion before clicking the relocated
+  # action, rather than sleeping or repeating a potentially billable click.
+  def await_prepared_review(translation: false)
     prefix = translation ? "translation" : "manual"
     assert_selector "[data-ai-draft-target=#{prefix}PreviewStatus]", text: "Prepared locally", wait: 10
+    assert_selector "[data-ai-draft-target=#{prefix}Preview]:not([hidden])", wait: 10 do
+      page.evaluate_script(<<~JS)
+        (() => {
+          const panel = document.querySelector("[data-ai-draft-target=#{prefix}Preview]")
+          return panel && panel.getBoundingClientRect().height > 0 &&
+            !panel.getAnimations().some(animation => animation.id === "sd-preview-entrance" &&
+              (animation.pending || animation.playState === "running"))
+        })()
+      JS
+    end
+  end
+
+  def review_then_generate(label, translation: false)
+    click_button label
+    await_prepared_review(translation: translation)
+    assert_button label, disabled: false
     click_button label
   end
 
@@ -49,7 +67,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel .sd-ai-manual-generate .sd-ai-consent-note"
       assert_selector "#ai-draft-panel .sd-ai-policy-card--cost li", text: /Each paid action is explicit/, visible: :all
       click_button "Improve with AI"
-      assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
+      await_prepared_review
       assert_equal 0, page.evaluate_script("window.__grokFakeCalls")
       assert_equal 0, AiUsageReservation.count
       click_button "Improve with AI"
@@ -385,9 +403,9 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       writing_style: "technical_summary", language: "hy", tone: "technical")
     before = [active.attributes, custom.attributes]
     reservations = AiUsageReservation.count
-    original = "Please review the order."
-    translated = "Revise el pedido."
-    revised = "Проверьте заказ, пожалуйста."
+    original = "Eric, please investigate why quantity 2 disappears during parameter filtering. The production cause is unconfirmed. The proposed USD 1,200 budget is not approved."
+    translated = "Eric, por favor investiga por qué la cantidad 2 desaparece durante el filtrado de parámetros. La causa en producción no está confirmada. El presupuesto propuesto de 1.200 USD no está aprobado."
+    revised = "Эрик, проверь, почему количество 2 теряется при фильтрации параметров. Причина в production не подтверждена. Бюджет 1 200 USD не согласован."
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       login_as_owner(alice)
       visit room_path(room)
@@ -395,9 +413,17 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__manualCalls = []
+        window.__reviewCalls = []
         const originalFetch = window.fetch.bind(window)
-        const endpoint = document.querySelector(".msg-form").dataset.aiDraftGenerateUrl
+        const form = document.querySelector(".msg-form")
+        const endpoint = form.dataset.aiDraftGenerateUrl
         window.fetch = async (url, options) => {
+          if (String(url).includes(form.dataset.aiDraftWorkingPreviewUrl)) {
+            const response = await originalFetch(url, options)
+            const data = await response.clone().json()
+            window.__reviewCalls.push({input: JSON.parse(options.body).preview, data})
+            return response
+          }
           if (!String(url).includes(endpoint)) return originalFetch(url, options)
           window.__manualCalls.push(JSON.parse(options.body).draft)
           return {ok: true, json: async () => ({
@@ -443,15 +469,35 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Español").click
       assert_equal "es", page.evaluate_script("document.querySelector('#ai-draft-target-locale').value")
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
-      review_then_generate("Translate with AI", translation: true)
+      click_button "Translate with AI"
+      await_prepared_review(translation: true)
+      assert_equal 0, page.evaluate_script("window.__manualCalls.length")
+      assert_equal 1, page.evaluate_script("window.__reviewCalls.length")
+      assert_button "Translate with AI", disabled: false
+      click_button "Translate with AI"
       assert_field "Editable working copy", with: translated
       payload = page.evaluate_script("window.__manualCalls[0]")
+      translation_review = page.evaluate_script("window.__reviewCalls[0].data")
+      assert_equal translation_review.fetch("prepared_request_id"), payload.fetch("request_id")
+      assert_equal translation_review.fetch("prepared_review_token"), payload.fetch("prepared_review_token")
       assert_equal ["translate_preserving_tone", "es"], payload.values_at("preset_id", "target_locale")
       refute payload.key?("writing_language")
       refute payload.key?("writing_tone")
-      review_then_generate("Shorten with AI")
+      click_button "Shorten with AI"
+      await_prepared_review
+      assert_equal 1, page.evaluate_script("window.__manualCalls.length")
+      assert_equal 2, page.evaluate_script("window.__reviewCalls.length")
+      review = page.evaluate_script("window.__reviewCalls[1]")
+      assert_equal translated, review.fetch("input").fetch("draft_text")
+      assert_button "Shorten with AI", disabled: false
+      click_button "Shorten with AI"
+      assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Suggested edit/
+      assert_equal 2, page.evaluate_script("window.__manualCalls.length")
       assert_field "Editable working copy", with: revised
       payload = page.evaluate_script("window.__manualCalls[1]")
+      assert_equal review.fetch("data").fetch("prepared_request_id"), payload.fetch("request_id")
+      assert_equal review.fetch("data").fetch("prepared_review_token"), payload.fetch("prepared_review_token")
+      refute_equal translation_review.fetch("prepared_request_id"), payload.fetch("request_id")
       assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
       refute payload.key?("target_locale")
       assert_equal "", page.evaluate_script("document.querySelector('#sd-manual-preset').value")
