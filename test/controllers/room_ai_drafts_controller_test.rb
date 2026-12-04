@@ -26,16 +26,43 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
       prepared_review_token: data.fetch("prepared_review_token"))}
   end
 
-  test "draft endpoint rejects absent or malformed review before creating generation service" do
+  # Each case gets an independent test/cache setup and respects the
+  # production ingress limit of two requests per fixed 60-second window.
+  {
+    "absent or empty" => [nil, ""],
+    "blank or oversized" => [" ", "x" * 4097],
+    "object or array" => [{"token" => "forged"}, ["forged"]]
+  }.each do |label, tokens|
+    test "draft endpoint rejects #{label} review before creating generation service" do
+      sign_in @alice
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
+          assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+            tokens.each do |token|
+              draft = params_for.fetch(:draft)
+              draft[:prepared_review_token] = token unless token.nil?
+              post generate_room_ai_draft_path(@room), params: {draft: draft}, as: :json
+              assert_response :unprocessable_entity
+            end
+          end
+        end
+      end
+    end
+  end
+
+  test "invalid draft reviews still consume the ingress rate limit without spending" do
     sign_in @alice
-    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
-      AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
-        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
-          [nil, "", " ", {"token" => "forged"}, ["forged"], "x" * 4097].each do |token|
-            draft = params_for.fetch(:draft)
-            draft[:prepared_review_token] = token unless token.nil?
-            post generate_room_ai_draft_path(@room), params: {draft: draft}, as: :json
-            assert_response :unprocessable_entity
+    travel_to(Time.current.beginning_of_minute + 1.second) do
+      AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
+          assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+            2.times do
+              post generate_room_ai_draft_path(@room), params: params_for, as: :json
+              assert_response :unprocessable_entity
+            end
+            post generate_room_ai_draft_path(@room), params: params_for, as: :json
+            assert_response :too_many_requests
+            assert_equal "60", response.headers["Retry-After"]
           end
         end
       end
