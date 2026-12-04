@@ -20,10 +20,9 @@ class RoomAiDraftsController < ApplicationController
         (!envelope[:context_token].is_a?(String) || envelope[:context_token].blank?)
       raise AiWorkspace::Errors::InvalidSelection, "Invalid context preview token."
     end
-    if envelope.key?(:prepared_review_token) &&
-        (!envelope[:prepared_review_token].is_a?(String) ||
-          !envelope[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES) ||
-          envelope[:prepared_review_token].blank?)
+    unless envelope[:prepared_review_token].is_a?(String) &&
+        envelope[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES) &&
+        envelope[:prepared_review_token].present?
       raise AiWorkspace::Errors::InvalidSelection, "Invalid prepared review token."
     end
     draft = envelope.permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token, :prepared_review_token)
@@ -44,7 +43,7 @@ class RoomAiDraftsController < ApplicationController
       confirmed: draft[:consent], target_locale: draft[:target_locale],
       writing_language: draft[:writing_language], writing_tone: draft[:writing_tone],
       context_snapshot: context_snapshot,
-      **(draft.key?(:prepared_review_token) ? { prepared_review_token: draft[:prepared_review_token] } : {})
+      prepared_review_token: draft[:prepared_review_token]
     )
     unchanged = result.text == draft[:text]
     receipt = result.context_receipt

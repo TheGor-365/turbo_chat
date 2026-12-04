@@ -15,6 +15,33 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
       consent: "1", request_id: SecureRandom.uuid } }
   end
 
+  def review_draft(payload)
+    draft = payload.fetch(:draft)
+    post room_ai_generation_input_preview_path(@room), params: {preview: {
+      mode: "beautify", draft_text: draft.fetch(:text), preset_id: draft.fetch(:preset_id)
+    }}, as: :json
+    assert_response :success
+    data = response.parsed_body
+    {draft: draft.merge(request_id: data.fetch("prepared_request_id"),
+      prepared_review_token: data.fetch("prepared_review_token"))}
+  end
+
+  test "draft endpoint rejects absent or malformed review before creating generation service" do
+    sign_in @alice
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          [nil, "", " ", {"token" => "forged"}, ["forged"], "x" * 4097].each do |token|
+            draft = params_for.fetch(:draft)
+            draft[:prepared_review_token] = token unless token.nil?
+            post generate_room_ai_draft_path(@room), params: {draft: draft}, as: :json
+            assert_response :unprocessable_entity
+          end
+        end
+      end
+    end
+  end
+
   test "no secret or switch means no generated text even for an authorized member" do
     sign_in @alice
     assert_no_difference "Message.count" do
@@ -45,7 +72,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     original = Message.count
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       post generate_room_ai_draft_path(@room), params: {
-        draft: params_for.fetch(:draft).merge(preset_id: "translate_preserving_tone")
+        draft: params_for.fetch(:draft).merge(preset_id: "translate_preserving_tone", prepared_review_token: "invalid-review")
       }
     end
     assert_response :unprocessable_entity
@@ -64,7 +91,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:new, -> { fake }) do
         assert_no_difference "Message.count" do
-          post generate_room_ai_draft_path(@room), params: original
+          post generate_room_ai_draft_path(@room), params: review_draft(original)
         end
         assert_response :success
         assert_equal "unchanged", response.parsed_body.fetch("outcome")
@@ -86,7 +113,7 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:new, -> { fake }) do
         assert_no_difference "Message.count" do
-          post generate_room_ai_draft_path(@room), params: params_for
+          post generate_room_ai_draft_path(@room), params: review_draft(params_for)
         end
         assert_response :success
         assert_equal "changed", response.parsed_body.fetch("outcome")

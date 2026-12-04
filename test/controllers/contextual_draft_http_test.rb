@@ -24,10 +24,12 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
     response.parsed_body
   end
 
-  def generate(token, text = @draft)
+  def generate(plan, text = @draft, **overrides)
     post generate_room_ai_draft_path(@room), params: {
       draft: {text: text, preset_id: "polish_clarity", consent: "1",
-        request_id: SecureRandom.uuid, context_token: token}
+        request_id: plan.fetch("prepared_request_id"),
+        prepared_review_token: plan.fetch("prepared_review_token"),
+        context_token: plan.fetch("context_token")}.merge(overrides)
     }, as: :json
   end
 
@@ -65,7 +67,11 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
         assert_equal false, plan.fetch("budget_reserved")
         assert_empty calls
         assert_not File.exist?(path)
-        generate(plan.fetch("context_token"))
+        generate(plan, prepared_review_token: nil)
+        assert_response :unprocessable_entity
+        assert_empty calls
+        assert_not File.exist?(path)
+        generate(plan)
         assert_response :success
         result = response.parsed_body
         assert_equal "changed", result.fetch("outcome")
@@ -85,11 +91,11 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
 
   test "changed draft and revoked consent reject preview token before provider or budget" do
     with_fake_transport do |calls, path|
-      token = preview.fetch("context_token")
-      generate(token, @draft + " Revised.")
+      plan = preview
+      generate(plan, @draft + " Revised.")
       assert_response :unprocessable_entity
       @grant.revoke!
-      generate(token)
+      generate(plan)
       assert_response :unprocessable_entity
       assert_empty calls
       assert_not File.exist?(path)
@@ -101,9 +107,12 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:new, -> { flunk "Generation must not be reached" }) do
         assert_no_difference ["Message.count", "AiUsageReservation.count"] do
-          generate({unexpected: "token"})
+          # Well-formed review field cannot mask malformed context intent.
+          plan = {"prepared_request_id" => SecureRandom.uuid,
+            "prepared_review_token" => "invalid-review", "context_token" => nil}
+          generate(plan, context_token: {unexpected: "token"})
           assert_response :unprocessable_entity
-          generate(["token"])
+          generate(plan, context_token: ["token"])
           assert_response :unprocessable_entity
         end
       end

@@ -1,8 +1,10 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/prepared_draft_review_fixture"
 require "tmpdir"
 
 class AiManualDraftGenerationTest < ActiveSupport::TestCase
+  include PreparedDraftReviewFixture
   class FakeXai
     attr_reader :seen
     def generate!(prepared)
@@ -29,9 +31,9 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
 
       AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-test-only-no-real-key") do
-          result = service.call(actor: @alice, room: @room,
+          result = service.call(**signed_draft_args(actor: @alice, room: @room,
             draft_text: "A safe dummy text.", preset_id: "polish_clarity",
-            request_id: SecureRandom.uuid, confirmed: "1")
+            request_id: SecureRandom.uuid, confirmed: "1"))
           assert_equal "A polished test sentence.", result.text
           assert_equal "own_draft", fake.seen.source
           assert_equal 500_000, result.cost_ticks
@@ -79,9 +81,9 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
       count = Message.count
       AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-test-only-no-real-key") do
-          service.call(actor: @alice, room: @room,
+          service.call(**signed_draft_args(actor: @alice, room: @room,
             draft_text: "Safe synthetic translation.", preset_id: "translate_preserving_tone",
-            target_locale: "es", request_id: SecureRandom.uuid, confirmed: "1")
+            target_locale: "es", request_id: SecureRandom.uuid, confirmed: "1"))
         end
       end
       assert_equal "translate", fake.seen.operation
@@ -141,8 +143,8 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
           end
           assert_not File.exist?(path)
           assert_nil fake.seen
-          assert_equal "A polished test sentence.", service.call(**args,
-            actor: @bob, request_id: SecureRandom.uuid).text
+          assert_equal "A polished test sentence.", service.call(**signed_draft_args(
+            args.merge(actor: @bob, request_id: SecureRandom.uuid))).text
         end
       end
     end
@@ -161,16 +163,16 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
         preset_id: "polish_clarity", confirmed: "1"}
       AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-test-only-no-real-key") do
-          service.call(**args, request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(args.merge(request_id: SecureRandom.uuid)))
           assert_raises(AiWorkspace::Errors::BudgetExceeded) do
-            service.call(**args, request_id: SecureRandom.uuid)
+            service.call(**signed_draft_args(args.merge(request_id: SecureRandom.uuid)))
           end
           assert_equal 1, calls
           assert_equal 1, JSON.parse(File.read(path)).fetch("entries").size
-          service.call(**args.merge(writing_tone: "professional"), request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(args.merge(writing_tone: "professional", request_id: SecureRandom.uuid)))
           assert_equal 2, calls
           now += 61
-          service.call(**args, request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(args.merge(request_id: SecureRandom.uuid)))
           assert_equal 3, calls
           assert_not_includes File.read(path), args.fetch(:draft_text)
         end
@@ -210,13 +212,14 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
         AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
           ENV.stub(:fetch, "xai-test-only-no-real-key") do
             assert_no_difference "Message.count" do
-              result = service.call(**args, request_id: SecureRandom.uuid)
+              reviewed = signed_draft_args(args.merge(request_id: SecureRandom.uuid))
+              result = service.call(**reviewed)
               assert_equal [source.id], result.source_ids
               assert_equal 500_000, result.cost_ticks
-            end
-            grant.revoke!
-            assert_raises(AiWorkspace::Errors::InvalidSelection) do
-              service.call(**args, request_id: SecureRandom.uuid)
+              grant.revoke!
+              assert_raises(AiWorkspace::Errors::InvalidSelection) do
+                service.call(**reviewed)
+              end
             end
           end
         end
@@ -250,9 +253,9 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
           ENV.stub(:fetch, "xai-test-only-no-real-key") do
             assert_no_difference "Message.count" do
               assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
-                service.call(actor: @alice, room: @room, draft_text: draft,
+                service.call(**signed_draft_args(actor: @alice, room: @room, draft_text: draft,
                   preset_id: "polish_clarity", request_id: SecureRandom.uuid,
-                  confirmed: "1", context_snapshot: snapshot)
+                  confirmed: "1", context_snapshot: snapshot))
               end
             end
           end
@@ -277,7 +280,7 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
         assert_no_difference "Message.count" do
           Net::HTTP.stub(:start, ->(*_args, **_options, &_block) { raise Net::OpenTimeout }) do
             assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
-              service.call(**args, request_id: SecureRandom.uuid)
+              service.call(**signed_draft_args(args.merge(request_id: SecureRandom.uuid)))
             end
           end
           first = AiUsageReservation.order(:id).last
@@ -287,8 +290,8 @@ class AiManualDraftGenerationTest < ActiveSupport::TestCase
 
           Net::HTTP.stub(:start, ->(*_args, **_options, &block) { block.call(connection) }) do
             assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
-              service.call(**args.merge(draft_text: "Different safe synthetic draft."),
-                request_id: SecureRandom.uuid)
+              service.call(**signed_draft_args(args.merge(draft_text: "Different safe synthetic draft.",
+                request_id: SecureRandom.uuid)))
             end
           end
           second = AiUsageReservation.order(:id).last

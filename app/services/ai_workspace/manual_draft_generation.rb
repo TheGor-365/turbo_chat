@@ -47,20 +47,18 @@ module AiWorkspace
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
-      # Compatibility during the staged client migration: supplied receipts
-      # are enforced, but existing clients without one still use the legacy
-      # path. Do not declare the shared spend gate closed until mandatory.
+      # Every explicit draft operation must present the server-issued review.
+      # Keep the gate here as well as at HTTP ingress: internal callers may
+      # not bypass it. Consent, context selection and budget remain separate.
       verify_review = lambda do
-        unless prepared_review_token.nil?
-          if context_snapshot
-            PreparedSpendReview.verify_contextual_draft!(token: prepared_review_token,
-              actor: actor, room: room, prepared: prepared, snapshot: context_snapshot,
-              request_id: request_id, personal_revision: personal_revision)
-          else
-            PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
-              actor: actor, room: room, prepared: prepared, request_id: request_id,
-              personal_revision: personal_revision)
-          end
+        if context_snapshot
+          PreparedSpendReview.verify_contextual_draft!(token: prepared_review_token,
+            actor: actor, room: room, prepared: prepared, snapshot: context_snapshot,
+            request_id: request_id, personal_revision: personal_revision)
+        else
+          PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
+            actor: actor, room: room, prepared: prepared, request_id: request_id,
+            personal_revision: personal_revision)
         end
       end
       verify_review.call
