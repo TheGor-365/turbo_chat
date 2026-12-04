@@ -899,6 +899,7 @@ export default class extends Controller {
     try {
       let quick = null
       let quickKey = null
+      let quickOptions = null
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
         if (!this.goal || !this.access) await this.refresh({preserveReview: true})
@@ -912,6 +913,7 @@ export default class extends Controller {
         quick = this.application.getControllerForElementAndIdentifier(
           this.element, "quick-beautify")
         const options = quick?.currentOptions() || {}
+        quickOptions = options
         quickKey = quick?.optionsKey(options)
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
@@ -960,6 +962,7 @@ export default class extends Controller {
       }
       if (this.planOpen) {
         this.renderPlanCards(data)
+        if (mode === "beautify") quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.
         if (review && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {

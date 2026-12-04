@@ -310,9 +310,14 @@
           <%= sd_icon("shield-check", size: 15) %>
           <span data-quick-beautify-target="contextSummary"></span>
         </p>
+        <details class="sd-generation-fact" data-quick-own-plan hidden>
+          <summary><%= sd_icon("file-text", size: 15) %> <%= t("ui.ai_generation_preview.title") %></summary>
+          <p data-quick-own-plan-summary></p>
+          <div data-quick-own-plan-tree></div>
+        </details>
         <button type="button" class="sd-quick-beautify-tool"
                 data-quick-beautify-target="contextConfirm" data-action="click->quick-beautify#confirmContext" disabled>
-          <%= sd_icon("sparkles", size: 15) %> <%= t("ui.chat_compose.quick.contextConfirm") %>
+          <%= sd_icon("sparkles", size: 15) %> <span data-quick-review-confirm-label><%= t("ui.chat_compose.quick.contextConfirm") %></span>
         </button>
       </div>
       <p class="sd-quick-beautify-status" role="status" aria-live="polite"

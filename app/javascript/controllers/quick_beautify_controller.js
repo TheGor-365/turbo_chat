@@ -351,7 +351,62 @@ export default class extends Controller {
       return
     }
     if (this.generateTarget.disabled || this.lastGenerated !== null) return
-    await this.performGeneration(false)
+    const approval = this.contextApproval
+    if (approval?.fromPlan && this.currentApproval(approval, this.bodyTarget.value, this.currentOptions(), false)) {
+      await this.performGeneration(false, approval)
+    } else {
+      await this.performGeneration(false)
+    }
+  }
+
+  usesContext(options = this.currentOptions()) {
+    return Boolean(this.element.dataset.quickBeautifyContextPreviewUrl) && options.preset !== "technical_summary"
+  }
+
+  currentApproval(approval, draft, options, contextual) {
+    return approval && approval === this.contextApproval &&
+      approval.contextual === contextual && approval.draft === draft &&
+      approval.options === this.optionsKey(options) && Date.now() < approval.expiresAt
+  }
+
+  ownReview(data, draft, options, startedAt, fromPlan = false) {
+    const plan = data.effective_plan
+    const request = plan?.provider_request
+    const oneShot = plan?.one_shot_options
+    if (data.mode !== "beautify" || data.draft_preview !== draft ||
+        plan?.context?.policy !== "own_draft_only" ||
+        !Array.isArray(data.sources) || data.sources.length !== 0 ||
+        !Array.isArray(data.source_ids) || data.source_ids.length !== 0 ||
+        oneShot?.preset_id !== options.preset || oneShot.writing_language !== options.language ||
+        oneShot.writing_tone !== options.tone ||
+        typeof request?.model !== "string" || !Array.isArray(request.request_metadata?.prompt_sections) ||
+        typeof plan.on_paid_request_reservation_usd !== "string") throw new Error("invalid_preview")
+    return {review: readPreparedSpendReview(data), draft, options: this.optionsKey(options),
+      contextual: false, fromPlan, retry: false, count: 0, expiresAt: startedAt + 540000}
+  }
+
+  cacheOwnPlan(data, draft, options, startedAt) {
+    if (this.usesContext(options) || this.pending || this.sending || this.lastGenerated ||
+        this.element.dataset.personalAiEnabled !== "true" || this.bodyTarget.value !== draft ||
+        this.optionsKey() !== this.optionsKey(options)) return
+    this.clearContextApproval()
+    this.contextApproval = this.ownReview(data, draft, options, startedAt, true)
+  }
+
+  showOwnReview(data, options) {
+    const plan = data.effective_plan
+    const labels = this.copyValue.inspectorValues || {}
+    const label = value => labels[value] || value
+    const request = plan.provider_request
+    const summary = this.contextReviewTarget.querySelector("[data-quick-own-plan-summary]")
+    const tree = this.contextReviewTarget.querySelector("[data-quick-own-plan-tree]")
+    const template = this.element.querySelector("template[data-ai-plan-icons]")
+    summary.textContent = [request.model, label(options.preset), label(options.language),
+      label(options.tone), this.copyValue.ownReviewReserve.replace("{amount}",
+        plan.on_paid_request_reservation_usd)].join(" · ")
+    renderPromptTree(tree, request.request_metadata, this.copyValue, name =>
+      template?.content.querySelector('[data-plan-icon="' + name + '"] svg')?.cloneNode(true))
+    this.contextReviewTarget.querySelector("[data-quick-own-plan]").hidden = false
   }
 
   renderContextIndicator() {
@@ -359,7 +414,7 @@ export default class extends Controller {
     const enabled = this.element.dataset.personalAiEnabled === "true"
     const supported = Boolean(this.element.dataset.quickBeautifyContextPreviewUrl) &&
       this.currentOptions().preset !== "technical_summary"
-    const ready = enabled && supported && this.contextApproval && Date.now() < this.contextApproval.expiresAt
+    const ready = enabled && supported && this.contextApproval?.contextual && Date.now() < this.contextApproval.expiresAt
     const state = !enabled ? "blocked" : !supported ? "own_draft" : ready ? "previewed" : "unchecked"
     this.contextIndicatorTarget.dataset.state = state
     this.contextIndicatorTarget.textContent = ready
@@ -370,7 +425,16 @@ export default class extends Controller {
   clearContextApproval() {
     clearTimeout(this.contextExpiryTimer)
     this.contextApproval = null
-    if (this.hasContextReviewTarget) this.contextReviewTarget.hidden = true
+    if (this.hasContextReviewTarget) {
+      this.contextReviewTarget.hidden = true
+      const own = this.contextReviewTarget.querySelector("[data-quick-own-plan]")
+      if (own) {
+        own.hidden = true
+        own.open = false
+        own.querySelector("[data-quick-own-plan-summary]").textContent = ""
+        own.querySelector("[data-quick-own-plan-tree]").replaceChildren()
+      }
+    }
     if (this.hasContextConfirmTarget) this.contextConfirmTarget.disabled = true
     this.renderContextIndicator()
   }
@@ -405,15 +469,18 @@ export default class extends Controller {
       return
     }
     const csrf = document.querySelector("meta[name='csrf-token']")?.content
-    if (!csrf || !globalThis.crypto?.randomUUID) {
+    if (!csrf) {
       this.discard(this.copyValue.unavailable, true)
       return
     }
-    const previewUrl = this.element.dataset.quickBeautifyContextPreviewUrl
-    const contextual = Boolean(previewUrl) && preset !== "technical_summary"
-    if (approval && (!contextual || approval !== this.contextApproval ||
-        approval.draft !== original || approval.options !== this.optionsKey(options) ||
-        Date.now() >= approval.expiresAt)) return
+    const contextual = this.usesContext(options)
+    const previewUrl = contextual ? this.element.dataset.quickBeautifyContextPreviewUrl :
+      this.element.dataset.aiDraftWorkingPreviewUrl
+    if (approval && !this.currentApproval(approval, original, options, contextual)) return
+    if (!previewUrl) {
+      this.discard(this.copyValue.unavailable, true)
+      return
+    }
     this.clearContextApproval()
     const epoch = ++this.epoch
     this.source = original
@@ -433,40 +500,52 @@ export default class extends Controller {
     this.settingsPanelTarget.hidden = true
     this.settingsToggleTarget.setAttribute("aria-expanded", "false")
     this.statusTarget.hidden = false
-    this.statusTarget.textContent = this.copyValue.working
+    this.statusTarget.textContent = approval ? this.copyValue.working :
+      (contextual ? this.copyValue.contextChecking : this.copyValue.ownReviewChecking)
     this.pending = true
     if (editor) { editor.generating = true; editor.updateButtons() }
     this.resizeEditors()
     this.refresh()
     try {
-      if (contextual && !approval) {
-        this.statusTarget.textContent = this.copyValue.contextChecking
+      if (!approval) {
+        const startedAt = Date.now()
         const response = await fetch(previewUrl, {
           method: "POST", credentials: "same-origin",
           headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
-          body: JSON.stringify({preview: {mode:"beautify", contextual:true, draft_text:original,
+          body: JSON.stringify({preview: {mode:"beautify",
+            ...(contextual ? {contextual:true} : {working_copy:true}), draft_text:original,
             preset_id:preset, writing_language:options.language, writing_tone:options.tone}})
         })
         if (!response.ok) throw new Error("preview_failed")
         const plan = await response.json()
         if (epoch !== this.epoch || !this.element.isConnected || this.bodyTarget.value !== original ||
             this.optionsKey() !== this.optionsKey(options) || this.element.dataset.personalAiEnabled !== "true") return
-        if (plan.context_status === "no_relevant_context") {
+        if (!this.hasContextReviewTarget || !this.hasContextConfirmTarget ||
+            !this.hasContextSummaryTarget) throw new Error("invalid_preview")
+        if (contextual && plan.context_status === "no_relevant_context") {
           this.statusTarget.textContent = this.copyValue.contextEmpty
           return
         }
-        if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
-            !Array.isArray(plan.source_ids) || !plan.source_ids.length || !this.hasContextReviewTarget ||
-            !this.hasContextConfirmTarget || !this.hasContextSummaryTarget) throw new Error("invalid_preview")
-        const review = readPreparedSpendReview(plan)
-        this.contextApproval = {token:plan.context_token, review, draft:original,
-          options:this.optionsKey(options), retry:isRetry, count:plan.source_ids.length, expiresAt:Date.now()+240000}
+        if (contextual) {
+          if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
+              !Array.isArray(plan.source_ids) || !plan.source_ids.length) throw new Error("invalid_preview")
+          const review = readPreparedSpendReview(plan)
+          this.contextApproval = {token:plan.context_token, review, draft:original, contextual:true,
+            options:this.optionsKey(options), retry:isRetry, count:plan.source_ids.length, expiresAt:startedAt+240000}
+        } else {
+          this.contextApproval = {...this.ownReview(plan, original, options, startedAt), retry:isRetry}
+          this.showOwnReview(plan, options)
+        }
         this.contextExpiryTimer = setTimeout(() => {
           this.clearContextApproval()
           this.statusTarget.textContent = this.copyValue.contextStale
           this.statusTarget.hidden = false
-        }, 240000)
-        this.contextSummaryTarget.textContent = this.copyValue.contextReady.replace("{count}", String(plan.source_ids.length))
+        }, Math.max(0, this.contextApproval.expiresAt - Date.now()))
+        this.contextSummaryTarget.textContent = contextual ?
+          this.copyValue.contextReady.replace("{count}", String(plan.source_ids.length)) :
+          this.copyValue.ownReviewReady
+        this.contextConfirmTarget.querySelector("[data-quick-review-confirm-label]").textContent =
+          contextual ? this.copyValue.contextConfirm : this.copyValue.ownReviewConfirm
         this.contextReviewTarget.hidden = false
         this.contextConfirmTarget.disabled = false
         this.statusTarget.hidden = true
@@ -478,8 +557,8 @@ export default class extends Controller {
         body: JSON.stringify({draft:{
           text: original, preset_id: preset, consent:"1",
           writing_language: options.language, writing_tone: options.tone,
-          request_id: approval ? approval.review.requestId : globalThis.crypto.randomUUID(),
-          ...(approval ? {context_token: approval.token, prepared_review_token: approval.review.token} : {})
+          request_id: approval.review.requestId, prepared_review_token: approval.review.token,
+          ...(contextual ? {context_token: approval.token} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
@@ -515,8 +594,9 @@ export default class extends Controller {
       this.panelTarget.scrollTop = 0
     } catch (_) {
       if (epoch === this.epoch) {
+        this.clearContextApproval()
         this.statusTarget.hidden = false
-        this.statusTarget.textContent = this.copyValue.failed
+        this.statusTarget.textContent = approval ? this.copyValue.failed : this.copyValue.ownReviewFailed
       }
     } finally {
       this.pending = false

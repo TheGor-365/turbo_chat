@@ -18,14 +18,22 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       "private_#{[users(:one).id, users(:two).id].sort.join('_')}")
   end
 
-  def mock_beautify(source_text)
+  def mock_beautify(source_text, target_room: room)
     proof = AiWorkspace::DraftProvenance.issue(
-      actor: users(:one), room: room, source_text: source_text)
+      actor: users(:one), room: target_room, source_text: source_text)
     page.execute_script(<<~JS)
       window.__grokCalls = 0
       window.__nativeChatFetch = window.fetch.bind(window)
       window.__aiEndpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+      window.__quickReviews = []
+      const previewEndpoint = document.querySelector(".msg-form").dataset.aiDraftWorkingPreviewUrl
       window.fetch = (url, options) => {
+        if (String(url).includes(previewEndpoint)) {
+          return window.__nativeChatFetch(url, options).then(async response => {
+            window.__quickReviews.push(await response.clone().json())
+            return response
+          })
+        }
         if (String(url).includes(window.__aiEndpoint)) {
           window.__grokCalls++
           window.__lastGrokRequest = JSON.parse(options.body)
@@ -44,8 +52,12 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     JS
   end
 
-  def beautify
+  def beautify(confirm_own: true)
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
+    if confirm_own
+      assert_button "Generate own draft", disabled: false, wait: 10
+      click_button "Generate own draft"
+    end
   end
 
   test "temporary Beautify options affect free plan and request but never saved Custom or active profile" do
@@ -77,7 +89,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_equal 0, page.evaluate_script("window.__grokCalls")
         assert_equal before, [saved.reload.attributes, custom.reload.attributes]
         find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
-        beautify
+        beautify(confirm_own: false)
         assert_selector "#quick-ai-text", visible: true
         assert_equal 1, page.evaluate_script("window.__grokCalls")
         payload = page.evaluate_script("window.__lastGrokRequest.draft")
@@ -90,6 +102,50 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_equal 0, room.messages.count
         assert_equal reservations, AiUsageReservation.count
       end
+    end
+  end
+
+  test "public Quick Beautify displays own draft review and sends only its signed identity after confirmation" do
+    actor = users(:one)
+    public_room = Room.create!(name: "Public QA order diagnostics")
+    public_room.joinables.create!(user: actor)
+    public_room.joinables.create!(user: users(:two))
+    public_room.messages.create!(user: users(:two), body: "Unrelated private-to-fixture history sentinel.")
+    original = "Eric, verify quantity 2 and missing, zero and negative quantities before implementation. The proposed USD 1,200 budget remains unapproved."
+    improved = "Eric, verify positive and invalid quantities before implementation. The proposed USD 1,200 budget is not approved."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(actor)
+      visit room_path(public_room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      mock_beautify(improved, target_room: public_room)
+      beautify(confirm_own: false)
+      assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Own draft only/
+      assert_button "Generate own draft", disabled: false
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, AiUsageReservation.count
+      assert_equal 1, public_room.messages.count
+      find("[data-quick-own-plan] > summary").click
+      assert_selector "[data-quick-own-plan-summary]", text: /grok-4\.3.*0\.100000/
+      assert_selector "[data-quick-own-plan-tree] [data-prompt-section=scope]"
+      review = page.evaluate_script("window.__quickReviews[0]")
+      assert_equal [], review.fetch("sources")
+      assert_equal [], review.fetch("source_ids")
+      assert_equal original, review.fetch("draft_preview")
+      assert_not_includes review.to_json, "Unrelated private-to-fixture history sentinel."
+      fill_in "chat-text", with: original + " Reporting date is not approved."
+      assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      beautify
+      assert_selector "#quick-ai-text", visible: true
+      assert_equal 1, page.evaluate_script("window.__grokCalls")
+      fresh = page.evaluate_script("window.__quickReviews[1]")
+      paid = page.evaluate_script("window.__lastGrokRequest.draft")
+      assert_equal fresh.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+      assert_equal fresh.fetch("prepared_request_id"), paid.fetch("request_id")
+      refute_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+      refute paid.key?("context_token")
+      assert_equal 1, public_room.messages.count
+      assert_equal 0, AiUsageReservation.count
     end
   end
 
@@ -127,14 +183,14 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
             return nativeFetch(url, options)
           }
         JS
-        beautify
+        beautify(confirm_own: false)
         assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Permitted sources: 1/
         assert_equal 1, page.evaluate_script("window.__previewCalls")
         assert_equal 0, page.evaluate_script("window.__paidCalls")
         fill_in "chat-text", with: "Orders quantity needs further review."
         assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
         assert_equal 0, page.evaluate_script("window.__paidCalls")
-        beautify
+        beautify(confirm_own: false)
         assert_button "Generate with context", disabled: false
         click_button "Generate with context"
         assert_selector "#quick-ai-text", visible: true
@@ -195,6 +251,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_no_selector ".sd-quick-beautify-status:not([hidden])", visible: :all
       assert_equal 1, page.evaluate_script("window.__grokCalls")
       assert_equal "polish_clarity", page.evaluate_script("window.__lastGrokRequest.draft.preset_id")
+      review = page.evaluate_script("window.__quickReviews[window.__quickReviews.length - 1]")
+      paid = page.evaluate_script("window.__lastGrokRequest.draft")
+      assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+      assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
       assert_equal 0, room.messages.count
       find("#quick-ai-text").set(improved + " I will send an update.")
       click_button "Send AI version"
@@ -244,11 +304,13 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       visit room_path(room, ui_locale: :en)
       fill_in "chat-text", with: original
       page.execute_script(<<~JS)
-        window.fetch = async () => ({
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = async (url, options) => String(url).includes(endpoint) ? ({
           ok: true, json: async () => ({
             text: #{improved.to_json}, cost_usd: "0.000366"
           })
-        })
+        }) : nativeFetch(url, options)
       JS
       beautify
       assert_equal improved, find("#quick-ai-text").value
@@ -266,7 +328,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: "Original draft for quick review."
       page.execute_script(<<~JS)
         window.__grokCalls = 0
-        window.fetch = async () => {
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return nativeFetch(url, options)
           window.__grokCalls++
           return await new Promise(resolve => {window.__resolveGrok = resolve})
         }
