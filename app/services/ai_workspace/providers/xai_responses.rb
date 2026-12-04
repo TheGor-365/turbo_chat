@@ -199,34 +199,41 @@ module AiWorkspace
 
       # The S3 contract supplies code-owned instructions and approved excerpts.
       # Never accept raw browser model prompts. No server tools or auto-send.
-      def generate_compiled!(compiled)
+      # Pure Answer transport compiler shared by preview review and dispatch.
+      def self.compile_answer(compiled)
         unless compiled.is_a?(AiWorkspace::GenerationInputContract::Compiled) &&
             compiled.mode == "answer" && compiled.provider_called == false &&
             compiled.message_sent == false &&
             compiled.source_ids.is_a?(Array) && compiled.source_ids.any?
           raise ProviderUnavailable, "Invalid compiled generation request."
         end
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(model: MODEL,
+        body = JSON.generate(model: MODEL,
           input: [
             { role: "system", content: compiled.system_instruction },
             { role: "user", content: compiled.user_content }
           ],
           store: false, tools: [], max_output_tokens: 384,
-          reasoning: { effort: "none" })
+          reasoning: { effort: "none" }).freeze
+        { body: body, model: MODEL, request_metadata: {
+          reasoning_effort: "none", max_output_tokens: 384,
+          prompt_version: compiled.version, provider_storage: false,
+          external_tools: false, room_instructions_included: true
+        }.freeze }.freeze
+      end
+
+      def generate_compiled!(compiled)
+        transport = self.class.compile_answer(compiled)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body), request_metadata: {
-          reasoning_effort: "none", max_output_tokens: 384,
-          prompt_version: compiled.version, provider_storage: false,
-          external_tools: false, room_instructions_included: true
-        }.freeze)
+        parse_response(JSON.parse(body), request_metadata: transport.fetch(:request_metadata))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."

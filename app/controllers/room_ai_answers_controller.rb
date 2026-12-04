@@ -17,9 +17,13 @@ class RoomAiAnswersController < ApplicationController
     return head :forbidden unless room.is_private? && room.accessible_to?(current_user)
     input = params[:answer]
     base = %w[confirmed draft_text expected_goal_revision goal_source request_id]
-    allowed = base + %w[source_token selected_ids reply_target_id writing_overrides]
+    allowed = base + %w[source_token selected_ids reply_target_id writing_overrides prepared_review_token]
     return head :unprocessable_entity unless input.is_a?(ActionController::Parameters) &&
       (base - input.keys).empty? && (input.keys - allowed).empty?
+    if input.key?(:prepared_review_token)
+      return head :unprocessable_entity unless input[:prepared_review_token].is_a?(String) &&
+        input[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES)
+    end
     selection = input.key?(:source_token) || input.key?(:selected_ids)
     return head :unprocessable_entity unless selection == input.key?(:reply_target_id)
     if selection
@@ -47,7 +51,8 @@ class RoomAiAnswersController < ApplicationController
       expected_goal_revision: input[:expected_goal_revision],
       confirmed: input[:confirmed], draft_text: input[:draft_text],
       source_token: input[:source_token], selected_ids: input[:selected_ids],
-      reply_target_id: input[:reply_target_id], writing_overrides: delta)
+      reply_target_id: input[:reply_target_id], writing_overrides: delta,
+      **(input.key?(:prepared_review_token) ? { prepared_review_token: input[:prepared_review_token] } : {}))
     render json: {
       mode: "answer", text: result.text, model: result.model,
       synthetic: result.synthetic == true,

@@ -183,6 +183,13 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         actor: current_user, room: @room, prepared: plan.prepared,
         request_id: request.request_id, personal_revision: personal_revision),
         prepared_request_id: request.request_id }
+    elsif request.goal_source == "room_instructions"
+      # Only the executable Answer contract receives a spend review; legacy
+      # personal-goal previews remain read-only and cannot dispatch Answer.
+      { prepared_review_token: AiWorkspace::PreparedSpendReview.issue_answer!(
+        actor: current_user, room: @room, compiled: compiled,
+        request_id: request.request_id, personal_revision: personal_revision),
+        prepared_request_id: request.request_id }
     else
       {}
     end

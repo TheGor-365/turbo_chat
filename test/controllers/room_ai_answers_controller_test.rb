@@ -78,6 +78,82 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, AiUsageReservation.count
   end
 
+  test "signed Answer review binds actual transport, rejects drift and prevents paid replay" do
+    sign_in @alice
+    @room.messages.create!(user: @bob, body: "Quantity 2 disappears after parameter filtering. The production root cause is unconfirmed.")
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Request reproducible QA evidence before implementing changes.")
+    [@alice, @bob].each do |person|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
+    end
+    preview = { mode: "answer", draft_text: "", expected_goal_revision: 1,
+      goal_source: "room_instructions", writing_overrides: { language: "en" } }
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      post room_ai_generation_input_preview_path(@room), params: { preview: preview }, as: :json
+      assert_response :success
+    end
+    data = response.parsed_body
+    token = data.fetch("prepared_review_token")
+    request_id = data.fetch("prepared_request_id")
+    args = @payload.fetch(:answer).merge(request_id: request_id,
+      prepared_review_token: token, writing_overrides: { language: "en" })
+    review_request = AiWorkspace::GenerationOrchestrator::Request.new(
+      mode: "answer", actor: @alice, room: @room, draft_text: "",
+      request_id: request_id, confirmed: "1", goal_source: "room_instructions",
+      expected_goal_revision: 1, writing_overrides: { "language" => "en" })
+    plan = AiWorkspace::GenerationOrchestrator.new(access: AiWorkspace::RoomContextAccess::Independent.new)
+      .prepare(request: review_request)
+    compiled = AiWorkspace::GenerationInputContract.build!(plan: plan, request: review_request)
+    expected_body = AiWorkspace::Providers::XaiResponses.compile_answer(compiled).fetch(:body)
+    bodies = []
+    response_body = JSON.generate(status: "completed", model: "grok-4.3",
+      output: [{ type: "message", role: "assistant", content: [{
+        type: "output_text", text: "Please document the quantity validation findings before implementation."
+      }] }], usage: { input_tokens: 200, output_tokens: 30, cost_in_usd_ticks: 5_000_000 })
+    provider = AiWorkspace::Providers::XaiResponses.new(api_key: "xai-fixture-not-a-real-key",
+      transport: ->(request) {
+        bodies << request.body
+        Struct.new(:code, :body).new("200", response_body)
+      })
+    generation = AiWorkspace::AnswerGeneration.new(provider_factory: ->(_key) { provider })
+    previous_key = ENV["XAI_API_KEY"]
+    begin
+      ENV["XAI_API_KEY"] = "xai-fixture-not-a-real-key"
+      AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+        AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, false) do
+          AiWorkspace::AnswerGeneration.stub(:new, -> { generation }) do
+            assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+              post @url, params: { answer: args.merge(writing_overrides: { language: "ru" }) }, as: :json
+              assert_response :unprocessable_entity
+            end
+            assert_empty bodies
+            assert_no_difference "Message.count" do
+              assert_difference "AiUsageReservation.count", 1 do
+                post @url, params: { answer: args }, as: :json
+                assert_response :success
+              end
+            end
+            assert_equal [expected_body], bodies
+            row = AiUsageReservation.find_by!(user: @alice, room: @room, purpose: "contextual_answer")
+            assert_equal "settled", row.state
+            assert_equal 5_000_000, row.actual_ticks
+            assert_equal false, response.parsed_body.fetch("message_sent")
+            assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+              assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+                generation.call(actor: @alice, room: @room, request_id: request_id,
+                  expected_goal_revision: 1, confirmed: "1",
+                  writing_overrides: { "language" => "en" }, prepared_review_token: token)
+              end
+            end
+            assert_equal [expected_body], bodies
+          end
+        end
+      end
+    ensure
+      ENV["XAI_API_KEY"] = previous_key
+    end
+  end
+
   test "one explicit paid request returns only editable suggestion and signed proof" do
     sign_in @alice
     @room.messages.create!(user: @bob, body: "Please provide a Rails validation log.")

@@ -42,7 +42,7 @@ module AiWorkspace
 
     def call(actor:, room:, request_id:, expected_goal_revision:,
       confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil,
-      writing_overrides: nil)
+      writing_overrides: nil, prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
@@ -58,6 +58,14 @@ module AiWorkspace
       )
       before, = compile!(request)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      verify_review = lambda do |compiled|
+        unless prepared_review_token.nil?
+          PreparedSpendReview.verify_answer!(token: prepared_review_token,
+            actor: actor, room: room, compiled: compiled, request_id: request_id,
+            personal_revision: personal_revision)
+        end
+      end
+      verify_review.call(before)
       return generate_synthetic!(request: request, before: before,
         personal_revision: personal_revision) if self.class.synthetic_enabled?
 
@@ -72,6 +80,7 @@ module AiWorkspace
           current.fingerprint == before.fingerprint
 
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        verify_review.call(current)
         ProductionPilot.authorize!(actor: actor)
         raise Errors::ProviderUnavailable if Rails.env.production? && !self.class.live_enabled?
         provider_started = true
