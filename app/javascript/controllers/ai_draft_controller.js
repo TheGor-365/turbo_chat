@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { prependLanguageFlag } from "../lib/language_flag"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { renderDeliverablePreview, safeSourceLink } from "../lib/ai_deliverable_preview"
@@ -1479,7 +1480,8 @@ export default class extends Controller {
     this.invalidateManualPreview()
     const epoch = this.manualPreviewEpoch
     const key = this.manualPreviewKey(translation)
-    this.manualPreviewSnapshot = {key, translation}
+    const startedAt = Date.now()
+    this.manualPreviewSnapshot = {key, translation, pending: true}
     const draft = this.editorTarget.value
     const options = translation ?
       {preset_id: TRANSLATION_ID, target_locale: this.targetLocaleTarget.value} :
@@ -1509,6 +1511,7 @@ export default class extends Controller {
           !Object.entries(options).every(([field, value]) => actual?.[field] === value) ||
           (translation && (actual.writing_language !== null || actual.writing_tone !== null)) ||
           !plan.provider_request?.request_metadata) throw new Error("invalid preview")
+      const review = readPreparedSpendReview(data)
       const provider = plan.provider_request
       view.draft.textContent = data.draft_preview
       const labels = translation ?
@@ -1520,10 +1523,12 @@ export default class extends Controller {
       renderPromptTree(view.rules, provider.request_metadata, copy)
       view.panel.hidden = false
       view.status.textContent = copy.manualPreviewReady
+      this.manualPreviewSnapshot = {key, translation, review, expiresAt: startedAt + 540000}
       this.animatePreviewEntrance(view.panel)
     } catch (_) {
       if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
           !this.canPreviewManual(translation) || key !== this.manualPreviewKey(translation)) return
+      this.manualPreviewSnapshot = null
       view.status.textContent = copy.manualPreviewFailed
     }
   }
@@ -1611,7 +1616,6 @@ export default class extends Controller {
     const priorStyle = this.selectedPresetId
     const options = this.manualRequestOptions()
     const preferenceKey = this.manualPreferenceKey()
-    const epoch = ++this.manualEpoch
     const selectedLocale = selectedPreset === TRANSLATION_ID ? this.targetLocaleTarget.value : null
     if (!Object.hasOwn(GENERATE_LABELS, selectedPreset)) return
     if (selectedPreset === TRANSLATION_ID && !SUPPORTED_LANGUAGES.includes(selectedLocale)) return
@@ -1619,11 +1623,30 @@ export default class extends Controller {
       !this.element.dataset.aiDraftGenerateUrl) return
 
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (!csrf || !globalThis.crypto?.randomUUID) {
+    if (!csrf) {
       this.setStatus(this.aiText("draft_secure_missing"))
       return
     }
+    const translation = selectedPreset === TRANSLATION_ID
+    const key = this.manualPreviewKey(translation)
+    const snapshot = this.manualPreviewSnapshot
+    if (!snapshot?.review || snapshot.key !== key || snapshot.translation !== translation ||
+        Date.now() >= snapshot.expiresAt) {
+      // The first click with no current review is FREE. The same explicit
+      // action on a visible, current preview is the paid confirmation.
+      if (!translation && this.hasManualOptionsTarget) this.manualOptionsTarget.open = true
+      if (!(snapshot?.pending && snapshot.key === key && snapshot.translation === translation)) {
+        await this.inspectOwnDraftRequest(translation)
+      }
+      if (this.element.isConnected && this.manualPreviewSnapshot?.key === key &&
+          this.manualPreviewSnapshot?.review && this.canPreviewManual(translation)) {
+        this.ownDraftPreviewTargets(translation).panel.scrollIntoView({block: "nearest"})
+      }
+      return
+    }
 
+    const review = snapshot.review
+    const epoch = ++this.manualEpoch
     this.generating = true
     this.invalidateManualPreview()
     if (this.hasProviderCostTarget) {
@@ -1636,7 +1659,7 @@ export default class extends Controller {
     try {
       const payload = {
         text: draft, preset_id: selectedPreset, consent: "1",
-        request_id: globalThis.crypto.randomUUID()
+        request_id: review.requestId, prepared_review_token: review.token
       }
       if (selectedPreset === TRANSLATION_ID) {
         payload.target_locale = selectedLocale

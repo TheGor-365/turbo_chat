@@ -14,6 +14,13 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
   end
 
+  def review_then_generate(label, translation: false)
+    click_button label
+    prefix = translation ? "translation" : "manual"
+    assert_selector "[data-ai-draft-target=#{prefix}PreviewStatus]", text: "Prepared locally", wait: 10
+    click_button label
+  end
+
   test "identical Grok suggestion is clearly reported as no edit and original draft remains untouched" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
@@ -27,7 +34,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_selector "#ai-draft-panel:not([hidden]) .sd-ai-manual-generate"
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
-        window.fetch = async (_url, options) => {
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.aiDraftGenerateUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return nativeFetch(url, options)
           window.__grokFakeCalls += 1
           window.__grokFakePayload = JSON.parse(options.body)
           return { ok: true, json: async () => ({
@@ -38,6 +48,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel input[type=checkbox]"
       assert_no_selector "#ai-draft-panel .sd-ai-manual-generate .sd-ai-consent-note"
       assert_selector "#ai-draft-panel .sd-ai-policy-card--cost li", text: /Each paid action is explicit/, visible: :all
+      click_button "Improve with AI"
+      assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
+      assert_equal 0, page.evaluate_script("window.__grokFakeCalls")
+      assert_equal 0, AiUsageReservation.count
       click_button "Improve with AI"
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /No changes/
       assert_selector "#ai-draft-panel .sd-ai-provider-details", text: /0\.000208/, visible: :all
@@ -65,7 +79,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       open_message_settings_from_launcher
       page.execute_script(<<~JS)
         window.__grokFakeCalls = 0
-        window.fetch = async () => {
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.aiDraftGenerateUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return nativeFetch(url, options)
           window.__grokFakeCalls += 1
           return { ok: true, json: async () => ({
             text: #{revised.to_json}, cost_usd: "0.000208"
@@ -75,7 +92,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel input[type=checkbox]"
       assert_no_selector "#ai-draft-panel .sd-ai-manual-generate .sd-ai-consent-note"
       assert_selector "#ai-draft-panel .sd-ai-policy-card--cost li", text: /Each paid action is explicit/, visible: :all
-      click_button "Improve with AI"
+      review_then_generate("Improve with AI")
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Suggested edit/
       assert_selector "#ai-draft-panel .sd-ai-compare-original", text: original
       geometry = page.evaluate_script(<<~JS)
@@ -137,14 +154,14 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
           }) }
         }
       JS
-      click_button "Improve with AI"
+      review_then_generate("Improve with AI")
       assert_field "Editable working copy", with: first
       expand_ai_style(:draft)
       within "#ai-draft-panel .sd-ai-draft-presets" do
         click_button "Friendly"
       end
       assert_button "Rewrite with AI", disabled: false
-      click_button "Rewrite with AI"
+      review_then_generate("Rewrite with AI")
       assert_field "Editable working copy", with: second
       assert_selector "#ai-draft-panel .sd-ai-compare-original", text: first
       assert_equal ["polish_clarity", "friendly"],
@@ -216,6 +233,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
         window.fetch = (url, options) => {
           if (String(url).includes(form.dataset.aiDraftWorkingPreviewUrl)) {
             window.__manualPreviewCalls.push(JSON.parse(options.body).preview)
+            return nativeFetch(url, options).then(async response => {
+              window.__manualReview = await response.clone().json()
+              return response
+            })
           }
           if (String(url).includes(form.dataset.aiDraftGenerateUrl)) {
             window.__manualGenerationCalls.push(JSON.parse(options.body).draft)
@@ -249,6 +270,11 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal working, preview.fetch("draft_text")
       assert_equal ["concise", "ru", "warm"], preview.values_at("preset_id", "writing_language", "writing_tone")
       assert_equal preview.fetch("draft_text"), paid.fetch("text")
+      signed = page.evaluate_script("window.__manualReview")
+      assert_equal signed.fetch("prepared_request_id"), paid.fetch("request_id")
+      assert_equal signed.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+      assert_operator paid.fetch("prepared_review_token").length, :>, 20
+      assert_equal 1, page.evaluate_script("window.__manualPreviewCalls.length")
       assert_equal preview.slice("preset_id", "writing_language", "writing_tone"), paid.slice("preset_id", "writing_language", "writing_tone")
       click_button "Close draft review"
       open_message_settings_from_launcher
@@ -417,13 +443,13 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Español").click
       assert_equal "es", page.evaluate_script("document.querySelector('#ai-draft-target-locale').value")
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
-      click_button "Translate with AI"
+      review_then_generate("Translate with AI", translation: true)
       assert_field "Editable working copy", with: translated
       payload = page.evaluate_script("window.__manualCalls[0]")
       assert_equal ["translate_preserving_tone", "es"], payload.values_at("preset_id", "target_locale")
       refute payload.key?("writing_language")
       refute payload.key?("writing_tone")
-      click_button "Shorten with AI"
+      review_then_generate("Shorten with AI")
       assert_field "Editable working copy", with: revised
       payload = page.evaluate_script("window.__manualCalls[1]")
       assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
@@ -475,7 +501,10 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal reservation_count, AiUsageReservation.count
       page.execute_script(<<~JS)
         window.__h3f3Calls = 0
-        window.fetch = async (_url, options) => {
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.aiDraftGenerateUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return nativeFetch(url, options)
           window.__h3f3Calls += 1
           window.__h3f3Payload = JSON.parse(options.body)
           return { ok: true, json: async () => ({
@@ -483,11 +512,12 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
           }) }
         }
       JS
-      click_button "Translate with AI"
+      review_then_generate("Translate with AI", translation: true)
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Suggested edit/
       assert_equal "translate_preserving_tone",
         page.evaluate_script("window.__h3f3Payload.draft.preset_id")
       assert_equal "ru", page.evaluate_script("window.__h3f3Payload.draft.target_locale")
+      assert_operator page.evaluate_script("window.__h3f3Payload.draft.prepared_review_token.length"), :>, 20
       assert_equal "1", page.evaluate_script("window.__h3f3Payload.draft.consent")
       assert_equal input, page.evaluate_script("window.__h3f3Payload.draft.text")
       assert_equal 1, page.evaluate_script("window.__h3f3Calls")

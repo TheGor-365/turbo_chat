@@ -416,6 +416,9 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         assert_field "Editable working copy", with: reply
         assert_button "Improve with AI", disabled: false
         click_button "Improve with AI"
+        assert_selector "[data-ai-draft-target=manualPreviewStatus]", text: "Prepared locally", wait: 10
+        assert_equal ["context"], page.evaluate_script("window.__realFlowCalls")
+        click_button "Improve with AI"
         assert_field "Editable working copy", with: polished
         assert_equal reply, page.evaluate_script("window.__secondPayload.draft.text")
         assert_equal "polish_clarity",

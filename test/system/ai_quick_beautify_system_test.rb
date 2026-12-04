@@ -109,6 +109,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
               window.__previewCalls++
               return Promise.resolve({ok:true,json:async()=>({
                 context_status:"ready", context_token:"synthetic-preview-token",
+                prepared_review_token:"synthetic-spend-review-"+window.__previewCalls,
+                prepared_request_id:window.__previewCalls === 1 ?
+                  "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222",
+                provider_called:false, budget_reserved:false, message_sent:false, automatic_send_active:false,
                 source_ids:[123]
               })})
             }
@@ -137,6 +141,8 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_equal 2, page.evaluate_script("window.__previewCalls")
         assert_equal 1, page.evaluate_script("window.__paidCalls")
         assert_equal "synthetic-preview-token", page.evaluate_script("window.__paidPayload.draft.context_token")
+        assert_equal "synthetic-spend-review-2", page.evaluate_script("window.__paidPayload.draft.prepared_review_token")
+        assert_equal "22222222-2222-4222-8222-222222222222", page.evaluate_script("window.__paidPayload.draft.request_id")
         assert_equal "Orders quantity needs further review.", page.evaluate_script("window.__paidPayload.draft.text")
         assert_field "chat-text", with: "Orders quantity needs further review."
         assert_equal 0, room.messages.count

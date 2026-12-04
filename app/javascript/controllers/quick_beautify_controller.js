@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { prependLanguageFlag } from "../lib/language_flag"
 
@@ -457,7 +458,8 @@ export default class extends Controller {
         if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
             !Array.isArray(plan.source_ids) || !plan.source_ids.length || !this.hasContextReviewTarget ||
             !this.hasContextConfirmTarget || !this.hasContextSummaryTarget) throw new Error("invalid_preview")
-        this.contextApproval = {token:plan.context_token, draft:original,
+        const review = readPreparedSpendReview(plan)
+        this.contextApproval = {token:plan.context_token, review, draft:original,
           options:this.optionsKey(options), retry:isRetry, count:plan.source_ids.length, expiresAt:Date.now()+240000}
         this.contextExpiryTimer = setTimeout(() => {
           this.clearContextApproval()
@@ -476,8 +478,8 @@ export default class extends Controller {
         body: JSON.stringify({draft:{
           text: original, preset_id: preset, consent:"1",
           writing_language: options.language, writing_tone: options.tone,
-          request_id: globalThis.crypto.randomUUID(),
-          ...(approval ? {context_token: approval.token} : {})
+          request_id: approval ? approval.review.requestId : globalThis.crypto.randomUUID(),
+          ...(approval ? {context_token: approval.token, prepared_review_token: approval.review.token} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
