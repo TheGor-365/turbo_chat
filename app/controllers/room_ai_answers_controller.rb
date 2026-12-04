@@ -20,10 +20,9 @@ class RoomAiAnswersController < ApplicationController
     allowed = base + %w[source_token selected_ids reply_target_id writing_overrides prepared_review_token]
     return head :unprocessable_entity unless input.is_a?(ActionController::Parameters) &&
       (base - input.keys).empty? && (input.keys - allowed).empty?
-    if input.key?(:prepared_review_token)
-      return head :unprocessable_entity unless input[:prepared_review_token].is_a?(String) &&
-        input[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES)
-    end
+    return head :unprocessable_entity unless input[:prepared_review_token].is_a?(String) &&
+      input[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES) &&
+      input[:prepared_review_token].present?
     selection = input.key?(:source_token) || input.key?(:selected_ids)
     return head :unprocessable_entity unless selection == input.key?(:reply_target_id)
     if selection
@@ -52,7 +51,7 @@ class RoomAiAnswersController < ApplicationController
       confirmed: input[:confirmed], draft_text: input[:draft_text],
       source_token: input[:source_token], selected_ids: input[:selected_ids],
       reply_target_id: input[:reply_target_id], writing_overrides: delta,
-      **(input.key?(:prepared_review_token) ? { prepared_review_token: input[:prepared_review_token] } : {}))
+      prepared_review_token: input[:prepared_review_token])
     render json: {
       mode: "answer", text: result.text, model: result.model,
       synthetic: result.synthetic == true,

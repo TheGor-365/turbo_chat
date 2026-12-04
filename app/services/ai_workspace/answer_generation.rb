@@ -58,12 +58,12 @@ module AiWorkspace
       )
       before, = compile!(request)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      # Mandatory for both live and synthetic Answer, including internal
+      # callers. The receipt is not consent or authority to Send.
       verify_review = lambda do |compiled|
-        unless prepared_review_token.nil?
-          PreparedSpendReview.verify_answer!(token: prepared_review_token,
-            actor: actor, room: room, compiled: compiled, request_id: request_id,
-            personal_revision: personal_revision)
-        end
+        PreparedSpendReview.verify_answer!(token: prepared_review_token,
+          actor: actor, room: room, compiled: compiled, request_id: request_id,
+          personal_revision: personal_revision)
       end
       verify_review.call(before)
       return generate_synthetic!(request: request, before: before,

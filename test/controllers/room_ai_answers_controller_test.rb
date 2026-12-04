@@ -1,6 +1,8 @@
 require "test_helper"
+require_relative "../support/prepared_answer_review_fixture"
 
 class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
+  include PreparedAnswerReviewFixture
   include Devise::Test::IntegrationHelpers
 
   def setup
@@ -11,6 +13,46 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     @payload = { answer: { confirmed: "1", draft_text: "",
       expected_goal_revision: 1, goal_source: "room_instructions",
       request_id: SecureRandom.uuid } }
+  end
+
+  def reviewed_answer(payload = @payload)
+    answer = payload.fetch(:answer)
+    post room_ai_generation_input_preview_path(@room), params: {preview:
+      answer.except(:confirmed, :request_id, :prepared_review_token).merge(mode: "answer")}, as: :json
+    assert_response :success
+    data = response.parsed_body
+    assert_equal false, data.fetch("provider_called")
+    assert_equal false, data.fetch("budget_reserved")
+    {answer: answer.merge(request_id: data.fetch("prepared_request_id"),
+      prepared_review_token: data.fetch("prepared_review_token"))}
+  end
+
+  test "endpoint rejects absent and blank prepared review before service" do
+    sign_in @alice
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          post @url, params: @payload, as: :json
+          assert_response :unprocessable_entity
+          post @url, params: {answer: @payload.fetch(:answer).merge(prepared_review_token: " ")}, as: :json
+          assert_response :unprocessable_entity
+        end
+      end
+    end
+  end
+
+  test "endpoint rejects malformed and oversized prepared review before service" do
+    sign_in @alice
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:new, -> { flunk "Must not instantiate generation" }) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          [{token: "forged"}, "x" * 4097].each do |token|
+            post @url, params: {answer: @payload.fetch(:answer).merge(prepared_review_token: token)}, as: :json
+            assert_response :unprocessable_entity
+          end
+        end
+      end
+    end
   end
 
   test "endpoint rejects anonymous and disabled mode without attempting payment" do
@@ -28,7 +70,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
       # The route enforces a hard 2/min throttle; stay below it to verify
       # payload rejection rather than exercising the throttle itself.
       [ { confirmed: "0" }, { arbitrary_prompt: "override system" } ].each do |extra|
-        post @url, params: { answer: @payload.fetch(:answer).merge(extra) }, as: :json
+        post @url, params: { answer: @payload.fetch(:answer).merge(prepared_review_token: "fixture-shape-only").merge(extra) }, as: :json
         assert_response :unprocessable_entity
       end
     end
@@ -47,7 +89,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     before = active.attributes
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-        post @url, params: { answer: @payload.fetch(:answer).merge(writing_overrides: { language: "ru" }) }, as: :json
+        post @url, params: reviewed_answer(answer: @payload.fetch(:answer).merge(writing_overrides: { language: "ru" })), as: :json
       end
     end
     assert_response :success
@@ -70,7 +112,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:new, -> { flunk "must not instantiate generation" }) do
         [nil, {"profile_id" => "business"}].each do |delta|
-          post @url, params: { answer: @payload.fetch(:answer).merge(writing_overrides: delta) }, as: :json
+          post @url, params: { answer: @payload.fetch(:answer).merge(prepared_review_token: "fixture-shape-only", writing_overrides: delta) }, as: :json
           assert_response :unprocessable_entity
         end
       end
@@ -177,7 +219,8 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     fake.define_singleton_method(:call) { |**_args| expected }
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:new, -> { fake }) do
-        post @url, params: @payload, as: :json
+        post @url, params: {answer: @payload.fetch(:answer).merge(
+          prepared_review_token: answer_review_token(request, input))}, as: :json
       end
     end
     assert_response :success
@@ -235,7 +278,8 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:new, -> { fake }) do
         post @url, params: { answer: args.merge(source_token: token,
-          selected_ids: [older.id], reply_target_id: older.id) }, as: :json
+          selected_ids: [older.id], reply_target_id: older.id,
+          prepared_review_token: answer_review_token(selected_req, contract)) }, as: :json
       end
     end
     assert_response :success
@@ -298,7 +342,8 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:new, -> { fake }) do
         post @url, params: { answer: args.merge(source_token: token,
-          selected_ids: [older.id], reply_target_id: older.id, writing_overrides: delta) }, as: :json
+          selected_ids: [older.id], reply_target_id: older.id, writing_overrides: delta,
+          prepared_review_token: answer_review_token(selected_req, contract)) }, as: :json
       end
     end
     assert_response :success
@@ -332,7 +377,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     end
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-        post @url, params: @payload, as: :json
+        post @url, params: reviewed_answer, as: :json
       end
     end
 
@@ -363,7 +408,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     end
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-        post @url, params: @payload, as: :json
+        post @url, params: reviewed_answer, as: :json
       end
     end
     assert_response :success
@@ -393,7 +438,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     grant.grant!
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-        post @url, params: @payload, as: :json
+        post @url, params: reviewed_answer, as: :json
       end
     end
     assert_response :success
@@ -427,7 +472,7 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
       grant.grant!
       AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
         AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-          post @url, params: @payload, as: :json
+          post @url, params: reviewed_answer, as: :json
         end
       end
       assert_response :success

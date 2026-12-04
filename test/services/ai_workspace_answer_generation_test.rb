@@ -1,7 +1,9 @@
 require "test_helper"
+require_relative "../support/prepared_answer_review_fixture"
 require "securerandom"
 
 class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
+  include PreparedAnswerReviewFixture
   def setup
     @alice, @bob = users(:one), users(:two)
     @room = Room.create_private_room([@alice, @bob],
@@ -32,14 +34,16 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     end
   end
 
-  def run_answer(id: @request_id, factory: @factory, revision: 1, writing_overrides: nil)
+  def run_answer(id: @request_id, factory: @factory, revision: 1, writing_overrides: nil,
+    review: true)
     # Synthetic, non-routable fixture: the injected provider never uses HTTP.
     original_key = ENV["XAI_API_KEY"]
     ENV["XAI_API_KEY"] = "xai-synthetic-no-network-fixture"
     service = AiWorkspace::AnswerGeneration.new(provider_factory: factory)
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
-      service.call(actor: @alice, room: @room, request_id: id,
-        expected_goal_revision: revision, confirmed: "1", draft_text: "", writing_overrides: writing_overrides)
+      args = {actor: @alice, room: @room, request_id: id,
+        expected_goal_revision: revision, confirmed: "1", draft_text: "", writing_overrides: writing_overrides}
+      service.call(**(review ? signed_answer_args(args) : args))
     end
   ensure
     original_key ? ENV["XAI_API_KEY"] = original_key : ENV.delete("XAI_API_KEY")
@@ -74,6 +78,58 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     assert_equal before, @room.messages.count
     assert_raises(AiWorkspace::Errors::BudgetExceeded) { run_answer }
     assert_equal 1, @received.size
+  end
+
+  test "missing forged and stale Answer reviews cannot reserve or dispatch" do
+    grants!
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    ledger.define_singleton_method(:reserve!) { |**_| raise "Unexpected reservation" }
+    service = AiWorkspace::AnswerGeneration.new(ledger: ledger,
+      provider_factory: ->(_key) { flunk "Unexpected provider dispatch" })
+    args = {actor: @alice, room: @room, request_id: @request_id,
+      expected_goal_revision: 1, confirmed: "1", draft_text: ""}
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+        [nil, "", "forged", "x" * 4097, {"token" => "forged"}].each do |token|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) do
+            service.call(**args, prepared_review_token: token)
+          end
+        end
+        reviewed = signed_answer_args(args)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          service.call(**reviewed.merge(request_id: SecureRandom.uuid))
+        end
+        @incoming.update!(body: "Quantity 2 was filtered; production cause is still unconfirmed.")
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.call(**reviewed) }
+      end
+    end
+  end
+
+  test "Answer review expiration after durable reservation settles zero before dispatch" do
+    grants!
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    reserve = ledger.method(:reserve!)
+    clock = self
+    ledger.define_singleton_method(:reserve!) do |**args|
+      result = reserve.call(**args)
+      clock.travel 11.minutes
+      result
+    end
+    service = AiWorkspace::AnswerGeneration.new(ledger: ledger,
+      provider_factory: ->(_key) { flunk "Unexpected provider dispatch" })
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      reviewed = signed_answer_args(actor: @alice, room: @room,
+        request_id: @request_id, expected_goal_revision: 1, confirmed: "1", draft_text: "")
+      assert_no_difference "Message.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.call(**reviewed) }
+      end
+    end
+    row = AiUsageReservation.sole
+    assert_equal "settled", row.state
+    assert_equal 0, row.actual_ticks
+    assert_equal 0, row.allocated_ticks
+  ensure
+    travel_back
   end
 
   test "temporary Answer options compile and settle once without mutating active or Custom preferences" do
@@ -128,16 +184,16 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     grants!
     [{}, {"profile_id" => "business"}, {"language" => nil}, {"tone" => ["warm"]},
       {"writing_style" => "translate_preserving_tone"}, {"language" => "xx"}].each do |delta|
-      assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(writing_overrides: delta) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(writing_overrides: delta, review: false) }
     end
     assert_empty @received
     assert_equal 0, AiUsageReservation.count
   end
 
   test "no eligible incoming source or stale goal prevents reservation and provider dispatch" do
-    assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(review: false) }
     grants!
-    assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(revision: 2) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { run_answer(revision: 2, review: false) }
     assert_equal 0, AiUsageReservation.count
     assert_equal [], @received
   end
@@ -210,7 +266,7 @@ class AiWorkspaceAnswerGenerationTest < ActiveSupport::TestCase
     assert_equal [@incoming.id], run_answer.source_ids
     AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false, expected_revision: 0)
     assert_no_difference "AiUsageReservation.count" do
-      assert_raises(AiWorkspace::Errors::ConsentRequired) { run_answer(id: SecureRandom.uuid) }
+      assert_raises(AiWorkspace::Errors::ConsentRequired) { run_answer(id: SecureRandom.uuid, review: false) }
     end
     assert_equal 1, @received.size
   end
