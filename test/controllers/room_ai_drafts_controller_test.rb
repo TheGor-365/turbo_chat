@@ -172,6 +172,104 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "contextual review binds exact transport and source versions before reserving and blocks replay" do
+    sign_in @alice
+    source = @room.messages.create!(user: @bob,
+      body: "Quantity 2 disappears during controller parameter filtering. Production root cause remains unconfirmed.")
+    [@alice, @bob].each do |person|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
+    end
+    text = "Eric, investigate quantity filtering before implementation. The proposed USD 1,200 budget remains unapproved."
+    preview = { mode: "beautify", contextual: true, draft_text: text,
+      preset_id: "concise", writing_language: "en", writing_tone: "professional" }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          post room_ai_generation_input_preview_path(@room), params: { preview: preview }, as: :json
+          assert_response :success
+        end
+        data = response.parsed_body
+        assert_equal [source.id], data.fetch("source_ids")
+        token = data.fetch("prepared_review_token")
+        prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+          draft_text: text, preset_id: "concise", writing_language: "en",
+          writing_tone: "professional", approved_preview: true)
+        preflight = AiWorkspace::ContextualDraftPreflight.new
+        snapshot = preflight.verify_token!(token: data.fetch("context_token"),
+          actor: @alice, room: @room, prepared: prepared)
+        args = { actor: @alice, room: @room, prepared: prepared, snapshot: snapshot,
+          token: token, request_id: data.fetch("prepared_request_id"),
+          personal_revision: snapshot.personal_revision }
+        assert AiWorkspace::PreparedSpendReview.verify_contextual_draft!(**args)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::PreparedSpendReview.verify_own_draft!(**args.except(:snapshot))
+        end
+        # Same visible text but a different source version is still stale.
+        source.update_columns(updated_at: source.updated_at + 1.second)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::PreparedSpendReview.verify_contextual_draft!(**args)
+        end
+        assert_equal 0, AiUsageReservation.count
+
+        post room_ai_generation_input_preview_path(@room), params: { preview: preview }, as: :json
+        assert_response :success
+        fresh = response.parsed_body
+        snapshot = preflight.verify_token!(token: fresh.fetch("context_token"),
+          actor: @alice, room: @room, prepared: prepared)
+        expected_body = AiWorkspace::Providers::XaiResponses.compile_contextual_draft(prepared,
+          bundle: snapshot.bundle, room_id: @room.id, actor_id: @alice.id).fetch(:body)
+        bodies = []
+        output = JSON.generate(status: "completed", model: "grok-4.3",
+          output: [{ type: "message", role: "assistant", content: [{
+            type: "output_text", text: "Eric, investigate quantity filtering before implementation. The proposed USD 1,200 budget is not approved."
+          }] }], usage: { input_tokens: 240, output_tokens: 40, cost_in_usd_ticks: 6_000_000 })
+        provider = AiWorkspace::Providers::XaiResponses.new(api_key: "xai-fixture-not-a-real-key",
+          transport: ->(request) {
+            bodies << request.body
+            Struct.new(:code, :body).new("200", output)
+          })
+        generation = AiWorkspace::ManualDraftGeneration.new(provider_factory: ->(_key) { provider })
+        request_id = fresh.fetch("prepared_request_id")
+        draft = { text: text, preset_id: "concise", writing_language: "en",
+          writing_tone: "professional", consent: "1", request_id: request_id,
+          context_token: fresh.fetch("context_token"), prepared_review_token: fresh.fetch("prepared_review_token") }
+        previous_key = ENV["XAI_API_KEY"]
+        begin
+          ENV["XAI_API_KEY"] = "xai-fixture-not-a-real-key"
+          AiWorkspace::ManualDraftGeneration.stub(:new, -> { generation }) do
+            assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+              post generate_room_ai_draft_path(@room), params: { draft: draft.merge(prepared_review_token: token) }, as: :json
+              assert_response :unprocessable_entity
+            end
+            assert_empty bodies
+            assert_no_difference "Message.count" do
+              assert_difference "AiUsageReservation.count", 1 do
+                post generate_room_ai_draft_path(@room), params: { draft: draft }, as: :json
+                assert_response :success
+              end
+            end
+            assert_equal [expected_body], bodies
+            row = AiUsageReservation.find_by!(user: @alice, room: @room, purpose: "beautify")
+            assert_equal "settled", row.state
+            assert_equal 6_000_000, row.actual_ticks
+            assert_equal [source.id], response.parsed_body.fetch("source_ids")
+            assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+              assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+                generation.call(actor: @alice, room: @room, draft_text: text,
+                  preset_id: "concise", writing_language: "en", writing_tone: "professional",
+                  request_id: request_id, confirmed: "1", context_snapshot: snapshot,
+                  prepared_review_token: fresh.fetch("prepared_review_token"))
+              end
+            end
+            assert_equal [expected_body], bodies
+          end
+        ensure
+          ENV["XAI_API_KEY"] = previous_key
+        end
+      end
+    end
+  end
+
   test "manual enabled state reveals only opt-in UI and never silently posts a message" do
     sign_in @alice
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do

@@ -105,28 +105,38 @@ module AiWorkspace
         fail_provider!("transport_error")
       end
 
-      # Internal adapter only. Caller must enforce current author grants,
-      # budget, explicit request consent and post-response revalidation.
-      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:)
+      # Pure contextual transport compiler, shared by review and dispatch.
+      def self.compile_contextual_draft(prepared, bundle:, room_id:, actor_id:)
         input = DraftPromptV1.contextual_input(prepared: prepared, bundle: bundle,
           room_id: room_id, actor_id: actor_id)
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(model: MODEL,
+        body = JSON.generate(model: MODEL,
           input: [
             { role: "system", content: input.fetch(:system_instruction) },
             { role: "user", content: input.fetch(:user_content) }
           ],
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
-          reasoning: { effort: "none" })
+          reasoning: { effort: "none" }).freeze
+        { body: body, model: MODEL,
+          request_metadata: draft_request_metadata(prepared, "none",
+            contextual: true, system_instruction: input.fetch(:system_instruction)) }.freeze
+      end
+
+      # Internal adapter only. Caller must enforce current author grants,
+      # budget, explicit request consent and post-response revalidation.
+      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:)
+        transport = self.class.compile_contextual_draft(prepared, bundle: bundle,
+          room_id: room_id, actor_id: actor_id)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body), request_metadata: self.class.draft_request_metadata(prepared, "none", contextual: true, system_instruction: input.fetch(:system_instruction)))
+        parse_response(JSON.parse(body), request_metadata: transport.fetch(:request_metadata))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."

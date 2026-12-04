@@ -52,10 +52,15 @@ module AiWorkspace
       # path. Do not declare the shared spend gate closed until mandatory.
       verify_review = lambda do
         unless prepared_review_token.nil?
-          raise Errors::InvalidSelection, "Unexpected contextual review." if context_snapshot
-          PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
-            actor: actor, room: room, prepared: prepared, request_id: request_id,
-            personal_revision: personal_revision)
+          if context_snapshot
+            PreparedSpendReview.verify_contextual_draft!(token: prepared_review_token,
+              actor: actor, room: room, prepared: prepared, snapshot: context_snapshot,
+              request_id: request_id, personal_revision: personal_revision)
+          else
+            PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
+              actor: actor, room: room, prepared: prepared, request_id: request_id,
+              personal_revision: personal_revision)
+          end
         end
       end
       verify_review.call

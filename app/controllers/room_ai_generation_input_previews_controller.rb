@@ -226,6 +226,15 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     bundle = snapshot.bundle
     token = snapshot.input ? service.issue_token(snapshot: snapshot, actor: current_user, room: @room) : nil
     service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
+    spend_review = if token
+      { prepared_review_token: AiWorkspace::PreparedSpendReview.issue_contextual_draft!(
+        actor: current_user, room: @room, prepared: plan.prepared, snapshot: snapshot,
+        request_id: request.request_id, personal_revision: snapshot.personal_revision),
+        prepared_request_id: request.request_id }
+    else
+      {}
+    end
+    service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
     render json: {
       mode: "beautify", context_token: token,
       context_status: token ? "ready" : "no_relevant_context",
@@ -240,7 +249,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
       provider_called: false, budget_reserved: false, message_sent: false,
       automatic_send_active: false
-    }
+    }.merge(spend_review)
   end
 
   def load_authorized_room!
