@@ -1,4 +1,11 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
+
+> **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
+
+
+### 2026-12-04 — owner commercial scope and operational handoff
+Owner approved contextual Beautify, removal of arbitrary context ceilings (not ACL/budget/model limits), Dialogue next after two AI levels, Finalizer/Auto, full commercial infrastructure and expanded mandatory Signal Deck standard. Owner terminal clean detached 64024da; other worktree 13562c15 not modified. Exact f9ab4698 all six CI successful. Fresh developer checkpoint closes rounded canvas and compact/static manual selectors owner visual gates; only one-shot/reset, Spanish flag and Preview entrance residuals remain. Current QA evidence and next actions in CURRENT. No runtime code, local environment, production, API spend or DB modified by this documentation update. Owner accepts loss risk for reproducible test data only; avoid repeating completed backups/SC3/SEC02; real data recovery required. Historical entries below are evidence, not instructions to restart.
+
 **Снимок проверки:** 2026-11-21. **Сначала перепроверь HEAD, PR #8, Actions и код!** Эта запись не автообновляется после чужих коммитов.
 **Продуктовый master:** [AI_MVP_IMPLEMENTATION_MASTER.md](./AI_MVP_IMPLEMENTATION_MASTER.md).
 **Текущая ветка:** `feat/ai-answer-readiness-master-2026-11-20`.

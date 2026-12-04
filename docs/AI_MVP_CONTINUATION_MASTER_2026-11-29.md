@@ -1,4 +1,7 @@
 # MASTER PROMPT — Turbo Chat: LOCAL LIVE SEMANTIC QA → MVP R1
+
+> **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
+
 Дата 29.11.2026. **LATEST OWNER DECISION: local real AI browser acceptance FIRST.**
 This section supersedes all earlier immediate-start instructions (including production-first semantic QA), but not the normative product contract, ACL/privacy or outstanding MVP gates. Historical handoff preserved below.
 

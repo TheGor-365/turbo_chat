@@ -1,4 +1,7 @@
 # TURBO CHAT V2 — AI MVP MASTER / ПОШАГОВЫЙ ПЛАН ДО ПРОДАКШЕНА
+
+> **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
+
 Версия 2026-11-21. **Нормативный продуктовый контракт и backlog; НЕ отчёт о выполнении.**
 Репозиторий: https://github.com/TheGor-365/turbo_chat
 Активная интеграционная ветка на дату составления: `feat/ai-answer-readiness-master-2026-11-20`, draft PR https://github.com/TheGor-365/turbo_chat/pull/8.
