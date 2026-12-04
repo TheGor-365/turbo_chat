@@ -277,6 +277,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       open_message_settings_from_launcher
       fill_in "Editable working copy", with: working
       assert_button "Preview translation (free)", disabled: true
+      assert_no_button "Apply translation"
       find(".sd-ai-manual-one-shot > summary").click
       find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
       find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
@@ -318,6 +319,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language][open] .sd-prompt-tree__exact",
         exact_text: "Target language: Spanish."
       assert_no_selector ".sd-ai-translation-request-preview [data-prompt-section=tone]"
+      assert_no_button "Apply translation"
       payload = page.evaluate_script("window.__translationPreviewCalls[0]")
       assert_equal({"mode" => "beautify", "working_copy" => true, "draft_text" => working,
         "preset_id" => "translate_preserving_tone", "target_locale" => "es"}, payload)
@@ -419,12 +421,16 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
       click_button "Translate with AI"
       assert_field "Editable working copy", with: translated
+      assert_button "Apply translation", disabled: false
+      assert_no_button "Apply to message"
       payload = page.evaluate_script("window.__manualCalls[0]")
       assert_equal ["translate_preserving_tone", "es"], payload.values_at("preset_id", "target_locale")
       refute payload.key?("writing_language")
       refute payload.key?("writing_tone")
       click_button "Shorten with AI"
       assert_field "Editable working copy", with: revised
+      assert_no_button "Apply translation"
+      assert_button "Apply to message", disabled: false
       payload = page.evaluate_script("window.__manualCalls[1]")
       assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
       refute payload.key?("target_locale")
@@ -448,8 +454,8 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
       "private_#{[alice.id, bob.id].sort.join('_')}")
-    input = "Safe synthetic text for a translation."
-    translated = "Тестовый перевод."
+    input = "Eric, verify that missing, zero and negative quantities do not create orders. The proposed $1,200 budget remains unapproved."
+    translated = "Эрик, проверьте, что отсутствующее, нулевое и отрицательное количество не приводит к созданию заказов. Предложенный бюджет в 1 200 долларов пока не утверждён."
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       login_as_owner(alice)
       visit room_path(room)
@@ -465,6 +471,7 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-draft-panel [data-preset-id='translate_preserving_tone']", visible: :all
       assert_selector "#ai-draft-panel .sd-ai-translation-controls:not([hidden])"
       assert_button "Translate with AI", disabled: true
+      assert_no_button "Apply translation"
       assert_equal false, page.evaluate_script("document.querySelector('#ai-draft-target-locale').disabled")
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__trigger").click
       find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option",
@@ -499,8 +506,14 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       assert_field "chat-text", with: input
       assert_field "Editable working copy", with: translated
       assert_equal 0, room.messages.count
-      click_button "Apply to message"
+      within(".sd-ai-editable-column") do
+        assert_button "Apply translation", disabled: false
+      end
+      assert_no_button "Apply to message"
+      click_button "Apply translation"
       assert_field "chat-text", with: translated
+      assert_equal 1, page.evaluate_script("window.__h3f3Calls")
+      assert_equal reservation_count, AiUsageReservation.count
       assert_equal 0, room.messages.count
       click_button "Undo applied AI edit"
       assert_field "chat-text", with: input

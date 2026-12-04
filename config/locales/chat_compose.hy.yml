@@ -45,6 +45,7 @@ hy:
       reload: "Թարմացնել"
       preview: "Նախադիտել տեղում"
       apply: "Կիրառել հաղորդագրությանը"
+      apply_translation: "Կիրառել թարգմանությունը"
       send_manual: "Ուղարկումը միայն ձեռքով է։"
       polish_clarity: "Հստակություն"
       professional_client_reply: "Պատասխան հաճախորդին"

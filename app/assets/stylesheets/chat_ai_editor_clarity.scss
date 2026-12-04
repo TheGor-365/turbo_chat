@@ -141,6 +141,15 @@
 .sd-app .sd-ai-ui-section--working .sd-ai-draft-result {
   margin-top: 0;
 }
+/* Reuse the canonical Apply button; only one Apply action is visible. */
+.sd-app #ai-draft-panel .sd-ai-draft-apply[hidden] { display: none !important; }
+.sd-app #ai-draft-panel .sd-ai-translation-apply {
+  align-self: flex-start;
+  margin-block-start: .5rem;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
+}
 .sd-app .sd-ai-ui-section--actions .sd-ai-context-availability {
   margin: 0 0 16px;
   line-height: 1.5;

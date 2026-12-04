@@ -37,7 +37,7 @@ export default class extends Controller {
     "manualPreviewButton", "manualPreviewStatus", "manualPreview", "manualPreviewDraft", "manualPreviewFacts", "manualPreviewRules",
     "translationPreviewButton", "translationPreviewStatus", "translationPreview", "translationPreviewDraft", "translationPreviewFacts", "translationPreviewRules",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
-    "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
+    "translationControls", "targetLocale", "translateButton", "translationApply", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
     "replyButton", "replyLabel", "contextSources",
     "taskControls", "taskSelect", "taskButton", "taskLabel", "contextAvailability",
@@ -1323,6 +1323,17 @@ export default class extends Controller {
     this.applyTarget.disabled = this.panelTarget.hidden || !validCopy ||
       this.sourceText === null || this.bodyTarget.value !== this.sourceText ||
       this.editorTarget.value === this.bodyTarget.value
+    if (this.hasTranslationApplyTarget) {
+      // Only an accepted translation result gets the nearby Apply action.
+      // The canonical Apply stays the single action for other edits.
+      const translationResult = !this.panelTarget.hidden && this.previewKind === "translation"
+      const entering = translationResult && this.translationApplyTarget.hidden
+      this.applyTarget.hidden = translationResult
+      this.translationApplyTarget.hidden = !translationResult
+      this.translationApplyTarget.disabled = !translationResult || this.generating || this.applyTarget.disabled
+      if (entering) this.animatePreviewEntrance(this.translationApplyTarget)
+      else if (!translationResult) this.cancelPreviewEntrance(this.translationApplyTarget)
+    }
     this.syncUndo()
     this.syncPreviewActions()
     this.undoTarget.hidden = !this.undoRecord
@@ -1685,7 +1696,7 @@ export default class extends Controller {
       this.comparisonTarget.hidden = false
       this.editorLabelTarget.textContent = "Suggested"
       this.resizeEditor()
-      this.preparePreview("manual", {})
+      this.preparePreview(selectedPreset === TRANSLATION_ID ? "translation" : "manual", {})
       this.setStatus(this.aiText("manual_suggested"))
     } catch (_) {
       if (epoch === this.manualEpoch && this.element.isConnected) this.setStatus(this.aiText("manual_failed"))
@@ -2526,6 +2537,12 @@ export default class extends Controller {
     } finally {
       this.syncPreviewActions()
     }
+  }
+
+  applyTranslation() {
+    if (!this.hasTranslationApplyTarget || this.translationApplyTarget.hidden ||
+        this.translationApplyTarget.disabled || this.generating || this.previewKind !== "translation") return
+    this.apply()
   }
 
   apply() {

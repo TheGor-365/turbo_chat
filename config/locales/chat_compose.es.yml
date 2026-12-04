@@ -45,6 +45,7 @@ es:
       reload: "Recargar"
       preview: "Vista previa local"
       apply: "Aplicar al mensaje"
+      apply_translation: "Aplicar traducción"
       send_manual: "El envío sigue siendo manual."
       polish_clarity: "Claridad"
       professional_client_reply: "Respuesta al cliente"
