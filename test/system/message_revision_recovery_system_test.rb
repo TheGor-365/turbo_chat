@@ -78,10 +78,51 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
       const root = document.querySelector("[data-realtime-health-sync-url-value]")
       const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
       window.__recoveryReads = 0
+      const target = "message_#{message.id}"
+      const trace = window.__queuedRecoveryTrace = {reads: [], states: [], streams: []}
+      window.__recordQueuedRecoveryState = label => {
+        const controller = window.Stimulus?.getControllerForElementAndIdentifier(root, "realtime-health")
+        const node = document.getElementById(target)
+        trace.states.push({label, syncing: controller?.syncing,
+          queued: controller?.manualSyncQueued,
+          status: root.dataset.realtimeHealthState,
+          busy: root.querySelector("[data-realtime-health-target='syncButton']")?.getAttribute("aria-busy"),
+          domVersion: node?.dataset.messageSyncVersion,
+          reactionLabels: Array.from(node?.querySelectorAll(".reaction-chip") || []).map(el => el.getAttribute("aria-label"))})
+      }
+      window.__recordQueuedRecoveryState("before-online")
+      document.addEventListener("turbo:before-stream-render", event => {
+        if (event.target.getAttribute("target") === target) {
+          trace.streams.push(event.target.getAttribute("action"))
+        }
+      })
       window.fetch = async (url, options) => {
-        if (new URL(url, location.origin).pathname !== endpoint) return nativeFetch(url, options)
+        const requested = new URL(url, location.origin)
+        if (requested.pathname !== endpoint) return nativeFetch(url, options)
         const read = ++window.__recoveryReads
-        const response = await nativeFetch(url, options)
+        const entry = {read, afterId: requested.searchParams.get("after_id"),
+          recheck: requested.searchParams.get("recheck")}
+        trace.reads.push(entry)
+        let response
+        try {
+          response = await nativeFetch(url, options)
+        } catch (error) {
+          entry.error = error.name
+          throw error
+        }
+        entry.status = response.status
+        entry.retryAfter = response.headers.get("Retry-After")
+        // Inspect only metadata from cloned synthetic test responses. Do not
+        // delay the original response or alter queue/retry scheduling.
+        response.clone().text().then(html => {
+          const doc = new DOMParser().parseFromString(html, "text/html")
+          const stream = Array.from(doc.querySelectorAll("turbo-stream")).find(node =>
+            node.getAttribute("target") === target)
+          const node = stream?.querySelector("template")?.content.querySelector("[data-message-sync-version]")
+          entry.targetAction = stream?.getAttribute("action") || null
+          entry.targetVersion = node?.dataset.messageSyncVersion || null
+          entry.reactionLabels = Array.from(node?.querySelectorAll(".reaction-chip") || []).map(el => el.getAttribute("aria-label"))
+        }).catch(error => { entry.inspectError = error.name })
         if (read === 1) {
           // Capture an actual server response BEFORE the reaction is written.
           // Hold only its delivery to simulate the in-flight older read.
@@ -95,20 +136,42 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
       // Trigger the normal background entrypoint, without a manual click.
       window.dispatchEvent(new Event("online"))
     JS
-    assert_selector "[data-test-older-sync-ready='true']", visible: :all, wait: 10
-    message.message_reactions.create!(user: jack, emoji: "👍")
-    assert_no_selector "#message_#{message.id} .reaction-chip"
-    click_button "Conversation tools"
-    assert_button "Sync messages", disabled: false
-    click_button "Sync messages"
-    click_button "Conversation tools"
-    click_button "Sync messages"
-    assert_equal 1, page.evaluate_script("window.__recoveryReads")
-    page.execute_script("window.__releaseOlderSync()")
-    assert_selector "#message_#{message.id} .reaction-chip[aria-label='React 👍']", wait: 15
-    assert_selector "[data-realtime-health-target='syncButton'][aria-busy='false']", visible: :all, wait: 10
-    assert_equal 2, page.evaluate_script("window.__recoveryReads")
-    assert_current_path room_path(room), ignore_query: true
+    server_before = (message.reload.updated_at.to_r * 1_000_000).to_i
+    begin
+      assert_selector "[data-test-older-sync-ready='true']", visible: :all, wait: 10
+      page.execute_script('window.__recordQueuedRecoveryState("older-held")')
+      message.message_reactions.create!(user: jack, emoji: "👍")
+      server_after = (message.reload.updated_at.to_r * 1_000_000).to_i
+      assert_operator server_after, :>, server_before, "reaction must advance HTTP reconciliation version"
+      assert_no_selector "#message_#{message.id} .reaction-chip"
+      click_button "Conversation tools"
+      assert_button "Sync messages", disabled: false
+      click_button "Sync messages"
+      page.execute_script('window.__recordQueuedRecoveryState("first-manual-click")')
+      click_button "Conversation tools"
+      click_button "Sync messages"
+      page.execute_script('window.__recordQueuedRecoveryState("second-manual-click")')
+      assert_equal 1, page.evaluate_script("window.__recoveryReads")
+      page.execute_script("window.__releaseOlderSync()")
+      assert_selector "#message_#{message.id} .reaction-chip[aria-label='React 👍']", wait: 15
+      assert_selector "[data-realtime-health-target='syncButton'][aria-busy='false']", visible: :all, wait: 10
+      assert_equal 2, page.evaluate_script("window.__recoveryReads")
+      assert_current_path room_path(room), ignore_query: true
+    rescue Minitest::Assertion
+      trace = page.evaluate_script(<<~JS)
+        (() => {
+          window.__recordQueuedRecoveryState("failure")
+          return window.__queuedRecoveryTrace
+        })()
+      JS
+      warn "QUEUED_REACTION_RECOVERY_DIAGNOSTIC #{JSON.generate(trace.merge(
+        'serverBefore' => server_before,
+        'serverAfter' => server_after,
+        'serverFinal' => (message.reload.updated_at.to_r * 1_000_000).to_i,
+        'serverReactionCount' => message.message_reactions.count
+      ))}"
+      raise
+    end
   end
 
   test "reactions missed during disconnected room stream reconcile after HTTP sync" do
