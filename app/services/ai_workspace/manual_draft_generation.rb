@@ -27,7 +27,7 @@ module AiWorkspace
     end
 
     def call(actor:, room:, draft_text:, preset_id:, request_id:, confirmed:, target_locale: nil,
-      writing_language: nil, writing_tone: nil, context_snapshot: nil)
+      writing_language: nil, writing_tone: nil, context_snapshot: nil, prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "AI generation is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
@@ -47,6 +47,18 @@ module AiWorkspace
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      # Compatibility during the staged client migration: supplied receipts
+      # are enforced, but existing clients without one still use the legacy
+      # path. Do not declare the shared spend gate closed until mandatory.
+      verify_review = lambda do
+        unless prepared_review_token.nil?
+          raise Errors::InvalidSelection, "Unexpected contextual review." if context_snapshot
+          PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
+            actor: actor, room: room, prepared: prepared, request_id: request_id,
+            personal_revision: personal_revision)
+        end
+      end
+      verify_review.call
       # Keyed fingerprint: never persist the draft or an unkeyed text hash.
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
@@ -66,6 +78,7 @@ module AiWorkspace
         room.reload
         raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        verify_review.call
         if context_snapshot
           @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
           raise Errors::InvalidSelection, "Context sources changed." unless ContextualDraftReceipt.valid?(

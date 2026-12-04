@@ -90,6 +90,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
       return render_contextual_preview(request)
     end
+    personal_revision = AiWorkspace::PersonalEnablement.authorize!(actor: current_user).revision
     access = AiWorkspace::RoomContextAccess::Independent.new
     planner = AiWorkspace::GenerationOrchestrator.new(access: access)
     plan = planner.prepare(request: request)
@@ -177,6 +178,14 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       raise AiWorkspace::Errors::Unauthorized unless @room.reload.accessible_to?(current_user)
       AiWorkspace::PersonalEnablement.authorize!(actor: current_user)
     end
+    spend_review = if mode == "beautify"
+      { prepared_review_token: AiWorkspace::PreparedSpendReview.issue_own_draft!(
+        actor: current_user, room: @room, prepared: plan.prepared,
+        request_id: request.request_id, personal_revision: personal_revision),
+        prepared_request_id: request.request_id }
+    else
+      {}
+    end
     render json: {
       mode: compiled.mode, contract_version: compiled.version,
       source_token: source_token,
@@ -190,7 +199,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       draft_preview: (mode == "beautify" ? plan.prepared.rows.first.text : nil),
       provider_called: false, budget_reserved: false,
       message_sent: false, automatic_send_active: false
-    }
+    }.merge(spend_review)
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
   rescue AiWorkspace::Errors::ConsentRequired

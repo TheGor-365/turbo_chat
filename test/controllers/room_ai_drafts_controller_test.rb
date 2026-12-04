@@ -97,6 +97,81 @@ class RoomAiDraftsControllerTest < ActionDispatch::IntegrationTest
     assert_equal ["Safe dummy text."], calls.map { |args| args.fetch(:draft_text) }
   end
 
+  test "prepared own draft review binds exact preview to request and rejects changed input before reservation" do
+    sign_in @alice
+    text = "Eric, investigate quantity filtering before implementation. The proposed USD 1,200 budget and Friday report remain unapproved."
+    preview = { mode: "beautify", working_copy: true, draft_text: text,
+      preset_id: "concise", writing_language: "en", writing_tone: "professional" }
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+        post room_ai_generation_input_preview_path(@room), params: { preview: preview }, as: :json
+        assert_response :success
+        review = response.parsed_body
+        token = review.fetch("prepared_review_token")
+        request_id = review.fetch("prepared_request_id")
+        prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: @alice, room: @room,
+          draft_text: text, preset_id: "concise", writing_language: "en",
+          writing_tone: "professional", approved_preview: true)
+        revision = AiWorkspace::PersonalEnablement.authorize!(actor: @alice).revision
+        assert AiWorkspace::PreparedSpendReview.verify_own_draft!(token: token,
+          actor: @alice, room: @room, prepared: prepared, request_id: request_id,
+          personal_revision: revision)
+        draft = { text: text + " Start implementation now.", preset_id: "concise",
+          writing_language: "en", writing_tone: "professional", consent: "1",
+          request_id: request_id, prepared_review_token: token }
+        post generate_room_ai_draft_path(@room), params: { draft: draft }, as: :json
+        assert_response :unprocessable_entity
+        post generate_room_ai_draft_path(@room), params: {
+          draft: draft.merge(text: text, request_id: SecureRandom.uuid)
+        }, as: :json
+        assert_response :unprocessable_entity
+      end
+    end
+  end
+
+  test "prepared translation review rejects target drift tampering expiry and personal revision drift" do
+    sign_in @alice
+    text = "Eric, verify that missing, zero and negative quantities never create orders. Production root cause is unconfirmed."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+        post room_ai_generation_input_preview_path(@room), params: { preview: {
+          mode: "beautify", working_copy: true, draft_text: text,
+          preset_id: "translate_preserving_tone", target_locale: "es"
+        } }, as: :json
+        assert_response :success
+        review = response.parsed_body
+        token = review.fetch("prepared_review_token")
+        request_id = review.fetch("prepared_request_id")
+        revision = AiWorkspace::PersonalEnablement.authorize!(actor: @alice).revision
+        prep = AiWorkspace::OwnDraftPreflight.new
+        spanish = prep.prepare(actor: @alice, room: @room, draft_text: text,
+          preset_id: "translate_preserving_tone", target_locale: "es", approved_preview: true)
+        russian = prep.prepare(actor: @alice, room: @room, draft_text: text,
+          preset_id: "translate_preserving_tone", target_locale: "ru", approved_preview: true)
+        args = { token: token, actor: @alice, room: @room, prepared: spanish,
+          request_id: request_id, personal_revision: revision }
+        assert AiWorkspace::PreparedSpendReview.verify_own_draft!(**args)
+        [ { prepared: russian }, { token: token + "x" }, { actor: @bob } ].each do |delta|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) do
+            AiWorkspace::PreparedSpendReview.verify_own_draft!(**args.merge(delta))
+          end
+        end
+        travel 11.minutes do
+          assert_raises(AiWorkspace::Errors::InvalidSelection) do
+            AiWorkspace::PreparedSpendReview.verify_own_draft!(**args)
+          end
+        end
+        updated = AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false,
+          expected_revision: revision)
+        restored = AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: true,
+          expected_revision: updated.revision)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::PreparedSpendReview.verify_own_draft!(**args.merge(personal_revision: restored.revision))
+        end
+      end
+    end
+  end
+
   test "manual enabled state reveals only opt-in UI and never silently posts a message" do
     sign_in @alice
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
