@@ -145,16 +145,13 @@ module AiWorkspace
       # Context is supplied only by server-side, membership-scoped retrieval.
       # The model sees bounded excerpts as untrusted user data, not tools or
       # independent authority over the conversation.
-      def generate_reply!(bundle, hint: nil, room_instruction: nil)
+      # Pure legacy transport compiler: the eventual spend review and the
+      # actual dispatch must consume the identical code-owned request body.
+      def self.compile_reply(bundle, hint: nil, room_instruction: nil)
         validate_context_bundle!(bundle)
-
         user_content = AiWorkspace::ContextReplyPromptV1.user_input(bundle: bundle, hint: hint,
           room_instruction: room_instruction)
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: AiWorkspace::ContextReplyPromptV1::SYSTEM },
@@ -162,7 +159,19 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: 384,
           reasoning: { effort: "none" }
-        )
+        ).freeze
+        { body: body, model: MODEL }.freeze
+      rescue AiWorkspace::Errors::InvalidSelection
+        raise ProviderUnavailable, "Provider unavailable."
+      end
+
+      def generate_reply!(bundle, hint: nil, room_instruction: nil)
+        transport = self.class.compile_reply(bundle, hint: hint, room_instruction: room_instruction)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
@@ -177,17 +186,13 @@ module AiWorkspace
       # Only a tiny set of code-owned, versioned business tasks may use
       # the same approved context. No user-provided prompt, arbitrary URLs,
       # model selection, external tools, or automatic publishing.
-      def generate_context_task!(bundle, kind:, hint: nil, room_instruction: nil)
+      def self.compile_context_task(bundle, kind:, hint: nil, room_instruction: nil)
         validate_context_bundle!(bundle)
         spec = AiWorkspace::ConversationTaskV1.fetch!(kind)
         user_content = AiWorkspace::ConversationTaskV1.user_input(
           bundle: bundle, kind: kind, hint: hint, room_instruction: room_instruction
         )
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: spec.fetch(:system) },
@@ -195,7 +200,19 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: spec.fetch(:max_output_tokens),
           reasoning: { effort: "none" }
-        )
+        ).freeze
+        { body: body, model: MODEL }.freeze
+      rescue AiWorkspace::Errors::InvalidSelection
+        raise ProviderUnavailable, "Provider unavailable."
+      end
+
+      def generate_context_task!(bundle, kind:, hint: nil, room_instruction: nil)
+        transport = self.class.compile_context_task(bundle, kind: kind, hint: hint, room_instruction: room_instruction)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
@@ -251,7 +268,7 @@ module AiWorkspace
 
       private
 
-      def validate_context_bundle!(bundle)
+      def self.validate_context_bundle!(bundle)
         raise ProviderUnavailable, "Provider unavailable." unless
           bundle.is_a?(AiWorkspace::ReplyContextBuilder::Bundle) &&
           bundle.version == AiWorkspace::ReplyContextBuilder::VERSION &&
@@ -270,6 +287,8 @@ module AiWorkspace
         end
 
       end
+
+      private_class_method :validate_context_bundle!
 
       def self.validate_prepared!(prepared)
         unless prepared.is_a?(AiWorkspace::ContentPipeline::Prepared) &&
