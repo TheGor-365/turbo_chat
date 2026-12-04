@@ -51,6 +51,13 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector "#sd-ai-context-studio[open]", wait: 10
   end
 
+  def prepare_answer_from_entry
+    find(".composer-controls .sd-ai-answer-entry").click
+    assert_selector ".sd-ai-effective-plan:not([hidden])", wait: 10
+    assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+    assert_no_selector ".sd-ai-answer-result[data-mode='candidate']"
+  end
+
   def grant_all
     [@alice, @bob].each do |person|
       AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
@@ -627,7 +634,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     fake = Object.new
     # A fake result exercises the full browser submission without network/fees.
     source_id = @room.messages.first.id
+    paid_requests = []
     fake.define_singleton_method(:call) do |**opts|
+      paid_requests << opts.slice(:request_id, :prepared_review_token)
       request = AiWorkspace::GenerationOrchestrator::Request.new(
         mode: "answer", actor: opts.fetch(:actor), room: opts.fetch(:room),
         draft_text: "", request_id: opts.fetch(:request_id),
@@ -635,6 +644,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         goal_source: "room_instructions")
       plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
       input = AiWorkspace::GenerationInputContract.build!(plan: plan, request: request)
+      AiWorkspace::PreparedSpendReview.verify_answer!(token: opts.fetch(:prepared_review_token),
+        actor: opts.fetch(:actor), room: opts.fetch(:room), compiled: input,
+        request_id: request.request_id,
+        personal_revision: AiWorkspace::PersonalEnablement.authorize!(actor: opts.fetch(:actor)).revision)
       AiWorkspace::AnswerGeneration::Result.new(
         text: "Please share the Rails validation log and expected form behavior.",
         model: "grok-4.3", cost_ticks: 20_000_000,
@@ -647,11 +660,35 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         assert_selector ".sd-ai-answer-status", text: "ready for a one-shot generation", visible: :all
         before = @room.messages.count
+        page.execute_script(<<~JS)
+          window.__answerReviews = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = async (url, options) => {
+            const response = await nativeFetch(url, options)
+            if (String(url).includes(form.dataset.aiAnswerEntryPreviewUrlValue)) {
+              window.__answerReviews.push(await response.clone().json())
+            }
+            return response
+          }
+        JS
+        prepare_answer_from_entry
+        assert_empty paid_requests
+        assert_equal before, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
+        first_review = page.evaluate_script("window.__answerReviews[0]")
+        dismiss_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_empty paid_requests
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
         accept_confirm do
           find(".composer-controls .sd-ai-answer-entry").click
         end
         assert_field "AI draft (editable before sending)",
           with: "Please share the Rails validation log and expected form behavior.", wait: 10
+        assert_equal [{request_id: first_review.fetch("prepared_request_id"),
+          prepared_review_token: first_review.fetch("prepared_review_token")}], paid_requests
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.002000']"
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] pre", visible: true
         assert_selector ".sd-ai-answer-composer:not([hidden]) .sd-ai-answer-send", visible: true
@@ -679,6 +716,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         assert_selector ".sd-ai-answer-status", text: "SYNTHETIC demo", visible: :all, wait: 10
         before = @room.messages.count
+        prepare_answer_from_entry
+        assert_equal before, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
         accept_confirm do
           find(".composer-controls .sd-ai-answer-entry").click
         end
@@ -794,12 +834,33 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Answer review is invalidated by a settings change even after closing the Plan" do
+    save_instruction
+    grant_all
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        prepare_answer_from_entry
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        page.execute_script(<<~JS)
+          document.querySelector(".msg-form").dispatchEvent(
+            new CustomEvent("ai-draft:preferences-saved", {bubbles:true}))
+        JS
+        prepare_answer_from_entry
+        assert_equal 1, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+        assert_field "chat-text", with: ""
+      end
+    end
+  end
+
   test "completed Answer inspector stays read-only and stale settings require discard" do
     save_instruction
     grant_all
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
         open_room
+        prepare_answer_from_entry
         accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
         assert_no_selector ".sd-ai-answer-regenerate", visible: :all

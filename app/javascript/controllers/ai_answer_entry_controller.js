@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { prependLanguageFlag } from "../lib/language_flag"
 
@@ -21,6 +22,8 @@ export default class extends Controller {
     this.planSourceToken = null
     this.answerSelection = null
     this.answerOverrides = Object.freeze({})
+    this.answerReview = null
+    this.openingAnswer = false
     this.pending = false
     this.goal = null
     this.access = null
@@ -54,6 +57,7 @@ export default class extends Controller {
   disconnect() {
     this.epoch += 1
     this.planEpoch += 1
+    this.answerReview = null
     this.planMotionId += 1
     this.planMotion?.cancel()
     this.planMotion = null
@@ -77,6 +81,7 @@ export default class extends Controller {
     // changes the next generation action to Beautify, but does NOT delete the
     // already reviewed AI candidate or steal its separate Send.
     if (this.pending) ++this.epoch
+    this.invalidateAnswerReview()
     this.hidePlan()
     if (this.editor().value.trim()) {
       this.hideReadiness()
@@ -87,7 +92,8 @@ export default class extends Controller {
     this.render()
   }
 
-  async refresh() {
+  async refresh({preserveReview = false} = {}) {
+    if (!preserveReview) this.invalidateAnswerReview()
     const epoch = ++this.epoch
     const previousRevision = this.goal?.current_revision
     this.goal = null
@@ -112,6 +118,7 @@ export default class extends Controller {
       this.access = access
       if (this.generated && !access.ready) this.discard()
       if (!access.ready || (previousRevision != null && previousRevision !== goal.current_revision)) {
+        this.invalidateAnswerReview()
         this.answerOverrides = Object.freeze({})
       }
       if (!access.ready || (this.answerSelection &&
@@ -234,6 +241,16 @@ export default class extends Controller {
   }
 
   async open() {
+    if (this.pending || this.planSaving || this.generated || this.openingAnswer) return
+    this.openingAnswer = true
+    try {
+      await this.reviewOrGenerateAnswer()
+    } finally {
+      this.openingAnswer = false
+    }
+  }
+
+  async reviewOrGenerateAnswer() {
     if (this.pending || this.planSaving || this.generated) return
     if (this.element.dataset.personalAiEnabled !== "true") {
       this.application.getControllerForElementAndIdentifier(
@@ -246,8 +263,9 @@ export default class extends Controller {
       return
     }
     // Read the current goal and grants on EVERY user click, not only on mount.
-    await this.refresh()
-    if (!this.goal || !this.access) return
+    await this.refresh({preserveReview: true})
+    if (!this.element.isConnected || !this.goal || !this.access ||
+        this.editor().value.trim() || this.element.dataset.personalAiEnabled !== "true") return
     if (!this.goal.configured) {
       this.showReadiness("goal", this.text("missingGoal"))
       return
@@ -262,6 +280,16 @@ export default class extends Controller {
       return
     }
     this.hideReadiness()
+    if (!this.currentAnswerReview()) {
+      // Never dispatch from the same click that creates a review.
+      // Reuse the canonical Plan rather than a new prompt or dialog.
+      if (this.planOpen && this.planKind === "prepared") await this.reloadPlan()
+      else {
+        if (this.planOpen) this.hidePlan()
+        await this.inspectPlan()
+      }
+      return
+    }
     const temporary = this.answerOverrideSummary()
     const confirmation = this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend") +
       (temporary ? "\n\n" + temporary : "")
@@ -522,6 +550,29 @@ export default class extends Controller {
       {writing_overrides: this.answerOverrides} : {}
   }
 
+  invalidateAnswerReview() {
+    this.answerReview = null
+    ++this.planEpoch
+  }
+
+  answerReviewInput(selection = this.answerSelection) {
+    const goalRevision = this.goal?.current_revision
+    const selected = selection?.goalRevision === goalRevision ? selection : null
+    return {mode: "answer", draft_text: "", goal_source: "room_instructions",
+      expected_goal_revision: goalRevision, ...this.answerOverridePayload(),
+      ...(selected ? {source_token: selected.sourceToken, selected_ids: selected.ids,
+        reply_target_id: selected.targetId} : {})}
+  }
+
+  currentAnswerReview() {
+    const review = this.answerReview
+    if (!review || !this.goal?.configured || !this.access?.ready ||
+        this.element.dataset.personalAiEnabled !== "true" || this.editor().value.trim() ||
+        Date.now() >= review.expiresAt ||
+        review.key !== JSON.stringify(this.answerReviewInput())) return null
+    return review
+  }
+
   canChangeAnswerOverrides() {
     return this.element.dataset.personalAiEnabled === "true" &&
       !this.pending && !this.planSaving && !this.generated &&
@@ -533,6 +584,7 @@ export default class extends Controller {
     const groups = {writing_style: "styles", language: "languages", tone: "tones"}
     if (!Object.entries(delta).every(([key, value]) =>
         Object.hasOwn(groups, key) && this.preferenceOptionsValue[groups[key]]?.some(item => item.id === value))) return false
+    this.invalidateAnswerReview()
     this.answerOverrides = Object.freeze({...delta})
     this.render()
     return true
@@ -832,7 +884,9 @@ export default class extends Controller {
   async reloadPlan(proposedSelection = null, {allowClosed = false} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
+    this.answerReview = null
     const nonce = ++this.planEpoch
+    const startedAt = Date.now()
     const draft = this.editor().value
     const mode = draft.trim() ? "beautify" : "answer"
     const copy = this.planCopyValue
@@ -847,18 +901,13 @@ export default class extends Controller {
       let quickKey = null
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
-        if (!this.goal || !this.access) await this.refresh()
+        if (!this.goal || !this.access) await this.refresh({preserveReview: true})
         if (nonce !== this.planEpoch || this.editor().value !== draft) return
         if (!this.goal?.configured) throw new Error("goalMissing")
         if (!this.access?.ready) throw new Error("consentMissing")
-        preview = {...preview, goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision, ...this.answerOverridePayload()}
-        const selected = proposedSelection || this.answerSelection
-        if (selected) {
-          preview.source_token = selected.sourceToken
-          preview.selected_ids = selected.ids
-          preview.reply_target_id = selected.targetId
-        }
+        const selected = proposedSelection ?
+          {...proposedSelection, goalRevision: this.goal.current_revision} : this.answerSelection
+        preview = this.answerReviewInput(selected)
       } else {
         quick = this.application.getControllerForElementAndIdentifier(
           this.element, "quick-beautify")
@@ -889,7 +938,13 @@ export default class extends Controller {
           !Array.isArray(data.sources) || !Array.isArray(data.source_ids)) {
         throw new Error("unavailable")
       }
+      let review = null
       if (mode === "answer") {
+        review = readPreparedSpendReview(data)
+        if (data.goal_revision !== preview.expected_goal_revision ||
+            !data.source_ids.length || typeof data.source_token !== "string" || !data.source_token) {
+          throw new Error("invalid")
+        }
         if (!this.planFullSources || !preview.source_token) {
           this.planFullSources = data.sources.map(row => ({...row}))
         }
@@ -903,7 +958,15 @@ export default class extends Controller {
           .replace("{count}", String(data.source_ids.length))
           .replace("{target}", data.effective_plan.context.reply_to_ref)}
       }
-      if (this.planOpen) this.renderPlanCards(data)
+      if (this.planOpen) {
+        this.renderPlanCards(data)
+        // A background Context Studio validation is not a displayed spend
+        // review. Only the canonical Plan can arm the explicit next click.
+        if (review && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {
+          this.answerReview = {identity: review, key: JSON.stringify(preview),
+            expiresAt: startedAt + 540000}
+        }
+      }
       this.planBodyTarget.scrollTop = scrollTop
       this.planStatusTarget.textContent = copy.ready
       return true
@@ -1048,6 +1111,7 @@ export default class extends Controller {
 
   // Persisted preference changes invalidate Send, not the historical snapshot.
   settingsChanged() {
+    this.invalidateAnswerReview()
     if (this.planOpen && this.planKind === "prepared" && !this.planSaving) void this.reloadPlan()
     if (this.generated) {
       this.needsRegeneration = true
@@ -1156,6 +1220,7 @@ export default class extends Controller {
 
   discard({preserveOverrides = false} = {}) {
     if (!preserveOverrides) {
+      this.invalidateAnswerReview()
       this.answerOverrides = Object.freeze({})
       if (this.planOpen && this.planKind === "prepared") this.hidePlan()
     }
@@ -1192,8 +1257,11 @@ export default class extends Controller {
 
   async generate() {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (this.element.dataset.personalAiEnabled !== "true" || !csrf || !globalThis.crypto?.randomUUID || !this.hasGenerateUrlValue ||
-        this.planSaving || !this.goal?.configured || !this.access?.ready) return
+    if (this.element.dataset.personalAiEnabled !== "true" || !csrf || !this.hasGenerateUrlValue ||
+        this.pending || this.planSaving || !this.goal?.configured || !this.access?.ready) return
+    const review = this.currentAnswerReview()
+    if (!review) return
+    this.answerReview = null
     const goalRevision = this.goal.current_revision
     const selection = this.answerSelection?.goalRevision === goalRevision ?
       {...this.answerSelection} : null
@@ -1211,7 +1279,8 @@ export default class extends Controller {
           "X-CSRF-Token": csrf},
         body: JSON.stringify({answer: {
           confirmed: "1", draft_text: "", goal_source: "room_instructions",
-          expected_goal_revision: goalRevision, request_id: crypto.randomUUID(),
+          expected_goal_revision: goalRevision, request_id: review.identity.requestId,
+          prepared_review_token: review.identity.token,
           ...overrides,
           ...(selection ? {source_token: selection.sourceToken,
             selected_ids: selection.ids, reply_target_id: selection.targetId} : {})
