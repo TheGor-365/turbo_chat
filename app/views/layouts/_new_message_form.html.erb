@@ -1074,11 +1074,26 @@
           <option value="hy">Հայերեն</option>
           <option value="es">Español</option>
         </select>
+        <% if manual_ai_available %>
+          <button type="button" class="sd-ai-plan-open-canonical sd-translation-preview-button"
+                  data-ai-draft-target="translationPreviewButton"
+                  data-action="click->ai-draft#inspectTranslationRequest" disabled>
+            <%= sd_icon("play", size: 16) %><span><%= t("ui.chat_compose.quick.translationPreviewTitle") %></span>
+          </button>
+        <% end %>
         <button type="button" class="sd-ai-generate-button sd-writing-translate" data-ai-draft-target="translateButton"
                 data-action="click->ai-draft#translate" disabled>
           <%= sd_icon("globe", size: 16) %> <span><%= t("ui.chat_runtime.ai.gen_translate") %></span>
         </button>
       </div>
+      <% if manual_ai_available %>
+        <p class="sd-ai-plan-tip" role="status" aria-live="polite" data-ai-draft-target="translationPreviewStatus"></p>
+        <section class="sd-ai-translation-request-preview" data-ai-draft-target="translationPreview" hidden aria-label="<%= t("ui.chat_compose.quick.translationPreviewTitle") %>">
+          <p class="sd-ai-plan-tip" data-ai-draft-target="translationPreviewFacts"></p>
+          <pre class="sd-ai-manual-preview-draft" data-ai-draft-target="translationPreviewDraft"></pre>
+          <div data-ai-draft-target="translationPreviewRules"></div>
+        </section>
+      <% end %>
       <div class="sd-ai-draft-result" data-ai-draft-target="result" hidden>
         <div class="sd-ai-compare-original" data-ai-draft-target="comparison" hidden>
           <span class="sd-ai-compare-tag"><%= t("ui.chat_compose.before") %></span>

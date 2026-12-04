@@ -35,6 +35,7 @@ export default class extends Controller {
     "generateButton", "generateLabel", "comparison", "originalText",
     "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualReset",
     "manualPreviewButton", "manualPreviewStatus", "manualPreview", "manualPreviewDraft", "manualPreviewFacts", "manualPreviewRules",
+    "translationPreviewButton", "translationPreviewStatus", "translationPreview", "translationPreviewDraft", "translationPreviewFacts", "translationPreviewRules",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
@@ -1418,21 +1419,36 @@ export default class extends Controller {
       this.manualEffectiveOptions()])
   }
 
-  manualPreviewKey() {
+  manualPreviewKey(translation = false) {
     return JSON.stringify([this.bodyTarget.value, this.editorTarget.value,
-      this.sourceText, this.manualPreferenceKey(), this.element.dataset.personalAiEnabled])
+      this.sourceText, translation ? ["translation", this.targetLocaleTarget.value] :
+        ["manual", this.manualPreferenceKey()], this.element.dataset.personalAiEnabled])
+  }
+
+  ownDraftPreviewTargets(translation) {
+    const prefix = translation ? "translationPreview" : "manualPreview"
+    return {
+      panel: this[`${prefix}Target`],
+      status: this[`${prefix}StatusTarget`],
+      draft: this[`${prefix}DraftTarget`],
+      facts: this[`${prefix}FactsTarget`],
+      rules: this[`${prefix}RulesTarget`]
+    }
   }
 
   invalidateManualPreview() {
     ++this.manualPreviewEpoch
     this.manualPreviewSnapshot = null
-    if (!this.hasManualPreviewTarget) return
-    this.cancelPreviewEntrance(this.manualPreviewTarget)
-    this.manualPreviewTarget.hidden = true
-    this.manualPreviewStatusTarget.textContent = ""
-    this.manualPreviewDraftTarget.textContent = ""
-    this.manualPreviewFactsTarget.textContent = ""
-    this.manualPreviewRulesTarget.replaceChildren()
+    for (const translation of [false, true]) {
+      if (translation ? !this.hasTranslationPreviewTarget : !this.hasManualPreviewTarget) continue
+      const view = this.ownDraftPreviewTargets(translation)
+      this.cancelPreviewEntrance(view.panel)
+      view.panel.hidden = true
+      view.status.textContent = ""
+      view.draft.textContent = ""
+      view.facts.textContent = ""
+      view.rules.replaceChildren()
+    }
   }
 
   manualRequestOptions() {
@@ -1440,27 +1456,38 @@ export default class extends Controller {
     return {preset_id: options.preset, writing_language: options.language, writing_tone: options.tone}
   }
 
-  canPreviewManual() {
-    return this.hasManualPreviewButtonTarget &&
+  canPreviewManual(translation = false) {
+    const available = translation ?
+      this.hasTranslationPreviewButtonTarget && this.hasTargetLocaleTarget &&
+        this.hasGenerateButtonTarget && SUPPORTED_LANGUAGES.includes(this.targetLocaleTarget.value) :
+      this.hasManualPreviewButtonTarget
+    return available &&
       this.element.dataset.personalAiEnabled === "true" && !this.generating &&
       !this.panelTarget.hidden && this.sourceText !== null &&
       this.bodyTarget.value === this.sourceText && this.valid(this.editorTarget.value)
   }
 
-  async inspectManualRequest() {
-    if (!this.canPreviewManual()) return
+  inspectManualRequest() { return this.inspectOwnDraftRequest(false) }
+
+  inspectTranslationRequest() { return this.inspectOwnDraftRequest(true) }
+
+  async inspectOwnDraftRequest(translation) {
+    if (!this.canPreviewManual(translation)) return
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
     const url = this.element.dataset.aiDraftWorkingPreviewUrl
     if (!csrf || !url) return
     this.invalidateManualPreview()
     const epoch = this.manualPreviewEpoch
-    const key = this.manualPreviewKey()
-    this.manualPreviewSnapshot = key
+    const key = this.manualPreviewKey(translation)
+    this.manualPreviewSnapshot = {key, translation}
     const draft = this.editorTarget.value
-    const options = this.manualRequestOptions()
+    const options = translation ?
+      {preset_id: TRANSLATION_ID, target_locale: this.targetLocaleTarget.value} :
+      this.manualRequestOptions()
+    const view = this.ownDraftPreviewTargets(translation)
     // Stimulus value attributes include the -value suffix in dataset.
     const copy = JSON.parse(this.element.dataset.quickBeautifyCopyValue || "{}")
-    this.manualPreviewStatusTarget.textContent = copy.manualPreviewChecking
+    view.status.textContent = copy.manualPreviewChecking
     try {
       const response = await fetch(url, {
         method: "POST", credentials: "same-origin", cache: "no-store",
@@ -1469,7 +1496,7 @@ export default class extends Controller {
       })
       const data = await response.json()
       if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
-          !this.canPreviewManual() || key !== this.manualPreviewKey()) return
+          !this.canPreviewManual(translation) || key !== this.manualPreviewKey(translation)) return
       const plan = data.effective_plan
       const actual = plan?.one_shot_options
       if (!response.ok || data.mode !== "beautify" || plan?.schema_version !== 1 ||
@@ -1480,30 +1507,35 @@ export default class extends Controller {
           !Array.isArray(data.sources) || data.sources.length ||
           typeof data.draft_preview !== "string" ||
           !Object.entries(options).every(([field, value]) => actual?.[field] === value) ||
+          (translation && (actual.writing_language !== null || actual.writing_tone !== null)) ||
           !plan.provider_request?.request_metadata) throw new Error("invalid preview")
       const provider = plan.provider_request
-      this.manualPreviewDraftTarget.textContent = data.draft_preview
-      this.manualPreviewFactsTarget.textContent = [
-        provider.model, options.preset_id, options.writing_language, options.writing_tone,
-        provider.request_metadata.reasoning_effort
+      view.draft.textContent = data.draft_preview
+      const labels = translation ?
+        [this.targetLocaleTarget.selectedOptions[0]?.textContent.trim() || options.target_locale] :
+        [options.writing_language, options.writing_tone]
+      view.facts.textContent = [
+        provider.model, options.preset_id, ...labels, provider.request_metadata.reasoning_effort
       ].join(" · ")
-      renderPromptTree(this.manualPreviewRulesTarget, provider.request_metadata, copy)
-      this.manualPreviewTarget.hidden = false
-      this.manualPreviewStatusTarget.textContent = copy.manualPreviewReady
-      this.animatePreviewEntrance(this.manualPreviewTarget)
+      renderPromptTree(view.rules, provider.request_metadata, copy)
+      view.panel.hidden = false
+      view.status.textContent = copy.manualPreviewReady
+      this.animatePreviewEntrance(view.panel)
     } catch (_) {
       if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
-          key !== this.manualPreviewKey()) return
-      this.manualPreviewStatusTarget.textContent = copy.manualPreviewFailed
+          !this.canPreviewManual(translation) || key !== this.manualPreviewKey(translation)) return
+      view.status.textContent = copy.manualPreviewFailed
     }
   }
 
   renderManualOptions() {
-    if (this.manualPreviewSnapshot !== null &&
-        (this.manualPreviewSnapshot !== this.manualPreviewKey() || !this.canPreviewManual())) {
+    const snapshot = this.manualPreviewSnapshot
+    if (snapshot !== null &&
+        (!this.canPreviewManual(snapshot.translation) || snapshot.key !== this.manualPreviewKey(snapshot.translation))) {
       this.invalidateManualPreview()
     }
     if (this.hasManualPreviewButtonTarget) this.manualPreviewButtonTarget.disabled = !this.canPreviewManual()
+    if (this.hasTranslationPreviewButtonTarget) this.translationPreviewButtonTarget.disabled = !this.canPreviewManual(true)
     const options = this.manualEffectiveOptions()
     if (this.hasGenerateLabelTarget && !this.generating) {
       this.generateLabelTarget.textContent =

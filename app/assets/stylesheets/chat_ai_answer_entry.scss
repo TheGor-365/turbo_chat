@@ -805,6 +805,15 @@
   .sd-app .sd-ai-manual-one-shot__grid {grid-template-columns:minmax(0,1fr);gap:8px;}
 }
 
-.sd-app .sd-ai-manual-request-preview {border:1px solid var(--sd-border);border-radius:12px;padding:10px;margin:8px 0;min-width:0;}
-.sd-app .sd-ai-manual-request-preview[hidden] {display:none!important;}
+.sd-app :is(.sd-ai-manual-request-preview, .sd-ai-translation-request-preview) {border:1px solid var(--sd-border);border-radius:12px;padding:10px;margin:8px 0;min-width:0;}
+.sd-app :is(.sd-ai-manual-request-preview, .sd-ai-translation-request-preview)[hidden] {display:none!important;}
 .sd-app .sd-ai-manual-preview-draft {white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;font:inherit;}
+
+/* Free translation inspection is a distinct action beside paid Translate. */
+.sd-app #ai-draft-panel .sd-translation-preview-button {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  width:auto;max-width:100%;margin:0;min-height:40px;
+}
+@media(max-width:480px) {
+  .sd-app #ai-draft-panel .sd-translation-preview-button {width:100%;}
+}

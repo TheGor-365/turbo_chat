@@ -260,6 +260,7 @@ hy:
         answerOneShotTitle: "Միայն հաջորդ Answer-ի համար"
         manualOneShotTitle: "Միայն հաջորդ ձեռքով խմբագրման համար"
         manualPreviewTitle: "Հաջորդ ձեռքով խմբագրման անվճար նախադիտում"
+        translationPreviewTitle: "Թարգմանության անվճար նախադիտում"
         manualPreviewChecking: "Տեղային պատրաստում…"
         manualPreviewReady: "Պատրաստված է տեղային · առանց AI հարցման, ծախսի կամ ուղարկման"
         manualPreviewFailed: "Նախադիտումն անհասանելի է կամ փոխվել է։ Ոչինչ չի ուղարկվել։"

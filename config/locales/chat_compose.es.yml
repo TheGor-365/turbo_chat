@@ -260,6 +260,7 @@ es:
         answerOneShotTitle: "Solo para el siguiente Answer"
         manualOneShotTitle: "Solo para la siguiente edición manual"
         manualPreviewTitle: "Vista previa gratuita de la próxima edición manual"
+        translationPreviewTitle: "Vista previa gratuita de la traducción"
         manualPreviewChecking: "Preparando localmente…"
         manualPreviewReady: "Preparado localmente · sin proveedor, coste ni envío"
         manualPreviewFailed: "Vista previa no disponible o modificada. No se ha enviado nada."

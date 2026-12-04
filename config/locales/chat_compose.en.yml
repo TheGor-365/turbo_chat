@@ -260,6 +260,7 @@ en:
         answerOneShotTitle: "For next Answer only"
         manualOneShotTitle: "For next manual edit only"
         manualPreviewTitle: "Preview next manual edit (free)"
+        translationPreviewTitle: "Preview translation (free)"
         manualPreviewChecking: "Preparing locally…"
         manualPreviewReady: "Prepared locally · no provider, cost or Send"
         manualPreviewFailed: "Preview unavailable or changed. Nothing sent."

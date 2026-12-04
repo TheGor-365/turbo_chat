@@ -263,6 +263,85 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "free translation preview uses only target and discards stale responses" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    original = "Review the quantity validation."
+    working = "Review the quantity validation before quoting."
+    reservations = AiUsageReservation.count
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      login_as_owner(alice)
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      open_message_settings_from_launcher
+      fill_in "Editable working copy", with: working
+      assert_button "Preview translation (free)", disabled: true
+      find(".sd-ai-manual-one-shot > summary").click
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
+      find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
+      page.execute_script(<<~JS)
+        window.__translationPreviewCalls = []
+        window.__translationPaidCalls = 0
+        const nativeFetch = window.fetch.bind(window)
+        const form = document.querySelector(".msg-form")
+        window.fetch = async (url, options) => {
+          if (String(url).includes(form.dataset.aiDraftGenerateUrl)) {
+            window.__translationPaidCalls++
+            throw new Error("No paid calls in free preview")
+          }
+          if (!String(url).includes(form.dataset.aiDraftWorkingPreviewUrl)) return nativeFetch(url, options)
+          window.__translationPreviewCalls.push(JSON.parse(options.body).preview)
+          const response = await nativeFetch(url, options)
+          if (!window.__holdTranslationPreview) return response
+          const data = await response.json()
+          return new Promise(resolve => {
+            window.__releaseTranslationPreview = () => {
+              resolve({ok: response.ok, json: async () => data})
+              setTimeout(() => { document.documentElement.dataset.translationReleased = "true" }, 0)
+            }
+            document.documentElement.dataset.translationHeld = "true"
+          })
+        }
+      JS
+      choose_target = ->(label) do
+        find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__trigger").click
+        find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+      end
+      choose_target.call("Español")
+      click_button "Preview translation (free)"
+      assert_selector "[data-ai-draft-target=translationPreviewStatus]", text: "Prepared locally", wait: 10
+      assert_selector ".sd-ai-translation-request-preview pre", exact_text: working
+      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=task]"
+      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language]", text: "Spanish"
+      assert_no_selector ".sd-ai-translation-request-preview [data-prompt-section=tone]"
+      payload = page.evaluate_script("window.__translationPreviewCalls[0]")
+      assert_equal({"mode" => "beautify", "working_copy" => true, "draft_text" => working,
+        "preset_id" => "translate_preserving_tone", "target_locale" => "es"}, payload)
+      assert_equal "concise", page.evaluate_script("document.querySelector('#sd-manual-preset').value")
+      assert_field "chat-text", with: original
+      assert_field "Editable working copy", with: working
+
+      page.execute_script("window.__holdTranslationPreview = true")
+      click_button "Preview translation (free)"
+      assert_selector "html[data-translation-held=true]", visible: :all
+      choose_target.call("Русский")
+      assert_no_selector ".sd-ai-translation-request-preview:not([hidden])"
+      page.execute_script("window.__releaseTranslationPreview()")
+      assert_selector "html[data-translation-released=true]", visible: :all
+      assert_no_selector ".sd-ai-translation-request-preview:not([hidden])"
+      page.execute_script("window.__holdTranslationPreview = false")
+      click_button "Preview translation (free)"
+      assert_selector ".sd-ai-translation-request-preview [data-prompt-section=language]", text: "Russian", wait: 10
+      assert_equal "ru", page.evaluate_script("window.__translationPreviewCalls[2].target_locale")
+      assert_equal 0, page.evaluate_script("window.__translationPaidCalls")
+      assert_field "chat-text", with: original
+      assert_field "Editable working copy", with: working
+      assert_equal 0, room.messages.count
+      assert_equal reservations, AiUsageReservation.count
+    end
+  end
+
   test "manual temporary choices are isolated from saved profile and separate translation operation" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
