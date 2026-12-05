@@ -3,7 +3,7 @@
 2026-12-06. Exact CI green code `aa4f161d4bbfef6213ad381a1a75698c97c5b613`; previous local `4e9af35425abd43a3d8c969b3dc5e83782521b7d`. [CURRENT](../release_control/CURRENT.md) and completed [preflight](C1_LOCAL_PREFLIGHT.md). Inventory complete; only QA web/db/redis observed. This block is an explicit owner decision to stop/start only QA web, fetch/switch the existing detached QA source, create a private database dump, run the single additive Knowledge migration and rebuild assets using the existing image and exact private Compose config. No provider calls or Send, no new image/dependency installation, no production, no main, no data deletion. Legacy file is nonempty and all paid requests remain blocked. Close local browser tabs before executing. If any guard fails, stop and return output; if web was stopped, leave it stopped until reviewed; do not auto-rollback migrations or restart unknown services.
 
 ## Retry correction — 2026-12-06
-Owner attempt failed in `docker compose config --format json` before the Web stop, checkout, dump or migration: required `QA_REVIEW` not exported. Restore it inside this block from the verified canonical checkout and compare against the existing `/app` bind mount. No private configuration changes or weakened parity guards. Retry the corrected block only; do not use the old revision. The new interpolation fix still needs local verification.
+Owner attempt failed in `docker compose config --format json` before the Web stop, checkout, dump or migration: required `QA_REVIEW` not exported. Restore it inside this block from the verified canonical checkout and compare against the existing `/app` bind mount. No private configuration changes or weakened parity guards. Retry the corrected block only; do not use the old revision. Attempt 2 confirmed QA_REVIEW_BIND_VERIFIED, then failed because XAI_API_KEY is required for interpolation. For config resolution only use an intentionally invalid nonsecret placeholder; compare every other resolved environment variable to existing web, and explicitly blank the key and verify all seven AI flags are zero in the disposable migration/build process. Existing web env stays unchanged. First run read-only config-only mode (set QA_CONFIG_ONLY=1 in the outer environment, e.g. `QA_CONFIG_ONLY=1 bash <<'BASH'`); after PASS use the same full block without that variable. Do not print resolved config, request a real key, or modify private Compose files. Correction pending actual local verification.
 
 ```bash
 bash <<'BASH'
@@ -23,6 +23,9 @@ test "$(docker ps --format '{{.ID}}' | sort)" = "$(printf '%s\n' "$web" "$db" "$
 export QA_REVIEW="$(pwd -P)"
 test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$QA_REVIEW"
 echo QA_REVIEW_BIND_VERIFIED
+# Only satisfy required Compose interpolation with a deliberately invalid
+# nonsecret value. Never read or export the live provider credential.
+export XAI_API_KEY=qa-no-provider-placeholder
 compose=(docker compose --project-directory "$qa" -p turbo-chat-p4-qa)
 for file in compose.yaml compose.clone.yaml compose.ai-live.yaml compose.security.yaml compose.sec02.yaml; do
   test -f "$qa/$file"
@@ -59,13 +62,21 @@ for v in s['volumes']:
     elif v['type']=='volume': require(config['volumes'][v['source']]['name']==m.get('Name'), 'named volume '+v['target'])
     else: require(False, 'unsupported mount')
 actual_env=dict(e.split('=',1) for e in w['Config']['Env'] if '=' in e)
-require(all(value is not None and actual_env.get(key)==str(value) for key,value in s.get('environment',{}).items()), 'resolved environment parity')
+# Only provider-key equality is deliberately excluded: this one-off must
+# receive an empty key, not the running service's real credential.
+require(s.get('environment',{}).get('XAI_API_KEY')=='qa-no-provider-placeholder', 'nonsecret interpolation placeholder')
+require(all(value is not None and actual_env.get(key)==str(value) for key,value in s.get('environment',{}).items() if key!='XAI_API_KEY'), 'resolved environment parity (except intentionally disabled key)')
 networks={config['networks'][n]['name'] for n in s.get('networks',{})}
 require(networks==set(w['NetworkSettings']['Networks']), 'network parity')
 startup=' '.join((w['Config'].get('Entrypoint') or [])+(w['Config'].get('Cmd') or []))
 require(not any(x in startup for x in ('db:prepare','db:migrate','db:reset','db:seed','db:setup','db:schema')), 'unexpected startup DB operation')
 print('QA_CONFIG_PARITY=PASS')
 PY
+# Read-only diagnostic option: stop here before Git fetch or Docker mutation.
+if [[ "${QA_CONFIG_ONLY:-0}" == 1 ]]; then
+  echo C1_CONFIG_ONLY_COMPLETE
+  exit 0
+fi
 git fetch --no-tags origin "$branch"
 git merge-base --is-ancestor "$candidate" FETCH_HEAD
 git merge-base --is-ancestor "$old" "$candidate"
@@ -97,6 +108,11 @@ test -z "$(git status --porcelain)"
 set -euo pipefail
 cd /app
 test "$(sha256sum storage/ai_h3_local_budget.json | awk '{print $1}')" = "$QA_LEGACY_SHA"
+test -z "${XAI_API_KEY:-}"
+for flag in XAI_DRAFT_GENERATION_ENABLED XAI_CONTEXTUAL_DRAFT_ENABLED XAI_ANSWER_GENERATION_ENABLED XAI_CONTEXT_REPLIES_ENABLED XAI_CONTEXT_TASKS_ENABLED TURBO_CHAT_AI_ANSWER_SYNTHETIC XAI_PRODUCTION_ENABLED; do
+  test "${!flag}" = 0
+done
+echo QA_ONE_OFF_PROVIDER_DISABLED
 bundle check
 bin/rails runner - <<'RUBY'
 raise 'wrong Rails environment' unless Rails.env.development?
