@@ -31,7 +31,7 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
     assert_not payload.key?("prepared_review_token")
     assert_not payload.key?("prepared_request_id")
     assert_operator payload.fetch("source_token").length, :<, 4096
-    assert_equal 3, payload.fetch("retrieval_version")
+    assert_equal 4, payload.fetch("retrieval_version")
     assert_not payload.key?("request_envelope")
     # The latest consent-approved text and hint explicitly mention client proposal.
     assert_equal({ "version" => 1, "kind" => "client_proposal",
@@ -120,6 +120,10 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
 
   test "explicit Reply review is free and binds the exact selected source and transport" do
     grant(@bob)
+    detail = "The Rails PostgreSQL client proposal requires review. " +
+      ("Verify the checkout parameters and test evidence before changing production. " * 7) +
+      "No price or delivery date has been approved."
+    @incoming.update!(body: detail)
     other = @room.messages.create!(user: @bob, body: "The earlier maintenance estimate is not approved.")
     own = @room.messages.create!(user: @alice, body: "Withheld internal note.")
     sign_in @alice
@@ -144,6 +148,8 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
       assert_equal "reply_proposal", payload.fetch("purpose")
       assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, payload.fetch("reserved_ticks")
       assert_equal [@incoming.id], payload.fetch("sources").map { |row| row.fetch("id") }
+      assert_equal detail, payload.fetch("sources").first.fetch("text")
+      assert_equal false, payload.fetch("sources").first.fetch("truncated")
       assert_equal room_path(@room, focus: @incoming.id), payload.fetch("sources").first.fetch("url")
       assert_not_includes response.body, own.body
       assert_not_includes response.body, other.body

@@ -6,13 +6,14 @@ module AiWorkspace
   # factual verification, or a claim of complete semantic coverage.
   class ReplyContextBuilder
     VERSION = 1 # Provider input contract unchanged.
-    RETRIEVAL_VERSION = 3
+    RETRIEVAL_VERSION = 4
     CANDIDATE_BATCH_SIZE = 240
     RECENT_ANCHORS = 3
     HISTORICAL_HITS = 3
     MAX_MESSAGES = 9
-    MAX_MESSAGE_CHARS = 420
     MAX_CONTEXT_CHARS = 2_400
+    MAX_MESSAGE_CHARS = MAX_CONTEXT_CHARS
+    FALLBACK_EXCERPT_CHARS = 420
 
     Row = Struct.new(:message_id, :speaker, :text, :truncated, keyword_init: true)
     Bundle = Struct.new(:version, :room_id, :actor_id, :rows,
@@ -105,13 +106,19 @@ module AiWorkspace
       end
       check_grants!(room, actor, grant_fingerprint)
 
+      # Preserve complete selected texts when they collectively fit the
+      # existing envelope. For larger candidate sets retain the prior
+      # excerpt allocation until token/cost-aware packing is verified.
+      complete = priority.size <= MAX_MESSAGES &&
+        priority.sum { |item, _reason| item[:text].length } <= MAX_CONTEXT_CHARS
+      per_source_limit = complete ? MAX_MESSAGE_CHARS : FALLBACK_EXCERPT_CHARS
       used = 0
       rows = []
       selection_reasons = {}
       priority.each do |item, reason|
         break if rows.size >= MAX_MESSAGES || used >= MAX_CONTEXT_CHARS
         remaining_chars = MAX_CONTEXT_CHARS - used
-        content = item[:text][0, [MAX_MESSAGE_CHARS, remaining_chars].min]
+        content = item[:text][0, [per_source_limit, remaining_chars].min]
         next if content.empty?
         speaker = item[:user_id] == actor.id ? "you" :
           "participant_#{member_ids.index(item[:user_id]) + 1}"

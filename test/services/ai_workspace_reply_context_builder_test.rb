@@ -108,7 +108,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     bundle = @builder.build(room: @room, actor: @alice)
     assert_includes bundle.source_ids, latest.id
     assert_includes bundle.source_ids, old.id
-    assert_equal 3, bundle.retrieval_version
+    assert_equal 4, bundle.retrieval_version
     assert_equal "latest_incoming", bundle.selection_reasons.fetch(latest.id)
     assert_equal "keyword_match", bundle.selection_reasons.fetch(old.id)
     assert_operator bundle.scanned_messages, :>, 24
@@ -264,5 +264,37 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     assert_not_includes result.source_ids, flagged.id
     assert_equal result.source_ids.sort, result.source_ids
     assert_equal result, @builder.build(room: @room, actor: @alice)
+  end
+  test "short eligible conversation preserves complete long source and trailing negation within existing total cap" do
+    grant(@alice)
+    grant(@bob)
+    detail = "Checkout quantity validation: " + ("inspect permitted parameters and reproduce the HTTP 422; " * 12) +
+      "Production deployment is NOT approved. Budget remains unconfirmed."
+    old = @room.messages.create!(user: @bob, body: detail)
+    incoming = @room.messages.create!(user: @bob, body: "Can you confirm the checkout quantity validation plan?")
+    assert_operator detail.length, :>, 420
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      answer = @builder.build(room: @room, actor: @alice)
+      assert_equal [old.id, incoming.id], answer.source_ids
+      assert_equal detail, answer.rows.first.text
+      assert_not answer.rows.first.truncated
+      assert_equal 0, answer.omitted
+      assert_operator answer.characters, :<=, 2_400
+      draft = @builder.build(room: @room, actor: @alice, draft_text: "Checkout quantity validation plan.")
+      assert_equal detail, draft.rows.find { |row| row.message_id == old.id }.text
+      assert_not draft.rows.any?(&:truncated)
+    end
+  end
+
+  test "larger selected context retains prior excerpt fallback and discloses truncation" do
+    grant(@alice)
+    grant(@bob)
+    long = "Checkout quantity validation: " + ("repeat the reproduction steps; " * 100)
+    source = @room.messages.create!(user: @bob, body: long)
+    bundle = @builder.build(room: @room, actor: @alice)
+    assert_equal [source.id], bundle.source_ids
+    assert_equal long[0, 420], bundle.rows.first.text
+    assert bundle.rows.first.truncated
+    assert_equal 420, bundle.characters
   end
 end

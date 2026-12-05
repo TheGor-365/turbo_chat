@@ -59,4 +59,32 @@ class AiWorkspaceProviderRequestEnvelopeTest < ActiveSupport::TestCase
       calculator.input_token_capacity!(**args.merge(input_ticks_per_million: 0))
     end
   end
+  test "dated global tariff scenario is separate from verified account pricing and actual tokenization" do
+    envelope = inspect_body(body(reasoning: {effort: "none"}))
+    tariff = envelope.fetch(:published_tariff)
+    assert_equal "2026-12-05", tariff.fetch(:checked_on)
+    assert_equal 1_000_000, tariff.fetch(:context_window_tokens)
+    assert_equal 200_000, tariff.fetch(:long_context_threshold)
+    assert_equal 12_500_000_000, tariff.fetch(:short_input_ticks_per_million)
+    assert_equal 25_000_000_000, tariff.fetch(:short_output_ticks_per_million)
+    assert_equal (envelope.fetch(:input_token_proxy) * 12_500 + 384 * 25_000),
+      envelope.fetch(:illustrative_cost_ticks)
+    assert_equal false, envelope.fetch(:pricing_verified)
+    assert_nil envelope.fetch(:estimated_cost_usd)
+    assert_nil inspect_body(body(reasoning: {effort: "low"})).fetch(:illustrative_cost_ticks)
+    assert_equal false, envelope.fetch(:expanded_context_authorized)
+  end
+
+  test "published rate arithmetic applies long context rate to all tokens at threshold" do
+    tariff = AiWorkspace::PublishedXaiTariff
+    assert_equal 199_999 * 12_500 + 800 * 25_000,
+      tariff.scenario!(input_tokens: 199_999, output_tokens: 800)
+    assert_equal 200_000 * 25_000 + 800 * 50_000,
+      tariff.scenario!(input_tokens: 200_000, output_tokens: 800)
+    assert_equal 78_144, tariff.short_band_capacity!(output_tokens: 800)
+    assert_nil tariff.for_model("grok-latest")
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      tariff.scenario!(input_tokens: 1_000_000, output_tokens: 800)
+    end
+  end
 end

@@ -8,7 +8,7 @@ module AiWorkspace
   # pessimistic for ordinary text but is NOT a verified tokenizer bound.
   # The current envelope does not authorize larger context or new prices.
   class ProviderRequestEnvelope
-    VERSION = 1
+    VERSION = 2
     MAX_REQUEST_BYTES = 65_536
     MAX_OUTPUT_TOKENS = 800
     FRAME_TOKEN_ALLOWANCE = 256
@@ -33,15 +33,24 @@ module AiWorkspace
         deny!
       end
       content_bytes = inputs.sum { |item| item.fetch("content").bytesize }
+      proxy = content_bytes + FRAME_TOKEN_ALLOWANCE
+      # Published rates are dated evidence, not a live account quote or a
+      # verified tokenizer bound. Never treat this scenario as a spend cap.
+      tariff = PublishedXaiTariff.for_model(payload.fetch("model"))
+      scenario = if tariff && payload.dig("reasoning", "effort") == "none"
+        PublishedXaiTariff.scenario!(input_tokens: proxy,
+          output_tokens: payload.fetch("max_output_tokens"))
+      end
       {
         policy_version: VERSION, request_bytes: body.bytesize,
         input_content_bytes: content_bytes,
-        input_token_proxy: content_bytes + FRAME_TOKEN_ALLOWANCE,
+        input_token_proxy: proxy,
         token_count_method: "utf8_bytes_plus_framing_proxy_not_tokenizer",
         max_request_bytes: MAX_REQUEST_BYTES,
         max_output_tokens: payload.fetch("max_output_tokens"),
         reserved_ticks: PostgresUsageLedger::REQUEST_TICKS,
         pricing_verified: false, estimated_cost_usd: nil,
+        published_tariff: tariff, illustrative_cost_ticks: scenario,
         expanded_context_authorized: false
       }.freeze
     rescue JSON::ParserError, EncodingError, ArgumentError, TypeError
@@ -49,7 +58,7 @@ module AiWorkspace
     end
 
     # Pure capacity calculation for a FUTURE verified tariff and tokenizer.
-    # No provider rates are embedded or inferred from previous invoices.
+    # The calculation is generic; published rates alone do not verify actual billing.
     # All prices use integer ledger ticks per million tokens; include the
     # entire output allocation, fixed fees and model framing reserve.
     # Callers must establish authoritative rate/window/tokenizer evidence

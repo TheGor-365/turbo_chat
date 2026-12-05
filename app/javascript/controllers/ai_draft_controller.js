@@ -1913,6 +1913,8 @@ export default class extends Controller {
            (this.hasRoomInstructionToggleTarget &&
              this.roomInstructionToggleTarget.checked !== includeRoomInstructions)) return
       if (!Array.isArray(data.sources) || !data.sources.length || data.sources.length > 9 ||
+          !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > 2400 ||
           typeof data.source_token !== "string" || data.source_token.length < 1 ||
           data.source_token.length > 4096)
         throw new Error("Invalid source preview response.")
@@ -1942,7 +1944,7 @@ export default class extends Controller {
       const nodes = document.createDocumentFragment()
       for (const source of data.sources) {
         if (!Number.isSafeInteger(source.id) || source.id < 1 || typeof source.text !== "string" ||
-            source.text.length > 420 || !Object.prototype.hasOwnProperty.call(labels, source.reason))
+            Array.from(source.text).length > 2400 || !Object.prototype.hasOwnProperty.call(labels, source.reason))
           throw new Error("Invalid source preview response.")
         if (source.speaker !== "you" &&
             !(typeof source.speaker === "string" && /^participant_[1-9]\d*$/.test(source.speaker)))
@@ -2144,7 +2146,8 @@ export default class extends Controller {
           !request.input.every(item => typeof item.content === "string") ||
           !Array.isArray(ids) || !ids.length || ids.length > 9 ||
           new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0) ||
-          !data.sources.every(row => typeof row.text === "string" && row.text.length <= 420) ||
+          !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > 2400 ||
           !data.sources.some(row => row.speaker !== "you") ||
           (selection.source_ids && (ids.length !== selection.source_ids.length ||
             !ids.every(id => selection.source_ids.includes(id)))) ||
