@@ -307,4 +307,47 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     end
     assert_equal 1, @room.messages.count
   end
+  test "free canonical Answer preview issues a separate exact historical source receipt and rejects drift" do
+    sign_in @alice
+    grant_context
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Clarify requirements without approving a price or deadline.")
+    18.times do |i|
+      @room.messages.create!(user: @bob, body: "Weather forecast checkpoint #{i}.")
+    end
+    own = @room.messages.create!(user: @alice, body: "Scope and timeline remain unconfirmed.")
+    base = { mode: "answer", draft_text: "", expected_goal_revision: 1,
+      goal_source: "room_instructions" }
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      post @url, params: { preview: base }, as: :json
+      assert_response :success
+      assert_not_includes response.parsed_body.fetch("source_ids"), @incoming.id
+      selection = base.merge(selected_ids: [own.id, @incoming.id], reply_target_id: @incoming.id)
+      post @url, params: { preview: selection }, as: :json
+      assert_response :success
+      data = response.parsed_body
+      assert_equal [@incoming.id, own.id], data.fetch("source_ids")
+      assert_equal [@incoming.body, own.body], data.fetch("sources").map { |row| row.fetch("text") }
+      assert_equal "M#{@incoming.id}", data.dig("effective_plan", "context", "reply_to_ref")
+      assert_equal false, data.fetch("provider_called")
+      assert_equal false, data.fetch("budget_reserved")
+      assert_equal false, data.fetch("message_sent")
+      assert data.fetch("prepared_review_token").present?
+      token = data.fetch("source_token")
+      assert AiWorkspace::SourceSelection.explicit_token?(token)
+      post @url, params: { preview: selection.merge(source_token: token) }, as: :json
+      assert_response :success
+      assert_equal [@incoming.id, own.id], response.parsed_body.fetch("source_ids")
+      post @url, params: { preview: selection.merge(source_token: token,
+        selected_ids: [@incoming.id]) }, as: :json
+      assert_response :unprocessable_entity
+      summary = AiWorkspace::ConversationExtractiveSummaryV1.new.call(room: @room, actor: @alice)
+      post @url, params: { preview: selection.merge(source_token: summary.fetch(:review_token)) }, as: :json
+      assert_response :unprocessable_entity
+      @incoming.update_columns(body: "Rails signup scope changed; no deadline approved.")
+      post @url, params: { preview: selection.merge(source_token: token) }, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
 end

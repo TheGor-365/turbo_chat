@@ -114,10 +114,19 @@ module AiWorkspace
       note = ContextReplyPromptV1.validate_hint!(request.hint)
       @access.authorize!(room: room, actor: actor)
       initial_grant_revision = consent_fingerprint(room)
-      bounded = @context_builder.build(room: room, actor: actor, hint: note)
-      selected = SourceSelection.apply!(room: room, actor: actor, bundle: bounded,
-        hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
-        access: @access)
+      selected = if SourceSelection.explicit_token?(request.source_token)
+        raise Errors::InvalidSelection unless request.goal_source == "room_instructions"
+        bounded = @context_builder.build_selected(room: room, actor: actor,
+          hint: note, selected_ids: request.selected_ids)
+        SourceSelection.apply_explicit!(room: room, actor: actor, bundle: bounded,
+          hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
+          access: @access)
+      else
+        bounded = @context_builder.build(room: room, actor: actor, hint: note)
+        SourceSelection.apply!(room: room, actor: actor, bundle: bounded,
+          hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
+          access: @access)
+      end
       if request.reply_target_id
         unless request.reply_target_id.instance_of?(Integer) &&
             selected.rows.any? { |row|

@@ -38,7 +38,70 @@ module AiWorkspace
       end
     end
 
+    # Explicit historical selection is a separate preparation path, not an
+    # enlargement of automatic retrieval. Every requested ID must survive
+    # current authorization and whole-body DLP; never substitute other rows.
+    # Only the selected rows are scanned. No provider, budget or Send.
+    def build_selected(room:, actor:, selected_ids:, hint: nil)
+      unless selected_ids.is_a?(Array) &&
+          selected_ids.size.between?(1, MAX_MESSAGES) &&
+          selected_ids.all? { |id| id.instance_of?(Integer) && id.positive? } &&
+          selected_ids.uniq == selected_ids
+        raise Errors::InvalidSelection, "Invalid historical source selection."
+      end
+      ActiveRecord::Base.uncached do
+        build_selected_uncached(room: room, actor: actor, selected_ids: selected_ids, hint: hint)
+      end
+    end
+
     private
+
+    def build_selected_uncached(room:, actor:, selected_ids:, hint:)
+      @access.authorize!(room: room, actor: actor)
+      member_ids = room.participants.distinct.pluck(:user_id).sort
+      raise Errors::Unauthorized unless member_ids.include?(actor.id)
+      grants = @author_policy.fingerprint(room: room, actor: actor)
+      allowed_ids = member_ids & @author_policy.resolve(room: room, actor: actor).allowed_author_ids
+      note = ContextReplyPromptV1.validate_hint!(hint)
+      scope = room.messages.where(id: selected_ids, user_id: allowed_ids)
+        .where("NULLIF(BTRIM(messages.body), '') IS NOT NULL")
+      read = lambda do
+        items = []
+        each_safe_candidate(scope, room, actor, grants) { |item| items << item }
+        unless items.map { |item| item[:id] }.sort == selected_ids.sort
+          raise Errors::InvalidSelection, "Historical sources unavailable or changed."
+        end
+        items.sort_by { |item| [item[:at], item[:id]] }
+      end
+      items = read.call
+      unless items.any? { |item| item[:user_id] != actor.id }
+        raise Errors::InvalidSelection, "Select at least one incoming message."
+      end
+      # Give each explicitly selected source a share of the unchanged local
+      # budget before redistributing space. Never silently drop a selected ID.
+      priority = items.map { |item| [item, "explicit_history_selection"] }
+      packed = ContextTextPacking.pack(priority: priority, max_rows: MAX_MESSAGES,
+        max_chars: MAX_CONTEXT_CHARS, initial_chars: MAX_CONTEXT_CHARS / items.size,
+        terms: ContextRelevanceV2.terms(note))
+      reasons = {}
+      rows = packed.map do |item, reason, excerpt|
+        reasons[item[:id]] = reason
+        speaker = item[:user_id] == actor.id ? "you" :
+          "participant_#{member_ids.index(item[:user_id]) + 1}"
+        Row.new(message_id: item[:id], speaker: speaker, text: excerpt.text,
+          truncated: excerpt.truncated, source_characters: excerpt.source_characters,
+          source_spans: excerpt.source_spans, source_version: source_version(room, item)).freeze
+      end
+      unless rows.map(&:message_id).sort == selected_ids.sort && read.call == items
+        raise Errors::InvalidSelection, "Historical sources changed during preparation."
+      end
+      check_grants!(room, actor, grants)
+      Bundle.new(version: VERSION, room_id: room.id, actor_id: actor.id,
+        rows: rows.freeze, source_ids: rows.map(&:message_id).freeze,
+        characters: rows.sum { |row| row.text.length }, omitted: 0,
+        retrieval_version: RETRIEVAL_VERSION, scanned_messages: items.size,
+        selection_reasons: reasons.freeze).freeze
+    end
 
     def build_uncached(room:, actor:, hint:, draft_text:)
       @access.authorize!(room: room, actor: actor)

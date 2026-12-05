@@ -496,4 +496,42 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "explicit historical Answer requires both free review receipts and preserves Send provenance" do
+    sign_in @alice
+    older = @room.messages.create!(user: @bob, body: "Checkout validation is required; production is not approved.")
+    18.times do |i|
+      @room.messages.create!(user: @bob, body: "Weather forecast checkpoint #{i}.")
+    end
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Request reproducible evidence before making commitments.")
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    selected = @payload.fetch(:answer).merge(selected_ids: [older.id], reply_target_id: older.id)
+    post room_ai_generation_input_preview_path(@room), params: { preview:
+      selected.except(:confirmed, :request_id).merge(mode: "answer") }, as: :json
+    assert_response :success
+    data = response.parsed_body
+    assert_equal [older.id], data.fetch("source_ids")
+    args = selected.merge(request_id: data.fetch("prepared_request_id"),
+      source_token: data.fetch("source_token"), prepared_review_token: data.fetch("prepared_review_token"))
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          post @url, params: { answer: args.except(:source_token) }, as: :json
+          assert_response :unprocessable_entity
+          post @url, params: { answer: args }, as: :json
+          assert_response :success
+        end
+      end
+    end
+    result = response.parsed_body
+    assert_equal ["M#{older.id}"], result.dig("generation_details", "source_refs")
+    assert_equal false, result.fetch("provider_called")
+    assert_equal false, result.fetch("message_sent")
+    proof = {token: result.fetch("provenance_token"), actor: @alice,
+      room: @room, source_text: result.fetch("text")}
+    assert AiWorkspace::DraftProvenance.valid?(**proof)
+    older.update_columns(body: "Checkout requirements changed; production remains unapproved.")
+    refute AiWorkspace::DraftProvenance.valid?(**proof)
+  end
+
 end

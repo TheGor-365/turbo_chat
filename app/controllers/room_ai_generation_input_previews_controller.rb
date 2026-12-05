@@ -54,12 +54,18 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       selection = raw.key?(:source_token) || raw.key?(:selected_ids)
       return head :unprocessable_entity unless selection == raw.key?(:reply_target_id)
       if selection
-        return head :unprocessable_entity unless raw[:source_token].is_a?(String) &&
-          raw[:source_token].bytesize.between?(1, AiWorkspace::SourceSelection::MAX_TOKEN_BYTES) &&
-          raw[:selected_ids].is_a?(Array) &&
+        return head :unprocessable_entity unless raw[:selected_ids].is_a?(Array) &&
           raw[:selected_ids].length.between?(1, AiWorkspace::ReplyContextBuilder::MAX_MESSAGES) &&
           raw[:selected_ids].all? { |id| id.instance_of?(Integer) && id.positive? } &&
           raw[:selected_ids].uniq.length == raw[:selected_ids].length
+        if raw.key?(:source_token)
+          return head :unprocessable_entity unless raw[:source_token].is_a?(String) &&
+            raw[:source_token].bytesize.between?(1, AiWorkspace::SourceSelection::MAX_TOKEN_BYTES)
+        else
+          # Raw historical IDs are accepted ONLY at the provider-free canonical
+          # Answer preview. The paid route still requires both signed receipts.
+          return head :unprocessable_entity unless raw[:goal_source] == "room_instructions"
+        end
       end
       if raw.key?(:reply_target_id)
         return head :unprocessable_entity unless raw[:reply_target_id].instance_of?(Integer) &&
@@ -93,6 +99,14 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     personal_revision = AiWorkspace::PersonalEnablement.authorize!(actor: current_user).revision
     access = AiWorkspace::RoomContextAccess::Independent.new
     planner = AiWorkspace::GenerationOrchestrator.new(access: access)
+    if mode == "answer" && raw.key?(:selected_ids) && !raw.key?(:source_token)
+      AiWorkspace::RoomInstructionGoal.load!(room: @room, actor: current_user,
+        expected_revision: revision)
+      historical = AiWorkspace::ReplyContextBuilder.new(access: access).build_selected(
+        room: @room, actor: current_user, selected_ids: request.selected_ids, hint: "")
+      request.source_token = AiWorkspace::SourceSelection.issue_explicit!(
+        room: @room, actor: current_user, bundle: historical, hint: "", access: access)
+    end
     plan = planner.prepare(request: request)
     compiled = AiWorkspace::GenerationInputContract.build!(
       plan: plan, request: request)
@@ -170,7 +184,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       }
     end
     source_token = if mode == "answer"
-      raw[:source_token] || AiWorkspace::SourceSelection.issue(
+      request.source_token || AiWorkspace::SourceSelection.issue(
         room: @room, actor: current_user, bundle: plan.prepared, hint: "", access: access)
     end
     if mode == "answer"

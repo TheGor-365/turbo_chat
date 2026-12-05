@@ -367,4 +367,60 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
       assert_equal result, @builder.build(room: @room, actor: @alice, hint: query)
     end
   end
+  test "explicit historical selection keeps old unranked sources and all selected rows inside existing cap" do
+    grant(@alice)
+    grant(@bob)
+    oldest = @room.messages.create!(user: @bob,
+      body: "PostgreSQL migration is NOT approved; price remains unconfirmed.")
+    18.times do |i|
+      @room.messages.create!(user: @bob, body: "Weather forecast discussion checkpoint #{i}.")
+    end
+    own = @room.messages.create!(user: @alice, body: "Record only confirmed engineering evidence.")
+    assert_not_includes @builder.build(room: @room, actor: @alice).source_ids, oldest.id
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      picked = @builder.build_selected(room: @room, actor: @alice, selected_ids: [own.id, oldest.id])
+      assert_equal [oldest.id, own.id], picked.source_ids
+      assert_equal [oldest.body, own.body], picked.rows.map(&:text)
+      assert_equal 2, picked.scanned_messages
+      assert_equal 0, picked.omitted
+      assert_equal ["explicit_history_selection"], picked.selection_reasons.values.uniq
+      assert_equal picked, @builder.build_selected(room: @room, actor: @alice,
+        selected_ids: [oldest.id, own.id])
+    end
+    long = 16.times.map do |i|
+      @room.messages.create!(user: @bob, body: "Check #{i}: " + ("review evidence; " * 24) + " Not approved.")
+    end
+    bounded = @builder.build_selected(room: @room, actor: @alice, selected_ids: long.map(&:id))
+    assert_equal long.map(&:id), bounded.source_ids
+    assert_equal 2_400, bounded.characters
+    assert bounded.rows.all?(&:truncated)
+    assert bounded.rows.all? { |row| row.source_spans.present? && row.source_version.present? }
+  end
+
+  test "explicit historical selection denies invalid IDs DLP withheld and cross room without substitution" do
+    grant(@bob)
+    incoming = @room.messages.create!(user: @bob, body: "Checkout scope requires validation.")
+    withheld = @room.messages.create!(user: @alice, body: "Internal estimate not shared.")
+    flagged = @room.messages.create!(user: @bob, body: "Contact unsafe@example.test")
+    other = Room.create!(name: "Isolated source")
+    foreign = other.messages.create!(user: @bob, body: "Unrelated authorized-looking evidence.")
+    builder = AiWorkspace::ReplyContextBuilder.new(access: AiWorkspace::RoomContextAccess::Independent.new)
+    assert_equal [incoming.id], builder.build_selected(room: @room, actor: @alice,
+      selected_ids: [incoming.id]).source_ids
+    [[], [incoming.id, incoming.id], [incoming.id.to_s], [incoming.id, withheld.id],
+      [incoming.id, flagged.id], [incoming.id, foreign.id], [incoming.id, 99_999_999]].each do |ids|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        builder.build_selected(room: @room, actor: @alice, selected_ids: ids)
+      end
+    end
+    grant(@alice)
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      builder.build_selected(room: @room, actor: @alice, selected_ids: [withheld.id])
+    end
+    AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      builder.build_selected(room: @room, actor: @alice, selected_ids: [incoming.id])
+    end
+  end
+
 end
