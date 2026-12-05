@@ -43,7 +43,7 @@ module AiWorkspace
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
         raise Errors::InvalidSelection, "No relevant authorized context." unless context_snapshot.input
         context_receipt = ContextualDraftReceipt.capture!(actor: actor, room: room,
-          source_ids: context_snapshot.bundle.source_ids)
+          source_ids: context_snapshot.bundle.source_ids, knowledge_receipt: context_snapshot.knowledge&.receipt)
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
@@ -66,7 +66,8 @@ module AiWorkspace
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
           prepared.target_locale, prepared.writing_language, prepared.writing_tone,
-          context_snapshot&.input, context_snapshot&.grant_fingerprint]))
+          context_snapshot&.input, context_snapshot&.grant_fingerprint] +
+          (context_snapshot&.knowledge ? [context_snapshot.knowledge.receipt] : [])))
       durable = @ledger.is_a?(PostgresUsageLedger)
       reservation = if durable
         @ledger.reserve!(actor: actor, room: room, request_id: request_id,
@@ -97,7 +98,8 @@ module AiWorkspace
       provider_started = true
       output = if context_snapshot
         provider.generate_contextual_draft!(prepared, bundle: context_snapshot.bundle,
-          room_id: room.id, actor_id: actor.id)
+          room_id: room.id, actor_id: actor.id,
+          **(context_snapshot.knowledge ? { knowledge: context_snapshot.knowledge } : {}))
       else
         provider.generate!(prepared)
       end
@@ -128,7 +130,9 @@ module AiWorkspace
           source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0,
           source_refs: (context_snapshot ? context_snapshot.bundle.source_ids.map { |id| "M#{id}".freeze } : []).freeze,
           request_metadata: output.request_metadata
-        }.freeze).freeze
+        }.merge(context_snapshot&.knowledge ? {
+          knowledge_refs: context_snapshot.knowledge.rows.map(&:ref).freeze
+        } : {}).freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable => error
       if Rails.env.development? && reservation
         reasons = %w[http_error response_size invalid_json connect_timeout read_timeout tls_error

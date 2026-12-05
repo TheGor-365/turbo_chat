@@ -129,4 +129,73 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
       assert_not File.exist?(path)
     end
   end
+  test "explicit knowledge only preview and mocked dispatch revalidate exact receipt at Send" do
+    service = AiWorkspace::KnowledgeAssets.new
+    asset = service.create!(room: @room, actor: @bob,
+      text: "Catalogue availability is provisional. No price or delivery date approved.")
+    asset = service.share!(room: @room, actor: @bob, id: asset.id,
+      expected_revision: asset.lock_version, confirmed: true)
+    calls = []
+    fake = Object.new
+    fake.define_singleton_method(:generate_contextual_draft!) do |prepared, bundle:, room_id:, actor_id:, knowledge:|
+      transport = AiWorkspace::Providers::XaiResponses.compile_contextual_draft(prepared,
+        bundle: bundle, room_id: room_id, actor_id: actor_id, knowledge: knowledge)
+      calls << JSON.parse(JSON.parse(transport.fetch(:body)).fetch("input").last.fetch("content"))
+      AiWorkspace::Providers::XaiResponses::Result.new(
+        text: "Please confirm the catalogue availability.", model: "grok-4.3", cost_in_usd_ticks: 500_000)
+    end
+    generation = AiWorkspace::ManualDraftGeneration.new(provider_factory: ->(_key) { fake })
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:new, -> { generation }) do
+          ENV.stub(:fetch, "xai-test-only-no-network") do
+            text = "catalogue availability confirm."
+            plan = nil
+            assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+              post room_ai_generation_input_preview_path(@room), params: {preview: {
+                mode: "beautify", contextual: true, draft_text: text, preset_id: "polish_clarity",
+                knowledge_ids: [asset.id]
+              }}, as: :json
+              assert_response :success
+              plan = response.parsed_body
+              assert_equal "ready", plan.fetch("context_status")
+              assert_empty plan.fetch("source_ids")
+              assert_equal [asset.id], plan.fetch("knowledge_ids")
+              assert_equal asset.body, plan.fetch("knowledge_sources").sole.fetch("text")
+              assert_empty calls
+              generate(plan, text)
+              assert_response :unprocessable_entity
+              assert_empty calls
+            end
+            assert_difference "AiUsageReservation.count", 1 do
+              assert_no_difference "Message.count" do
+                generate(plan, text, knowledge_ids: [asset.id])
+                assert_response :success
+              end
+            end
+            result = response.parsed_body
+            assert_equal ["K#{asset.id}"], result.dig("generation_details", "knowledge_refs")
+            assert_empty result.fetch("source_ids")
+            assert_equal asset.body, calls.sole.fetch("knowledge_sources").sole.fetch("text")
+            assert_empty calls.sole.fetch("excerpts")
+            assert_equal "settled", AiUsageReservation.sole.state
+            proof = {token: result.fetch("provenance_token"), actor: @alice, room: @room,
+              source_text: result.fetch("text")}
+            assert AiWorkspace::DraftProvenance.valid?(**proof)
+            assert_not_includes response.body, asset.body
+            service.revoke!(room: @room, actor: @bob, id: asset.id, expected_revision: asset.lock_version)
+            refute AiWorkspace::DraftProvenance.valid?(**proof)
+            assert_no_difference "Message.count" do
+              post room_messages_path(@room), params: {message: {
+                body: "Never silently send fallback", send_variant: "ai", ai_body: result.fetch("text"),
+                ai_source: result.fetch("text"), ai_proof: result.fetch("provenance_token")
+              }}, headers: {"Accept" => "text/vnd.turbo-stream.html"}
+              assert_response :unprocessable_entity
+            end
+          end
+        end
+      end
+    end
+  end
+
 end
