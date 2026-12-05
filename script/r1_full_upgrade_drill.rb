@@ -59,11 +59,15 @@ class R1FullUpgradeDrill
 
   def baseline(schema)
     schema.to_h do |table, names|
+      check!(OLD_TABLES.include?(table), "unexpected historical table")
       check!((names - columns(table)).empty?, "missing old column in #{table}")
-      quoted = @db.quote_table_name(table)
-      fields = names.map { |name| @db.quote_column_name(name) }.join(", ")
-      rows = @db.select_values(
-        "SELECT row_to_json(snapshot)::text FROM (SELECT #{fields} FROM #{quoted} ORDER BY id) snapshot")
+      source = Arel::Table.new(table)
+      snapshot = source.project(*names.map { |name| source[name] }).order(source[:id])
+      # Keep PostgreSQL row serialization and the historical column order;
+      # Arel quotes identifiers without interpolating SQL strings.
+      query = Arel::SelectManager.new.from(snapshot.as("snapshot"))
+        .project(Arel.sql("row_to_json(snapshot)::text"))
+      rows = @db.select_values(query)
       [table, { "count" => rows.size, "sha256" => Digest::SHA256.hexdigest(JSON.generate(rows)) }]
     end
   end
