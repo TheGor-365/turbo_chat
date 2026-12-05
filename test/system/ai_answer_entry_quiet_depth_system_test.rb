@@ -308,7 +308,14 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_operator geometry.fetch("left"), :>=, -1
       assert_operator geometry.fetch("right"), :<=, geometry.fetch("viewport") + 1
       assert_equal "none", geometry.fetch("animation")
-      assert_equal "0s", geometry.fetch("transition")
+      # Signal Deck's global reduced-motion rule intentionally uses
+      # 0.01ms (Chrome serializes this as 1e-05s), not literal zero.
+      # Keep the bound at the actual design contract; reject normal motion.
+      geometry.fetch("transition").split(",").each do |duration|
+        seconds = Float(duration.strip.delete_suffix("s"))
+        assert_operator seconds, :>=, 0
+        assert_operator seconds, :<=, 0.00001
+      end
       find(".sd-ai-context-studio__close").send_keys(:enter)
       assert_no_selector "#sd-ai-context-studio[open]", visible: :all
       assert_equal false, page.evaluate_script(
