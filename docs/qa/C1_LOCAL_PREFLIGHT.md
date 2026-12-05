@@ -3,6 +3,8 @@
 
 Prior QA uses project turbo-chat-p4-qa, private Compose configuration, port 3001 and cloned DB turbo_chat_p4_clone. Do not use default Compose from source root (its project is turbo-chat-dev). Other worktree and production remain untouched. The delta has one additive migration 20261205150000_create_ai_knowledge_assets.rb, no backfill, and unchanged dependency/Compose/Dockerfile/importmap files. Exact CI upgrade drills PASS. Do not migrate until target and owner decision verified.
 
+Prospective code candidate aa4f161d4bbfef6213ad381a1a75698c97c5b613 (exact CI PENDING, NOT approved for activation): full nontruncated tree diff from 4e9af354 = 143 changed blobs, one additive knowledge migration above, old migrations and dependencies/Docker/Compose/database/cable unchanged. No data backfill. Rollback of the migration drops the new knowledge table; never perform it automatically after actual use. This delta review is complete for this SHA; recheck only if runtime changes. The read-only command below is unchanged and can be run without waiting for CI.
+
 ## Owner action (one block, no modifications)
 Run in Linux terminal. Return output only; do not paste environment variables, credentials, raw ledger content or personal messages. A stopped/missing/changed container or dirty/wrong source stops the check; no automatic restart or repair.
 
