@@ -21,6 +21,7 @@ export default class extends Controller {
   connect() {
     this.contextApproval = null
     this.beautifyKnowledge = Object.freeze([])
+    this.beautifyHistory = null
     this.requestOverrides = Object.freeze({})
     this.epoch = 0
     this.pending = false
@@ -41,11 +42,12 @@ export default class extends Controller {
     this.alignmentObserver = window.ResizeObserver ? new ResizeObserver(() => this.alignEditors()) : null
     this.alignmentObserver?.observe(this.bodyTarget)
     this.boundKnowledgeContext = () => {
-      if (this.beautifyKnowledge.length || this.contextApproval?.contextual ||
-          this.generationDetails?.knowledge_refs?.length) {
+      if (this.beautifyKnowledge.length || this.beautifyHistory || this.contextApproval?.contextual ||
+          this.generationDetails?.mode === "contextual_draft" || this.generationDetails?.knowledge_refs?.length) {
         ++this.epoch
         this.clearContextApproval()
-        if (this.lastGenerated && this.generationDetails?.knowledge_refs?.length) {
+        if (this.lastGenerated && (this.generationDetails?.mode === "contextual_draft" ||
+            this.generationDetails?.knowledge_refs?.length)) {
           this.provenance = null
           this.statusTarget.textContent = this.copyValue.contextStale
           this.statusTarget.hidden = false
@@ -56,6 +58,7 @@ export default class extends Controller {
     this.boundKnowledgeCache = () => {
       this.boundKnowledgeContext()
       this.beautifyKnowledge = Object.freeze([])
+      this.beautifyHistory = null
       this.clearContextApproval()
     }
     this.boundKnowledgeVisibility = () => {
@@ -396,7 +399,64 @@ export default class extends Controller {
     return this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
   }
 
-  knowledgeKey() { return JSON.stringify(this.beautifyKnowledge || []) }
+  knowledgeKey() { return JSON.stringify([this.beautifyKnowledge || [], this.beautifyHistory]) }
+
+  historyPayload(ids = this.beautifyHistory) {
+    return ids ? {selected_ids: [...ids]} : {}
+  }
+
+  validHistoryPreview(data, expected = this.beautifyHistory) {
+    const ids = data.source_ids, rows = data.sources
+    if (!Array.isArray(ids) || !Array.isArray(rows) || ids.length !== rows.length ||
+        ids.length > 16 || new Set(ids).size !== ids.length ||
+        !ids.every((id, i) => Number.isSafeInteger(id) && id > 0 &&
+          rows[i]?.ref === "M" + id && /^(you|participant_[1-9]\d*)$/.test(rows[i].speaker) &&
+          typeof rows[i].text === "string" && rows[i].text.trim().length > 0) ||
+        rows.reduce((sum, row) => sum + Array.from(row.text).length, 0) > 2400) return false
+    if (!expected) return data.selected_ids === undefined
+    return Array.isArray(data.selected_ids) && data.selected_ids.length === ids.length &&
+      data.selected_ids.every((id, i) => id === ids[i]) &&
+      ids.length === expected.length && ids.every(id => expected.includes(id))
+  }
+
+  async applyHistorySelection(ids, accept = () => true) {
+    if (!this.canSelectKnowledge() || !Array.isArray(ids) || !ids.length || ids.length > 16 ||
+        new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) return false
+    const draft = this.bodyTarget.value, options = this.currentOptions(), key = this.optionsKey(options)
+    const csrf = document.querySelector("meta[name='csrf-token']")?.content
+    if (!csrf) return false
+    const epoch = ++this.epoch
+    const previous = this.knowledgeKey()
+    this.clearContextApproval()
+    try {
+      const response = await fetch(this.element.dataset.quickBeautifyContextPreviewUrl, {
+        method:"POST", credentials:"same-origin", cache:"no-store",
+        headers:{"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
+        body:JSON.stringify({preview:{mode:"beautify", contextual:true, draft_text:draft,
+          preset_id:options.preset, writing_language:options.language, writing_tone:options.tone,
+          ...this.knowledgePayload(), ...this.historyPayload(ids)}})
+      })
+      const data = await response.json()
+      if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
+          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous ||
+          !this.validKnowledgePreview(data, draft, this.beautifyKnowledge, ids)) return false
+      readPreparedSpendReview(data)
+      this.beautifyHistory = Object.freeze([...data.selected_ids])
+      this.knowledgePlan()?.clearPlanSourceReview()
+      this.refresh()
+      return true
+    } catch (_) { return false }
+  }
+
+  clearHistorySelection(accept = () => true) {
+    if (!this.canSelectKnowledge() || !accept()) return false
+    ++this.epoch
+    this.beautifyHistory = null
+    this.clearContextApproval()
+    this.knowledgePlan()?.clearPlanSourceReview()
+    this.refresh()
+    return true
+  }
 
   canSelectKnowledge() {
     return this.canChangeRequestOverrides() && this.usesContext() && Boolean(this.knowledgePlan())
@@ -420,8 +480,9 @@ export default class extends Controller {
     return rows.length ? {knowledge_ids: rows.map(row => row.id)} : {}
   }
 
-  validKnowledgePreview(data, draft, expected = this.beautifyKnowledge) {
-    if (!expected.length) return data.knowledge_ids === undefined && data.knowledge_sources === undefined
+  validKnowledgePreview(data, draft, expected = this.beautifyKnowledge, history = this.beautifyHistory) {
+    if (!expected.length && !history) return data.knowledge_ids === undefined &&
+      data.knowledge_sources === undefined && data.selected_ids === undefined
     const ids = data.source_ids, rows = data.sources
     if (data.mode !== "beautify" || data.draft_preview !== draft ||
         data.context_status !== "ready" || typeof data.context_token !== "string" ||
@@ -434,7 +495,8 @@ export default class extends Controller {
           Number.isSafeInteger(id) && id > 0 && rows[i]?.ref === "M" + id &&
           typeof rows[i].speaker === "string" && /^(you|participant_[1-9]\d*)$/.test(rows[i].speaker) &&
           typeof rows[i].text === "string" && rows[i].text.trim().length > 0)) return false
-    return Boolean(this.knowledgePlan()?.validKnowledgeReview(data, expected))
+    return this.validHistoryPreview(data, history) &&
+      Boolean(this.knowledgePlan()?.validKnowledgeReview(data, expected))
   }
 
   async applyKnowledgeSelection(rows, accept = () => true) {
@@ -447,6 +509,7 @@ export default class extends Controller {
     const csrf = document.querySelector("meta[name='csrf-token']")?.content
     if (!csrf) return false
     const epoch = ++this.epoch
+    const previous = this.knowledgeKey()
     this.clearContextApproval()
     try {
       const response = await fetch(this.element.dataset.quickBeautifyContextPreviewUrl, {
@@ -454,11 +517,11 @@ export default class extends Controller {
         headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
         body: JSON.stringify({preview: {mode:"beautify", contextual:true, draft_text:draft,
           preset_id:options.preset, writing_language:options.language, writing_tone:options.tone,
-          ...this.knowledgePayload(knowledge)}})
+          ...this.knowledgePayload(knowledge), ...this.historyPayload()}})
       })
       const data = await response.json()
       if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
-          this.bodyTarget.value !== draft || this.optionsKey() !== key ||
+          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous ||
           !this.validKnowledgePreview(data, draft, knowledge)) return false
       readPreparedSpendReview(data)
       // Background validation is not a displayed or spend-authorizing review.
@@ -484,7 +547,7 @@ export default class extends Controller {
     return approval && approval === this.contextApproval &&
       approval.contextual === contextual && approval.draft === draft &&
       approval.options === this.optionsKey(options) &&
-      (approval.knowledgeKey || "[]") === this.knowledgeKey() && Date.now() < approval.expiresAt
+      (approval.knowledgeKey || "[[],null]") === this.knowledgeKey() && Date.now() < approval.expiresAt
   }
 
   ownReview(data, draft, options, startedAt, fromPlan = false) {
@@ -595,8 +658,9 @@ export default class extends Controller {
     }
     const contextual = this.usesContext(options)
     const knowledge = this.beautifyKnowledge
+    const history = this.beautifyHistory
     const knowledgeKey = this.knowledgeKey()
-    if (knowledge.length && !contextual) {
+    if ((knowledge.length || history) && !contextual) {
       this.clearContextApproval()
       this.panelTarget.hidden = false
       this.statusTarget.textContent = this.copyValue.contextStale
@@ -644,7 +708,7 @@ export default class extends Controller {
           body: JSON.stringify({preview: {mode:"beautify",
             ...(contextual ? {contextual:true} : {working_copy:true}), draft_text:original,
             preset_id:preset, writing_language:options.language, writing_tone:options.tone,
-            ...this.knowledgePayload(knowledge)}})
+            ...this.knowledgePayload(knowledge), ...this.historyPayload(history)}})
         })
         if (!response.ok) throw new Error("preview_failed")
         const plan = await response.json()
@@ -665,7 +729,7 @@ export default class extends Controller {
           this.contextApproval = {token:plan.context_token, review, draft:original, contextual:true,
             options:this.optionsKey(options), knowledgeKey, retry:isRetry,
             count:plan.source_ids.length + knowledge.length, expiresAt:startedAt+240000}
-          if (knowledge.length) this.showKnowledgeReview(plan)
+          if (knowledge.length || history) this.showKnowledgeReview(plan)
         } else {
           this.contextApproval = {...this.ownReview(plan, original, options, startedAt), retry:isRetry}
           this.showOwnReview(plan, options)
@@ -692,7 +756,8 @@ export default class extends Controller {
           text: original, preset_id: preset, consent:"1",
           writing_language: options.language, writing_tone: options.tone,
           request_id: approval.review.requestId, prepared_review_token: approval.review.token,
-          ...(contextual ? {context_token: approval.token, ...this.knowledgePayload(knowledge)} : {})
+          ...(contextual ? {context_token: approval.token, ...this.knowledgePayload(knowledge),
+            ...this.historyPayload(history)} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
@@ -703,6 +768,13 @@ export default class extends Controller {
       if (this.optionsKey() !== this.optionsKey(options) || this.knowledgeKey() !== knowledgeKey) {
         this.statusTarget.textContent = this.copyValue.staleSettings
         return
+      }
+      if (history && (!Array.isArray(result.source_ids) || result.source_ids.length !== history.length ||
+          result.source_ids.some((id, i) => id !== history[i]) ||
+          !Array.isArray(result.generation_details?.source_refs) ||
+          result.generation_details.source_refs.length !== history.length ||
+          result.generation_details.source_refs.some((ref, i) => ref !== "M" + history[i]))) {
+        throw new Error("invalid_result")
       }
       const refs = result.generation_details?.knowledge_refs
       if (knowledge.length ? (!Array.isArray(refs) || refs.length !== knowledge.length ||

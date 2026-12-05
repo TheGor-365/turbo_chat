@@ -814,7 +814,7 @@ export default class extends Controller {
       details.dataset.sourceRef = row.ref
       // Keep the default automatic history compact. Explicit selections
       // open by default so the operator can see the actual excerpts.
-      details.open = Boolean(this.answerSelection)
+      details.open = data.mode === "beautify" || Boolean(this.answerSelection)
       const summary = this.planElement("summary", "sd-ai-plan-source__summary")
       summary.append(this.planElement("span", "sd-ai-plan-source__ref", row.ref),
         this.planElement("span", "sd-ai-plan-source__speaker", this.planSpeakerLabel(row.speaker, copy)))
@@ -919,7 +919,7 @@ export default class extends Controller {
       this.planMessageSettingsLink(current, copy.openMessageSettings)
       this.planBeautifyOverrides(current, this.application.getControllerForElementAndIdentifier(
         this.element, "quick-beautify"), copy)
-      if (data.knowledge_sources?.length) {
+      if (data.knowledge_sources?.length || data.selected_ids?.length) {
         const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
         this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
         coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
@@ -1088,11 +1088,12 @@ export default class extends Controller {
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
-        if (quick?.beautifyKnowledge?.length) {
+        if (quick?.beautifyKnowledge?.length || quick?.beautifyHistory) {
           if (!quick.usesContext(options)) throw new Error("invalid")
           quickKnowledge = quick.beautifyKnowledge
           quickKnowledgeKey = quick.knowledgeKey()
-          preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge)}
+          preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge),
+            ...quick.historyPayload()}
         }
       }
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content

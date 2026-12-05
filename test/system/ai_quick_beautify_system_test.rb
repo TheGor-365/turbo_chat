@@ -610,6 +610,103 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Beautify History blocks select exact older own and peer messages and bind signed review" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    older = room.messages.create!(user: actor, body: "Staging only. No production deployment approved.", created_at: 3.days.ago)
+    16.times do |i|
+      room.messages.create!(user: peer, body: "Unselected invoice discussion checkpoint #{i}.")
+    end
+    recent = room.messages.create!(user: peer, body: "Two checkout validation cases; price remains unconfirmed.")
+    original = "Please confirm the proposed scope. No delivery commitment."
+    improved = "Please confirm the two staging validation cases. No delivery commitment."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          window.__historyReviews = []
+          window.__historyPaid = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
+              return nativeFetch(url, options).then(async response => {
+                window.__historyReviews.push(await response.clone().json())
+                return response
+              })
+            }
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__historyPaid.push(JSON.parse(options.body).draft)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
+                provenance_token:"synthetic-browser-proof-only", source_ids:[#{older.id},#{recent.id}],
+                generation_details:{mode:"contextual_draft",source_refs:["M#{older.id}","M#{recent.id}"]}
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          find("[data-scope='beautify']").click
+          click_button "History blocks"
+          within ".sd-ai-context-summary" do
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/3", wait: 10
+            find(".sd-ai-context-message__solo[data-id='#{older.id}']").click
+            click_button "Next block"
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/3", wait: 10
+            click_button "Next block"
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 3/3", wait: 10
+            find(".sd-ai-context-message__switch[data-id='#{recent.id}']").click
+          end
+          click_button "Apply selection"
+          assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
+          assert_equal 0, page.evaluate_script("window.__historyPaid.length")
+          find(".sd-ai-context-studio__close").click
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          within "#sd-ai-effective-plan [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact", text: older.body, exact_text: true
+            assert_selector "[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact", text: recent.body, exact_text: true
+            assert_no_text "Unselected invoice discussion"
+            assert_no_selector ".sd-ai-plan-source--target"
+          end
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          within "[data-quick-reviewed-knowledge] [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact", text: older.body, exact_text: true
+            assert_selector "[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact", text: recent.body, exact_text: true
+            assert_no_text "Unselected invoice discussion"
+          end
+          assert_equal 0, page.evaluate_script("window.__historyPaid.length")
+          review = page.evaluate_script("window.__historyReviews.at(-1)")
+          assert_equal [older.id, recent.id], review.fetch("selected_ids")
+          click_button "Generate with context"
+          assert_selector "#quick-ai-text", visible: true, wait: 10
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
+          paid = page.evaluate_script("window.__historyPaid[0]")
+          assert_equal [older.id, recent.id], paid.fetch("selected_ids")
+          assert_equal review.fetch("context_token"), paid.fetch("context_token")
+          assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-sources]", visible: :all
+          assert_selector "[data-quick-beautify-target='sendAi']:not([disabled])"
+          AiRoomContextConsent.find_by!(room: room, user: peer).revoke!
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]"
+          assert_field "chat-text", with: original
+        end
+      end
+    end
+  end
+
   private
 
   def field_height(css)

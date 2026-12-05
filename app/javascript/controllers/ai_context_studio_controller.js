@@ -24,6 +24,8 @@ export default class extends Controller {
     this.namedSets = []
     this.appliedAnswer = JSON.stringify(this.shared)
     this.appliedAnswerScope = "shared"
+    this.appliedBeautify = null
+    this.appliedBeautifyScope = null
     this.page = 0
     this.snapshot = null
     this.items = []
@@ -52,6 +54,7 @@ export default class extends Controller {
     document.addEventListener("keydown", this.onEscape)
     this.onContextChanged = event => {
       this.appliedAnswer = null
+      this.appliedBeautify = null
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
       this.resetSummary()
@@ -652,8 +655,14 @@ export default class extends Controller {
       this.appliedAnswer === JSON.stringify(this.scopeConfig(actualMode))
   }
 
+  beautifyApplied() {
+    const scope = this.overrides.beautify ? "beautify" : "shared"
+    return Boolean(this.snapshot && this.appliedBeautifyScope === scope &&
+      this.appliedBeautify === JSON.stringify(this.scopeConfig(scope)))
+  }
+
   statusFor(mode) {
-    if (mode === "beautify") return this.copyValue.scopeBeautifyNote
+    if (mode === "beautify") return this.beautifyApplied() ? this.copyValue.applied : this.copyValue.needsApply
     if (mode === "auto_reply") return this.copyValue.scopeAutoNote
     if (mode === "finalize") return this.copyValue.scopeFinalizerNote
     const override = mode !== "shared" && Boolean(this.overrides[mode])
@@ -686,9 +695,9 @@ export default class extends Controller {
         (isOverride ? this.copyValue.own : this.copyValue.inheritedShort) :
         this.copyValue.localDraft))
       const description = this.el("div", "sd-ai-context-board__selection",
-        mode === "beautify" ? "0" : mode === "auto_reply" || mode === "finalize" ? "—" : this.selectionText(cfg))
+        mode === "auto_reply" || mode === "finalize" ? "—" : this.selectionText(cfg))
       const state = this.el("span", "sd-ai-context-board__state", this.statusFor(mode))
-      state.dataset.state = mode === "answer" ||
+      state.dataset.state = mode === "beautify" ? (this.beautifyApplied() ? "applied" : "draft") : mode === "answer" ||
         (mode === "shared" && !this.overrides.answer) ?
           (this.answerApplied() ? "applied" : "draft") : "local"
       row.append(name, description, state)
@@ -801,7 +810,7 @@ export default class extends Controller {
     this.scopeHelpTarget.textContent = this.activeScope === "shared" ?
       this.copyValue.sharedScope : (this.isInherited() ?
         this.copyValue.inheritedScope : this.copyValue.personalScope)
-    const liveScope = ["shared", "answer"].includes(this.activeScope)
+    const liveScope = ["shared", "answer", "beautify"].includes(this.activeScope)
     this.effectiveTarget.textContent = this.scopeLabel(this.activeScope) + " · " +
       (liveScope ? this.selectionText(cfg) + " · " + this.memberSummary(cfg) + " · " : "") +
       this.statusFor(this.activeScope)
@@ -810,7 +819,7 @@ export default class extends Controller {
     const people = new Map((this.snapshot?.participants || []).map(row =>
       [row.id, row]))
     const lastIncoming = this.items.find(row => row.incoming && this.selected(row, cfg))
-    this.replyTargetTarget.textContent = lastIncoming ?
+    this.replyTargetTarget.textContent = this.activeScope === "beautify" ? this.copyValue.draftNoTarget : lastIncoming ?
       this.copyValue.targetPreview.replace("{id}", this.sourceReference(lastIncoming)) :
       this.copyValue.targetUnknown
     for (const row of this.items) {
@@ -861,7 +870,7 @@ export default class extends Controller {
       eligible: this.snapshot?.eligible_total ?? "—",
       found: this.snapshot?.filtered_total ?? "—",
       shown: this.items.length,
-      selected: this.activeScope === "beautify" ? 0 : !liveScope ? "—" : this.snapshot ? this.eligibleCount(cfg) : "—"
+      selected: !liveScope ? "—" : this.snapshot ? this.eligibleCount(cfg) : "—"
     }
     for (const [name, value] of Object.entries(values)) {
       const target = this.metricsTarget.querySelector('[data-metric="' + name + '"]')
@@ -986,6 +995,43 @@ export default class extends Controller {
       this.element, "ai-answer-entry")
   }
 
+  async applyBeautify(cfg, accept) {
+    const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+    if (!quick?.canSelectKnowledge()) {
+      this.noticeTarget.textContent = this.copyValue.beautifyUnavailable
+      return
+    }
+    this.applying = true
+    this.applyTarget.disabled = true
+    this.noticeTarget.textContent = this.copyValue.applying
+    try {
+      let ok
+      if (cfg.kind === "all" && !cfg.excluded.length) ok = quick.clearHistorySelection(accept)
+      else if (["last", "single", "custom"].includes(cfg.kind) &&
+          cfg.included.length && cfg.included.length <= 16) {
+        ok = await quick.applyHistorySelection(cfg.included, accept)
+      } else {
+        this.noticeTarget.textContent = this.copyValue.boundedLimit
+        return
+      }
+      if (!accept()) return
+      if (!ok) throw new Error("stale")
+      this.appliedBeautify = JSON.stringify(cfg)
+      this.appliedBeautifyScope = this.activeScope
+      const stored = this.captureSet({automatic: true, applied: true})
+      this.openSaved()
+      this.render()
+      this.noticeTarget.textContent = (cfg.kind === "all" && !cfg.excluded.length ?
+        this.copyValue.beautifyAutomatic : this.copyValue.appliedBeautifyBounded) +
+        (stored ? "" : " " + this.copyValue.storageFailed)
+    } catch (_) {
+      if (accept()) this.noticeTarget.textContent = this.copyValue.unavailable
+    } finally {
+      this.applying = false
+      if (this.element.isConnected) this.applyTarget.disabled = !this.snapshot || this.loading
+    }
+  }
+
   async apply() {
     if (this.applying || this.loading || !this.snapshot) return
     const cfg = JSON.parse(JSON.stringify(this.current()))
@@ -996,8 +1042,13 @@ export default class extends Controller {
     const accept = () => this.element.isConnected && this.dialogTarget.open &&
       this.serial === serial && this.snapshot === snapshot &&
       this.activeScope === scope && JSON.stringify(this.current()) === configKey
+    const mode = this.answer()?.editor().value.trim() ? "beautify" : "answer"
     const target = this.activeScope === "shared" ?
-      (!this.overrides.answer ? "answer" : "none") : this.activeScope
+      (!this.overrides[mode] ? mode : "none") : this.activeScope
+    if (target === "beautify") {
+      await this.applyBeautify(cfg, accept)
+      return
+    }
     // Modes not yet wired to the common input contract are explicitly local
     // configuration drafts, never misrepresented as live provider behavior.
     if (target !== "answer") {
