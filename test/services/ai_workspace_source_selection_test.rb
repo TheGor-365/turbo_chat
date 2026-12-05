@@ -51,7 +51,7 @@ class AiWorkspaceSourceSelectionTest < ActiveSupport::TestCase
       [token, [foreign.id]], [token, [@incoming.id, @incoming.id]],
       [token, [@own.id]], [nil, [@incoming.id]],
       ["fake-token", [@incoming.id]], [token, ["#{@incoming.id}"]],
-      [token, []], [token, (1..10).to_a]
+      [token, []], [token, (1..(AiWorkspace::ReplyContextBuilder::MAX_MESSAGES + 1)).to_a]
     ]
     invalid.each do |receipt, ids|
       assert_raises(AiWorkspace::Errors::InvalidSelection) do

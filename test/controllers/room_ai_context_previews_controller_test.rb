@@ -31,7 +31,7 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
     assert_not payload.key?("prepared_review_token")
     assert_not payload.key?("prepared_request_id")
     assert_operator payload.fetch("source_token").length, :<, 4096
-    assert_equal 4, payload.fetch("retrieval_version")
+    assert_equal 5, payload.fetch("retrieval_version")
     assert_not payload.key?("request_envelope")
     # The latest consent-approved text and hint explicitly mention client proposal.
     assert_equal({ "version" => 1, "kind" => "client_proposal",
@@ -233,6 +233,47 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
         post preview_room_ai_context_path(@room), params: { preview: { operation: "reply" } }, as: :json
         assert_response :unprocessable_entity
         assert_not_includes response.body, @incoming.body
+      end
+    end
+  end
+  test "more than nine complete sources survive discovery selection exact signed review and links without spending" do
+    grant(@bob)
+    extra = 11.times.map do |i|
+      @room.messages.create!(user: @bob,
+        body: "Client proposal scope checkpoint #{i}: price and deadline remain unconfirmed.")
+    end
+    ids = [@incoming.id, *extra.map(&:id)]
+    sign_in @alice
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+        post preview_room_ai_context_path(@room), params: {preview: {hint: ""}}, as: :json
+        assert_response :success
+        discovery = JSON.parse(response.body)
+        assert_equal ids, discovery.fetch("sources").map { |row| row.fetch("id") }
+        assert_not discovery.key?("prepared_review_token")
+        post preview_room_ai_context_path(@room), params: {preview: {
+          operation: "reply", hint: "", source_token: discovery.fetch("source_token"),
+          source_ids: ids.reverse}}, as: :json
+        assert_response :success
+        prepared = JSON.parse(response.body)
+        assert_equal ids, prepared.fetch("sources").map { |row| row.fetch("id") }
+        assert_equal ids.map { |id| room_path(@room, focus: id) },
+          prepared.fetch("sources").map { |row| row.fetch("url") }
+        assert prepared.fetch("sources").none? { |row| row.fetch("truncated") }
+        assert_equal false, prepared.fetch("provider_called")
+        args = {actor: @alice, room: @room, request_id: prepared.fetch("prepared_request_id"),
+          personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision,
+          hint: "", source_token: discovery.fetch("source_token"), selected_ids: ids.reverse,
+          access: AiWorkspace::RoomContextAccess::Independent.new}
+        review = AiWorkspace::PreparedSpendReview.verify_legacy_context!(
+          token: prepared.fetch("prepared_review_token"), **args)
+        assert_equal ids, review.bundle.source_ids
+        assert_equal JSON.parse(review.transport.fetch(:body)), prepared.fetch("provider_request")
+        AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+        assert_raises(AiWorkspace::Errors::ConsentRequired, AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::PreparedSpendReview.verify_legacy_context!(
+            token: prepared.fetch("prepared_review_token"), **args)
+        end
       end
     end
   end

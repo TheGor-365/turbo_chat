@@ -6,11 +6,12 @@ module AiWorkspace
   # factual verification, or a claim of complete semantic coverage.
   class ReplyContextBuilder
     VERSION = 1 # Provider input contract unchanged.
-    RETRIEVAL_VERSION = 4
+    RETRIEVAL_VERSION = 5
     CANDIDATE_BATCH_SIZE = 240
     RECENT_ANCHORS = 3
     HISTORICAL_HITS = 3
-    MAX_MESSAGES = 9
+    MAX_MESSAGES = 16
+    OVERFLOW_MESSAGES = 9
     MAX_CONTEXT_CHARS = 2_400
     MAX_MESSAGE_CHARS = MAX_CONTEXT_CHARS
     FALLBACK_EXCERPT_CHARS = 420
@@ -62,9 +63,13 @@ module AiWorkspace
       ranked = []
       if draft_text
         terms = ContextRelevanceV2.terms(checked.text)
+        matching = 0
         scanned = scan.call do |item|
-          retain_ranked!(ranked, item, terms, MAX_MESSAGES)
+          matching += 1 if retain_ranked!(ranked, item, terms, MAX_MESSAGES)
         end
+        complete_set = matching <= MAX_MESSAGES &&
+          ranked.sum { |item, _score| item[:text].length } <= MAX_CONTEXT_CHARS
+        ranked = ranked.first(OVERFLOW_MESSAGES) unless complete_set
         priority = ranked.map { |item, _score| [item, "draft_keyword_match"] }
       else
         # First locate safe recent anchors, including the newest permitted
@@ -85,17 +90,22 @@ module AiWorkspace
           terms = ContextRelevanceV2.terms([note, latest_incoming[:text], *recent.map { |item| item[:text] }].join(" "))
         end
         fallback = []
+        safe_count = 0
         observed_recent = []
         observed_incoming = nil
         scanned = scan.call do |item|
           observed_recent << item if observed_recent.size < RECENT_ANCHORS
           observed_incoming ||= item if item[:user_id] != actor.id
+          safe_count += 1
           fallback << item if fallback.size < MAX_MESSAGES
           retain_ranked!(ranked, item, terms, HISTORICAL_HITS) unless anchor_ids.include?(item[:id])
         end
         unless observed_recent == recent && observed_incoming == latest_incoming
           raise Errors::InvalidSelection, "Conversation anchors changed during retrieval."
         end
+        complete_set = safe_count <= MAX_MESSAGES &&
+          fallback.sum { |item| item[:text].length } <= MAX_CONTEXT_CHARS
+        fallback = fallback.first(OVERFLOW_MESSAGES) unless complete_set
         historical = ranked.map(&:first)
         selected_ids = (anchors + historical).map { |item| item[:id] }
         priority = (
@@ -109,14 +119,15 @@ module AiWorkspace
       # Preserve complete selected texts when they collectively fit the
       # existing envelope. For larger candidate sets retain the prior
       # excerpt allocation until token/cost-aware packing is verified.
-      complete = priority.size <= MAX_MESSAGES &&
+      row_limit = complete_set ? MAX_MESSAGES : OVERFLOW_MESSAGES
+      complete = priority.size <= row_limit &&
         priority.sum { |item, _reason| item[:text].length } <= MAX_CONTEXT_CHARS
       per_source_limit = complete ? MAX_MESSAGE_CHARS : FALLBACK_EXCERPT_CHARS
       used = 0
       rows = []
       selection_reasons = {}
       priority.each do |item, reason|
-        break if rows.size >= MAX_MESSAGES || used >= MAX_CONTEXT_CHARS
+        break if rows.size >= row_limit || used >= MAX_CONTEXT_CHARS
         remaining_chars = MAX_CONTEXT_CHARS - used
         content = item[:text][0, [per_source_limit, remaining_chars].min]
         next if content.empty?
@@ -186,6 +197,7 @@ module AiWorkspace
       ranked << [item, score]
       ranked.sort_by! { |candidate, rank| [-rank, -candidate[:at].to_f, -candidate[:id]] }
       ranked.pop while ranked.size > limit
+      true
     end
   end
 end

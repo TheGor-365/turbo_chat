@@ -1,3 +1,4 @@
+import { MAX_CONTEXT_SOURCES, MAX_CONTEXT_CHARS } from "../lib/context_source_limits"
 import { Controller } from "@hotwired/stimulus"
 import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { prependLanguageFlag } from "../lib/language_flag"
@@ -1849,7 +1850,7 @@ export default class extends Controller {
         plan.requires_human_review !== true ||
         allowed[plan.preset_key] !== plan.kind ||
         !Number.isSafeInteger(plan.source_count) ||
-        plan.source_count < 1 || plan.source_count > 9 ||
+        plan.source_count < 1 || plan.source_count > MAX_CONTEXT_SOURCES ||
         !Array.isArray(plan.review_checks) || plan.review_checks.length > 5 ||
         !plan.review_checks.every(key => checks.includes(key))) return
 
@@ -1912,9 +1913,9 @@ export default class extends Controller {
           (this.hasCustomHintTarget && this.customHintTarget.value.trim() !== note) ||
            (this.hasRoomInstructionToggleTarget &&
              this.roomInstructionToggleTarget.checked !== includeRoomInstructions)) return
-      if (!Array.isArray(data.sources) || !data.sources.length || data.sources.length > 9 ||
+      if (!Array.isArray(data.sources) || !data.sources.length || data.sources.length > MAX_CONTEXT_SOURCES ||
           !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
-          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > 2400 ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > MAX_CONTEXT_CHARS ||
           typeof data.source_token !== "string" || data.source_token.length < 1 ||
           data.source_token.length > 4096)
         throw new Error("Invalid source preview response.")
@@ -1944,7 +1945,7 @@ export default class extends Controller {
       const nodes = document.createDocumentFragment()
       for (const source of data.sources) {
         if (!Number.isSafeInteger(source.id) || source.id < 1 || typeof source.text !== "string" ||
-            Array.from(source.text).length > 2400 || !Object.prototype.hasOwnProperty.call(labels, source.reason))
+            Array.from(source.text).length > MAX_CONTEXT_CHARS || !Object.prototype.hasOwnProperty.call(labels, source.reason))
           throw new Error("Invalid source preview response.")
         if (source.speaker !== "you" &&
             !(typeof source.speaker === "string" && /^participant_[1-9]\d*$/.test(source.speaker)))
@@ -2144,10 +2145,10 @@ export default class extends Controller {
           !Array.isArray(request.input) || request.input.length !== 2 ||
           request.input[0]?.role !== "system" || request.input[1]?.role !== "user" ||
           !request.input.every(item => typeof item.content === "string") ||
-          !Array.isArray(ids) || !ids.length || ids.length > 9 ||
+          !Array.isArray(ids) || !ids.length || ids.length > MAX_CONTEXT_SOURCES ||
           new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0) ||
           !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
-          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > 2400 ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > MAX_CONTEXT_CHARS ||
           !data.sources.some(row => row.speaker !== "you") ||
           (selection.source_ids && (ids.length !== selection.source_ids.length ||
             !ids.every(id => selection.source_ids.includes(id)))) ||

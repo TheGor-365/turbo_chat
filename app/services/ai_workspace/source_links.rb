@@ -5,7 +5,7 @@ module AiWorkspace
   # model-authored [M...] tokens. Room#show rechecks membership and focus
   # ownership for every subsequent GET, including after removal or leave.
   class SourceLinks
-    MAX_SOURCES = 9
+    MAX_SOURCES = ReplyContextBuilder::MAX_MESSAGES
 
     def self.for_authorized_room!(room:, actor:, ids:)
       ActiveRecord::Base.uncached do

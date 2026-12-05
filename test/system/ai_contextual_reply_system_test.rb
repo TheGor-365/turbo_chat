@@ -54,7 +54,12 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
       "private_#{[alice.id, bob.id].sort.join('_')}")
+    earlier = 11.times.map do |i|
+      room.messages.create!(user: bob,
+        body: "Proposal checkpoint #{i}: client scope needs review; no price approved.")
+    end
     incoming = room.messages.create!(user: bob, body: "Can you send the proposal?")
+    all_ids = earlier.map(&:id) + [incoming.id]
     [alice, bob].each do |user|
       AiRoomContextConsent.find_or_initialize_by(room: room, user: user).grant!
     end
@@ -80,7 +85,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
             return { ok: true, json: async () => ({
               text: #{suggestion.to_json},
               cost_usd: "0.000208",
-              source_message_ids: [#{incoming.id}],
+              source_message_ids: #{all_ids.to_json},
               omitted_context_messages: 0
             }) }
           }
@@ -93,6 +98,8 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       assert_selector "#ai-draft-panel [data-ai-draft-target='legacyReview']:not([hidden])",
         text: "Prepared locally", wait: 10
       assert_selector "[data-ai-draft-target='legacyReviewSources']", text: incoming.body
+      assert_selector "[data-ai-draft-target='legacyReviewSources']", text: earlier.first.body
+      assert_equal all_ids, page.evaluate_script("window.__h3gReview.sources.map(row => row.id)")
       assert_selector "[data-ai-draft-target='legacyReviewFacts']", text: /0\.10/
       assert_equal 0, page.evaluate_script("window.__h3gCount")
       assert_equal before_reservations, AiUsageReservation.count

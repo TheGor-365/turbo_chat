@@ -108,7 +108,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     bundle = @builder.build(room: @room, actor: @alice)
     assert_includes bundle.source_ids, latest.id
     assert_includes bundle.source_ids, old.id
-    assert_equal 4, bundle.retrieval_version
+    assert_equal 5, bundle.retrieval_version
     assert_equal "latest_incoming", bundle.selection_reasons.fetch(latest.id)
     assert_equal "keyword_match", bundle.selection_reasons.fetch(old.id)
     assert_operator bundle.scanned_messages, :>, 24
@@ -296,5 +296,40 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     assert_equal long[0, 420], bundle.rows.first.text
     assert bundle.rows.first.truncated
     assert_equal 420, bundle.characters
+  end
+  test "complete short eligible history includes more than nine sources without increasing text budget" do
+    grant(@alice)
+    grant(@bob)
+    sources = 12.times.map do |i|
+      @room.messages.create!(user: i.even? ? @bob : @alice,
+        body: "Checkout validation check #{i}: evidence pending; production change not approved.")
+    end
+    secret = @room.messages.create!(user: @bob, body: "Checkout validation unsafe@example.test")
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      answer = @builder.build(room: @room, actor: @alice)
+      assert_equal sources.map(&:id), answer.source_ids
+      assert_equal sources.map(&:body), answer.rows.map(&:text)
+      assert_equal 13, answer.scanned_messages
+      assert_equal 1, answer.omitted
+      assert_not answer.rows.any?(&:truncated)
+      assert_operator answer.characters, :<=, 2_400
+      assert_not_includes answer.source_ids, secret.id
+      draft = @builder.build(room: @room, actor: @alice, draft_text: "Checkout validation evidence pending.")
+      assert_equal answer.source_ids, draft.source_ids
+      assert_equal answer.rows, draft.rows
+    end
+  end
+
+  test "overflow keeps the earlier nine-source fallback and the same text ceiling" do
+    grant(@alice)
+    grant(@bob)
+    17.times do |i|
+      @room.messages.create!(user: @bob, body: "Checkout validation checkpoint #{i}; scope unconfirmed.")
+    end
+    bundle = @builder.build(room: @room, actor: @alice)
+    assert_equal 17, bundle.scanned_messages
+    assert_equal 9, bundle.rows.size
+    assert_equal 8, bundle.omitted
+    assert_operator bundle.characters, :<=, 2_400
   end
 end
