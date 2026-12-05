@@ -82,6 +82,9 @@ Rails.application.routes.draw do
   # consent-bound pagination. Never an AI generation or source selection API.
   get "rooms/:room_id/ai/coverage-preview/messages/:message_id",
     to: "room_ai_coverage_previews#message", as: :room_ai_coverage_message_preview
+  # C1/T5: local extractive history blocks; never a spend or source-selection token.
+  post "rooms/:room_id/ai/coverage-preview/summary",
+    to: "room_ai_coverage_previews#summary", as: :room_ai_coverage_summary_preview
   post "rooms/:room_id/ai/evidence-search",
     to: "room_ai_evidence_searches#create", as: :room_ai_evidence_search
   post "rooms/:room_id/ai/evidence-reviews",
