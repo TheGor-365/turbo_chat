@@ -75,6 +75,54 @@ class AiWorkspaceProviderRequestEnvelopeTest < ActiveSupport::TestCase
     assert_equal false, envelope.fetch(:expanded_context_authorized)
   end
 
+  test "whole request capacity scenario binds exact body and reserves framing and full output" do
+    raw = body(reasoning: {effort: "none"}, max_output_tokens: 800)
+    args = {body: raw, expected_model: AiWorkspace::Providers::XaiResponses::MODEL,
+      body_sha256: Digest::SHA256.hexdigest(raw), content_tokens: 64_000, framing_tokens: 256}
+    calculator = AiWorkspace::ProviderRequestEnvelope
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      report = calculator.capacity_scenario!(**args)
+      assert_equal 65_536 - raw.bytesize, report.fetch(:wire_headroom_bytes)
+      assert_equal 64_256, report.fetch(:supplied_total_input_tokens)
+      assert_equal 934_944, report.fetch(:model_window_headroom_tokens_scenario)
+      assert_equal 14_144, report.fetch(:short_band_input_headroom_tokens_scenario)
+      assert_equal 823_200_000, report.fetch(:illustrative_cost_ticks)
+      assert_equal 176_800_000, report.fetch(:reservation_headroom_ticks_scenario)
+      assert report.fetch(:fits_model_window_scenario)
+      assert report.fetch(:fits_reservation_scenario)
+      %i[tokenization_verified pricing_verified expanded_context_authorized].each do |key|
+        assert_equal false, report.fetch(key)
+      end
+      exact = calculator.capacity_scenario!(**args.merge(content_tokens: 78_144))
+      assert_equal 0, exact.fetch(:reservation_headroom_ticks_scenario)
+      assert_equal 0, exact.fetch(:short_band_input_headroom_tokens_scenario)
+      assert exact.fetch(:fits_reservation_scenario)
+      over = calculator.capacity_scenario!(**args.merge(content_tokens: 78_145))
+      assert_equal(-12_500, over.fetch(:reservation_headroom_ticks_scenario))
+      assert_not over.fetch(:fits_reservation_scenario)
+      long = calculator.capacity_scenario!(**args.merge(content_tokens: 199_744))
+      assert_equal 200_000 * 25_000 + 800 * 50_000, long.fetch(:illustrative_cost_ticks)
+      assert_not long.fetch(:fits_reservation_scenario)
+      outside = calculator.capacity_scenario!(**args.merge(content_tokens: 1_000_000))
+      assert_not outside.fetch(:fits_model_window_scenario)
+      assert_not outside.fetch(:fits_reservation_scenario)
+      assert_nil outside.fetch(:illustrative_cost_ticks)
+
+      [
+        args.merge(body: body(content: "Changed approved scope.", reasoning: {effort: "none"}, max_output_tokens: 800)),
+        args.merge(content_tokens: 0), args.merge(content_tokens: "64000"),
+        args.merge(framing_tokens: -1), args.merge(body_sha256: "0" * 64)
+      ].each do |invalid|
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.capacity_scenario!(**invalid) }
+      end
+      reasoning = body(reasoning: {effort: "low"})
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        calculator.capacity_scenario!(**args.merge(body: reasoning,
+          body_sha256: Digest::SHA256.hexdigest(reasoning)))
+      end
+    end
+  end
+
   test "published rate arithmetic applies long context rate to all tokens at threshold" do
     tariff = AiWorkspace::PublishedXaiTariff
     assert_equal 199_999 * 12_500 + 800 * 25_000,

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "digest"
 
 module AiWorkspace
   # C1/T5: one local guard for the exact serialized provider request.
@@ -78,6 +79,53 @@ module AiWorkspace
       capacity = [window_capacity, monetary_capacity].min
       deny! unless capacity.positive?
       capacity
+    end
+
+    # C1/T5 offline whole-payload capacity scenario. Counts must be supplied
+    # explicitly for this exact serialized request, not inferred from a
+    # character ceiling or a previous prompt. A digest is an identity check,
+    # NOT proof that the supplied counts came from a trusted tokenizer.
+    # No runtime caller, network, tokenization, reservation or spend authority.
+    def self.capacity_scenario!(body:, expected_model:, body_sha256:,
+      content_tokens:, framing_tokens:)
+      envelope = inspect!(body: body, expected_model: expected_model)
+      payload = JSON.parse(body)
+      tariff = PublishedXaiTariff.for_model(expected_model)
+      deny! unless tariff && payload.dig("reasoning", "effort") == "none" &&
+        body_sha256.is_a?(String) && body_sha256 == Digest::SHA256.hexdigest(body) &&
+        content_tokens.instance_of?(Integer) && content_tokens.positive? &&
+        framing_tokens.instance_of?(Integer) && framing_tokens >= 0
+      output = envelope.fetch(:max_output_tokens)
+      input = content_tokens + framing_tokens
+      window = tariff.fetch(:context_window_tokens)
+      window_remaining = window - input - output
+      # Use the complete supplied input count (including framing) for tariff
+      # band selection, and reserve the entire permitted output allocation.
+      scenario_ticks = PublishedXaiTariff.scenario!(input_tokens: input,
+        output_tokens: output) if window_remaining >= 0
+      reserve = envelope.fetch(:reserved_ticks)
+      # For this dated profile the current reservation is exhausted before
+      # the long-context band. Never extrapolate short pricing into it.
+      short_limit = input_token_capacity!(
+        context_window_tokens: window, output_tokens: output,
+        input_ticks_per_million: tariff.fetch(:short_input_ticks_per_million),
+        output_ticks_per_million: tariff.fetch(:short_output_ticks_per_million),
+        fixed_fee_ticks: 0, framing_tokens: 0)
+      short_limit = [short_limit, tariff.fetch(:long_context_threshold) - 1].min
+      {
+        wire_bytes: envelope.fetch(:request_bytes),
+        wire_headroom_bytes: MAX_REQUEST_BYTES - envelope.fetch(:request_bytes),
+        supplied_content_tokens: content_tokens, supplied_framing_tokens: framing_tokens,
+        supplied_total_input_tokens: input, output_tokens_reserved: output,
+        model_window_headroom_tokens_scenario: window_remaining,
+        short_band_input_headroom_tokens_scenario: short_limit - input,
+        illustrative_cost_ticks: scenario_ticks,
+        reservation_headroom_ticks_scenario: (reserve - scenario_ticks if scenario_ticks),
+        fits_model_window_scenario: window_remaining >= 0,
+        fits_reservation_scenario: !scenario_ticks.nil? && scenario_ticks <= reserve,
+        tokenization_verified: false, pricing_verified: false,
+        expanded_context_authorized: false
+      }.freeze
     end
 
     def self.deny!

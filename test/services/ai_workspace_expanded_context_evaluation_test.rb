@@ -44,6 +44,71 @@ class AiWorkspaceExpandedContextEvaluationTest < ActiveSupport::TestCase
     evaluate(:ru, "Проверяем проблему оформления заказа. Фиксируем результаты, не предполагая согласования. ")
   end
 
+  # The earlier candidate-ceiling experiment predates combined M/K/I.
+  # This case measures the actual complete compiler payload at the CURRENT
+  # bounds, with real authorized fixtures, without rerunning that experiment.
+  test "full mixed history knowledge instruction and draft measure whole wire and explicit scenario" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    [alice, bob].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    text = ->(phrase, length) { (phrase * ((length + phrase.length - 1) / phrase.length))[0, length].strip }
+    source = room.messages.create!(user: bob, body: text.call(
+      "Два сценария checkout: проверка количества; production НЕ согласован. ", 1150))
+    assets = AiWorkspace::KnowledgeAssets.new
+    asset = assets.create!(room: room, actor: bob, text: text.call(
+      "Оценка 125 USD предварительная; платежи исключены из объёма работ. ", 1150))
+    asset = assets.share!(room: room, actor: bob, id: asset.id,
+      expected_revision: asset.lock_version, confirmed: true)
+    instruction = room.ai_instruction_revisions.create!(editor: alice, revision_number: 1,
+      content: text.call("Сохраняй отрицания, суммы и ограничения; не обещай сдачу без согласования. ", 1190))
+    draft = text.call("Уточните два сценария checkout. Дата сдачи пока НЕ согласована. ", 4950)
+    prepared = AiWorkspace::OwnDraftPreflight.new.prepare(actor: alice, room: room,
+      draft_text: draft, preset_id: "polish_clarity", approved_preview: true)
+    provider = AiWorkspace::Providers::XaiResponses
+    calculator = AiWorkspace::ProviderRequestEnvelope
+    reports = []
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: alice, room: room,
+        prepared: prepared, selected_ids: [source.id], knowledge_ids: [asset.id],
+        instruction_revision: instruction.revision_number)
+      request = AiWorkspace::GenerationOrchestrator::Request.new(mode: "answer", actor: alice,
+        room: room, request_id: SecureRandom.uuid, draft_text: "", confirmed: "1",
+        expected_goal_revision: 1, goal_source: "room_instructions",
+        selected_ids: [source.id], knowledge_ids: [asset.id])
+      plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
+      input = AiWorkspace::GenerationInputContract.build!(plan: plan, request: request)
+      calls = {
+        answer: provider.compile_answer(input),
+        contextual_beautify: provider.compile_contextual_draft(prepared, bundle: snapshot.bundle,
+          room_id: room.id, actor_id: alice.id, knowledge: snapshot.knowledge,
+          room_instruction: snapshot.room_instruction)
+      }
+      calls.each do |mode, compiled|
+        raw = compiled.fetch(:body)
+        payload = JSON.parse(raw)
+        user = JSON.parse(payload.fetch("input").last.fetch("content"))
+        assert_includes raw, "M#{source.id}"
+        assert_includes raw, "K#{asset.id}"
+        assert_equal asset.body, user.fetch("knowledge_sources").sole.fetch("text")
+        assert_includes raw, instruction.content
+        assert_includes raw, prepared.rows.first.text if mode == :contextual_beautify
+        assert_equal "none", payload.dig("reasoning", "effort")
+        # Deliberately supplied synthetic count; it is not a measured token
+        # count. The exact whole-body wire measurement is real.
+        report = calculator.capacity_scenario!(body: raw, expected_model: compiled.fetch(:model),
+          body_sha256: Digest::SHA256.hexdigest(raw), content_tokens: 64_000, framing_tokens: 256)
+        assert_equal raw.bytesize, report.fetch(:wire_bytes)
+        assert_operator report.fetch(:wire_headroom_bytes), :>, 0
+        assert_equal false, report.fetch(:tokenization_verified)
+        assert_equal false, report.fetch(:expanded_context_authorized)
+        reports << report.merge(mode: mode, synthetic_counts: true)
+      end
+    end
+    puts "C1_T5_WHOLE_PAYLOAD_SCENARIO #{JSON.generate(reports)}"
+  end
+
   private
 
   def evaluate(locale, filler)
