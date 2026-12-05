@@ -631,8 +631,10 @@ export default class extends Controller {
           typeof rows[i].text === "string" && rows[i].text.trim().length > 0)) return false
     const count = data.source_ids.length + rows.length
     const chars = [...data.sources, ...rows].reduce((sum, row) => sum + Array.from(row.text).length, 0)
-    return count <= 16 && chars <= 2400 &&
-      data.effective_plan?.knowledge?.selected === expected.length &&
+    if (count > 16 || chars > 2400) return false
+    if (data.mode === "beautify") return data.knowledge_limits?.combined_max_sources === 16 &&
+      data.knowledge_limits?.combined_max_characters === 2400
+    return data.effective_plan?.knowledge?.selected === expected.length &&
       data.effective_plan?.knowledge?.included === expected.length &&
       data.effective_plan?.knowledge?.combined_max_sources === 16 &&
       data.effective_plan?.knowledge?.combined_max_characters === 2400
@@ -854,7 +856,7 @@ export default class extends Controller {
       rows.some(row => row.ref === data.effective_plan.context?.reply_to_ref && row.speaker !== "you")
   }
 
-  renderPlanCards(data) {
+  renderPlanCards(data, quickOptions = null) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
     const ctx = plan.context || {}
@@ -894,7 +896,9 @@ export default class extends Controller {
       this.planReviewedKnowledge(coverage, data, copy)
 
     } else {
-      const options = plan.one_shot_options || {}
+      const options = plan.one_shot_options || (quickOptions ? {
+        preset_id: quickOptions.preset, writing_language: quickOptions.language,
+        writing_tone: quickOptions.tone} : {})
       overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
       const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
@@ -907,6 +911,13 @@ export default class extends Controller {
       this.planMessageSettingsLink(current, copy.openMessageSettings)
       this.planBeautifyOverrides(current, this.application.getControllerForElementAndIdentifier(
         this.element, "quick-beautify"), copy)
+      if (data.knowledge_sources?.length) {
+        const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
+        this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
+        coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
+        if (data.sources.length) this.planReviewedSources(coverage, data, copy)
+        this.planReviewedKnowledge(coverage, data, copy)
+      }
       const provider = plan.provider_request
       if (provider?.request_metadata) {
         const labels = this.inspectorCopyValue.inspectorLabels || {}
@@ -1049,6 +1060,8 @@ export default class extends Controller {
       let quick = null
       let quickKey = null
       let quickOptions = null
+      let quickKnowledge = null
+      let quickKnowledgeKey = null
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
         if (!this.goal || !this.access) await this.refresh({preserveReview: true})
@@ -1067,6 +1080,12 @@ export default class extends Controller {
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
+        if (quick?.beautifyKnowledge?.length) {
+          if (!quick.usesContext(options)) throw new Error("invalid")
+          quickKnowledge = quick.beautifyKnowledge
+          quickKnowledgeKey = quick.knowledgeKey()
+          preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge)}
+        }
       }
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content
       if (!csrf) throw new Error("unavailable")
@@ -1078,16 +1097,21 @@ export default class extends Controller {
       })
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
-          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) || !accept()) return false
+          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) ||
+          (quickKnowledge && quick.knowledgeKey() !== quickKnowledgeKey) || !accept()) return false
       if (!response.ok) throw new Error(data.error === "context_consent_required" ?
         "consentMissing" : data.error === "invalid_or_stale_input" ?
           "invalid" : "unavailable")
       const plan = data.effective_plan
-      if (data.mode !== mode || !plan || plan.schema_version !== 1 ||
+      if (data.mode !== mode || !plan || (!quickKnowledge && plan.schema_version !== 1) ||
           plan.provider_called !== false || plan.budget_reserved !== false ||
           data.message_sent !== false || data.automatic_send_active !== false ||
           !Array.isArray(data.sources) || !Array.isArray(data.source_ids)) {
         throw new Error("unavailable")
+      }
+      if (quickKnowledge) {
+        if (!quick.validKnowledgePreview(data, draft, quickKnowledge)) throw new Error("invalid")
+        readPreparedSpendReview(data)
       }
       let review = null
       if (mode === "answer") {
@@ -1128,8 +1152,8 @@ export default class extends Controller {
           .replace("{target}", data.effective_plan.context.reply_to_ref)}
       }
       if (this.planOpen) {
-        this.renderPlanCards(data)
-        if (mode === "beautify") quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
+        this.renderPlanCards(data, quickOptions)
+        if (mode === "beautify" && !quickKnowledge) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.
         if (review && !defaultContext && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {

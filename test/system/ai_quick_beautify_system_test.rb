@@ -506,6 +506,110 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Context Studio Beautify knowledge uses exact free review and separate signed dispatch" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    service = AiWorkspace::KnowledgeAssets.new
+    selected = service.create!(room: room, actor: peer,
+      text: "Catalogue: validate two checkout cases in staging. Price and deployment date remain unapproved.")
+    selected = service.share!(room: room, actor: peer, id: selected.id,
+      expected_revision: selected.lock_version, confirmed: true)
+    excluded = service.create!(room: room, actor: peer,
+      text: "Unselected reference: investigate stock after scope confirmation.")
+    excluded = service.share!(room: room, actor: peer, id: excluded.id,
+      expected_revision: excluded.lock_version, confirmed: true)
+    original = "Please confirm the checkout catalogue validation scope. No delivery commitment."
+    improved = "Please confirm the two staging checkout validation cases. No delivery commitment is approved."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          window.__knowledgeReviews = []
+          window.__knowledgePaid = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          const preview = form.dataset.quickBeautifyContextPreviewUrl
+          const paid = form.dataset.quickBeautifyUrl
+          window.fetch = (url, options) => {
+            if (String(url) === preview) {
+              return nativeFetch(url, options).then(async response => {
+                window.__knowledgeReviews.push(await response.clone().json())
+                return response
+              })
+            }
+            if (String(url) === paid) {
+              window.__knowledgePaid.push(JSON.parse(options.body).draft)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
+                provenance_token:"synthetic-browser-proof-only",
+                generation_details:{mode:"contextual",knowledge_refs:[#{("K" + selected.id.to_s).to_json}]}
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{selected.id}']", wait: 10
+            assert_text "Beautify knowledge"
+            find("[data-select-knowledge='#{selected.id}']").click
+            assert_selector "[data-select-knowledge='#{excluded.id}'][aria-pressed='false']"
+            click_button "Apply Beautify knowledge"
+            assert_text "Applied to Beautify.", wait: 10
+            assert_text "1 chosen, 1 applied."
+          end
+          assert_equal 0, page.evaluate_script("window.__knowledgePaid.length")
+          find(".sd-ai-context-studio__close").click
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          within "#sd-ai-effective-plan [data-plan-reviewed-knowledge]" do
+            assert_selector "[data-source-ref='K#{selected.id}'][open] .sd-ai-plan-source__exact",
+              text: selected.body, exact_text: true
+            assert_no_text excluded.body
+          end
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", wait: 10
+          within "[data-quick-reviewed-knowledge]" do
+            assert_selector "[data-source-ref='K#{selected.id}'][open] .sd-ai-plan-source__exact",
+              text: selected.body, exact_text: true
+            assert_no_text excluded.body
+          end
+          assert_button "Generate with context", disabled: false
+          assert_equal 0, page.evaluate_script("window.__knowledgePaid.length")
+          review = page.evaluate_script("window.__knowledgeReviews.at(-1)")
+          assert_equal [], review.fetch("source_ids")
+          assert_equal [selected.id], review.fetch("knowledge_ids")
+          click_button "Generate with context"
+          assert_selector "#quick-ai-text", visible: true
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
+          assert_equal 1, page.evaluate_script("window.__knowledgePaid.length")
+          paid = page.evaluate_script("window.__knowledgePaid[0]")
+          assert_equal [selected.id], paid.fetch("knowledge_ids")
+          assert_equal review.fetch("context_token"), paid.fetch("context_token")
+          assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-knowledge]", visible: :all
+          assert_selector "[data-quick-beautify-target='sendAi']:not([disabled])"
+          service.revoke!(room: room, actor: peer, id: selected.id, expected_revision: selected.lock_version)
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]"
+          assert_field "chat-text", with: original
+          assert_equal 1, page.evaluate_script("window.__knowledgePaid.length")
+        end
+      end
+    end
+  end
+
   private
 
   def field_height(css)
