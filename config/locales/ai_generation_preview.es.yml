@@ -56,7 +56,7 @@ es:
       safety: "Seguridad y control"
       provider: "Llamada al modelo"
       autoSend: "Envío automático"
-      no: "No"
+      "no": "No"
       customProfile: "Perfil personalizado"
       saveSettings: "Guardar preferencias"
       savingSettings: "Guardando preferencias…"

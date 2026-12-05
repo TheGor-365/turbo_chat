@@ -56,7 +56,7 @@ en:
       safety: "Safety and control"
       provider: "Model call"
       autoSend: "Automatic Send"
-      no: "No"
+      "no": "No"
       customProfile: "Custom profile"
       saveSettings: "Save preferences"
       savingSettings: "Saving room settings…"

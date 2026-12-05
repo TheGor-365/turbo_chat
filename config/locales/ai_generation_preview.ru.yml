@@ -56,7 +56,7 @@ ru:
       safety: "Безопасность и управление"
       provider: "Вызов модели"
       autoSend: "Автоотправка"
-      no: "Нет"
+      "no": "Нет"
       customProfile: "Свой профиль"
       saveSettings: "Сохранить настройки"
       savingSettings: "Сохраняем настройки комнаты…"

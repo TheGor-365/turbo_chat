@@ -20,7 +20,15 @@ class SignalDeckC1ContractTest < ActiveSupport::TestCase
         assert_kind_of Hash, values, path.to_s
         assert values.any?, path.to_s
         values.each do |key, value|
+          assert_kind_of String, key, "#{scope}.#{locale}: quote YAML boolean-like keys"
           assert value.is_a?(String) && value.present?, "#{scope}.#{locale}.#{key}"
+        end
+        # The Stimulus copy is generated from I18n.t(namespace).to_json.
+        # Check actual runtime keys, not a fallback or boolean normalization.
+        copy = JSON.parse(I18n.t("ui.#{scope}", locale: locale, raise: true).to_json)
+        required = scope == "ai_context_studio" ? %w[on off] : %w[no]
+        required.each do |key|
+          assert_equal values.fetch(key), copy.fetch(key), "#{scope}.#{locale}.#{key}"
         end
         [locale, values]
       end
