@@ -1,0 +1,131 @@
+# C1 — bounded isolated QA activation (owner-run)
+
+2026-12-06. Exact CI green code `aa4f161d4bbfef6213ad381a1a75698c97c5b613`; previous local `4e9af35425abd43a3d8c969b3dc5e83782521b7d`. [CURRENT](../release_control/CURRENT.md) and completed [preflight](C1_LOCAL_PREFLIGHT.md). Inventory complete; only QA web/db/redis observed. This block is an explicit owner decision to stop/start only QA web, fetch/switch the existing detached QA source, create a private database dump, run the single additive Knowledge migration and rebuild assets using the existing image and exact private Compose config. No provider calls or Send, no new image/dependency installation, no production, no main, no data deletion. Legacy file is nonempty and all paid requests remain blocked. Close local browser tabs before executing. If any guard fails, stop and return output; if web was stopped, leave it stopped until reviewed; do not auto-rollback migrations or restart unknown services.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+umask 077
+old=4e9af35425abd43a3d8c969b3dc5e83782521b7d
+candidate=aa4f161d4bbfef6213ad381a1a75698c97c5b613
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+qa="$HOME/.local/share/turbo_chat_p4_qa"
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test "$(docker ps --format '{{.ID}}' | sort)" = "$(printf '%s\n' "$web" "$db" "$redis" | sort)"
+compose=(docker compose --project-directory "$qa" -p turbo-chat-p4-qa)
+for file in compose.yaml compose.clone.yaml compose.ai-live.yaml compose.security.yaml compose.sec02.yaml; do
+  test -f "$qa/$file"
+  compose+=(-f "$qa/$file")
+done
+# Inspect resolved config privately in memory; never print it or environment values.
+python3 - "$web" "$db" "$redis" "$(pwd -P)" "${compose[@]}" <<'PY'
+import json, os, subprocess, sys
+web, db, redis, source, *cmd = sys.argv[1:]
+def require(ok, label):
+    if not ok: raise SystemExit('STOP: ' + label)
+def inspect(i):
+    return json.loads(subprocess.check_output(['docker','inspect',i]))[0]
+containers = {role: inspect(i) for role,i in [('web',web),('db',db),('redis',redis)]}
+for role, item in containers.items():
+    labels = item['Config']['Labels']
+    require(item['State']['Running'] and labels.get('com.docker.compose.project') == 'turbo-chat-p4-qa' and labels.get('com.docker.compose.service') == role, 'QA container identity '+role)
+w=containers['web']
+require(w['Config']['Image']=='turbo-chat-p4-qa-web:sec02-044becf', 'QA image')
+config=json.loads(subprocess.check_output(cmd+['config','--format','json']))
+require(config.get('name')=='turbo-chat-p4-qa', 'resolved project')
+s=config['services']['web']
+require(s.get('image')==w['Config']['Image'], 'resolved image')
+actual={m['Destination']: m for m in w['Mounts']}
+require(os.path.realpath(actual['/app']['Source'])==source, 'source mount')
+require(set(actual)=={v['target'] for v in s.get('volumes',[])}, 'mount targets')
+for v in s['volumes']:
+    m=actual[v['target']]
+    require(v['type']==m['Type'] and bool(m['RW'])== (not v.get('read_only',False)), 'mount type/access '+v['target'])
+    if v['type']=='bind': require(os.path.realpath(v['source'])==os.path.realpath(m['Source']), 'bind source')
+    elif v['type']=='volume': require(config['volumes'][v['source']]['name']==m.get('Name'), 'named volume '+v['target'])
+    else: require(False, 'unsupported mount')
+actual_env=dict(e.split('=',1) for e in w['Config']['Env'] if '=' in e)
+require(all(value is not None and actual_env.get(key)==str(value) for key,value in s.get('environment',{}).items()), 'resolved environment parity')
+networks={config['networks'][n]['name'] for n in s.get('networks',{})}
+require(networks==set(w['NetworkSettings']['Networks']), 'network parity')
+startup=' '.join((w['Config'].get('Entrypoint') or [])+(w['Config'].get('Cmd') or []))
+require(not any(x in startup for x in ('db:prepare','db:migrate','db:reset','db:seed','db:setup','db:schema')), 'unexpected startup DB operation')
+print('QA_CONFIG_PARITY=PASS')
+PY
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git merge-base --is-ancestor "$old" "$candidate"
+test "$(git diff --name-only "$old" "$candidate" -- db/migrate)" = db/migrate/20261205150000_create_ai_knowledge_assets.rb
+git diff --quiet "$old" "$candidate" -- Gemfile Gemfile.lock package.json yarn.lock .ruby-version Dockerfile Dockerfile.dev compose.yaml config/database.yml config/cable.yml config/importmap.rb Procfile.docker
+legacy_sha=$(docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}')
+test "${#legacy_sha}" -eq 64
+echo QA_SOURCE_AND_LEGACY_CHECK=PASS
+docker stop -t 30 "$web" >/dev/null
+test "$(docker inspect -f '{{.State.Running}}' "$web")" = false
+test "$(docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid()")" = 0
+echo QA_WEB_STOPPED_NO_OTHER_DB_CLIENTS
+backup=$(mktemp -d "$qa/c1-pre-migration.XXXXXX")
+docker exec "$db" pg_dump -U postgres -d turbo_chat_p4_clone -Fc > "$backup/database.dump"
+test -s "$backup/database.dump"
+docker exec -i "$db" pg_restore --list < "$backup/database.dump" >/dev/null
+(cd "$backup" && sha256sum database.dump > SHA256SUMS && sha256sum -c SHA256SUMS)
+echo PRIVATE_DB_DUMP_LIST_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+# Disposable one-off; same verified mount/network/image. No provider key in this process.
+"${compose[@]}" run --rm --no-deps --pull never -T --entrypoint bash \
+  -e RAILS_ENV=development -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 \
+  -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 \
+  -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 \
+  -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 \
+  -e QA_LEGACY_SHA="$legacy_sha" web -s <<'QA'
+set -euo pipefail
+cd /app
+test "$(sha256sum storage/ai_h3_local_budget.json | awk '{print $1}')" = "$QA_LEGACY_SHA"
+bundle check
+bin/rails runner - <<'RUBY'
+raise 'wrong Rails environment' unless Rails.env.development?
+connection = ActiveRecord::Base.connection
+raise 'wrong clone' unless connection.select_value('SELECT current_database()') == 'turbo_chat_p4_clone'
+raise 'message count drift' unless Message.count == 51
+raise 'reservation count drift' unless AiUsageReservation.count == 14
+raise 'reservation states drift' unless AiUsageReservation.group(:state).count == {'settled'=>12, 'uncertain'=>2}
+ctx = ActiveRecord::Base.connection_pool.migration_context
+pending = ctx.migrations.map(&:version) - ctx.get_all_versions
+raise 'unexpected migration set' unless pending == [20261205150000] && !connection.table_exists?(:ai_knowledge_assets)
+ctx.migrate
+raise 'migration incomplete' unless ctx.get_all_versions.include?(20261205150000) && connection.table_exists?(:ai_knowledge_assets)
+raise 'data count drift' unless Message.count == 51 && AiUsageReservation.group(:state).count == {'settled'=>12, 'uncertain'=>2}
+puts 'C1_KNOWLEDGE_MIGRATION_PASS'
+RUBY
+yarn build
+yarn build:css
+test "$(sha256sum storage/ai_h3_local_budget.json | awk '{print $1}')" = "$QA_LEGACY_SHA"
+echo QA_ASSETS_AND_LEGACY_PASS
+QA
+test -z "$(git status --porcelain)"
+docker start "$web" >/dev/null
+for i in $(seq 1 30); do
+  if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3001/up; then break; fi
+  sleep 2
+done
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+test "$(docker ps --format '{{.ID}}' | sort)" = "$(printf '%s\n' "$web" "$db" "$redis" | sort)"
+test "$(docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}')" = "$legacy_sha"
+docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN READ ONLY; SELECT 'knowledge=' || EXISTS(SELECT 1 FROM schema_migrations WHERE version='20261205150000'); SELECT 'messages=' || count(*) FROM messages; SELECT 'state=' || state || ' count=' || count(*) || ' allocated_ticks=' || sum(allocated_ticks) FROM ai_usage_reservations GROUP BY state ORDER BY state; ROLLBACK;"
+set +e
+docker exec -e RAILS_ENV=development "$web" bin/rails runner script/ai_usage_readiness.rb
+readiness_exit=$?
+set -e
+test "$readiness_exit" = 2
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+echo C1_LOCAL_ACTIVATION_COMPLETE_PAID_BLOCKED
+BASH
+```
+
+Expected: same three original container IDs, migration applied, messages 51, settled 12 allocated 185715000 ticks, uncertain 2 allocated 2000000000 ticks, legacy unchanged with one entry and readiness JSON with `legacy_gate_clear_at_inspection:false`, `reconciliation_performed:false`, `paid_authorization:false`, exit 2. Exit 2 alone is not sufficient: inspect aggregate JSON and actual counts before accepting. Private dump is list/checksum-verified, not a full restore drill; keep private, never upload. On error report exact stage; no automatic rollback, no schema downgrade or financial mutation. If code rollback separately approved, old SHA and rebuilt old assets can be restored without dropping the additive table; do not overwrite newer data. This is NOT local browser acceptance or paid authorization.
