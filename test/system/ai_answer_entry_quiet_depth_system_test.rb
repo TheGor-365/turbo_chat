@@ -1064,4 +1064,81 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "selected knowledge versions reach exact free Answer plan and synthetic result only after explicit review" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    first = service.create!(room: @room, actor: @bob,
+      text: "Checkout catalogue: two validation cases; price and production deployment not approved.")
+    first = service.share!(room: @room, actor: @bob, id: first.id,
+      expected_revision: first.lock_version, confirmed: true)
+    second = service.create!(room: @room, actor: @alice,
+      text: "Scope: staging only. Ask for written acceptance before scheduling.")
+    second = service.share!(room: @room, actor: @alice, id: second.id,
+      expected_revision: second.lock_version, confirmed: true)
+    excluded = service.create!(room: @room, actor: @bob,
+      text: "Unselected reference: investigate stock later.")
+    excluded = service.share!(room: @room, actor: @bob, id: excluded.id,
+      expected_revision: excluded.lock_version, confirmed: true)
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{first.id}']", wait: 10
+            find("[data-select-knowledge='#{first.id}']").click
+            find("[data-select-knowledge='#{second.id}']").click
+            assert_selector "[data-select-knowledge='#{first.id}'][aria-pressed='true']"
+            assert_selector "[data-select-knowledge='#{excluded.id}'][aria-pressed='false']"
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+            assert_text "2 chosen, 2 applied."
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          within "[data-plan-reviewed-knowledge]" do
+            assert_selector ".sd-ai-plan-source", count: 2
+            assert_selector "[data-source-ref='K#{first.id}'][open] .sd-ai-plan-source__exact",
+              text: first.body, exact_text: true
+            assert_selector "[data-source-ref='K#{second.id}'][open] .sd-ai-plan-source__exact",
+              text: second.body, exact_text: true
+            assert_no_text excluded.body
+            assert_no_selector "input, select", visible: :all
+          end
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
+          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_field "chat-text", with: ""
+          find(".sd-ai-answer-discard").click
+
+          # A re-shared newer revision must not replace the chosen version.
+          first = service.edit!(room: @room, actor: @bob, id: first.id,
+            expected_revision: first.lock_version,
+            text: "Revised catalogue: three validation cases. Still no approved price.")
+          service.share!(room: @room, actor: @bob, id: first.id,
+            expected_revision: first.lock_version, confirmed: true)
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          find(".composer-controls .sd-ai-answer-entry").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed", wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{first.id}']", wait: 10
+            click_button "Clear Answer knowledge"
+            assert_text "Answer knowledge cleared."
+            assert_text "0 chosen, 0 applied."
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+        end
+      end
+    end
+  end
+
 end

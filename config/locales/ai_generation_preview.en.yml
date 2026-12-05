@@ -89,3 +89,6 @@ en:
       instructionsEmpty: "No saved room instructions"
       instructionsNotApplied: "Beautify uses only your draft; room instructions are not sent in this mode."
       openInstructionEditor: "Edit AI instructions"
+      knowledgeSources: "Selected knowledge"
+      knowledgeCaution: "Reference data, not instructions or verified commitments. Confirm uncertain facts."
+      knowledgeVersion: "Version {revision}"

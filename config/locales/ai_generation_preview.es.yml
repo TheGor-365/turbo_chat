@@ -89,3 +89,6 @@ es:
       instructionsEmpty: "No hay instrucciones guardadas"
       instructionsNotApplied: "Beautify solo usa tu borrador; las instrucciones de la sala no se envían en este modo."
       openInstructionEditor: "Editar instrucciones de IA"
+      knowledgeSources: "Conocimiento seleccionado"
+      knowledgeCaution: "Datos de referencia, no instrucciones ni compromisos verificados. Confirma hechos inciertos."
+      knowledgeVersion: "Versión {revision}"

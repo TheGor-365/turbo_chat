@@ -89,3 +89,6 @@ hy:
       instructionsEmpty: "Սենյակի պահպանված հրահանգներ չկան"
       instructionsNotApplied: "Beautify-ն օգտագործում է միայն ձեր սևագիրը. սենյակի հրահանգները այս ռեժիմում չեն փոխանցվում։"
       openInstructionEditor: "Խմբագրել AI հրահանգները"
+      knowledgeSources: "Ընտրված գիտելիքներ"
+      knowledgeCaution: "Տեղեկատու տվյալներ են, ոչ հրահանգներ կամ հաստատված պարտավորություններ։ Ճշտեք անորոշ փաստերը։"
+      knowledgeVersion: "Տարբերակ {revision}"

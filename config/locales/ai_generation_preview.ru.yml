@@ -89,3 +89,6 @@ ru:
       instructionsEmpty: "Инструкции комнаты не сохранены"
       instructionsNotApplied: "В режиме Beautify используется только ваш черновик; инструкции комнаты сейчас не передаются модели."
       openInstructionEditor: "Изменить инструкции AI"
+      knowledgeSources: "Выбранные знания"
+      knowledgeCaution: "Справочные данные, а не инструкции или подтверждённые обязательства. Уточняйте неопределённые факты."
+      knowledgeVersion: "Версия {revision}"

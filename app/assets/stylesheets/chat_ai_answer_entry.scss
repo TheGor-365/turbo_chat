@@ -582,8 +582,8 @@
 }
 .sd-app .sd-ai-plan-source__text p,
 .sd-app .sd-ai-plan-source__text h4 {margin:0;}
-.sd-app [data-plan-reviewed-sources] {min-width:0;margin-block-start:12px;}
-.sd-app [data-plan-reviewed-sources] .sd-ai-plan-source__summary {min-height:44px;}
+.sd-app :is([data-plan-reviewed-sources],[data-plan-reviewed-knowledge]) {min-width:0;margin-block-start:12px;}
+.sd-app :is([data-plan-reviewed-sources],[data-plan-reviewed-knowledge]) .sd-ai-plan-source__summary {min-height:44px;}
 .sd-app .sd-ai-plan-source__exact {white-space:pre-wrap;overflow-wrap:anywhere;}
 @media (max-width:690px) {
   .sd-app .sd-ai-plan-grid {grid-template-columns:minmax(0,1fr);}

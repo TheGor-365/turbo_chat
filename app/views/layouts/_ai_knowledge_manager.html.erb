@@ -34,6 +34,14 @@
                   data-action="click->ai-knowledge-manager#cancel"><%= t("ui.ai_knowledge.cancel") %></button>
         </div>
       </div>
+      <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="selectionStatus"
+         role="status" aria-live="polite"></p>
+      <div class="sd-ai-context-saved__actions">
+        <button type="button" data-ai-knowledge-manager-target="apply"
+                data-action="click->ai-knowledge-manager#applySelection" disabled><%= t("ui.ai_knowledge.applySelection") %></button>
+        <button type="button" data-ai-knowledge-manager-target="clear"
+                data-action="click->ai-knowledge-manager#clearSelection" disabled><%= t("ui.ai_knowledge.clearSelection") %></button>
+      </div>
       <div class="sd-ai-context-saved__items sd-ai-knowledge__items" data-ai-knowledge-manager-target="list"></div>
       <button type="button" class="sd-ai-context-studio__more" hidden
               data-ai-knowledge-manager-target="more"

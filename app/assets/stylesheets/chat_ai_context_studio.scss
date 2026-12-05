@@ -646,3 +646,11 @@
 @media(prefers-reduced-motion:reduce) {
   .sd-app .sd-ai-knowledge button {transition:none;}
 }
+
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"] {
+  background:color-mix(in srgb,var(--sd-ai) 18%,var(--sd-surface));
+  color:var(--sd-text);box-shadow:inset 0 0 0 1px var(--sd-ai);
+}
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"]:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sd-ai) 24%,var(--sd-surface));
+}

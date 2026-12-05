@@ -21,6 +21,8 @@ export default class extends Controller {
     this.planFullSources = null
     this.planSourceToken = null
     this.answerSelection = null
+    // Only IDs and reviewed revisions; never cache the knowledge text here.
+    this.answerKnowledge = Object.freeze([])
     this.answerOverrides = Object.freeze({})
     this.answerReview = null
     this.openingAnswer = false
@@ -69,6 +71,7 @@ export default class extends Controller {
       this.planFullSources = null
       this.planSourceToken = null
       this.answerSelection = null
+      this.answerKnowledge = Object.freeze([])
       this.invalidateAnswerReview()
     }
     document.addEventListener("turbo:before-cache", this.boundPlanCache)
@@ -582,14 +585,57 @@ export default class extends Controller {
     ++this.planEpoch
   }
 
-  answerReviewInput(selection = this.answerSelection) {
+  answerReviewInput(selection = this.answerSelection, knowledge = this.answerKnowledge) {
     const goalRevision = this.goal?.current_revision
     const selected = selection?.goalRevision === goalRevision ? selection : null
     return {mode: "answer", draft_text: "", goal_source: "room_instructions",
       expected_goal_revision: goalRevision, ...this.answerOverridePayload(),
+      ...(knowledge.length ? {knowledge_ids: knowledge.map(row => row.id)} : {}),
       ...(selected ? {selected_ids: selected.ids,
         ...(selected.sourceToken ? {source_token: selected.sourceToken} : {}),
         ...(selected.targetId ? {reply_target_id: selected.targetId} : {})} : {})}
+  }
+
+  canSelectKnowledge() {
+    return this.canChangeAnswerOverrides() && !this.planOpen
+  }
+
+  clearKnowledgeSelection() {
+    if (this.pending || this.planSaving) return false
+    this.answerKnowledge = Object.freeze([])
+    this.invalidateAnswerReview()
+    this.clearPlanSourceReview()
+    if (this.generated) {
+      this.needsRegeneration = true
+      this.updateAiActions()
+    }
+    return true
+  }
+
+  async applyKnowledgeSelection(rows, accept = () => true) {
+    if (!this.canSelectKnowledge() || !Array.isArray(rows) || rows.length < 1 ||
+        rows.length > 16 || new Set(rows.map(row => row?.id)).size !== rows.length ||
+        !rows.every(row => row && Number.isSafeInteger(row.id) && row.id > 0 &&
+          Number.isSafeInteger(row.revision) && row.revision >= 0)) return false
+    const knowledge = Object.freeze(rows.map(row => Object.freeze({id: row.id, revision: row.revision})))
+    return await this.reloadPlan(null, {allowClosed: true, proposedKnowledge: knowledge, accept})
+  }
+
+  validKnowledgeReview(data, expected) {
+    if (!expected.length) return data.knowledge_ids === undefined && data.knowledge_sources === undefined
+    const ids = data.knowledge_ids, rows = data.knowledge_sources
+    if (!Array.isArray(ids) || !Array.isArray(rows) ||
+        ids.length !== expected.length || rows.length !== expected.length ||
+        !expected.every((entry, i) => ids[i] === entry.id &&
+          rows[i]?.ref === "K" + entry.id && rows[i]?.revision === entry.revision &&
+          typeof rows[i].text === "string" && rows[i].text.trim().length > 0)) return false
+    const count = data.source_ids.length + rows.length
+    const chars = [...data.sources, ...rows].reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    return count <= 16 && chars <= 2400 &&
+      data.effective_plan?.knowledge?.selected === expected.length &&
+      data.effective_plan?.knowledge?.included === expected.length &&
+      data.effective_plan?.knowledge?.combined_max_sources === 16 &&
+      data.effective_plan?.knowledge?.combined_max_characters === 2400
   }
 
   currentAnswerReview() {
@@ -742,7 +788,7 @@ export default class extends Controller {
 
   clearPlanSourceReview() {
     if (!this.hasPlanBodyTarget) return
-    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources]").forEach(node => node.remove())
+    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge]").forEach(node => node.remove())
   }
 
   // Only the actual free server response is rendered here. This is a
@@ -767,6 +813,27 @@ export default class extends Controller {
       if (row.truncated === true) {
         body.append(this.planElement("p", "sd-ai-plan-tip", copy.sourceExcerptShortened))
       }
+      body.append(this.planElement("p", "sd-ai-plan-source__exact", row.text))
+      details.append(summary, body)
+      section.append(details)
+    }
+    parent.append(section)
+  }
+
+  planReviewedKnowledge(parent, data, copy) {
+    if (!data.knowledge_sources?.length) return
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedKnowledge = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.knowledgeSources))
+    section.append(this.planElement("p", "sd-ai-plan-tip", copy.knowledgeCaution))
+    for (const row of data.knowledge_sources) {
+      const details = this.planElement("details", "sd-ai-plan-source")
+      details.dataset.sourceRef = row.ref
+      details.open = true
+      const summary = this.planElement("summary", "sd-ai-plan-source__summary")
+      summary.append(this.planElement("span", "sd-ai-plan-source__ref", row.ref),
+        this.planElement("span", "sd-ai-plan-source__speaker", copy.knowledgeVersion.replace("{revision}", String(row.revision))))
+      const body = this.planElement("div", "sd-ai-plan-source__text")
       body.append(this.planElement("p", "sd-ai-plan-source__exact", row.text))
       details.append(summary, body)
       section.append(details)
@@ -824,6 +891,7 @@ export default class extends Controller {
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
       this.planReviewedSources(coverage, data, copy)
+      this.planReviewedKnowledge(coverage, data, copy)
 
     } else {
       const options = plan.one_shot_options || {}
@@ -958,7 +1026,7 @@ export default class extends Controller {
   }
 
   async reloadPlan(proposedSelection = null, {allowClosed = false, defaultContext = false,
-    resetSelection = false, accept = () => true} = {}) {
+    resetSelection = false, proposedKnowledge = null, accept = () => true} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
     this.answerReview = null
@@ -966,6 +1034,8 @@ export default class extends Controller {
     const startedAt = Date.now()
     const draft = this.editor().value
     const mode = draft.trim() ? "beautify" : "answer"
+    if (proposedKnowledge && mode !== "answer") return false
+    const knowledge = proposedKnowledge || this.answerKnowledge
     const copy = this.planCopyValue
     // Preserve the current working controls while checking the next plan.
     // Replacing them with an empty panel caused a disruptive visible flash.
@@ -987,7 +1057,7 @@ export default class extends Controller {
         if (!this.access?.ready) throw new Error("consentMissing")
         const selected = defaultContext ? null : proposedSelection || this.answerSelection
         if (selected && selected.goalRevision !== this.goal.current_revision) throw new Error("invalid")
-        preview = this.answerReviewInput(selected)
+        preview = this.answerReviewInput(selected, knowledge)
       } else {
         quick = this.application.getControllerForElementAndIdentifier(
           this.element, "quick-beautify")
@@ -1023,7 +1093,8 @@ export default class extends Controller {
       if (mode === "answer") {
         review = readPreparedSpendReview(data)
         if (data.goal_revision !== preview.expected_goal_revision ||
-            !this.validPlanSources(data) || typeof data.source_token !== "string" || !data.source_token) {
+            !this.validPlanSources(data) || !this.validKnowledgeReview(data, knowledge) ||
+            typeof data.source_token !== "string" || !data.source_token || !review) {
           throw new Error("invalid")
         }
         // A new exact selection gets its own server receipt. Keep the
@@ -1044,6 +1115,7 @@ export default class extends Controller {
           this.answerSelection = {sourceToken: data.source_token, ids: [...ids],
             targetId, goalRevision: data.goal_revision}
         }
+        if (proposedKnowledge) this.answerKnowledge = proposedKnowledge
         if (!preview.selected_ids) {
           this.planFullSources = data.sources.map(row => ({...row}))
           this.planSourceToken = data.source_token
@@ -1160,10 +1232,16 @@ export default class extends Controller {
           data.budget_reserved !== false || data.message_sent !== false ||
           data.automatic_send_active !== false || !Array.isArray(data.sources) ||
           !Array.isArray(data.source_ids)) throw new Error("unavailable")
+      if (!this.validPlanSources(data) || !this.validKnowledgeReview(data, this.answerKnowledge)) {
+        throw new Error("invalid_or_stale_input")
+      }
       const lines = [this.text("goal") + ": " + data.goal_purpose,
         this.text("sources") + ": " + data.source_ids.length]
       for (const item of data.sources) {
         lines.push(item.ref + " · " + item.speaker + "\n" + item.text)
+      }
+      for (const row of data.knowledge_sources || []) {
+        lines.push(row.ref + " · " + this.planCopyValue.knowledgeVersion.replace("{revision}", String(row.revision)) + "\n" + row.text)
       }
       this.resultTextTarget.textContent = lines.join("\n\n")
       this.resultTarget.dataset.mode = "preview"
@@ -1361,6 +1439,7 @@ export default class extends Controller {
     const selection = this.answerSelection?.goalRevision === goalRevision ?
       {...this.answerSelection} : null
     const overrides = this.answerOverridePayload()
+    const knowledgeIds = this.answerKnowledge.map(row => row.id)
     const epoch = ++this.epoch
     this.pending = true
     this.discard({preserveOverrides: true})
@@ -1377,6 +1456,7 @@ export default class extends Controller {
           expected_goal_revision: goalRevision, request_id: review.identity.requestId,
           prepared_review_token: review.identity.token,
           ...overrides,
+          ...(knowledgeIds.length ? {knowledge_ids: knowledgeIds} : {}),
           ...(selection ? {source_token: selection.sourceToken,
             selected_ids: selection.ids, reply_target_id: selection.targetId} : {})
         }})
@@ -1400,6 +1480,11 @@ export default class extends Controller {
           (data.provider_called !== true || data.budget_reserved !== true)) {
         throw new Error("provider_unavailable")
       }
+      const knowledgeRefs = data.generation_details?.knowledge_refs
+      if (knowledgeIds.length ? (!Array.isArray(knowledgeRefs) ||
+          knowledgeRefs.length !== knowledgeIds.length ||
+          !knowledgeIds.every((id, i) => knowledgeRefs[i] === "K" + id)) :
+          knowledgeRefs !== undefined) throw new Error("invalid_or_stale_input")
       if (overrides.writing_overrides) {
         const returned = data.generation_details?.writing_overrides
         if (!returned || Object.keys(returned).length !== Object.keys(overrides.writing_overrides).length ||

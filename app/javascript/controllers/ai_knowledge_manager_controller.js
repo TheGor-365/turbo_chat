@@ -1,16 +1,17 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Local management only. This disclosure never chooses or activates AI inputs.
-// Author text is retained only in memory during the current room visit.
+// Management and explicit Answer selection. Only the canonical free Plan
+// can validate selected IDs/versions; never generate or Send from here.
 export default class extends Controller {
   static targets = ["toggle", "panel", "status", "add", "refresh", "editor",
-    "editorLabel", "text", "save", "cancel", "list", "more"]
+    "editorLabel", "text", "save", "cancel", "list", "more", "selectionStatus", "apply", "clear"]
   static values = { url: String, copy: Object }
 
   connect() {
     this.dialog = this.element.closest("dialog")
     this.serial = 0
     this.pending = null
+    this.selected = new Map()
     this.items = []
     this.cursor = null
     this.busy = false
@@ -44,6 +45,7 @@ export default class extends Controller {
     this.abort?.abort()
     this.abort = null
     this.items = []
+    this.selected = new Map()
     this.cursor = null
     this.busy = false
     this.element.dataset.open = "false"
@@ -63,6 +65,7 @@ export default class extends Controller {
     this.element.dataset.open = "true"
     this.toggleTarget.setAttribute("aria-expanded", "true")
     this.panelTarget.inert = false
+    this.selected = new Map((this.answer()?.answerKnowledge || []).map(row => [row.id, row.revision]))
     this.showEditor()
     void this.load()
   }
@@ -101,6 +104,53 @@ export default class extends Controller {
     this.addTarget.focus()
   }
 
+  answer() {
+    const composer = this.element.closest(".msg-form")
+    return composer && this.application.getControllerForElementAndIdentifier(composer, "ai-answer-entry")
+  }
+
+  selectionRows() {
+    return [...this.selected].map(([id, revision]) => ({id, revision}))
+  }
+
+  toggleSelection(row) {
+    if (this.busy || !this.answer()?.canSelectKnowledge()) return
+    if (this.selected.get(row.id) === row.revision) this.selected.delete(row.id)
+    else {
+      if (!row.selectable || (!this.selected.has(row.id) && this.selected.size >= 16)) return
+      this.selected.set(row.id, row.revision)
+    }
+    this.syncControls()
+  }
+
+  clearSelection() {
+    if (this.busy || !this.answer()?.clearKnowledgeSelection()) return
+    this.selected.clear()
+    this.statusTarget.textContent = this.copyValue.selectionCleared
+    this.syncControls()
+  }
+
+  async applySelection() {
+    const answer = this.answer()
+    if (this.busy || !answer?.canSelectKnowledge() || !this.selected.size) return
+    const serial = ++this.serial
+    const rows = this.selectionRows()
+    const accept = () => this.opened && this.serial === serial && this.element.isConnected &&
+      JSON.stringify(this.selectionRows()) === JSON.stringify(rows)
+    this.busy = true
+    this.statusTarget.textContent = this.copyValue.selectionChecking
+    this.syncControls()
+    try {
+      const ok = await answer.applyKnowledgeSelection(rows, accept)
+      if (accept()) this.statusTarget.textContent = ok ? this.copyValue.selectionApplied : this.copyValue.selectionFailed
+    } finally {
+      if (accept()) {
+        this.busy = false
+        this.syncControls()
+      }
+    }
+  }
+
   syncControls() {
     this.addTarget.disabled = this.busy || Boolean(this.pending)
     this.refreshTarget.disabled = this.busy
@@ -108,9 +158,25 @@ export default class extends Controller {
     this.cancelTarget.disabled = this.busy
     this.saveTarget.disabled = this.busy || !this.pending?.text.trim()
     this.moreTarget.disabled = this.busy
+    const answer = this.answer()
+    const canChoose = Boolean(answer?.canSelectKnowledge())
+    this.applyTarget.disabled = this.busy || !canChoose || !this.selected.size
+    this.clearTarget.disabled = this.busy || (!this.selected.size && !answer?.answerKnowledge?.length)
+    const applied = answer?.answerKnowledge || []
+    this.selectionStatusTarget.textContent = this.copyValue.selectionCount
+      .replace("{count}", String(this.selected.size)).replace("{applied}", String(applied.length)) +
+      (canChoose ? "" : " " + this.copyValue.selectionUnavailable)
     this.listTarget.querySelectorAll("button").forEach(button => {
       button.disabled = this.busy || button.dataset.unavailable === "true" ||
         (button.dataset.edit === "true" && Boolean(this.pending))
+      if (button.dataset.selectKnowledge) {
+        const id = Number(button.dataset.selectKnowledge), revision = Number(button.dataset.revision)
+        const chosen = this.selected.get(id) === revision
+        button.setAttribute("aria-pressed", String(chosen))
+        button.textContent = chosen ? this.copyValue.deselect : this.copyValue.select
+        button.disabled = this.busy || !canChoose || (!chosen &&
+          (button.dataset.selectable !== "true" || (!this.selected.has(id) && this.selected.size >= 16)))
+      }
     })
   }
 
@@ -183,6 +249,17 @@ export default class extends Controller {
       const content = document.createElement("p")
       content.textContent = row.text
       entry.append(title, state, content)
+      if (row.selectable || this.selected.has(row.id)) {
+        const selection = document.createElement("div")
+        selection.className = "sd-ai-context-saved__actions"
+        const button = this.action(this.copyValue.select, () => this.toggleSelection(row))
+        button.dataset.selectKnowledge = String(row.id)
+        button.dataset.revision = String(row.revision)
+        button.dataset.selectable = String(row.selectable)
+        button.setAttribute("aria-label", this.copyValue.select + " " + row.ref)
+        selection.append(button)
+        entry.append(selection)
+      }
       if (row.own) {
         const actions = document.createElement("div")
         actions.className = "sd-ai-context-saved__actions"
@@ -256,6 +333,8 @@ export default class extends Controller {
       if (serial !== this.serial || !this.opened) return
       if (!res.ok) throw new Error("stale")
       if (saving) { this.pending = null; this.showEditor() }
+      // A version change must never silently apply a different source.
+      this.selected = new Map((this.answer()?.answerKnowledge || []).map(row => [row.id, row.revision]))
       this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
       this.busy = false
       await this.load()
@@ -263,6 +342,7 @@ export default class extends Controller {
     } catch (_) {
       if (serial !== this.serial || !this.opened) return
       // Do not retry a possibly committed write; require explicit reload.
+      this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
       this.items = []
       this.cursor = null
       this.listTarget.replaceChildren()
