@@ -633,18 +633,20 @@
 }
 .sd-app .sd-ai-knowledge textarea:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
 .sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;}
-.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button,
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button,
 .sd-app .sd-ai-knowledge .sd-ai-context-studio__more {
   min-height:44px;min-width:44px;white-space:normal;overflow-wrap:anywhere;
   transition:background-color var(--sd-duration-fast) ease;
 }
-.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button:not(:disabled):hover {
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button:not(:disabled):hover {
   background:var(--sd-surface-hover);
 }
-.sd-app .sd-ai-knowledge button:disabled {opacity:.5;cursor:default;}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-instructions button[hidden] {display:none;}
+.sd-app .sd-ai-context-instructions button:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
 .sd-app .sd-ai-knowledge__delete {color:var(--sd-danger,var(--sd-text));}
 @media(prefers-reduced-motion:reduce) {
-  .sd-app .sd-ai-knowledge button {transition:none;}
+  .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button {transition:none;}
 }
 
 .sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"] {

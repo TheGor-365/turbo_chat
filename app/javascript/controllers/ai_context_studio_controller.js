@@ -12,7 +12,9 @@ export default class extends Controller {
     "savedToggle", "savedPanel", "savedCount", "participantLegend",
     "libraryShortcut", "presetAuthor", "presetAuthorWrap",
     "summarySection", "summaryToggle", "summaryPanel", "summaryList",
-    "summaryStatus", "summaryPrevious", "summaryNext", "summaryRetry"
+    "summaryStatus", "summaryPrevious", "summaryNext", "summaryRetry",
+    "instructionSection", "instructionToggle", "instructionPanel", "instructionStatus",
+    "instructionText", "instructionApply", "instructionClear", "instructionRetry"
   ]
   static values = { url: String, summaryUrl: String, roomId: Number, userId: Number,
     roomName: String, copy: Object }
@@ -37,6 +39,9 @@ export default class extends Controller {
     this.summaryResult = null
     this.summaryLoading = false
     this.summaryQuery = ""
+    this.instructionSerial = 0
+    this.instructionSnapshot = null
+    this.instructionBusy = false
     this.loadLocal()
     this.onOutsidePointer = event => {
       if (!this.hasDialogTarget || !this.dialogTarget.open ||
@@ -55,6 +60,7 @@ export default class extends Controller {
     this.onContextChanged = event => {
       this.appliedAnswer = null
       this.appliedBeautify = null
+      this.resetInstruction()
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
       this.resetSummary()
@@ -71,7 +77,11 @@ export default class extends Controller {
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
-    this.onSummaryCache = () => this.resetSummary()
+    this.onSummaryCache = () => { this.resetSummary(); this.resetInstruction() }
+    this.onInstructionSaved = () => this.resetInstruction()
+    this.onInstructionVisibility = () => { if (document.hidden) this.resetInstruction() }
+    this.element.addEventListener("room-ai-instructions:saved", this.onInstructionSaved)
+    document.addEventListener("visibilitychange", this.onInstructionVisibility)
     document.addEventListener("turbo:before-cache", this.onSummaryCache)
   }
 
@@ -81,6 +91,9 @@ export default class extends Controller {
     document.removeEventListener("ai-room-context:updated", this.onContextChanged)
     window.removeEventListener("resize", this.onResize)
     document.removeEventListener("turbo:before-cache", this.onSummaryCache)
+    this.element.removeEventListener("room-ai-instructions:saved", this.onInstructionSaved)
+    document.removeEventListener("visibilitychange", this.onInstructionVisibility)
+    this.resetInstruction()
     this.resetSummary()
     clearTimeout(this.filterTimer)
     ++this.serial
@@ -191,11 +204,13 @@ export default class extends Controller {
   }
 
   close() {
+    this.resetInstruction()
     this.resetSummary()
     if (this.dialogTarget.open) this.dialogTarget.close()
   }
 
   closed() {
+    this.resetInstruction()
     this.resetSummary()
     ++this.serial
     clearTimeout(this.filterTimer)
@@ -203,6 +218,7 @@ export default class extends Controller {
   }
 
   setScope(event) {
+    this.resetInstruction()
     this.activeScope = event.currentTarget.dataset.scope
     this.noticeTarget.textContent = ""
     this.render()
@@ -365,6 +381,121 @@ export default class extends Controller {
         this.applyTarget.disabled = !this.snapshot || this.applying
       }
     }
+  }
+
+  quickBeautify() {
+    return this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+  }
+
+  get instructionOpened() {
+    return this.hasInstructionSectionTarget && this.dialogTarget.open &&
+      this.instructionSectionTarget.dataset.open === "true"
+  }
+
+  resetInstruction() {
+    ++this.instructionSerial
+    this.instructionSnapshot = null
+    this.instructionBusy = false
+    if (!this.hasInstructionSectionTarget) return
+    this.instructionSectionTarget.dataset.open = "false"
+    this.instructionToggleTarget.setAttribute("aria-expanded", "false")
+    this.instructionPanelTarget.inert = true
+    this.instructionTextTarget.textContent = ""
+    this.instructionTextTarget.hidden = true
+    this.instructionStatusTarget.textContent = ""
+    this.instructionApplyTarget.disabled = true
+    this.instructionClearTarget.disabled = true
+    this.instructionRetryTarget.hidden = true
+  }
+
+  toggleInstruction() {
+    if (this.instructionOpened) { this.resetInstruction(); return }
+    if (!this.dialogTarget.open) return
+    this.instructionSectionTarget.dataset.open = "true"
+    this.instructionToggleTarget.setAttribute("aria-expanded", "true")
+    this.instructionPanelTarget.inert = false
+    void this.loadInstruction()
+  }
+
+  instructionCanApply(quick = this.quickBeautify()) {
+    return Boolean(["shared", "beautify"].includes(this.activeScope) && quick?.canSelectKnowledge())
+  }
+
+  renderInstruction() {
+    if (!this.instructionOpened) return
+    const quick = this.quickBeautify(), saved = this.instructionSnapshot
+    const selected = quick?.beautifyInstructionRevision
+    const enabled = this.instructionCanApply(quick)
+    const present = Boolean(saved?.text.trim())
+    const withinLimit = present && Array.from(saved.text).length <= 1200 &&
+      new TextEncoder().encode(saved.text).length <= 4800
+    const copy = this.copyValue
+    this.instructionTextTarget.hidden = !present
+    this.instructionTextTarget.textContent = present ? saved.text : ""
+    this.instructionApplyTarget.disabled = this.instructionBusy || !enabled ||
+      !withinLimit || saved.revision === selected
+    this.instructionClearTarget.disabled = this.instructionBusy ||
+      !quick?.canChangeRequestOverrides() || !["shared", "beautify"].includes(this.activeScope) ||
+      selected == null
+    this.instructionRetryTarget.hidden = this.instructionBusy || Boolean(saved)
+    if (this.instructionBusy) return
+    const state = !saved ? copy.instructionUnavailable :
+      !present ? copy.instructionEmpty :
+      !withinLimit ? copy.instructionLimit :
+      selected === saved.revision ? copy.instructionSelected :
+      selected != null ? copy.instructionStale : copy.instructionAvailable
+    const version = saved?.revision ? copy.instructionVersion.replace("{revision}", String(saved.revision)) + " · " : ""
+    const selectedVersion = selected != null && selected !== saved?.revision ?
+      " · " + copy.instructionPrevious.replace("{revision}", String(selected)) : ""
+    this.instructionStatusTarget.textContent = version + state + selectedVersion +
+      (!enabled ? " · " + copy.beautifyUnavailable : "")
+  }
+
+  async loadInstruction() {
+    if (!this.instructionOpened || this.instructionBusy) return
+    const serial = ++this.instructionSerial
+    this.instructionSnapshot = null
+    this.instructionBusy = true
+    this.instructionStatusTarget.textContent = this.copyValue.instructionLoading
+    this.renderInstruction()
+    const saved = await this.answer()?.currentInstructionForPlan()
+    if (!this.instructionOpened || serial !== this.instructionSerial || !this.element.isConnected) return
+    this.instructionSnapshot = saved || null
+    this.instructionBusy = false
+    this.renderInstruction()
+  }
+
+  async applyInstruction() {
+    const quick = this.quickBeautify(), saved = this.instructionSnapshot
+    if (!this.instructionOpened || this.instructionBusy || !saved || !this.instructionCanApply(quick)) return
+    const serial = ++this.instructionSerial
+    const accept = () => this.instructionOpened && this.element.isConnected &&
+      this.instructionSerial === serial && this.instructionSnapshot === saved &&
+      this.instructionCanApply(quick)
+    this.instructionBusy = true
+    this.instructionStatusTarget.textContent = this.copyValue.instructionChecking
+    this.renderInstruction()
+    const ok = await quick.applyInstructionSelection(saved.revision, saved.text, accept)
+    if (!this.instructionOpened || this.instructionSerial !== serial || !this.element.isConnected) return
+    this.instructionBusy = false
+    if (!ok) {
+      this.instructionSnapshot = null
+      this.renderInstruction()
+      this.instructionStatusTarget.textContent = this.copyValue.instructionFailed
+      this.instructionRetryTarget.focus()
+      return
+    }
+    this.renderInstruction()
+    this.instructionClearTarget.focus()
+  }
+
+  clearInstruction() {
+    if (!this.instructionOpened || this.instructionBusy ||
+        !["shared", "beautify"].includes(this.activeScope) ||
+        !this.quickBeautify()?.setInstructionRevision(null)) return
+    this.renderInstruction()
+    if (!this.instructionApplyTarget.disabled) this.instructionApplyTarget.focus()
+    else this.instructionToggleTarget.focus()
   }
 
   resetSummary() {

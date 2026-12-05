@@ -791,6 +791,73 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Context Studio hands off the saved Beautify instruction revision without spend and rejects stale selection" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    first = room.ai_instruction_revisions.create!(editor: actor, revision_number: 1,
+      content: "Clarify the two checkout validation cases in staging. Do not approve USD 1,200 or production deployment.")
+    original = "Please confirm both checkout cases before agreeing to a delivery date."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        mock_beautify("Please confirm both checkout cases before we agree to delivery.")
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          find("[data-scope='beautify']").click
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_selector "[data-ai-context-studio-target='instructionText']", text: first.content, exact_text: true, wait: 10
+            click_button "Include this revision in Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+            assert_button "Remove instructions from Beautify", disabled: false
+          end
+          find(".sd-ai-context-studio__close").click
+          assert_selector "[data-ai-context-studio-target='instructionText'][hidden]", visible: :all
+          assert_equal "", page.evaluate_script("document.querySelector('[data-ai-context-studio-target=instructionText]').textContent")
+          find(".sd-next-generation-options").click
+          assert_selector "[data-plan-reviewed-instruction]", text: first.content, wait: 10
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+            click_button "Remove instructions from Beautify"
+            assert_text "Not selected."
+            assert_button "Include this revision in Beautify", disabled: false
+          end
+          second = room.ai_instruction_revisions.create!(editor: peer, revision_number: 2,
+            content: "Confirm quantities only; the staging checklist remains unapproved.")
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-ai-context-studio-target='instructionSection'][data-open='false']", visible: :all
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_selector "[data-ai-context-studio-target='instructionText']", text: second.content, exact_text: true, wait: 10
+            assert_no_text first.content
+            click_button "Include this revision in Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          beautify(confirm_own: false)
+          assert_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-instruction]",
+            text: second.content, wait: 10
+          within "[data-quick-reviewed-knowledge]" do
+            assert_no_text first.content
+          end
+          assert_button "Generate with context", disabled: false
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          assert_field "chat-text", with: original
+        end
+      end
+    end
+  end
+
   test "Beautify Plan uses automatic permitted context and explicit quick scope without implicit spend" do
     actor, peer = users(:one), users(:two)
     [actor, peer].each do |author|

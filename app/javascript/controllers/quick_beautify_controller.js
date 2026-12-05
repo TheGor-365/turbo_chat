@@ -447,6 +447,37 @@ export default class extends Controller {
     return true
   }
 
+  // Context Studio uses the same request owner as Plan, but applies a new
+  // revision only after a successful free server review. No review token is
+  // retained from this background selection.
+  async applyInstructionSelection(revision, text, accept = () => true) {
+    if (!this.canSelectKnowledge() || !Number.isSafeInteger(revision) ||
+        revision < 1 || revision > 1000000000 || typeof text !== "string" ||
+        !text.trim() || Array.from(text).length > 1200 ||
+        new TextEncoder().encode(text).length > 4800) return false
+    const draft = this.bodyTarget.value, options = this.currentOptions(), key = this.optionsKey(options)
+    const csrf = document.querySelector("meta[name='csrf-token']")?.content
+    if (!csrf) return false
+    const epoch = ++this.epoch, previous = this.knowledgeKey()
+    this.clearContextApproval()
+    try {
+      const response = await fetch(this.element.dataset.quickBeautifyContextPreviewUrl, {
+        method:"POST", credentials:"same-origin", cache:"no-store",
+        headers:{"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
+        body:JSON.stringify({preview:{mode:"beautify", contextual:true, draft_text:draft,
+          preset_id:options.preset, writing_language:options.language, writing_tone:options.tone,
+          ...this.knowledgePayload(), ...this.historyPayload(), ...this.instructionPayload(revision)}})
+      })
+      const data = await response.json()
+      if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
+          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous ||
+          !this.validKnowledgePreview(data, draft, this.beautifyKnowledge, this.beautifyHistory, revision) ||
+          data.room_instruction.text !== text) return false
+      readPreparedSpendReview(data)
+      return this.setInstructionRevision(revision)
+    } catch (_) { return false }
+  }
+
   validInstructionPreview(data, revision = this.beautifyInstructionRevision) {
     const row = data.room_instruction
     if (revision === null) return row === undefined
@@ -561,16 +592,17 @@ export default class extends Controller {
       data.selected_ids === undefined
   }
 
-  validKnowledgePreview(data, draft, expected = this.beautifyKnowledge, history = this.beautifyHistory) {
-    if (!this.validContextPreview(data, draft) || !this.validInstructionPreview(data) ||
+  validKnowledgePreview(data, draft, expected = this.beautifyKnowledge, history = this.beautifyHistory,
+    revision = this.beautifyInstructionRevision) {
+    if (!this.validContextPreview(data, draft) || !this.validInstructionPreview(data, revision) ||
         data.context_status !== "ready" || typeof data.context_token !== "string" ||
         !data.context_token || data.effective_plan.task !== "edit_own_draft_with_reference_context" ||
         typeof data.effective_plan.provider_request?.model !== "string" ||
         !Array.isArray(data.effective_plan.provider_request.request_metadata?.prompt_sections) ||
         data.effective_plan.provider_request.request_metadata.room_instructions_included !==
-          (this.beautifyInstructionRevision !== null) ||
+          (revision !== null) ||
         !this.validHistoryPreview(data, history)) return false
-    return Boolean(data.source_ids.length || expected.length || this.beautifyInstructionRevision !== null) &&
+    return Boolean(data.source_ids.length || expected.length || revision !== null) &&
       Boolean(this.knowledgePlan()?.validKnowledgeReview(data, expected))
   }
 

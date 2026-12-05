@@ -1828,6 +1828,34 @@
             </div>
           </section>
 
+          <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-instructions"
+                   data-ai-context-studio-target="instructionSection" data-open="false">
+            <button type="button" class="sd-ai-context-studio__accordion-toggle"
+                    aria-expanded="false" aria-controls="sd-ai-context-instruction-panel"
+                    data-ai-context-studio-target="instructionToggle"
+                    data-action="click->ai-context-studio#toggleInstruction">
+              <span><%= sd_icon("messages", size: 17) %> <%= t("ui.ai_context_studio.instructionTitle") %></span>
+              <%= sd_icon("chevron-down", size: 16) %>
+            </button>
+            <div id="sd-ai-context-instruction-panel" class="sd-ai-context-studio__reveal"
+                 data-ai-context-studio-target="instructionPanel" inert>
+              <div class="sd-ai-context-studio__reveal-inner">
+                <p class="sd-ai-context-studio__hint"><%= t("ui.ai_context_studio.instructionScope") %></p>
+                <p class="sd-ai-context-studio__hint" data-ai-context-studio-target="instructionStatus"
+                   role="status" aria-live="polite"></p>
+                <p class="sd-ai-context-message__text" data-ai-context-studio-target="instructionText" hidden></p>
+                <div class="sd-ai-context-saved__actions">
+                  <button type="button" data-ai-context-studio-target="instructionApply"
+                          data-action="click->ai-context-studio#applyInstruction" disabled><%= t("ui.ai_generation_preview.instructionsInclude") %></button>
+                  <button type="button" data-ai-context-studio-target="instructionClear"
+                          data-action="click->ai-context-studio#clearInstruction" disabled><%= t("ui.ai_generation_preview.instructionsClear") %></button>
+                  <button type="button" data-ai-context-studio-target="instructionRetry"
+                          data-action="click->ai-context-studio#loadInstruction" hidden><%= t("ui.ai_context_studio.instructionRetry") %></button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <%= render "layouts/ai_knowledge_manager", room: @single_room %>
 
           <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved" data-open="false">
