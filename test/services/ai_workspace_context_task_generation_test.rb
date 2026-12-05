@@ -29,6 +29,13 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
     end
   end
 
+  def signed_call(service, access: AiWorkspace::RoomContextAccess.new, **args)
+    review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(
+      **args.except(:confirmed), access: access,
+      personal_revision: AiWorkspace::PersonalEnablement.read(actor: args.fetch(:actor)).revision)
+    service.call(**args, prepared_review_token: review.token)
+  end
+
   test "client brief uses evidence, charges ledger and never stores or sends" do
     Dir.mktmpdir("h3g_task") do |dir|
       provider = FakeProvider.new
@@ -38,7 +45,7 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
       count = Message.count
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-testing-not-real") do
-          result = service.call(actor: @alice, room: @room,
+          result = signed_call(service, actor: @alice, room: @room,
             kind: "client_brief", request_id: SecureRandom.uuid,
             confirmed: "1", hint: "Short outline please.")
           assert_equal "client_brief", result.kind
@@ -82,7 +89,7 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
       )
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "fake-key-not-real") do
-          response = service.call(actor: @alice, room: @room, kind: "client_brief",
+          response = signed_call(service, actor: @alice, room: @room, kind: "client_brief",
             confirmed: "1", request_id: SecureRandom.uuid)
           assert_equal true, response.structured_review[:complete]
           assert_equal "pending_manual_review", response.structured_review[:review_state]
@@ -130,7 +137,7 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
       before = Message.count
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "fake-key-not-real") do
-          result = service.call(actor: @alice, room: @room, kind: "client_brief",
+          result = signed_call(service, actor: @alice, room: @room, kind: "client_brief",
             confirmed: "1", request_id: SecureRandom.uuid,
             source_token: token, selected_ids: [@message.id])
           assert_equal [@message.id], provider.bundle.source_ids
@@ -186,7 +193,7 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
             error = %w[revoke regrant].include?(change) ?
               AiWorkspace::Errors::ConsentRequired : AiWorkspace::Errors::InvalidSelection
             assert_raises(error) do
-              service.call(actor: actor, room: room, kind: "client_brief", request_id: SecureRandom.uuid,
+              signed_call(service, actor: actor, room: room, kind: "client_brief", request_id: SecureRandom.uuid,
                 confirmed: "1")
             end
           end
@@ -217,7 +224,7 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
       before = Message.count
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-test-no-network") do
-          result = service.call(actor: @alice, room: @room, kind: "client_brief", confirmed: "1",
+          result = signed_call(service, access: access, actor: @alice, room: @room, kind: "client_brief", confirmed: "1",
             request_id: SecureRandom.uuid, source_token: token, selected_ids: [@message.id])
           assert_equal [@message.id], result.source_ids
           assert_equal [@message.id], provider.bundle.source_ids
@@ -264,13 +271,61 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
           assert_equal 0, provider.calls
           policy.write(actor: @alice, enabled: true, expected_revision: 1)
           assert_raises(AiWorkspace::Errors::InvalidSelection) do
-            service.call(**args, request_id: SecureRandom.uuid)
+            signed_call(service, **args, request_id: SecureRandom.uuid)
           end
           assert_equal 1, provider.calls
         end
       end
       charges = JSON.parse(File.read(path)).fetch("entries").values
       assert_equal [500_000], charges.map { |entry| entry.fetch("charged_ticks") }
+    end
+  end
+  test "missing malformed forged and cross-request spend reviews never reserve or call provider" do
+    Dir.mktmpdir("legacy_receipt_denial") do |dir|
+      path = File.join(dir, "ledger.json")
+      service = AiWorkspace::ContextTaskGeneration.new(ledger: AiWorkspace::LocalBudgetLedger.new(path: path),
+        provider_factory: ->(_key) { flunk "Provider must not be constructed" })
+      args = { actor: @alice, room: @room, request_id: SecureRandom.uuid, confirmed: "1", kind: "client_brief" }
+      review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(
+        **args.except(:confirmed), personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision)
+      AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+        [nil, "", "forged", "x" * 4097].each do |token|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) { service.call(**args, prepared_review_token: token) }
+        end
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          service.call(**args.merge(request_id: SecureRandom.uuid), prepared_review_token: review.token)
+        end
+        assert_not File.exist?(path)
+      end
+    end
+  end
+
+  test "review expiry after reservation settles zero and never dispatches" do
+    Dir.mktmpdir("legacy_receipt_expiry") do |dir|
+      path = File.join(dir, "ledger.json")
+      ledger = AiWorkspace::LocalBudgetLedger.new(path: path)
+      service = AiWorkspace::ContextTaskGeneration.new(ledger: ledger,
+        provider_factory: ->(_key) { flunk "Provider must not be constructed" })
+      args = { actor: @alice, room: @room, request_id: SecureRandom.uuid, confirmed: "1", kind: "client_brief" }
+      review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(
+        **args.except(:confirmed), personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision)
+      test_case = self
+      original = ledger.method(:reserve!)
+      ledger.define_singleton_method(:reserve!) do |**options|
+        reservation = original.call(**options)
+        test_case.travel 11.minutes
+        reservation
+      end
+      AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          service.call(**args, prepared_review_token: review.token)
+        end
+      end
+      row = JSON.parse(File.read(path)).fetch("entries").values.sole
+      assert_equal "settled", row.fetch("state")
+      assert_equal 0, row.fetch("charged_ticks")
+    ensure
+      travel_back
     end
   end
 end

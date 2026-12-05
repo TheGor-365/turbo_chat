@@ -20,18 +20,21 @@ module AiWorkspace
     end
 
     def call(actor:, room:, kind:, request_id:, confirmed:, hint: nil,
-      source_token: nil, selected_ids: nil, include_room_instructions: nil)
+      source_token: nil, selected_ids: nil, include_room_instructions: nil,
+      prepared_review_token: nil)
       ActiveRecord::Base.uncached do
         call_uncached(actor: actor, room: room, kind: kind, request_id: request_id,
           confirmed: confirmed, hint: hint, source_token: source_token,
-          selected_ids: selected_ids, include_room_instructions: include_room_instructions)
+          selected_ids: selected_ids, include_room_instructions: include_room_instructions,
+          prepared_review_token: prepared_review_token)
       end
     end
 
     private
 
     def call_uncached(actor:, room:, kind:, request_id:, confirmed:, hint: nil,
-      source_token: nil, selected_ids: nil, include_room_instructions: nil)
+      source_token: nil, selected_ids: nil, include_room_instructions: nil,
+      prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "Context tasks unavailable." unless self.class.enabled?
       raise Errors::ConsentRequired, "Confirm this one external request." unless confirmed == "1"
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
@@ -47,6 +50,20 @@ module AiWorkspace
         hint: note, source_token: source_token, selected_ids: selected_ids,
         room_instruction: instruction, access: @access)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      # Require the exact signed transport, not just a source-selection proof.
+      # This also covers non-HTTP callers. Keep the old ledger until its
+      # historical reservations have an explicit cutover policy.
+      verify_review = lambda do
+        PreparedSpendReview.verify_legacy_context!(token: prepared_review_token,
+          actor: actor, room: room, request_id: request_id, personal_revision: personal_revision,
+          kind: kind, hint: note, source_token: source_token, selected_ids: selected_ids,
+          include_room_instructions: include_room_instructions, access: @access)
+      end
+      reviewed = verify_review.call
+      unless reviewed.bundle == selected_preflight && reviewed.room_instruction == instruction &&
+          reviewed.grant_fingerprint == initial_revision
+        raise Errors::InvalidSelection, "Prepared context changed."
+      end
       reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id)
       begin
         room.reload
@@ -65,6 +82,10 @@ module AiWorkspace
         options = { kind: kind, hint: note }
         options[:room_instruction] = fresh_instruction if fresh_instruction
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        unless verify_review.call == reviewed && reviewed.bundle == bundle &&
+            reviewed.room_instruction == fresh_instruction
+          raise Errors::InvalidSelection, "Prepared context changed before generation."
+        end
       rescue Errors::ConsentRequired, Errors::InvalidSelection, Errors::Unauthorized
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
         raise
@@ -89,6 +110,11 @@ module AiWorkspace
           checked_instruction&.revision_number == fresh_instruction&.revision_number &&
           checked_instruction&.sha256 == fresh_instruction&.sha256
         raise Errors::InvalidSelection, "Room context changed during generation."
+      end
+      # The measured charge is already settled; never expose a stale result
+      # (including edits outside the bounded excerpt or expired review).
+      unless verify_review.call == reviewed
+        raise Errors::InvalidSelection, "Prepared context changed during generation."
       end
       ReplyOutputGuard.validate!(text: output.text, bundle: bundle, hint: note)
       evidence_review = EvidenceReviewV1.inspect!(text: output.text, bundle: bundle)

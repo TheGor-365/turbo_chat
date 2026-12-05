@@ -97,11 +97,13 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       assert_equal 0, page.evaluate_script("window.__h3gCount")
       assert_equal before_reservations, AiUsageReservation.count
       assert_field "chat-text", with: ""
-      # Changing the working copy invalidates the review without dispatch.
-      fill_in "Editable working copy", with: "Please clarify the proposal revision."
+      # The working copy is intentionally hidden for an empty composer.
+      # Edit the actual visible author-note control to invalidate the review.
+      find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
+      fill_in "Custom instruction for contextual AI", with: "Please clarify the proposal revision."
       assert_no_selector "[data-ai-draft-target='legacyReview']:not([hidden])"
       assert_equal 0, page.evaluate_script("window.__h3gCount")
-      fill_in "Editable working copy", with: ""
+      fill_in "Custom instruction for contextual AI", with: ""
       prepare_and_confirm_legacy("Suggest reply with AI")
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Suggested reply/
       assert_equal page.evaluate_script("window.__h3gReview.prepared_request_id"),
