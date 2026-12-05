@@ -9,7 +9,7 @@ module AiWorkspace
   # A client may REDUCE the bounded set, never inject additional messages.
   # The server rebuilds and reauthorizes after every paid-click request.
   class SourceSelection
-    VERSION = 2
+    VERSION = 3
     MAX_TOKEN_BYTES = 4_096
     TTL = 10.minutes
 
@@ -110,7 +110,8 @@ module AiWorkspace
             JSON.generate([
               bundle.retrieval_version, bundle.scanned_messages, bundle.omitted,
               bundle.rows.map { |row|
-                [row.message_id, row.speaker, row.text, row.truncated]
+                [row.message_id, row.speaker, row.text, row.truncated,
+                  row.source_characters, row.source_spans, row.source_version]
               }
             ])
           )

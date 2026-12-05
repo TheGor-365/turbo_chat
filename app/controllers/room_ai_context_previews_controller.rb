@@ -79,7 +79,7 @@ class RoomAiContextPreviewsController < ApplicationController
           truncated: row.truncated,
           reason: bundle.selection_reasons.fetch(row.message_id),
           url: links.fetch(row.message_id)
-        }
+        }.merge(AiWorkspace::ContextTextPacking.metadata(row))
       }
     }
   rescue AiWorkspace::Errors::Unauthorized
@@ -153,7 +153,7 @@ class RoomAiContextPreviewsController < ApplicationController
       sources: bundle.rows.map { |row|
         { id: row.message_id, speaker: row.speaker, text: row.text,
           truncated: row.truncated, reason: bundle.selection_reasons.fetch(row.message_id),
-          url: links.fetch(row.message_id) }
+          url: links.fetch(row.message_id) }.merge(AiWorkspace::ContextTextPacking.metadata(row))
       },
       disclaimer: "Prepared locally; no provider, cost or Send. Review does not authorize inference."
     }

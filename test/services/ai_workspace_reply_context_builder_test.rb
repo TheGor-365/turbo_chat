@@ -108,7 +108,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     bundle = @builder.build(room: @room, actor: @alice)
     assert_includes bundle.source_ids, latest.id
     assert_includes bundle.source_ids, old.id
-    assert_equal 5, bundle.retrieval_version
+    assert_equal 6, bundle.retrieval_version
     assert_equal "latest_incoming", bundle.selection_reasons.fetch(latest.id)
     assert_equal "keyword_match", bundle.selection_reasons.fetch(old.id)
     assert_operator bundle.scanned_messages, :>, 24
@@ -286,16 +286,25 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     end
   end
 
-  test "larger selected context retains prior excerpt fallback and discloses truncation" do
+  test "oversized source uses remaining budget and preserves both ends with exact omission provenance" do
     grant(@alice)
     grant(@bob)
-    long = "Checkout quantity validation: " + ("repeat the reproduction steps; " * 100)
+    long = "Checkout quantity validation: " + ("repeat the reproduction steps; " * 100) +
+      "Production deployment is NOT approved. Price remains unconfirmed."
     source = @room.messages.create!(user: @bob, body: long)
     bundle = @builder.build(room: @room, actor: @alice)
     assert_equal [source.id], bundle.source_ids
-    assert_equal long[0, 420], bundle.rows.first.text
-    assert bundle.rows.first.truncated
-    assert_equal 420, bundle.characters
+    row = bundle.rows.first
+    assert row.truncated
+    assert_equal 2_400, bundle.characters
+    assert_equal long.length, row.source_characters
+    assert_equal 2, row.source_spans.size
+    assert_equal long[0...row.source_spans.first.last] + AiWorkspace::ContextTextPacking::GAP +
+      long[row.source_spans.last.first...row.source_spans.last.last], row.text
+    assert_includes row.text, "Production deployment is NOT approved."
+    assert row.source_spans.frozen?
+    assert row.source_spans.all?(&:frozen?)
+    assert_match(/\A[0-9a-f]{64}\z/, row.source_version)
   end
   test "complete short eligible history includes more than nine sources without increasing text budget" do
     grant(@alice)

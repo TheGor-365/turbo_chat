@@ -1,12 +1,15 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module AiWorkspace
   # C1/T5: paged, deterministic retrieval across eligible text history.
   # The provider envelope remains bounded; scanning is not transmission,
   # factual verification, or a claim of complete semantic coverage.
   class ReplyContextBuilder
     VERSION = 1 # Provider input contract unchanged.
-    RETRIEVAL_VERSION = 5
+    RETRIEVAL_VERSION = 6
     CANDIDATE_BATCH_SIZE = 240
     RECENT_ANCHORS = 3
     HISTORICAL_HITS = 3
@@ -14,9 +17,10 @@ module AiWorkspace
     OVERFLOW_MESSAGES = 9
     MAX_CONTEXT_CHARS = 2_400
     MAX_MESSAGE_CHARS = MAX_CONTEXT_CHARS
-    FALLBACK_EXCERPT_CHARS = 420
+    INITIAL_EXCERPT_CHARS = 420
 
-    Row = Struct.new(:message_id, :speaker, :text, :truncated, keyword_init: true)
+    Row = Struct.new(:message_id, :speaker, :text, :truncated,
+      :source_characters, :source_spans, :source_version, keyword_init: true)
     Bundle = Struct.new(:version, :room_id, :actor_id, :rows,
       :source_ids, :characters, :omitted, :retrieval_version,
       :scanned_messages, :selection_reasons, keyword_init: true)
@@ -116,28 +120,21 @@ module AiWorkspace
       end
       check_grants!(room, actor, grant_fingerprint)
 
-      # Preserve complete selected texts when they collectively fit the
-      # existing envelope. For larger candidate sets retain the prior
-      # excerpt allocation until token/cost-aware packing is verified.
+      # Keep source priority and cardinality; allocate remaining space to
+      # complete text before creating explicit, source-backed gaps.
       row_limit = complete_set ? MAX_MESSAGES : OVERFLOW_MESSAGES
-      complete = priority.size <= row_limit &&
-        priority.sum { |item, _reason| item[:text].length } <= MAX_CONTEXT_CHARS
-      per_source_limit = complete ? MAX_MESSAGE_CHARS : FALLBACK_EXCERPT_CHARS
-      used = 0
-      rows = []
+      packed = ContextTextPacking.pack(priority: priority, max_rows: row_limit,
+        max_chars: MAX_CONTEXT_CHARS, initial_chars: INITIAL_EXCERPT_CHARS)
       selection_reasons = {}
-      priority.each do |item, reason|
-        break if rows.size >= row_limit || used >= MAX_CONTEXT_CHARS
-        remaining_chars = MAX_CONTEXT_CHARS - used
-        content = item[:text][0, [per_source_limit, remaining_chars].min]
-        next if content.empty?
+      rows = packed.map do |item, reason, excerpt|
         speaker = item[:user_id] == actor.id ? "you" :
           "participant_#{member_ids.index(item[:user_id]) + 1}"
-        rows << Row.new(message_id: item[:id], speaker: speaker,
-          text: content.freeze, truncated: content.length < item[:text].length).freeze
         selection_reasons[item[:id]] = reason
-        used += content.length
+        Row.new(message_id: item[:id], speaker: speaker, text: excerpt.text,
+          truncated: excerpt.truncated, source_characters: excerpt.source_characters,
+          source_spans: excerpt.source_spans, source_version: source_version(room, item)).freeze
       end
+      used = rows.sum { |row| row.text.length }
       time_by_id = priority.to_h { |item, _reason| [item[:id], item[:at]] }
       rows.sort_by! { |row| [time_by_id.fetch(row.message_id), row.message_id] }
 
@@ -169,7 +166,7 @@ module AiWorkspace
           page = page.where("(messages.created_at, messages.id) < (?, ?)", cursor[0], cursor[1])
         end
         records = page.limit(CANDIDATE_BATCH_SIZE)
-          .select(:id, :user_id, :body, :created_at).to_a
+          .select(:id, :user_id, :body, :created_at, :updated_at).to_a
         break if records.empty?
         scanned += records.size
         records.each do |message|
@@ -183,12 +180,22 @@ module AiWorkspace
           end
           # DLP runs on the whole message before scoring or truncating.
           yield({id: message.id, user_id: message.user_id,
-            at: message.created_at, text: original.freeze}.freeze)
+            at: message.created_at, updated_at: message.updated_at,
+            normalized_text: normalized.text, text: original.freeze}.freeze)
         end
         cursor = [records.last.created_at, records.last.id]
         break if records.size < CANDIDATE_BATCH_SIZE
       end
       scanned
+    end
+
+    # Private, keyed version of the whole normalized source, including text
+    # outside transmitted ranges. Never serialize this value into the prompt.
+    def source_version(room, item)
+      OpenSSL::HMAC.hexdigest("SHA256",
+        Rails.application.key_generator.generate_key("ai-context-source-version-v1", 32),
+        JSON.generate([room.id, item[:id], item[:user_id],
+          item[:updated_at].utc.iso8601(6), item[:normalized_text]])).freeze
     end
 
     def retain_ranked!(ranked, item, terms, limit)

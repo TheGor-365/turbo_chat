@@ -208,6 +208,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       goal_purpose: plan.goal_snapshot&.fetch(:purpose),
       sources: (mode == "answer" ? plan.prepared.rows.map { |row|
         { ref: "M#{row.message_id}", speaker: row.speaker, text: row.text }
+          .merge(AiWorkspace::ContextTextPacking.metadata(row))
       } : []),
       draft_preview: (mode == "beautify" ? plan.prepared.rows.first.text : nil),
       provider_called: false, budget_reserved: false,
@@ -249,7 +250,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       mode: "beautify", context_token: token,
       context_status: token ? "ready" : "no_relevant_context",
       source_ids: bundle.source_ids,
-      sources: bundle.rows.map { |row| { ref: "M#{row.message_id}", speaker: row.speaker, text: row.text } },
+      sources: bundle.rows.map { |row|
+        { ref: "M#{row.message_id}", speaker: row.speaker, text: row.text }
+          .merge(AiWorkspace::ContextTextPacking.metadata(row))
+      },
       draft_preview: plan.prepared.rows.first.text,
       effective_plan: { context: { policy: "draft_reference_context",
         scanned: bundle.scanned_messages, included: bundle.rows.size,

@@ -55,8 +55,13 @@ module AiWorkspace
           plan.participant_ids, plan.consent_fingerprint, source_ids,
           plan.preference_source, plan.shared_revision, system_instruction, user_content
         ]
-        # Bind the saved base even where a temporary field masks it. Preserve
-        # the exact historical no-delta fingerprint and signed proof format.
+        # Bind the complete source versions, including omitted spans. They
+        # remain private fingerprint inputs, never provider content.
+        if plan.mode == "answer"
+          fingerprint_fields << ["answer-source-versions-v1",
+            plan.prepared.rows.map { |row| [row.message_id, row.source_version] }]
+        end
+        # Bind the saved base even where a temporary field masks it.
         fingerprint_fields << ["answer-writing-overrides-v1", base_preferences, delta] if delta
         digest = Digest::SHA256.hexdigest(JSON.generate(fingerprint_fields)).freeze
         Compiled.new(version: VERSION, mode: plan.mode,
@@ -170,6 +175,7 @@ module AiWorkspace
           safe = Preprocessors::Text.call(row.text)
           raise Errors::InvalidSelection, "Sensitive contextual source." unless safe.warnings.empty?
           { "ref" => "M#{row.message_id}", "speaker" => row.speaker, "text" => safe.text }
+            .merge(ContextTextPacking.metadata(row).stringify_keys)
         end
         instruction = ContextReplyPromptV1::SYSTEM +
           " The room instruction below is shared author-supplied lower-trust task context. " \

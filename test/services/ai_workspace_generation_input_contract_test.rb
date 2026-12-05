@@ -53,7 +53,7 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     assert_equal 1, @room.messages.count
   end
 
-  test "no-delta fingerprint retains historical format and override order is canonical" do
+  test "no-delta fingerprint binds source versions and override order is canonical" do
     enable_answer
     req = request(mode: "answer", expected_goal_revision: 2)
     plan = @planner.prepare(request: req)
@@ -62,7 +62,8 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     legacy = Digest::SHA256.hexdigest(JSON.generate([
       compiler::VERSION, plan.mode, plan.room_id, plan.actor_id, plan.request_id,
       plan.participant_ids, plan.consent_fingerprint, compiled.source_ids,
-      plan.preference_source, plan.shared_revision, compiled.system_instruction, compiled.user_content
+      plan.preference_source, plan.shared_revision, compiled.system_instruction, compiled.user_content,
+      ["answer-source-versions-v1", plan.prepared.rows.map { |row| [row.message_id, row.source_version] }]
     ]))
     assert_equal legacy, compiled.fingerprint
     assert_nil compiled.writing_overrides
@@ -240,5 +241,32 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     personal_after_shared_edit = AiWorkspace::GenerationInputContract.build!(
       plan: @planner.prepare(request: req), request: req)
     assert_equal personal.fingerprint, personal_after_shared_edit.fingerprint
+  end
+  test "edit in omitted middle invalidates signed source selection and Answer fingerprint without exposing source version" do
+    enable_answer
+    content = ("Rails checkout validation evidence pending. " * 35) +
+      "Internal status: A." + (" Confirm exact acceptance criteria before delivery." * 35) +
+      " Production deployment is NOT approved."
+    @incoming.update!(body: content)
+    req = request(mode: "answer", expected_goal_revision: 2)
+    plan = @planner.prepare(request: req)
+    first = AiWorkspace::GenerationInputContract.build!(plan: plan, request: req)
+    row = plan.prepared.rows.sole
+    assert row.truncated
+    assert_includes row.text, "Production deployment is NOT approved."
+    refute_includes row.text, "Internal status: A."
+    assert_not_includes first.user_content, row.source_version
+    assert_equal row.source_spans, JSON.parse(first.user_content).fetch("excerpts").sole.fetch("source_spans")
+    token = AiWorkspace::SourceSelection.issue(room: @room, actor: @alice,
+      bundle: plan.prepared, hint: "")
+    @incoming.update!(body: content.sub("Internal status: A.", "Internal status: B."))
+    fresh = @planner.prepare(request: req)
+    second = AiWorkspace::GenerationInputContract.build!(plan: fresh, request: req)
+    assert_equal first.user_content, second.user_content
+    refute_equal first.fingerprint, second.fingerprint
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      AiWorkspace::SourceSelection.apply!(room: @room, actor: @alice,
+        bundle: fresh.prepared, hint: "", source_token: token, selected_ids: [@incoming.id])
+    end
   end
 end

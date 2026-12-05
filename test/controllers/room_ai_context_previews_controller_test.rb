@@ -31,7 +31,7 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
     assert_not payload.key?("prepared_review_token")
     assert_not payload.key?("prepared_request_id")
     assert_operator payload.fetch("source_token").length, :<, 4096
-    assert_equal 5, payload.fetch("retrieval_version")
+    assert_equal 6, payload.fetch("retrieval_version")
     assert_not payload.key?("request_envelope")
     # The latest consent-approved text and hint explicitly mention client proposal.
     assert_equal({ "version" => 1, "kind" => "client_proposal",
@@ -274,6 +274,36 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
           AiWorkspace::PreparedSpendReview.verify_legacy_context!(
             token: prepared.fetch("prepared_review_token"), **args)
         end
+      end
+    end
+  end
+  test "free signed Reply preview includes exact gapped source ranges but never private source version" do
+    grant(@bob)
+    detail = ("Checkout proposal evidence is pending. " * 70) +
+      "Production deployment is NOT approved; no deadline agreed."
+    @incoming.update!(body: detail)
+    sign_in @alice
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+        post preview_room_ai_context_path(@room), params: {preview: {operation: "reply", hint: ""}}, as: :json
+        assert_response :success
+        payload = JSON.parse(response.body)
+        row = payload.fetch("sources").sole
+        assert_equal true, row.fetch("truncated")
+        assert_equal detail.length, row.fetch("source_characters")
+        spans = row.fetch("source_spans")
+        assert_equal 2, spans.size
+        assert_equal detail[spans.first[0]...spans.first[1]] + AiWorkspace::ContextTextPacking::GAP +
+          detail[spans.last[0]...spans.last[1]], row.fetch("text")
+        assert_includes row.fetch("text"), "Production deployment is NOT approved"
+        transport = JSON.parse(payload.fetch("provider_request").fetch("input").last.fetch("content"))
+        excerpt = transport.fetch("excerpts").sole
+        assert_equal spans, excerpt.fetch("source_spans")
+        assert_equal row.fetch("text"), excerpt.fetch("text")
+        refute row.key?("source_version")
+        refute excerpt.key?("source_version")
+        assert_equal false, payload.fetch("provider_called")
+        assert_equal false, payload.fetch("budget_reserved")
       end
     end
   end
