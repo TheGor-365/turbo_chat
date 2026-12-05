@@ -1,0 +1,145 @@
+# frozen_string_literal: true
+
+# R1 synthetic full-chain rehearsal only. Source of the starting version:
+# the last recorded deployed Git tree 577a919a, NOT its stale db/schema.rb.
+# This does not inspect or assert the actual production database schema.
+require "digest"
+require "json"
+
+database = "turbo_chat_r1_drill"
+abort "R1 drill refused: requires dedicated GitHub Actions test database" unless
+  ENV["GITHUB_ACTIONS"] == "true" && ENV["RAILS_ENV"] == "test" &&
+  ENV["R1_DRILL_DB"] == database &&
+  ENV["DATABASE_URL"] == "postgresql://postgres:postgres@localhost:5432/#{database}" &&
+  ENV["RUNNER_TEMP"]&.start_with?("/")
+
+require_relative "../config/environment"
+
+class R1FullUpgradeDrill
+  BASE_VERSION = "20261118210000"
+  NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
+    20261129210000 20261203140000 20261205150000].freeze
+  NEW_TABLES = %w[ai_room_shared_writing_preferences ai_personal_enablements
+    ai_room_custom_writing_preferences ai_knowledge_assets].freeze
+  OLD_TABLES = %w[users rooms participants messages ai_account_writing_preferences
+    ai_room_writing_preferences ai_room_context_consents room_ai_instruction_revisions
+    ai_usage_reservations].freeze
+
+  def initialize(database)
+    @db = ActiveRecord::Base.connection
+    check!(Rails.env.test? && @db.select_value("SELECT current_database()") == database,
+      "incorrect database")
+    check!(@db.select_value("SHOW server_version_num").to_i.between?(180_000, 189_999),
+      "expected PostgreSQL 18")
+    @manifest = File.join(ENV.fetch("RUNNER_TEMP"), "#{database}_baseline.json")
+  end
+
+  def run(stage)
+    case stage
+    when "seed" then seed!
+    when "verify_up" then verify_up!
+    else abort "Unknown R1 drill stage"
+    end
+    puts "R1_FULL_UPGRADE_DRILL #{stage} PASS"
+  end
+
+  private
+
+  def check!(condition, reason)
+    abort "R1 full upgrade FAIL: #{reason}" unless condition
+  end
+
+  def versions
+    @db.select_values("SELECT version FROM schema_migrations ORDER BY version")
+  end
+
+  def columns(table)
+    @db.columns(table).map(&:name)
+  end
+
+  def baseline(schema)
+    schema.to_h do |table, names|
+      check!((names - columns(table)).empty?, "missing old column in #{table}")
+      quoted = @db.quote_table_name(table)
+      fields = names.map { |name| @db.quote_column_name(name) }.join(", ")
+      rows = @db.select_values(
+        "SELECT row_to_json(snapshot)::text FROM (SELECT #{fields} FROM #{quoted} ORDER BY id) snapshot")
+      [table, { "count" => rows.size, "sha256" => Digest::SHA256.hexdigest(JSON.generate(rows)) }]
+    end
+  end
+
+  def seed!
+    check!(versions.last == BASE_VERSION && (versions & NEW_VERSIONS).empty?, "wrong starting migrations")
+    check!(OLD_TABLES.all? { |table| @db.table_exists?(table) }, "old schema incomplete")
+    check!(NEW_TABLES.none? { |table| @db.table_exists?(table) }, "new tables already present")
+    check!(!columns("messages").include?("origin") &&
+      !columns("ai_usage_reservations").include?("operation_fingerprint"), "new columns already present")
+
+    owner = User.create!(email: "r1-drill-owner@example.test", password: "synthetic-password-123")
+    peer = User.create!(email: "r1-drill-peer@example.test", password: "synthetic-password-123")
+    room = Room.create!(name: "R1 isolated migration drill", kind: "private_group", is_private: true, owner: owner)
+    room.participants.create!(user: owner, group_role: "owner")
+    room.participants.create!(user: peer, group_role: "member")
+    first = room.messages.create!(user: owner,
+      body: "Staging checkout has two validation cases; production and USD 1,200 are not approved.", ai_assisted: false)
+    room.messages.create!(user: peer, reply_to: first,
+      body: "Please send redacted reproduction steps before discussing implementation.", ai_assisted: true)
+    attrs = {profile_id: "universal", writing_style: "polish_clarity", tone: "neutral"}
+    AiAccountWritingPreference.create!(user: peer, **attrs, language: "es")
+    AiRoomWritingPreference.create!(room: room, user: peer, **attrs, language: "hy")
+    AiRoomContextConsent.find_or_initialize_by(room: room, user: peer).grant!
+    RoomAiInstructionRevision.create!(room: room, editor: owner, revision_number: 1,
+      content: "Preserve negations and ask for redacted steps; never agree to unapproved dates.")
+
+    # Bypass only current application model validation for historical schema
+    # seeding; actual database constraints still apply. Never use the ledger
+    # or a generation service, which would be a reservation operation.
+    historical = Class.new(ActiveRecord::Base) do
+      self.table_name = "ai_usage_reservations"
+    end
+    day = Date.new(2026, 11, 23)
+    now = Time.utc(2026, 11, 23, 12)
+    base = {user_id: peer.id, room_id: room.id, purpose: "beautify",
+      reserved_ticks: 1_000_000_000, day_utc: day, month_utc: day.beginning_of_month,
+      created_at: now, updated_at: now}
+    historical.create!(**base, request_key_hash: "a" * 64, state: "settled",
+      allocated_ticks: 7_268_500, actual_ticks: 7_268_500, settled_at: now)
+    historical.create!(**base, request_key_hash: "b" * 64, state: "uncertain",
+      allocated_ticks: 1_000_000_000, uncertain_at: now)
+    historical.create!(**base, request_key_hash: "c" * 64, state: "reserved",
+      allocated_ticks: 1_000_000_000)
+
+    schema = OLD_TABLES.to_h { |table| [table, columns(table)] }
+    File.write(@manifest, JSON.generate("versions" => versions, "columns" => schema,
+      "rows" => baseline(schema)))
+    File.chmod(0o600, @manifest)
+  end
+
+  def verify_up!
+    saved = JSON.parse(File.read(@manifest))
+    check!(versions == (saved.fetch("versions") + NEW_VERSIONS).sort, "unexpected migration chain")
+    check!(baseline(saved.fetch("columns")) == saved.fetch("rows"), "historical rows changed")
+    NEW_TABLES.each do |table|
+      check!(@db.table_exists?(table), "missing #{table}")
+      check!(@db.select_value("SELECT COUNT(*) FROM #{@db.quote_table_name(table)}").to_i.zero?,
+        "unexpected historical backfill in #{table}")
+    end
+    check!(columns("messages").include?("origin") &&
+      @db.select_value("SELECT COUNT(*) FROM messages WHERE origin IS NOT NULL").to_i.zero?,
+      "fabricated historical origin")
+    check!(columns("ai_usage_reservations").include?("operation_fingerprint") &&
+      @db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE operation_fingerprint IS NOT NULL").to_i.zero?,
+      "fabricated historical operation fingerprint")
+    check!(@db.indexes("ai_usage_reservations").any? { |index|
+      index.name == "index_ai_usage_reservations_operation_cooldown" &&
+        index.columns == %w[user_id operation_fingerprint created_at]
+    }, "operation cooldown index missing")
+    check!(@db.check_constraints("messages").any? { |constraint|
+      constraint.name == "messages_origin_consistent"
+    }, "origin constraint missing")
+    check!(@db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE state IN ('reserved','uncertain') AND actual_ticks IS NULL AND allocated_ticks = reserved_ticks").to_i == 2,
+      "historical holds not retained")
+  end
+end
+
+R1FullUpgradeDrill.new(database).run(ARGV.fetch(0))
