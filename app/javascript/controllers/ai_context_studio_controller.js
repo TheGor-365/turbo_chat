@@ -657,7 +657,8 @@ export default class extends Controller {
 
   beautifyApplied() {
     const scope = this.overrides.beautify ? "beautify" : "shared"
-    return Boolean(this.snapshot && this.appliedBeautifyScope === scope &&
+    const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+    return Boolean(quick?.usesContext() && this.snapshot && this.appliedBeautifyScope === scope &&
       this.appliedBeautify === JSON.stringify(this.scopeConfig(scope)))
   }
 

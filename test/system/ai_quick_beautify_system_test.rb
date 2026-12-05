@@ -150,6 +150,11 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
   end
 
   test "contextual Beautify previews for free and requires a separate paid confirmation" do
+    [users(:one), users(:two)].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: users(:two),
+      body: "Orders quantity validation needs review in staging. The USD 1,200 estimate is not approved.")
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
         sign_in(users(:one))
@@ -163,21 +168,19 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           window.fetch = (url, options) => {
             if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
               window.__previewCalls++
-              return Promise.resolve({ok:true,json:async()=>({
-                context_status:"ready", context_token:"synthetic-preview-token",
-                prepared_review_token:"synthetic-spend-review-"+window.__previewCalls,
-                prepared_request_id:window.__previewCalls === 1 ?
-                  "11111111-1111-4111-8111-111111111111" : "22222222-2222-4222-8222-222222222222",
-                provider_called:false, budget_reserved:false, message_sent:false, automatic_send_active:false,
-                source_ids:[123]
-              })})
+              return nativeFetch(url, options).then(async response => {
+                window.__latestReview = await response.clone().json()
+                return response
+              })
             }
             if (String(url) === form.dataset.quickBeautifyUrl) {
               window.__paidCalls++
               window.__paidPayload = JSON.parse(options.body)
               return Promise.resolve({ok:true,json:async()=>({
                 text:"The orders quantity needs review.", outcome:"changed",
-                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only"
+                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only",
+                source_ids:[#{source.id}],
+                generation_details:{mode:"contextual_draft",source_refs:["M#{source.id}"]}
               })})
             }
             return nativeFetch(url, options)
@@ -196,12 +199,13 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_selector "#quick-ai-text", visible: true
         assert_equal 2, page.evaluate_script("window.__previewCalls")
         assert_equal 1, page.evaluate_script("window.__paidCalls")
-        assert_equal "synthetic-preview-token", page.evaluate_script("window.__paidPayload.draft.context_token")
-        assert_equal "synthetic-spend-review-2", page.evaluate_script("window.__paidPayload.draft.prepared_review_token")
-        assert_equal "22222222-2222-4222-8222-222222222222", page.evaluate_script("window.__paidPayload.draft.request_id")
+        review = page.evaluate_script("window.__latestReview")
+        assert_equal review.fetch("context_token"), page.evaluate_script("window.__paidPayload.draft.context_token")
+        assert_equal review.fetch("prepared_review_token"), page.evaluate_script("window.__paidPayload.draft.prepared_review_token")
+        assert_equal review.fetch("prepared_request_id"), page.evaluate_script("window.__paidPayload.draft.request_id")
         assert_equal "Orders quantity needs further review.", page.evaluate_script("window.__paidPayload.draft.text")
         assert_field "chat-text", with: "Orders quantity needs further review."
-        assert_equal 0, room.messages.count
+        assert_equal 1, room.messages.count
         assert_equal 0, AiUsageReservation.count
       end
     end
@@ -546,7 +550,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
               return Promise.resolve({ok:true,json:async()=>({
                 text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
                 provenance_token:"synthetic-browser-proof-only",
-                generation_details:{mode:"contextual",knowledge_refs:[#{("K" + selected.id.to_s).to_json}]}
+                source_ids:[], generation_details:{mode:"contextual_draft",source_refs:[],knowledge_refs:[#{("K" + selected.id.to_s).to_json}]}
               })})
             }
             return nativeFetch(url, options)
@@ -782,6 +786,57 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-instruction]", visible: :all
           assert_field "chat-text", with: original
           assert_equal 1, page.evaluate_script("window.__instructionPaid.length")
+        end
+      end
+    end
+  end
+
+  test "Beautify Plan uses automatic permitted context and explicit quick scope without implicit spend" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: peer,
+      body: "Checkout quantity validation in staging requires two cases. Production deployment and USD 1,200 are not approved.")
+    original = "Please confirm checkout quantity validation in staging before agreeing to production deployment."
+    improved = "Please confirm the checkout quantity validation in staging before we agree to production deployment."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        mock_beautify(improved)
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{source.id}'] .sd-ai-plan-source__exact",
+            text: source.body, exact_text: true
+          assert_selector ".sd-ai-effective-plan__body", text: "Polish with permitted conversation context"
+          assert_selector ".sd-prompt-tree [data-prompt-section='scope']"
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          click_button "Use only my draft"
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_selector ".sd-ai-effective-plan__body", text: "Quick edit: only your draft."
+          assert_no_selector "[data-plan-reviewed-sources]", visible: :all
+          own = page.evaluate_script("window.__quickReviews.at(-1)")
+          assert_equal "own_draft_only", own.dig("effective_plan", "context", "policy")
+          assert_equal [], own.fetch("source_ids")
+          click_button "Use permitted context"
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{source.id}']", wait: 10
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          click_button "Use only my draft"
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          own = page.evaluate_script("window.__quickReviews.at(-1)")
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          assert_selector "#quick-ai-text", visible: true, wait: 10
+          paid = page.evaluate_script("window.__lastGrokRequest.draft")
+          assert_equal own.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal own.fetch("prepared_request_id"), paid.fetch("request_id")
+          %w[context_token selected_ids knowledge_ids instruction_revision].each { |key| refute paid.key?(key) }
+          assert_equal 1, page.evaluate_script("window.__grokCalls")
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
         end
       end
     end

@@ -766,11 +766,12 @@ export default class extends Controller {
     this.planInstructionsLink(parent, copy.openInstructionEditor)
   }
 
-  planTaskDetails(parent, task, mode, copy) {
+  planTaskDetails(parent, task, mode, copy, contextual = false) {
     const details = this.planElement("details", "sd-ai-plan-task-details")
     const summary = this.planElement("summary", "", copy.taskDetails)
     const explanation = this.planElement("p", "",
-      mode === "answer" ? copy.taskAnswerDescription : copy.taskBeautifyDescription)
+      mode === "answer" ? copy.taskAnswerDescription :
+        contextual ? copy.taskContextualDescription : copy.taskBeautifyDescription)
     const id = this.planElement("code", "", task || "")
     details.append(summary, explanation, id)
     parent.append(details)
@@ -879,7 +880,7 @@ export default class extends Controller {
   }
 
   planInstructionChoice(grid, quick, saved, reviewed, copy) {
-    if (!quick || (!quick.usesContext() && quick.beautifyInstructionRevision === null)) return
+    if (!quick?.usesContext()) return
     const card = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
     card.dataset.planInstructionChoice = ""
     const selected = quick.beautifyInstructionRevision
@@ -939,6 +940,29 @@ export default class extends Controller {
       rows.some(row => row.ref === data.effective_plan.context?.reply_to_ref && row.speaker !== "you")
   }
 
+  planBeautifyScope(parent, quick, copy) {
+    if (!quick?.canChangeRequestOverrides() || !quick.element.dataset.quickBeautifyContextPreviewUrl) return
+    const contextual = quick.usesContext()
+    parent.append(this.planElement("p", "sd-ai-plan-tip",
+      contextual ? copy.scopeContext : copy.scopeOwn))
+    if (!quick.supportsContext() && !quick.ownDraftOnly) {
+      parent.append(this.planElement("p", "sd-ai-plan-tip", copy.scopePresetOwn))
+    }
+    if (!quick.supportsContext() && quick.ownDraftOnly) return
+    const action = this.planElement("button", "sd-ai-plan-open-canonical",
+      contextual || !quick.ownDraftOnly ? copy.scopeChooseOwn : copy.scopeChooseContext)
+    action.type = "button"
+    action.dataset.planBeautifyScope = ""
+    action.addEventListener("click", () => {
+      if (!quick.setOwnDraftOnly(!quick.ownDraftOnly)) return
+      this.planBodyTarget.replaceChildren()
+      void this.reloadPlan().then(() => {
+        if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-beautify-scope]")?.focus()
+      })
+    })
+    parent.append(action)
+  }
+
   renderPlanCards(data, quickOptions = null, savedInstruction = null) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
@@ -950,9 +974,12 @@ export default class extends Controller {
 
     const overview = this.planCard(grid, "file-text", copy.mode, "blue")
     this.planPair(overview, copy.mode, mode === "answer" ? copy.modeAnswer : copy.modeBeautify)
+    const contextual = mode === "beautify" && ctx.policy === "draft_reference_context"
+    const emptyContext = contextual && data.context_status === "no_relevant_context"
     this.planPair(overview, copy.task,
-      mode === "answer" ? copy.taskReadableAnswer : copy.taskReadableBeautify)
-    this.planTaskDetails(overview, plan.task, mode, copy)
+      mode === "answer" ? copy.taskReadableAnswer :
+        contextual ? copy.taskReadableContextual : copy.taskReadableBeautify)
+    if (!emptyContext) this.planTaskDetails(overview, plan.task, mode, copy, contextual)
     if (mode === "answer") {
       this.planPair(overview, copy.preferenceSource,
         this.planPreferenceOrigin(plan.preference_origin, copy))
@@ -994,12 +1021,14 @@ export default class extends Controller {
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
       const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+      this.planBeautifyScope(overview, quick, copy)
       this.planBeautifyOverrides(current, quick, copy)
       this.planInstructionChoice(grid, quick, savedInstruction, data.room_instruction, copy)
-      if (data.knowledge_sources?.length || data.selected_ids?.length || data.room_instruction) {
+      if (contextual) {
         const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
         this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
         coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
+        if (emptyContext) coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.scopeEmpty))
         if (data.sources.length) this.planReviewedSources(coverage, data, copy)
         this.planReviewedKnowledge(coverage, data, copy)
       }
@@ -1020,9 +1049,11 @@ export default class extends Controller {
       }
     }
 
-    const cost = this.planCard(grid, "wallet", copy.budget, "amber")
-    this.planPair(cost, copy.reservation, plan.on_paid_request_reservation_usd + " USD", true)
-    cost.append(this.planElement("p", "sd-ai-plan-tip", copy.noEstimate))
+    if (!emptyContext) {
+      const cost = this.planCard(grid, "wallet", copy.budget, "amber")
+      this.planPair(cost, copy.reservation, plan.on_paid_request_reservation_usd + " USD", true)
+      cost.append(this.planElement("p", "sd-ai-plan-tip", copy.noEstimate))
+    }
 
     const safety = this.planCard(grid, "shield-check", copy.safety, "green")
     safety.append(this.planElement("p", "sd-ai-plan-tip", copy.noSend))
@@ -1150,6 +1181,7 @@ export default class extends Controller {
       let quickOptions = null
       let quickKnowledge = null
       let quickKnowledgeKey = null
+      let contextualBeautify = false
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
         if (!this.goal || !this.access) await this.refresh({preserveReview: true})
@@ -1168,16 +1200,21 @@ export default class extends Controller {
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
-        if (quick?.usesContext(options) && this.planOpen) {
-          savedInstruction = await this.currentInstructionForPlan()
-          if (nonce !== this.planEpoch || this.editor().value !== draft || quick.optionsKey() !== quickKey) return false
-        }
-        if (quick?.beautifyKnowledge?.length || quick?.beautifyHistory || quick?.beautifyInstructionRevision != null) {
-          if (!quick.usesContext(options)) throw new Error("invalid")
+        quickKnowledgeKey = quick?.knowledgeKey()
+        contextualBeautify = Boolean(quick?.usesContext(options))
+        if (contextualBeautify) {
           quickKnowledge = quick.beautifyKnowledge
-          quickKnowledgeKey = quick.knowledgeKey()
+          if (this.planOpen) {
+            savedInstruction = await this.currentInstructionForPlan()
+            if (nonce !== this.planEpoch || this.editor().value !== draft ||
+                quick.optionsKey() !== quickKey || quick.knowledgeKey() !== quickKnowledgeKey) return false
+          }
           preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge),
             ...quick.historyPayload(), ...quick.instructionPayload()}
+        } else {
+          if (!quick?.ownDraftOnly && (quick?.beautifyKnowledge?.length || quick?.beautifyHistory ||
+              quick?.beautifyInstructionRevision != null)) throw new Error("invalid")
+          if (quick?.element.dataset.aiDraftWorkingPreviewUrl) preview.working_copy = true
         }
       }
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content
@@ -1191,20 +1228,26 @@ export default class extends Controller {
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
           this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) ||
-          (quickKnowledge && quick.knowledgeKey() !== quickKnowledgeKey) || !accept()) return false
+          (quick && quick.knowledgeKey() !== quickKnowledgeKey) || !accept()) return false
       if (!response.ok) throw new Error(data.error === "context_consent_required" ?
         "consentMissing" : data.error === "invalid_or_stale_input" ?
           "invalid" : "unavailable")
       const plan = data.effective_plan
-      if (data.mode !== mode || !plan || (!quickKnowledge && plan.schema_version !== 1) ||
+      if (data.mode !== mode || !plan || plan.schema_version !== 1 ||
           plan.provider_called !== false || plan.budget_reserved !== false ||
           data.message_sent !== false || data.automatic_send_active !== false ||
           !Array.isArray(data.sources) || !Array.isArray(data.source_ids)) {
         throw new Error("unavailable")
       }
-      if (quickKnowledge) {
-        if (!quick.validKnowledgePreview(data, draft, quickKnowledge)) throw new Error("invalid")
-        readPreparedSpendReview(data)
+      if (contextualBeautify) {
+        if (data.context_status === "no_relevant_context") {
+          if (!quick.validEmptyContextPreview(data, draft, quickOptions)) throw new Error("invalid")
+        } else {
+          if (!quick.validKnowledgePreview(data, draft, quickKnowledge)) throw new Error("invalid")
+          readPreparedSpendReview(data)
+        }
+      } else if (mode === "beautify" && quick?.element.dataset.aiDraftWorkingPreviewUrl) {
+        quick.ownReview(data, draft, quickOptions, startedAt)
       }
       let review = null
       if (mode === "answer") {
@@ -1246,7 +1289,7 @@ export default class extends Controller {
       }
       if (this.planOpen) {
         this.renderPlanCards(data, quickOptions, savedInstruction)
-        if (mode === "beautify" && !quickKnowledge) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
+        if (mode === "beautify" && !contextualBeautify) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.
         if (review && !defaultContext && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {
@@ -1268,8 +1311,10 @@ export default class extends Controller {
       this.planNotice = previousNotice
       // A stale selected revision is never replaced or silently omitted.
       // Retain a path to explicit clear/reselect even if the preview failed.
-      if (this.planOpen && quick?.beautifyInstructionRevision != null) {
+      if (this.planOpen && quick?.element.dataset.quickBeautifyContextPreviewUrl) {
         const grid = this.planElement("div", "sd-ai-plan-grid sd-ai-plan-grid--beautify")
+        const scope = this.planCard(grid, "file-text", copy.mode, "blue")
+        this.planBeautifyScope(scope, quick, copy)
         this.planInstructionChoice(grid, quick, savedInstruction, null, copy)
         this.planBodyTarget.replaceChildren(grid)
       }
