@@ -51,9 +51,11 @@ export default class extends Controller {
       if (element) this.sizeObserver?.observe(element)
     }
     this.boundContextUpdated = () => {
+      this.planNotice = null
       this.planFullSources = null
       this.planSourceToken = null
       this.planBodyTarget.replaceChildren()
+      if (this.planOpen) this.planStatusTarget.textContent = this.planCopyValue.invalid
       this.invalidateAnswerReview()
       if (this.generated) {
         this.needsRegeneration = true
@@ -66,6 +68,11 @@ export default class extends Controller {
       this.refresh()
     }
     document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
+    this.boundKnowledgeVisibility = () => {
+      if (document.hidden && (this.answerKnowledge.length ||
+          this.generated?.details?.knowledge_refs?.length)) this.boundContextUpdated()
+    }
+    document.addEventListener("visibilitychange", this.boundKnowledgeVisibility)
     this.boundPlanCache = () => {
       this.clearPlanSourceReview()
       this.planFullSources = null
@@ -88,6 +95,7 @@ export default class extends Controller {
     this.planMotion = null
     this.form?.removeEventListener("formdata", this.boundFormData)
     document.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
+    document.removeEventListener("visibilitychange", this.boundKnowledgeVisibility)
     document.removeEventListener("turbo:before-cache", this.boundPlanCache)
     this.clearPlanSourceReview()
     window.removeEventListener("resize", this.boundResize)

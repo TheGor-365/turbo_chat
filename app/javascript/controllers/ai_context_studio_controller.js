@@ -50,15 +50,21 @@ export default class extends Controller {
     this.onResize = () => { if (this.hasDialogTarget && this.dialogTarget.open) this.positionPanel() }
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
-    this.onContextChanged = () => {
+    this.onContextChanged = event => {
       this.appliedAnswer = null
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
       this.resetSummary()
       this.snapshot = null
       this.items = []
+      ++this.serial
+      this.loading = false
       this.render()
-      this.loadPage(1)
+      if (event.detail?.recovery && navigator.onLine === false) {
+        this.statusTarget.textContent = this.copyValue.unavailable
+      } else {
+        this.loadPage(1)
+      }
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)

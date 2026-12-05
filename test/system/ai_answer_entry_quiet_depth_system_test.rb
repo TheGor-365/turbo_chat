@@ -1141,4 +1141,101 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "shared knowledge withdrawal propagates through real account cable to peer Plan and candidate" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    knowledge = service.create!(room: @room, actor: @bob,
+      text: "Signup scope: two staging validation cases. Neither price nor production release is approved.")
+    knowledge = service.share!(room: @room, actor: @bob, id: knowledge.id,
+      expected_revision: knowledge.lock_version, confirmed: true)
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        assert_selector "[data-inbox-sync-connected='true']", wait: 15
+        page.execute_script(<<~JS)
+          window.__knowledgeInvalidations = 0
+          document.addEventListener("ai-room-context:updated", event => {
+            if (event.detail?.origin === "realtime" && !event.detail.recovery)
+              window.__knowledgeInvalidations++
+          })
+        JS
+        Capybara.using_session(:knowledge_author) do
+          visit new_user_session_path
+          fill_in "Email", with: @bob.email
+          fill_in "Password", with: "test-password-123"
+          click_button "Log in"
+          assert_current_path root_path, ignore_query: true, wait: 10
+          visit room_path(@room, ui_locale: :en)
+          assert_selector "[data-inbox-sync-connected='true']", wait: 15
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 10
+          end
+        end
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 10
+            find("[data-select-knowledge='#{knowledge.id}']").click
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          assert_selector "[data-plan-reviewed-knowledge]", text: knowledge.body, wait: 10
+          before = page.evaluate_script("window.__knowledgeInvalidations")
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              click_button "Revoke sharing"
+              assert_text "Private", wait: 15
+            end
+          end
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all, wait: 15
+          assert_operator page.evaluate_script("window.__knowledgeInvalidations"), :>, before
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed", wait: 10
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          assert_field "chat-text", with: ""
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              accept_confirm { click_button "Share knowledge" }
+              assert_text "Shared for selection", wait: 15
+            end
+          end
+          # Revalidate the new version through the same explicit picker, not
+          # an automatically re-armed review or a locally synthesized event.
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge" unless has_css?(".sd-ai-knowledge__entry", wait: 0)
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 15
+            click_button "Clear Answer knowledge"
+            find("[data-select-knowledge='#{knowledge.id}']").click
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+          assert_selector "[data-ai-answer-entry-target='sendAi']:not([disabled])"
+          before = page.evaluate_script("window.__knowledgeInvalidations")
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              click_button "Revoke sharing"
+              assert_text "Private", wait: 15
+            end
+          end
+          assert_selector "[data-ai-answer-entry-target='sendAi'][disabled]", wait: 15
+          assert_operator page.evaluate_script("window.__knowledgeInvalidations"), :>, before
+          assert_field "chat-text", with: ""
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+        end
+      end
+    end
+  end
+
 end

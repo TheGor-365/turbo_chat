@@ -16,6 +16,7 @@ class AiKnowledgeAsset < ApplicationRecord
   before_validation :normalize_body
   validate :private_current_owner
   validate :valid_share
+  after_commit :notify_context_change, on: %i[create update destroy]
 
   def self.normalize!(value)
     parsed = AiWorkspace::Preprocessors::Text.call(value)
@@ -30,6 +31,16 @@ class AiKnowledgeAsset < ApplicationRecord
   end
 
   private
+
+  def notify_context_change
+    return unless destroyed? || (previous_changes.keys & %w[id body body_sha256 shared_membership_id lock_version]).any?
+
+    # An edit/revoke of a previously shared asset must also invalidate the
+    # old readers. A never-shared owner draft is not a peer event.
+    shared = shared_membership_id.present? ||
+      (!destroyed? && previous_changes.fetch("shared_membership_id", []).first.present?)
+    RoomInboxChannel.notify_ai_context(room_id: room_id, owner_id: owner_id, shared: shared)
+  end
 
   def normalize_body
     self.body = self.class.normalize!(body)

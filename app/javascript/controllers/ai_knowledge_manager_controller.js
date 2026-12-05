@@ -18,7 +18,26 @@ export default class extends Controller {
     this.busy = false
     this.onClose = () => this.reset(true)
     this.onCache = () => this.reset(false)
-    this.onContext = event => { if (event.target !== this.element) this.reset(true) }
+    this.onContext = event => {
+      if (event.target === this.element) return
+      if (event.detail?.origin !== "realtime" || event.detail?.recovery ||
+          document.hidden || !this.opened) {
+        this.reset(true)
+        return
+      }
+      // Clear disclosed text immediately. A signal from the owner's own
+      // committed write may beat its HTTP response; don't cancel that write
+      // or silently retry it. Reload only after its authoritative response.
+      if (this.mutating) {
+        this.items = []
+        this.cursor = null
+        this.listTarget.replaceChildren()
+        this.moreTarget.hidden = true
+        return
+      }
+      this.reset(true)
+      this.toggle()
+    }
     this.onVisibility = () => { if (document.hidden) this.reset(true) }
     this.dialog?.addEventListener("close", this.onClose)
     document.addEventListener("turbo:before-cache", this.onCache)
@@ -49,6 +68,7 @@ export default class extends Controller {
     this.selected = new Map()
     this.cursor = null
     this.busy = false
+    this.mutating = false
     this.element.dataset.open = "false"
     this.toggleTarget.setAttribute("aria-expanded", "false")
     this.panelTarget.inert = true
@@ -342,6 +362,7 @@ export default class extends Controller {
     this.abort?.abort()
     this.abort = new AbortController()
     this.busy = true
+    this.mutating = true
     this.statusTarget.textContent = this.copyValue.saving
     this.syncControls()
     try {
@@ -356,12 +377,14 @@ export default class extends Controller {
       // A version change must never silently apply a different source.
       this.selected = new Map(this.appliedKnowledge().map(row => [row.id, row.revision]))
       this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
+      this.mutating = false
       this.busy = false
       await this.load()
       if (this.opened && !this.pending) this.addTarget.focus({preventScroll: true})
     } catch (_) {
       if (serial !== this.serial || !this.opened) return
       // Do not retry a possibly committed write; require explicit reload.
+      this.mutating = false
       this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
       this.items = []
       this.cursor = null
