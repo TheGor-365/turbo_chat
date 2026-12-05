@@ -350,4 +350,32 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     end
   end
 
+  test "free explicit historical preview resolves latest selected incoming even with newer own message" do
+    sign_in @alice
+    grant_context
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Confirm evidence before agreeing to changes.")
+    older = @incoming
+    newer = @room.messages.create!(user: @bob, body: "Checkout scope remains unconfirmed.")
+    own = @room.messages.create!(user: @alice, body: "No deadline has been approved.")
+    base = { mode: "answer", draft_text: "", expected_goal_revision: 1,
+      goal_source: "room_instructions", selected_ids: [own.id, older.id, newer.id] }
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      post @url, params: { preview: base }, as: :json
+      assert_response :success
+      result = response.parsed_body
+      assert_equal [older.id, newer.id, own.id], result.fetch("source_ids")
+      assert_equal "M#{newer.id}", result.dig("effective_plan", "context", "reply_to_ref")
+      token = result.fetch("source_token")
+      assert result.fetch("prepared_review_token").present?
+      post @url, params: { preview: base.merge(source_token: token) }, as: :json
+      assert_response :unprocessable_entity
+      post @url, params: { preview: base.merge(source_token: token, reply_target_id: newer.id) }, as: :json
+      assert_response :success
+      assert_equal "M#{newer.id}", response.parsed_body.dig("effective_plan", "context", "reply_to_ref")
+      post @url, params: { preview: base.merge(selected_ids: [own.id]) }, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
 end

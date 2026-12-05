@@ -913,7 +913,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         click_button "Previous block"
         assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
       end
-      assert_selector ".sd-ai-context-message__switch", count: 9
+      assert_selector "[data-ai-context-studio-target='list'] .sd-ai-context-message__switch", count: 9
     end
     assert_equal 0, AiUsageReservation.count
     assert_equal 9, @room.messages.count
@@ -940,4 +940,50 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
     assert_equal 9, @room.messages.count
   end
+  test "History blocks select exact older sources across pages and require canonical review before synthetic Answer" do
+    save_instruction
+    grant_all
+    older = @room.messages.first
+    16.times do |i|
+      @room.messages.create!(user: @bob, body: "Weather forecast discussion checkpoint #{i}.")
+    end
+    recent = @room.messages.create!(user: @bob, body: "Checkout scope requires confirmed validation evidence.")
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        open_context_via_workspace
+        assert_selector "[data-ai-context-studio-target='list'] .sd-ai-context-message__switch", minimum: 1, wait: 10
+        click_button "History blocks"
+        within ".sd-ai-context-summary" do
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/3", wait: 10
+          find(".sd-ai-context-message__solo[data-id='#{older.id}']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{older.id}'][aria-checked='true']"
+          click_button "Next block"
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/3", wait: 10
+          click_button "Next block"
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 3/3", wait: 10
+          find(".sd-ai-context-message__switch[data-id='#{recent.id}']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}'][aria-checked='true']"
+        end
+        click_button "Apply selection"
+        assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to AI Answer", wait: 10
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 18, @room.messages.count
+        find(".sd-ai-context-studio__close").click
+        prepare_answer_from_entry
+        assert_selector ".sd-ai-effective-plan__body", text: older.body
+        assert_selector ".sd-ai-effective-plan__body", text: recent.body
+        within ".sd-ai-effective-plan__body" do
+          assert_no_text "Weather forecast discussion checkpoint"
+        end
+        assert_equal 0, AiUsageReservation.count
+        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 18, @room.messages.count
+        assert_field "chat-text", with: ""
+      end
+    end
+  end
+
 end

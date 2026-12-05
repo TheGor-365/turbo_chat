@@ -52,7 +52,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         revision.between?(1, 1_000_000_000) && raw.key?(:expected_goal_revision)
       return head :unprocessable_entity unless [nil, "room_instructions"].include?(raw[:goal_source])
       selection = raw.key?(:source_token) || raw.key?(:selected_ids)
-      return head :unprocessable_entity unless selection == raw.key?(:reply_target_id)
+      return head :unprocessable_entity if raw.key?(:reply_target_id) && !selection
+      return head :unprocessable_entity if raw.key?(:source_token) && !raw.key?(:reply_target_id)
       if selection
         return head :unprocessable_entity unless raw[:selected_ids].is_a?(Array) &&
           raw[:selected_ids].length.between?(1, AiWorkspace::ReplyContextBuilder::MAX_MESSAGES) &&
@@ -104,6 +105,9 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         expected_revision: revision)
       historical = AiWorkspace::ReplyContextBuilder.new(access: access).build_selected(
         room: @room, actor: current_user, selected_ids: request.selected_ids, hint: "")
+      # Only this free route can resolve the target from an exact ID list.
+      # The signed/paid routes still require the returned explicit target.
+      request.reply_target_id ||= historical.rows.reverse.find { |row| row.speaker != "you" }.message_id
       request.source_token = AiWorkspace::SourceSelection.issue_explicit!(
         room: @room, actor: current_user, bundle: historical, hint: "", access: access)
     end

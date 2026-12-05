@@ -48,8 +48,22 @@ export default class extends Controller {
     ]) {
       if (element) this.sizeObserver?.observe(element)
     }
-    this.boundContextUpdated = () => this.refresh()
-    this.element.addEventListener("ai-room-context:updated", this.boundContextUpdated)
+    this.boundContextUpdated = () => {
+      this.planFullSources = null
+      this.planSourceToken = null
+      this.planBodyTarget.replaceChildren()
+      this.invalidateAnswerReview()
+      if (this.generated) {
+        this.needsRegeneration = true
+        this.updateAiActions()
+      }
+      if (this.resultTarget.dataset.mode === "preview") {
+        this.resultTextTarget.textContent = ""
+        this.resultTarget.hidden = true
+      }
+      this.refresh()
+    }
+    document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
     this.changed()
     this.refresh()
   }
@@ -62,7 +76,7 @@ export default class extends Controller {
     this.planMotion?.cancel()
     this.planMotion = null
     this.form?.removeEventListener("formdata", this.boundFormData)
-    this.element.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
+    document.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
     window.removeEventListener("resize", this.boundResize)
     document.removeEventListener("pointerdown", this.boundPlanOutside)
     document.removeEventListener("keydown", this.boundPlanKeydown)
@@ -560,8 +574,9 @@ export default class extends Controller {
     const selected = selection?.goalRevision === goalRevision ? selection : null
     return {mode: "answer", draft_text: "", goal_source: "room_instructions",
       expected_goal_revision: goalRevision, ...this.answerOverridePayload(),
-      ...(selected ? {source_token: selected.sourceToken, selected_ids: selected.ids,
-        reply_target_id: selected.targetId} : {})}
+      ...(selected ? {selected_ids: selected.ids,
+        ...(selected.sourceToken ? {source_token: selected.sourceToken} : {}),
+        ...(selected.targetId ? {reply_target_id: selected.targetId} : {})} : {})}
   }
 
   currentAnswerReview() {
@@ -881,7 +896,8 @@ export default class extends Controller {
     await this.reloadPlan()
   }
 
-  async reloadPlan(proposedSelection = null, {allowClosed = false} = {}) {
+  async reloadPlan(proposedSelection = null, {allowClosed = false, defaultContext = false,
+    resetSelection = false, accept = () => true} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
     this.answerReview = null
@@ -906,8 +922,8 @@ export default class extends Controller {
         if (nonce !== this.planEpoch || this.editor().value !== draft) return
         if (!this.goal?.configured) throw new Error("goalMissing")
         if (!this.access?.ready) throw new Error("consentMissing")
-        const selected = proposedSelection ?
-          {...proposedSelection, goalRevision: this.goal.current_revision} : this.answerSelection
+        const selected = defaultContext ? null : proposedSelection || this.answerSelection
+        if (selected && selected.goalRevision !== this.goal.current_revision) throw new Error("invalid")
         preview = this.answerReviewInput(selected)
       } else {
         quick = this.application.getControllerForElementAndIdentifier(
@@ -929,7 +945,7 @@ export default class extends Controller {
       })
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
-          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey)) return
+          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) || !accept()) return false
       if (!response.ok) throw new Error(data.error === "context_consent_required" ?
         "consentMissing" : data.error === "invalid_or_stale_input" ?
           "invalid" : "unavailable")
@@ -947,12 +963,28 @@ export default class extends Controller {
             !data.source_ids.length || typeof data.source_token !== "string" || !data.source_token) {
           throw new Error("invalid")
         }
-        if (!this.planFullSources || !preview.source_token) {
-          this.planFullSources = data.sources.map(row => ({...row}))
+        // A new exact selection gets its own server receipt. Keep the
+        // automatic subset cache separate; never reuse an exact token as
+        // permission to enlarge a later selection.
+        if (proposedSelection) {
+          const ids = data.source_ids
+          const targetRef = plan.context?.reply_to_ref
+          const target = data.sources.find(row => row.ref === targetRef && row.speaker !== "you")
+          const targetId = Number(targetRef?.slice(1))
+          if (!review || ids.length !== proposedSelection.ids.length ||
+              new Set(ids).size !== ids.length ||
+              ids.some(id => !Number.isSafeInteger(id) || !proposedSelection.ids.includes(id)) ||
+              !target || !ids.includes(targetId) ||
+              (proposedSelection.targetId && proposedSelection.targetId !== targetId)) {
+            throw new Error("invalid")
+          }
+          this.answerSelection = {sourceToken: data.source_token, ids: [...ids],
+            targetId, goalRevision: data.goal_revision}
         }
-        this.planSourceToken = data.source_token
-        if (proposedSelection) this.answerSelection = {
-          ...proposedSelection, goalRevision: data.goal_revision
+        if (!preview.selected_ids) {
+          this.planFullSources = data.sources.map(row => ({...row}))
+          this.planSourceToken = data.source_token
+          if (resetSelection) this.answerSelection = null
         }
       }
       if (proposedSelection) {
@@ -965,7 +997,7 @@ export default class extends Controller {
         if (mode === "beautify") quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.
-        if (review && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {
+        if (review && !defaultContext && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {
           this.answerReview = {identity: review, key: JSON.stringify(preview),
             expiresAt: startedAt + 540000}
         }
@@ -988,16 +1020,15 @@ export default class extends Controller {
 
   // Context Studio is the ONLY source-selection editor. This controller
   // remains the single owner of the signed, revalidated Answer contract.
-  async clearContextSelection() {
-    this.answerSelection = null
-    this.planFullSources = null
-    this.planSourceToken = null
-    return await this.reloadPlan(null, {allowClosed: true})
+  async clearContextSelection(accept = () => true) {
+    if (this.pending || this.editor().value.trim()) return false
+    return await this.reloadPlan(null, {allowClosed: true, defaultContext: true,
+      resetSelection: true, accept})
   }
 
-  async applyContextSelection(selection) {
+  async applyContextSelection(selection, accept = () => true) {
     if (!selection || this.pending || this.editor().value.trim()) return false
-    return await this.reloadPlan(selection, {allowClosed: true})
+    return await this.reloadPlan(selection, {allowClosed: true, accept})
   }
 
   // Same top-edge drag direction as both independent message editor grips.
@@ -1056,9 +1087,7 @@ export default class extends Controller {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: {"Content-Type": "application/json", Accept: "application/json",
           "X-CSRF-Token": csrf},
-        body: JSON.stringify({preview: {mode: "answer", draft_text: original,
-          goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision, ...this.answerOverridePayload()}})
+        body: JSON.stringify({preview: this.answerReviewInput()})
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "unavailable")

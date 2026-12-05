@@ -28,6 +28,7 @@ export default class extends Controller {
     this.snapshot = null
     this.items = []
     this.loading = false
+    this.applying = false
     this.serial = 0
     this.filterTimer = null
     this.summarySerial = 0
@@ -50,6 +51,7 @@ export default class extends Controller {
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
     this.onContextChanged = () => {
+      this.appliedAnswer = null
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
       this.resetSummary()
@@ -273,8 +275,8 @@ export default class extends Controller {
     const enabled = event.currentTarget.getAttribute("aria-checked") === "true"
     const cfg = this.editConfig()
     if (cfg.kind !== "all" && cfg.kind !== "custom") {
-      cfg.included = this.items.filter(item => this.selected(item, cfg))
-        .map(item => item.id)
+      cfg.included = cfg.kind === "single" || cfg.kind === "last" ?
+        [...cfg.included] : this.items.filter(item => this.selected(item, cfg)).map(item => item.id)
       cfg.kind = "custom"
       cfg.excluded = []
     }
@@ -351,7 +353,7 @@ export default class extends Controller {
     } finally {
       if (serial === this.serial) {
         this.loading = false
-        this.applyTarget.disabled = !this.snapshot
+        this.applyTarget.disabled = !this.snapshot || this.applying
       }
     }
   }
@@ -462,6 +464,7 @@ export default class extends Controller {
         data.coverage.represented_sources !== data.sources.length) return false
     return data.sources.every(row => {
       if (!Number.isSafeInteger(row.id) || row.id <= 0 || row.ref !== "M" + row.id ||
+          typeof row.speaker !== "string" || !/^(you|participant_[1-9]\d*)$/.test(row.speaker) ||
           typeof row.text !== "string" || Array.from(row.text).length > 2400 ||
           typeof row.truncated !== "boolean" ||
           !Number.isSafeInteger(row.source_characters) || row.source_characters <= 0 ||
@@ -506,11 +509,38 @@ export default class extends Controller {
       link.setAttribute("aria-label", this.copyValue.summaryOriginal.replace("{id}", row.ref))
       head.append(avatar, this.el("strong", "", person?.name || this.copyValue.member), link)
       if (row.truncated) head.append(this.el("span", "", this.copyValue.summaryTruncated))
+      // Same selection model as the ordinary inventory. Start with Only
+      // this, then add/remove IDs across blocks without saving excerpt text.
+      const solo = this.el("button", "sd-ai-context-message__solo", this.copyValue.solo)
+      solo.type = "button"
+      solo.dataset.id = row.id
+      solo.setAttribute("aria-label", this.copyValue.onlyThis.replace("{id}", String(row.id)))
+      solo.addEventListener("click", event => this.sole(event))
+      const toggle = this.el("button", "sd-ai-context-message__switch")
+      toggle.type = "button"
+      toggle.dataset.id = row.id
+      toggle.setAttribute("role", "switch")
+      toggle.setAttribute("aria-label", this.copyValue.toggle.replace("{id}", String(row.id)))
+      toggle.addEventListener("click", event => this.toggle(event))
+      head.append(solo, toggle)
       card.append(head, this.el("p", "sd-ai-context-message__text", row.text))
       this.summaryListTarget.append(card)
     }
     if (!data.sources.length) {
       this.summaryListTarget.append(this.el("p", "sd-ai-context-empty", this.copyValue.summaryEmpty))
+    }
+    this.syncSummarySelection()
+  }
+
+  syncSummarySelection() {
+    if (!this.hasSummaryListTarget) return
+    const cfg = this.current()
+    const explicit = ["single", "custom", "last"].includes(cfg.kind)
+    for (const button of this.summaryListTarget.querySelectorAll(".sd-ai-context-message__switch")) {
+      button.hidden = !explicit
+      const on = explicit && cfg.included.includes(Number(button.dataset.id))
+      button.setAttribute("aria-checked", String(on))
+      button.textContent = on ? this.copyValue.on : this.copyValue.off
     }
   }
 
@@ -833,7 +863,8 @@ export default class extends Controller {
     }
     this.renderParticipantLegend()
     this.moreTarget.hidden = !this.snapshot?.has_more
-    this.applyTarget.disabled = !this.snapshot || this.loading
+    this.applyTarget.disabled = !this.snapshot || this.loading || this.applying
+    this.syncSummarySelection()
     this.renderSaved()
   }
 
@@ -950,7 +981,15 @@ export default class extends Controller {
   }
 
   async apply() {
-    const cfg = this.current()
+    if (this.applying || this.loading || !this.snapshot) return
+    const cfg = JSON.parse(JSON.stringify(this.current()))
+    const scope = this.activeScope
+    const snapshot = this.snapshot
+    const serial = this.serial
+    const configKey = JSON.stringify(cfg)
+    const accept = () => this.element.isConnected && this.dialogTarget.open &&
+      this.serial === serial && this.snapshot === snapshot &&
+      this.activeScope === scope && JSON.stringify(this.current()) === configKey
     const target = this.activeScope === "shared" ?
       (!this.overrides.answer ? "answer" : "none") : this.activeScope
     // Modes not yet wired to the common input contract are explicitly local
@@ -968,28 +1007,28 @@ export default class extends Controller {
       this.noticeTarget.textContent = this.copyValue.unavailable
       return
     }
+    this.applying = true
     this.applyTarget.disabled = true
     this.noticeTarget.textContent = this.copyValue.applying
     try {
       if (cfg.kind === "all" && cfg.excluded.length === 0) {
-        if (!await answer.clearContextSelection()) throw new Error("stale")
+        if (!await answer.clearContextSelection(accept)) throw new Error("stale")
+      } else if (["last", "single", "custom"].includes(cfg.kind)) {
+        const ids = cfg.included
+        if (!ids.length) throw new Error("noIncoming")
+        if (ids.length > 16) throw new Error("notBounded")
+        // IDs alone authorize nothing. Server resolves the incoming target
+        // across the exact selection and returns a new signed preview.
+        if (!await answer.applyContextSelection({ids,
+          goalRevision: answer.goal.current_revision}, accept)) throw new Error("stale")
       } else {
         if (cfg.kind === "author") throw new Error("notBounded")
-        if (!answer.planFullSources || !answer.planSourceToken) {
-          if (!await answer.reloadPlan(null, {allowClosed: true})) throw new Error("stale")
+        // All-except keeps the original bounded automatic subset semantics.
+        if (!await answer.reloadPlan(null, {allowClosed: true, defaultContext: true, accept})) {
+          throw new Error("stale")
         }
-        const sources = answer.planFullSources || []
-        const rows = sources.filter(row => {
-          const id = Number(row.ref.slice(1))
-          if (cfg.kind === "all") return !cfg.excluded.includes(id)
-          if (cfg.kind === "last" || cfg.kind === "single" ||
-              cfg.kind === "custom") return cfg.included.includes(id)
-          return false
-        })
-        if ((cfg.kind === "last" || cfg.kind === "single" || cfg.kind === "custom") &&
-            cfg.included.some(id => !sources.some(row => Number(row.ref.slice(1)) === id))) {
-          throw new Error("notBounded")
-        }
+        const rows = (answer.planFullSources || []).filter(row =>
+          !cfg.excluded.includes(Number(row.ref.slice(1))))
         const incoming = rows.filter(row => row.speaker !== "you")
         if (!incoming.length) throw new Error("noIncoming")
         const ids = rows.map(row => Number(row.ref.slice(1)))
@@ -997,8 +1036,9 @@ export default class extends Controller {
         if (!await answer.applyContextSelection({
           sourceToken: answer.planSourceToken, ids, targetId,
           goalRevision: answer.goal.current_revision
-        })) throw new Error("stale")
+        }, accept)) throw new Error("stale")
       }
+      if (!accept()) return
       this.appliedAnswer = JSON.stringify(cfg)
       this.appliedAnswerScope = this.activeScope
       const stored = this.captureSet({automatic: true, applied: true})
@@ -1007,11 +1047,15 @@ export default class extends Controller {
       this.noticeTarget.textContent = this.copyValue.appliedBounded +
         (stored ? "" : " " + this.copyValue.storageFailed)
     } catch (error) {
+      if (!accept()) return
       this.noticeTarget.textContent = error.message === "notBounded" ?
         this.copyValue.boundedLimit : error.message === "noIncoming" ?
           this.copyValue.noIncoming : this.copyValue.unavailable
     } finally {
-      this.applyTarget.disabled = false
+      this.applying = false
+      if (this.element.isConnected) {
+        this.applyTarget.disabled = !this.snapshot || this.loading
+      }
     }
   }
 }
