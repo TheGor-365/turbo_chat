@@ -82,7 +82,7 @@
 }
 /* A duplicate collapsed Saved section creates the blank oval at the bottom.
    Its board shortcut still opens the real saved library and form. */
-.sd-app #sd-ai-context-studio .sd-ai-context-studio__saved[data-open="false"],
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__saved[data-open="false"]:not(.sd-ai-context-summary),
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__more[hidden],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__reply-target:empty {
   display:none!important;

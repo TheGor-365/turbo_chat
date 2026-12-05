@@ -586,6 +586,8 @@
 .sd-app .sd-ai-context-studio__preset-person[hidden] {display:none!important;}
 
 /* Extractive review: reuse the existing disclosure, messages and action row. */
+/* Keep the review disclosure at its natural height inside the shared scroll body. */
+.sd-app .sd-ai-context-summary {flex:0 0 auto;}
 .sd-app .sd-ai-context-summary .sd-ai-context-studio__messages {min-height:0;}
 .sd-app .sd-ai-context-summary .sd-ai-context-message {max-width:100%;}
 .sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button,
