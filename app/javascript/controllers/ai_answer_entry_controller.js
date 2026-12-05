@@ -798,7 +798,7 @@ export default class extends Controller {
 
   clearPlanSourceReview() {
     if (!this.hasPlanBodyTarget) return
-    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge]").forEach(node => node.remove())
+    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge], [data-plan-reviewed-instruction], [data-plan-instruction-choice]").forEach(node => node.remove())
   }
 
   // Only the actual free server response is rendered here. This is a
@@ -851,6 +851,81 @@ export default class extends Controller {
     parent.append(section)
   }
 
+  // Current room text is obtained from the canonical member-scoped endpoint,
+  // never from the unsaved Instructions editor or another local cache.
+  async currentInstructionForPlan() {
+    try {
+      const response = await fetch(this.instructionsUrlValue, {
+        credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"}
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      const revision = data.current_revision
+      if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) return null
+      if (revision === 0) return {revision, text: ""}
+      if (data.current?.revision_number !== revision || typeof data.current.content !== "string") return null
+      return {revision, text: data.current.content}
+    } catch (_) { return null }
+  }
+
+  planReviewedInstruction(parent, row, copy) {
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedInstruction = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.instructionsIncluded))
+    this.planPair(section, copy.goalRevision, row.revision_number, true)
+    section.append(this.planElement("pre", "sd-ai-plan-instruction-text", row.text),
+      this.planElement("p", "sd-ai-plan-tip", copy.instructionsScope))
+    parent.append(section)
+  }
+
+  planInstructionChoice(grid, quick, saved, reviewed, copy) {
+    if (!quick || (!quick.usesContext() && quick.beautifyInstructionRevision === null)) return
+    const card = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
+    card.dataset.planInstructionChoice = ""
+    const selected = quick.beautifyInstructionRevision
+    if (reviewed) this.planReviewedInstruction(card, reviewed, copy)
+    else if (selected !== null) {
+      this.planPair(card, copy.goalRevision, selected, true)
+      card.append(this.planElement("p", "sd-ai-plan-warning", copy.instructionsStale))
+    } else card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsExcluded))
+    if (!saved) card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsUnavailable))
+    else if (!saved.text.trim()) card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsEmpty))
+    else if (!reviewed || saved.revision !== reviewed.revision_number) {
+      this.planPair(card, copy.goalRevision, saved.revision, true)
+      card.append(this.planElement("pre", "sd-ai-plan-instruction-text", saved.text))
+      const withinLimit = Array.from(saved.text).length <= 1200 &&
+        new TextEncoder().encode(saved.text).length <= 4800
+      if (!withinLimit) card.append(this.planElement("p", "sd-ai-plan-warning", copy.instructionsLimit))
+      else if (quick.usesContext() && saved.revision !== selected) {
+        const apply = this.planElement("button", "sd-ai-plan-open-canonical", copy.instructionsInclude)
+        apply.type = "button"
+        apply.dataset.planInstructionApply = ""
+        apply.addEventListener("click", () => {
+          if (!quick.setInstructionRevision(saved.revision)) return
+          this.planBodyTarget.replaceChildren()
+          void this.reloadPlan().then(() => {
+            if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-instruction-clear]")?.focus()
+          })
+        })
+        card.append(apply)
+      }
+    }
+    if (selected !== null) {
+      const clear = this.planElement("button", "sd-ai-plan-open-canonical", copy.instructionsClear)
+      clear.type = "button"
+      clear.dataset.planInstructionClear = ""
+      clear.addEventListener("click", () => {
+        if (!quick.setInstructionRevision(null)) return
+        this.planBodyTarget.replaceChildren()
+        void this.reloadPlan().then(() => {
+          if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-instruction-apply]")?.focus()
+        })
+      })
+      card.append(clear)
+    }
+    this.planInstructionsLink(card, copy.openInstructionEditor)
+  }
+
   validPlanSources(data) {
     const ids = data.source_ids
     const rows = data.sources
@@ -864,7 +939,7 @@ export default class extends Controller {
       rows.some(row => row.ref === data.effective_plan.context?.reply_to_ref && row.speaker !== "you")
   }
 
-  renderPlanCards(data, quickOptions = null) {
+  renderPlanCards(data, quickOptions = null, savedInstruction = null) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
     const ctx = plan.context || {}
@@ -907,7 +982,8 @@ export default class extends Controller {
       const options = plan.one_shot_options || (quickOptions ? {
         preset_id: quickOptions.preset, writing_language: quickOptions.language,
         writing_tone: quickOptions.tone} : {})
-      overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
+      if (!data.room_instruction && ctx.policy === "own_draft_only")
+        overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
       const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
       this.planPair(current, copy.language,
@@ -917,9 +993,10 @@ export default class extends Controller {
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
-      this.planBeautifyOverrides(current, this.application.getControllerForElementAndIdentifier(
-        this.element, "quick-beautify"), copy)
-      if (data.knowledge_sources?.length || data.selected_ids?.length) {
+      const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+      this.planBeautifyOverrides(current, quick, copy)
+      this.planInstructionChoice(grid, quick, savedInstruction, data.room_instruction, copy)
+      if (data.knowledge_sources?.length || data.selected_ids?.length || data.room_instruction) {
         const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
         this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
         coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
@@ -991,6 +1068,8 @@ export default class extends Controller {
     this.planPair(overview, labels.mode, display(details?.mode))
     this.planPair(overview, labels.model, display(details?.model))
     this.planPair(overview, labels.source_count, display(details?.source_count))
+    if (details?.instruction_revision != null)
+      this.planPair(overview, this.planCopyValue.goalRevision, details.instruction_revision, true)
     const prefs = this.planCard(grid, "palette", this.planCopyValue.preferences, "violet")
     for (const field of ["preset_id", "writing_language", "writing_tone"]) {
       this.planPair(prefs, labels[field], display(details?.[field]), false,
@@ -1064,8 +1143,9 @@ export default class extends Controller {
     this.clearPlanSourceReview()
     this.planStatusTarget.textContent = proposedSelection ?
       copy.sourcesSaving : copy.checking
+    let quick = null
+    let savedInstruction = null
     try {
-      let quick = null
       let quickKey = null
       let quickOptions = null
       let quickKnowledge = null
@@ -1088,12 +1168,16 @@ export default class extends Controller {
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
-        if (quick?.beautifyKnowledge?.length || quick?.beautifyHistory) {
+        if (quick?.usesContext(options) && this.planOpen) {
+          savedInstruction = await this.currentInstructionForPlan()
+          if (nonce !== this.planEpoch || this.editor().value !== draft || quick.optionsKey() !== quickKey) return false
+        }
+        if (quick?.beautifyKnowledge?.length || quick?.beautifyHistory || quick?.beautifyInstructionRevision != null) {
           if (!quick.usesContext(options)) throw new Error("invalid")
           quickKnowledge = quick.beautifyKnowledge
           quickKnowledgeKey = quick.knowledgeKey()
           preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge),
-            ...quick.historyPayload()}
+            ...quick.historyPayload(), ...quick.instructionPayload()}
         }
       }
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content
@@ -1161,7 +1245,7 @@ export default class extends Controller {
           .replace("{target}", data.effective_plan.context.reply_to_ref)}
       }
       if (this.planOpen) {
-        this.renderPlanCards(data, quickOptions)
+        this.renderPlanCards(data, quickOptions, savedInstruction)
         if (mode === "beautify" && !quickKnowledge) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.
@@ -1182,6 +1266,13 @@ export default class extends Controller {
       // On failure preserve the old selection, the existing checkboxes and
       // the exact user choices; the server has not accepted any new contract.
       this.planNotice = previousNotice
+      // A stale selected revision is never replaced or silently omitted.
+      // Retain a path to explicit clear/reselect even if the preview failed.
+      if (this.planOpen && quick?.beautifyInstructionRevision != null) {
+        const grid = this.planElement("div", "sd-ai-plan-grid sd-ai-plan-grid--beautify")
+        this.planInstructionChoice(grid, quick, savedInstruction, null, copy)
+        this.planBodyTarget.replaceChildren(grid)
+      }
       return false
     }
   }

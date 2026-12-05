@@ -286,10 +286,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       {}
     end
     service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
-    envelope = if token
+    transport = if token
       AiWorkspace::Providers::XaiResponses.compile_contextual_draft(plan.prepared,
         bundle: bundle, room_id: @room.id, actor_id: current_user.id, knowledge: snapshot.knowledge,
-        room_instruction: snapshot.room_instruction).fetch(:request_envelope)
+        room_instruction: snapshot.room_instruction)
     end
     render json: {
       mode: "beautify", context_token: token,
@@ -300,11 +300,16 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
           .merge(AiWorkspace::ContextTextPacking.metadata(row))
       },
       draft_preview: plan.prepared.rows.first.text,
-      effective_plan: { context: { policy: "draft_reference_context",
+      effective_plan: { schema_version: 1,
+        task: (JSON.parse(snapshot.input.fetch(:user_content)).fetch("task") if transport),
+        one_shot_options: { preset_id: plan.prepared.preset_snapshot.fetch("id"),
+          writing_language: plan.prepared.writing_language, writing_tone: plan.prepared.writing_tone },
+        provider_request: (transport.slice(:model, :request_metadata) if transport),
+        context: { policy: "draft_reference_context",
         scanned: bundle.scanned_messages, included: bundle.rows.size,
         max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
         max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
-        full_history_covered: false }, request_envelope: envelope,
+        full_history_covered: false }, request_envelope: transport&.fetch(:request_envelope),
         provider_called: false, budget_reserved: false,
         on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
       provider_called: false, budget_reserved: false, message_sent: false,

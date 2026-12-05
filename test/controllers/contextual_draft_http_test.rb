@@ -279,6 +279,10 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
               assert_empty plan.fetch("source_ids")
               assert_equal instruction.content, plan.dig("room_instruction", "text")
               assert_equal 1, plan.dig("room_instruction", "revision_number")
+              assert_equal "edit_own_draft_with_reference_context", plan.dig("effective_plan", "task")
+              assert_equal "grok-4.3", plan.dig("effective_plan", "provider_request", "model")
+              assert_equal true, plan.dig("effective_plan", "provider_request", "request_metadata", "room_instructions_included")
+              assert_not_includes JSON.generate(plan.dig("effective_plan", "provider_request")), instruction.content
               assert_empty calls
               generate(plan, text)
               assert_response :unprocessable_entity

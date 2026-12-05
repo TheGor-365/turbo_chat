@@ -22,6 +22,7 @@ export default class extends Controller {
     this.contextApproval = null
     this.beautifyKnowledge = Object.freeze([])
     this.beautifyHistory = null
+    this.beautifyInstructionRevision = null
     this.requestOverrides = Object.freeze({})
     this.epoch = 0
     this.pending = false
@@ -42,7 +43,7 @@ export default class extends Controller {
     this.alignmentObserver = window.ResizeObserver ? new ResizeObserver(() => this.alignEditors()) : null
     this.alignmentObserver?.observe(this.bodyTarget)
     this.boundKnowledgeContext = () => {
-      if (this.beautifyKnowledge.length || this.beautifyHistory || this.contextApproval?.contextual ||
+      if (this.beautifyKnowledge.length || this.beautifyHistory || this.beautifyInstructionRevision || this.contextApproval?.contextual ||
           this.generationDetails?.mode === "contextual_draft" || this.generationDetails?.knowledge_refs?.length) {
         ++this.epoch
         this.clearContextApproval()
@@ -59,12 +60,14 @@ export default class extends Controller {
       this.boundKnowledgeContext()
       this.beautifyKnowledge = Object.freeze([])
       this.beautifyHistory = null
+      this.beautifyInstructionRevision = null
       this.clearContextApproval()
     }
     this.boundKnowledgeVisibility = () => {
       if (document.hidden) this.boundKnowledgeContext()
     }
     document.addEventListener("ai-room-context:updated", this.boundKnowledgeContext)
+    this.element.addEventListener("room-ai-instructions:saved", this.boundKnowledgeContext)
     document.addEventListener("turbo:before-cache", this.boundKnowledgeCache)
     document.addEventListener("visibilitychange", this.boundKnowledgeVisibility)
     this.refresh()
@@ -74,6 +77,7 @@ export default class extends Controller {
     clearTimeout(this.settingsCloseTimer)
     clearTimeout(this.contextExpiryTimer)
     document.removeEventListener("ai-room-context:updated", this.boundKnowledgeContext)
+    this.element.removeEventListener("room-ai-instructions:saved", this.boundKnowledgeContext)
     document.removeEventListener("turbo:before-cache", this.boundKnowledgeCache)
     document.removeEventListener("visibilitychange", this.boundKnowledgeVisibility)
     this.clearContextApproval()
@@ -230,6 +234,7 @@ export default class extends Controller {
     this.clearContextApproval()
     if (!this.bodyTarget.value.trim() && this.lastGenerated === null) {
       this.requestOverrides = Object.freeze({})
+      this.beautifyInstructionRevision = null
     }
     if (this.source !== null && this.bodyTarget.value !== this.source) {
       this.discard(this.copyValue.stale, true)
@@ -270,6 +275,7 @@ export default class extends Controller {
   }
 
   close() {
+    this.beautifyInstructionRevision = null
     this.discard()
     this.bodyTarget.focus()
   }
@@ -399,7 +405,36 @@ export default class extends Controller {
     return this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
   }
 
-  knowledgeKey() { return JSON.stringify([this.beautifyKnowledge || [], this.beautifyHistory]) }
+  // Selection is transient metadata only. Never persist instruction text or
+  // silently replace an explicitly selected revision with the current one.
+  knowledgeKey() { return JSON.stringify([this.beautifyKnowledge || [], this.beautifyHistory, this.beautifyInstructionRevision]) }
+
+  instructionPayload(revision = this.beautifyInstructionRevision) {
+    return revision === null ? {} : {instruction_revision: revision}
+  }
+
+  setInstructionRevision(revision) {
+    if (!this.canChangeRequestOverrides() ||
+        (revision !== null && (!this.canSelectKnowledge() ||
+          !Number.isSafeInteger(revision) || revision < 1 || revision > 1000000000))) return false
+    ++this.epoch
+    this.beautifyInstructionRevision = revision
+    this.clearContextApproval()
+    this.knowledgePlan()?.clearPlanSourceReview()
+    this.refresh()
+    return true
+  }
+
+  validInstructionPreview(data, revision = this.beautifyInstructionRevision) {
+    const row = data.room_instruction
+    if (revision === null) return row === undefined
+    return row?.revision_number === revision &&
+      row.scope === "low_trust_user_preference_not_evidence" &&
+      typeof row.text === "string" && row.text.trim().length > 0 &&
+      row.characters === Array.from(row.text).length && row.characters <= 1200 &&
+      new TextEncoder().encode(row.text).length <= 4800 &&
+      data.effective_plan?.provider_request?.request_metadata?.room_instructions_included === true
+  }
 
   historyPayload(ids = this.beautifyHistory) {
     return ids ? {selected_ids: [...ids]} : {}
@@ -434,7 +469,7 @@ export default class extends Controller {
         headers:{"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
         body:JSON.stringify({preview:{mode:"beautify", contextual:true, draft_text:draft,
           preset_id:options.preset, writing_language:options.language, writing_tone:options.tone,
-          ...this.knowledgePayload(), ...this.historyPayload(ids)}})
+          ...this.knowledgePayload(), ...this.historyPayload(ids), ...this.instructionPayload()}})
       })
       const data = await response.json()
       if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
@@ -481,7 +516,8 @@ export default class extends Controller {
   }
 
   validKnowledgePreview(data, draft, expected = this.beautifyKnowledge, history = this.beautifyHistory) {
-    if (!expected.length && !history) return data.knowledge_ids === undefined &&
+    if (!this.validInstructionPreview(data)) return false
+    if (!expected.length && !history && this.beautifyInstructionRevision === null) return data.knowledge_ids === undefined &&
       data.knowledge_sources === undefined && data.selected_ids === undefined
     const ids = data.source_ids, rows = data.sources
     if (data.mode !== "beautify" || data.draft_preview !== draft ||
@@ -517,7 +553,7 @@ export default class extends Controller {
         headers: {"Content-Type":"application/json","Accept":"application/json","X-CSRF-Token":csrf},
         body: JSON.stringify({preview: {mode:"beautify", contextual:true, draft_text:draft,
           preset_id:options.preset, writing_language:options.language, writing_tone:options.tone,
-          ...this.knowledgePayload(knowledge), ...this.historyPayload()}})
+          ...this.knowledgePayload(knowledge), ...this.historyPayload(), ...this.instructionPayload()}})
       })
       const data = await response.json()
       if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
@@ -539,6 +575,7 @@ export default class extends Controller {
     parent.replaceChildren()
     if (data.sources.length) plan.planReviewedSources(parent, data, plan.planCopyValue)
     plan.planReviewedKnowledge(parent, data, plan.planCopyValue)
+    if (data.room_instruction) plan.planReviewedInstruction(parent, data.room_instruction, plan.planCopyValue)
     parent.querySelectorAll("details").forEach(node => { node.open = true })
     parent.hidden = false
   }
@@ -547,7 +584,7 @@ export default class extends Controller {
     return approval && approval === this.contextApproval &&
       approval.contextual === contextual && approval.draft === draft &&
       approval.options === this.optionsKey(options) &&
-      (approval.knowledgeKey || "[[],null]") === this.knowledgeKey() && Date.now() < approval.expiresAt
+      (approval.knowledgeKey || "[[],null,null]") === this.knowledgeKey() && Date.now() < approval.expiresAt
   }
 
   ownReview(data, draft, options, startedAt, fromPlan = false) {
@@ -556,7 +593,7 @@ export default class extends Controller {
     const oneShot = plan?.one_shot_options
     if (data.mode !== "beautify" || data.draft_preview !== draft ||
         data.knowledge_ids !== undefined || data.knowledge_sources !== undefined ||
-        plan?.context?.policy !== "own_draft_only" ||
+        data.room_instruction !== undefined || plan?.context?.policy !== "own_draft_only" ||
         !Array.isArray(data.sources) || data.sources.length !== 0 ||
         !Array.isArray(data.source_ids) || data.source_ids.length !== 0 ||
         oneShot?.preset_id !== options.preset || oneShot.writing_language !== options.language ||
@@ -660,7 +697,8 @@ export default class extends Controller {
     const knowledge = this.beautifyKnowledge
     const history = this.beautifyHistory
     const knowledgeKey = this.knowledgeKey()
-    if ((knowledge.length || history) && !contextual) {
+    const instructionRevision = this.beautifyInstructionRevision
+    if ((knowledge.length || history || instructionRevision !== null) && !contextual) {
       this.clearContextApproval()
       this.panelTarget.hidden = false
       this.statusTarget.textContent = this.copyValue.contextStale
@@ -708,7 +746,7 @@ export default class extends Controller {
           body: JSON.stringify({preview: {mode:"beautify",
             ...(contextual ? {contextual:true} : {working_copy:true}), draft_text:original,
             preset_id:preset, writing_language:options.language, writing_tone:options.tone,
-            ...this.knowledgePayload(knowledge), ...this.historyPayload(history)}})
+            ...this.knowledgePayload(knowledge), ...this.historyPayload(history), ...this.instructionPayload(instructionRevision)}})
         })
         if (!response.ok) throw new Error("preview_failed")
         const plan = await response.json()
@@ -723,13 +761,13 @@ export default class extends Controller {
         }
         if (contextual) {
           if (plan.context_status !== "ready" || typeof plan.context_token !== "string" ||
-              !Array.isArray(plan.source_ids) || (!plan.source_ids.length && !knowledge.length) ||
+              !Array.isArray(plan.source_ids) || (!plan.source_ids.length && !knowledge.length && instructionRevision === null) ||
               !this.validKnowledgePreview(plan, original, knowledge)) throw new Error("invalid_preview")
           const review = readPreparedSpendReview(plan)
           this.contextApproval = {token:plan.context_token, review, draft:original, contextual:true,
             options:this.optionsKey(options), knowledgeKey, retry:isRetry,
             count:plan.source_ids.length + knowledge.length, expiresAt:startedAt+240000}
-          if (knowledge.length || history) this.showKnowledgeReview(plan)
+          if (knowledge.length || history || instructionRevision !== null) this.showKnowledgeReview(plan)
         } else {
           this.contextApproval = {...this.ownReview(plan, original, options, startedAt), retry:isRetry}
           this.showOwnReview(plan, options)
@@ -757,7 +795,7 @@ export default class extends Controller {
           writing_language: options.language, writing_tone: options.tone,
           request_id: approval.review.requestId, prepared_review_token: approval.review.token,
           ...(contextual ? {context_token: approval.token, ...this.knowledgePayload(knowledge),
-            ...this.historyPayload(history)} : {})
+            ...this.historyPayload(history), ...this.instructionPayload(instructionRevision)} : {})
         }})
       })
       if (!response.ok) throw new Error("request_failed")
@@ -781,6 +819,9 @@ export default class extends Controller {
           !knowledge.every((row, i) => refs[i] === "K" + row.id)) : refs !== undefined) {
         throw new Error("invalid_result")
       }
+      const actualInstructionRevision = result.generation_details?.instruction_revision
+      if (instructionRevision === null ? actualInstructionRevision !== undefined :
+          actualInstructionRevision !== instructionRevision) throw new Error("invalid_result")
       this.lastGenerated = {...options}
       this.generationDetails = result.generation_details ? Object.freeze({...result.generation_details}) : null
       this.costTarget.textContent = "$" + String(result.cost_usd ?? this.copyValue.unknown)
@@ -855,6 +896,7 @@ export default class extends Controller {
     this.submittingAi = false
     this.aiSubmission = null
     if (event.detail.success) {
+      this.beautifyInstructionRevision = null
       this.discard()
       this.bodyTarget.removeAttribute("data-manual-height")
       this.aiCustomHeight = false
