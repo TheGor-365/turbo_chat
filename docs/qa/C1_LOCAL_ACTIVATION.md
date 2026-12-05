@@ -2,6 +2,9 @@
 
 2026-12-06. Exact CI green code `aa4f161d4bbfef6213ad381a1a75698c97c5b613`; previous local `4e9af35425abd43a3d8c969b3dc5e83782521b7d`. [CURRENT](../release_control/CURRENT.md) and completed [preflight](C1_LOCAL_PREFLIGHT.md). Inventory complete; only QA web/db/redis observed. This block is an explicit owner decision to stop/start only QA web, fetch/switch the existing detached QA source, create a private database dump, run the single additive Knowledge migration and rebuild assets using the existing image and exact private Compose config. No provider calls or Send, no new image/dependency installation, no production, no main, no data deletion. Legacy file is nonempty and all paid requests remain blocked. Close local browser tabs before executing. If any guard fails, stop and return output; if web was stopped, leave it stopped until reviewed; do not auto-rollback migrations or restart unknown services.
 
+## Retry correction — 2026-12-06
+Owner attempt failed in `docker compose config --format json` before the Web stop, checkout, dump or migration: required `QA_REVIEW` not exported. Restore it inside this block from the verified canonical checkout and compare against the existing `/app` bind mount. No private configuration changes or weakened parity guards. Retry the corrected block only; do not use the old revision. The new interpolation fix still needs local verification.
+
 ```bash
 bash <<'BASH'
 set -euo pipefail
@@ -15,6 +18,11 @@ cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
 test "$(git rev-parse HEAD)" = "$old"
 test -z "$(git status --porcelain)"
 test "$(docker ps --format '{{.ID}}' | sort)" = "$(printf '%s\n' "$web" "$db" "$redis" | sort)"
+# Private Compose uses ${QA_REVIEW:?required} for its /app bind mount.
+# Reconstruct the nonsecret variable from the already verified QA checkout.
+export QA_REVIEW="$(pwd -P)"
+test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$QA_REVIEW"
+echo QA_REVIEW_BIND_VERIFIED
 compose=(docker compose --project-directory "$qa" -p turbo-chat-p4-qa)
 for file in compose.yaml compose.clone.yaml compose.ai-live.yaml compose.security.yaml compose.sec02.yaml; do
   test -f "$qa/$file"
@@ -34,7 +42,10 @@ for role, item in containers.items():
     require(item['State']['Running'] and labels.get('com.docker.compose.project') == 'turbo-chat-p4-qa' and labels.get('com.docker.compose.service') == role, 'QA container identity '+role)
 w=containers['web']
 require(w['Config']['Image']=='turbo-chat-p4-qa-web:sec02-044becf', 'QA image')
-config=json.loads(subprocess.check_output(cmd+['config','--format','json']))
+try:
+    config=json.loads(subprocess.check_output(cmd+['config','--format','json']))
+except subprocess.CalledProcessError:
+    raise SystemExit('STOP: QA Compose interpolation/config failed before any stop or migration')
 require(config.get('name')=='turbo-chat-p4-qa', 'resolved project')
 s=config['services']['web']
 require(s.get('image')==w['Config']['Image'], 'resolved image')
@@ -110,7 +121,10 @@ QA
 test -z "$(git status --porcelain)"
 docker start "$web" >/dev/null
 for i in $(seq 1 30); do
-  if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3001/up; then break; fi
+  if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3001/up
+  then
+    break
+  fi
   sleep 2
 done
 test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
