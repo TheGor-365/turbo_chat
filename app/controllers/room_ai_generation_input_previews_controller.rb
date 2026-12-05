@@ -41,7 +41,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     end
     allowed = mode == "answer" ?
       %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides knowledge_ids] :
-      %w[draft_text mode preset_id writing_language writing_tone contextual working_copy target_locale knowledge_ids]
+      %w[draft_text mode preset_id writing_language writing_tone contextual working_copy target_locale knowledge_ids selected_ids]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
     draft = raw[:draft_text]
@@ -77,6 +77,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
           raw[:reply_target_id].positive?
       end
     else
+      if raw.key?(:selected_ids)
+        return head :unprocessable_entity unless raw[:contextual] == true &&
+          AiWorkspace::KnowledgeAssets.valid_ids?(raw[:selected_ids])
+      end
       if raw.key?(:knowledge_ids)
         return head :unprocessable_entity unless raw[:contextual] == true &&
           AiWorkspace::KnowledgeAssets.valid_ids?(raw[:knowledge_ids])
@@ -103,7 +107,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     if raw.key?(:contextual)
       return head :unprocessable_entity unless mode == "beautify" && raw[:contextual] == true
       return head :service_unavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
-      return render_contextual_preview(request, knowledge_ids: raw[:knowledge_ids])
+      return render_contextual_preview(request, knowledge_ids: raw[:knowledge_ids], selected_ids: raw[:selected_ids])
     end
     personal_revision = AiWorkspace::PersonalEnablement.authorize!(actor: current_user).revision
     access = AiWorkspace::RoomContextAccess::Independent.new
@@ -260,10 +264,11 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
 
   private
 
-  def render_contextual_preview(request, knowledge_ids: nil)
+  def render_contextual_preview(request, knowledge_ids: nil, selected_ids: nil)
     plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
     service = AiWorkspace::ContextualDraftPreflight.new
-    snapshot = service.prepare(actor: current_user, room: @room, prepared: plan.prepared, knowledge_ids: knowledge_ids)
+    snapshot = service.prepare(actor: current_user, room: @room, prepared: plan.prepared,
+      knowledge_ids: knowledge_ids, selected_ids: selected_ids)
     bundle = snapshot.bundle
     token = snapshot.input ? service.issue_token(snapshot: snapshot, actor: current_user, room: @room) : nil
     service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
@@ -298,7 +303,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
       provider_called: false, budget_reserved: false, message_sent: false,
       automatic_send_active: false
-    }.merge(snapshot.knowledge ? {
+    }.merge(snapshot.selected_ids ? { selected_ids: snapshot.selected_ids } : {})
+      .merge(snapshot.knowledge ? {
       knowledge_ids: snapshot.knowledge.receipt.fetch("ids"),
       knowledge_sources: JSON.parse(snapshot.input.fetch(:user_content)).fetch("knowledge_sources"),
       knowledge_limits: { combined_max_characters: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,

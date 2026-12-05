@@ -43,6 +43,21 @@ module AiWorkspace
     # current authorization and whole-body DLP; never substitute other rows.
     # Only the selected rows are scanned. No provider, budget or Send.
     def build_selected(room:, actor:, selected_ids:, hint: nil)
+      select_exact(room: room, actor: actor, selected_ids: selected_ids, hint: hint, require_incoming: true)
+    end
+
+    # Editing an unsent draft does not require a reply target. Own history
+    # still requires the author's individual grant; no new access path.
+    def build_selected_for_draft(room:, actor:, selected_ids:, draft_text:)
+      checked = Preprocessors::Text.call(draft_text)
+      raise Errors::InvalidSelection, "Sensitive draft data." if checked.warnings.any?
+      select_exact(room: room, actor: actor, selected_ids: selected_ids, hint: nil,
+        require_incoming: false, draft_terms: ContextRelevanceV2.terms(checked.text))
+    end
+
+    private
+
+    def select_exact(room:, actor:, selected_ids:, hint:, require_incoming:, draft_terms: nil)
       unless selected_ids.is_a?(Array) &&
           selected_ids.size.between?(1, MAX_MESSAGES) &&
           selected_ids.all? { |id| id.instance_of?(Integer) && id.positive? } &&
@@ -50,13 +65,12 @@ module AiWorkspace
         raise Errors::InvalidSelection, "Invalid historical source selection."
       end
       ActiveRecord::Base.uncached do
-        build_selected_uncached(room: room, actor: actor, selected_ids: selected_ids, hint: hint)
+        build_selected_uncached(room: room, actor: actor, selected_ids: selected_ids, hint: hint,
+          require_incoming: require_incoming, draft_terms: draft_terms)
       end
     end
 
-    private
-
-    def build_selected_uncached(room:, actor:, selected_ids:, hint:)
+    def build_selected_uncached(room:, actor:, selected_ids:, hint:, require_incoming:, draft_terms:)
       @access.authorize!(room: room, actor: actor)
       member_ids = room.participants.distinct.pluck(:user_id).sort
       raise Errors::Unauthorized unless member_ids.include?(actor.id)
@@ -74,7 +88,7 @@ module AiWorkspace
         items.sort_by { |item| [item[:at], item[:id]] }
       end
       items = read.call
-      unless items.any? { |item| item[:user_id] != actor.id }
+      if require_incoming && items.none? { |item| item[:user_id] != actor.id }
         raise Errors::InvalidSelection, "Select at least one incoming message."
       end
       # Give each explicitly selected source a share of the unchanged local
@@ -82,7 +96,7 @@ module AiWorkspace
       priority = items.map { |item| [item, "explicit_history_selection"] }
       packed = ContextTextPacking.pack(priority: priority, max_rows: MAX_MESSAGES,
         max_chars: MAX_CONTEXT_CHARS, initial_chars: MAX_CONTEXT_CHARS / items.size,
-        terms: ContextRelevanceV2.terms(note))
+        terms: draft_terms || ContextRelevanceV2.terms(note))
       reasons = {}
       rows = packed.map do |item, reason, excerpt|
         reasons[item[:id]] = reason

@@ -192,7 +192,7 @@ module AiWorkspace
         digest = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
           JSON.generate(["prepared-spend-contextual-draft/v1", transport.fetch(:body),
             transport.fetch(:request_envelope),
-            prepared.preset_snapshot, snapshot.grant_fingerprint, sources]))
+            prepared.preset_snapshot, snapshot.grant_fingerprint, snapshot.selected_ids, sources]))
         {
           "version" => VERSION, "scope" => "contextual_draft",
           "actor_id" => actor.id, "room_id" => room.id,

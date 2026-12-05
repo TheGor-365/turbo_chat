@@ -198,4 +198,55 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "exact old draft history binds free preview dispatch and Send without automatic fallback" do
+    older = @room.messages.create!(user: @bob, body: "Staging only; production release is excluded.",
+      created_at: 2.days.ago)
+    with_fake_transport do |calls, path|
+      assert_no_difference "Message.count" do
+        post room_ai_generation_input_preview_path(@room), params: {preview: {
+          mode: "beautify", contextual: true, draft_text: @draft, preset_id: "polish_clarity",
+          selected_ids: [older.id]
+        }}, as: :json
+        assert_response :success
+        plan = response.parsed_body
+        assert_equal [older.id], plan.fetch("selected_ids")
+        assert_equal [older.id], plan.fetch("source_ids")
+        assert_equal older.body, plan.fetch("sources").sole.fetch("text")
+        assert_not_includes response.body, @source.body
+        assert_empty calls
+        assert_not File.exist?(path)
+        generate(plan)
+        assert_response :unprocessable_entity
+        assert_empty calls
+        assert_not File.exist?(path)
+        generate(plan, selected_ids: [older.id])
+        assert_response :success
+        result = response.parsed_body
+        assert_equal [older.id], result.fetch("source_ids")
+        assert_equal [[@draft, [older.id], @room.id, @alice.id]], calls
+        proof = {token: result.fetch("provenance_token"), actor: @alice, room: @room,
+          source_text: result.fetch("text")}
+        assert AiWorkspace::DraftProvenance.valid?(**proof)
+        older.update!(body: "Staging only; release decision pending.")
+        refute AiWorkspace::DraftProvenance.valid?(**proof)
+      end
+    end
+  end
+
+  test "raw selected history is rejected outside contextual edit or with malformed ids" do
+    with_fake_transport do |calls, path|
+      base = {mode: "beautify", draft_text: @draft, preset_id: "polish_clarity"}
+      [base.merge(selected_ids: [@source.id]),
+        base.merge(contextual: true, selected_ids: []),
+        base.merge(contextual: true, selected_ids: [@source.id.to_s]),
+        base.merge(contextual: true, selected_ids: [@source.id, @source.id]),
+        base.merge(contextual: true, selected_ids: nil)].each do |input|
+        post room_ai_generation_input_preview_path(@room), params: {preview: input}, as: :json
+        assert_response :unprocessable_entity
+      end
+      assert_empty calls
+      assert_not File.exist?(path)
+    end
+  end
+
 end

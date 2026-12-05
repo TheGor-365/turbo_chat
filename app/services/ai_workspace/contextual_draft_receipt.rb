@@ -19,6 +19,7 @@ module AiWorkspace
         room.reload
         policy = ContextAuthorPolicy.new
         fingerprint = policy.fingerprint(room: room, actor: actor)
+        members = membership_versions(room)
         allowed = policy.resolve(room: room, actor: actor).allowed_author_ids
         messages = room.messages.where(id: source_ids, user_id: allowed).index_by(&:id)
         raise Errors::InvalidSelection, "Context source unavailable." unless messages.size == source_ids.size
@@ -29,10 +30,11 @@ module AiWorkspace
           [id, message.user_id, message.updated_at.utc.iso8601(6), checked.text]
         end
         raise Errors::InvalidSelection, "Context permissions changed." unless
-          policy.fingerprint(room: room.reload, actor: actor) == fingerprint
+          policy.fingerprint(room: room.reload, actor: actor) == fingerprint &&
+          membership_versions(room) == members
         digest = OpenSSL::HMAC.hexdigest("SHA256",
           Rails.application.key_generator.generate_key("contextual-draft-receipt-v1", 32),
-          JSON.generate([room.id, actor.id, fingerprint, versions]))
+          JSON.generate([room.id, actor.id, fingerprint, members, versions]))
         { "source_ids" => source_ids.dup.freeze, "fingerprint" => digest.freeze }
           .merge(knowledge_receipt ? { "knowledge" => knowledge_receipt } : {}).freeze
       end
@@ -61,6 +63,12 @@ module AiWorkspace
       ActiveRecord::RecordNotFound
       false
     end
+
+    def self.membership_versions(room)
+      room.participants.order(:id).pluck(:id, :user_id, :created_at)
+        .map { |id, user_id, time| [id, user_id, time.utc.iso8601(6)] }
+    end
+    private_class_method :membership_versions
 
     def self.valid_ids?(ids)
       ids.is_a?(Array) && ids.size.between?(1, ReplyContextBuilder::MAX_MESSAGES) &&

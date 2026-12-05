@@ -20,6 +20,10 @@ class RoomAiDraftsController < ApplicationController
         (!envelope[:context_token].is_a?(String) || envelope[:context_token].blank?)
       raise AiWorkspace::Errors::InvalidSelection, "Invalid context preview token."
     end
+    if envelope.key?(:selected_ids)
+      raise AiWorkspace::Errors::InvalidSelection unless envelope.key?(:context_token) &&
+        AiWorkspace::KnowledgeAssets.valid_ids?(envelope[:selected_ids])
+    end
     if envelope.key?(:knowledge_ids)
       raise AiWorkspace::Errors::InvalidSelection unless envelope.key?(:context_token) &&
         AiWorkspace::KnowledgeAssets.valid_ids?(envelope[:knowledge_ids])
@@ -40,7 +44,7 @@ class RoomAiDraftsController < ApplicationController
         approved_preview: true)
       context_snapshot = AiWorkspace::ContextualDraftPreflight.new.verify_token!(
         token: draft[:context_token], actor: current_user, room: room, prepared: prepared,
-        knowledge_ids: envelope[:knowledge_ids])
+        knowledge_ids: envelope[:knowledge_ids], selected_ids: envelope[:selected_ids])
     end
     result = AiWorkspace::ManualDraftGeneration.new.call(
       actor: current_user, room: room, draft_text: draft[:text],

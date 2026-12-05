@@ -66,7 +66,8 @@ module AiWorkspace
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
           prepared.target_locale, prepared.writing_language, prepared.writing_tone,
-          context_snapshot&.input, context_snapshot&.grant_fingerprint] +
+          context_snapshot&.input, context_snapshot&.grant_fingerprint,
+          context_snapshot&.selected_ids] +
           (context_snapshot&.knowledge ? [context_snapshot.knowledge.receipt] : [])))
       durable = @ledger.is_a?(PostgresUsageLedger)
       reservation = if durable

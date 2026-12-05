@@ -77,4 +77,52 @@ class AiWorkspaceContextualDraftPreflightTest < ActiveSupport::TestCase
     end
   end
 
+  test "explicit draft history uses exact authorized old and own messages without requiring a reply target" do
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @alice).grant!
+    old = @room.messages.create!(user: @alice, body: "Staging deployment is excluded; written approval required.",
+      created_at: 2.days.ago)
+    other = @room.messages.create!(user: @bob, body: "Unrelated invoice discussion.")
+    assert_not_includes prepare.bundle.source_ids, old.id
+    snapshot = @service.prepare(actor: @alice, room: @room, prepared: @prepared,
+      selected_ids: [old.id])
+    assert_equal [old.id], snapshot.selected_ids
+    assert_equal [old.id], snapshot.bundle.source_ids
+    assert_equal "you", snapshot.bundle.rows.sole.speaker
+    assert_equal old.body, JSON.parse(snapshot.input.fetch(:user_content)).fetch("excerpts").sole.fetch("text")
+    assert_equal snapshot, revalidate(snapshot)
+    token = @service.issue_token(snapshot: snapshot, actor: @alice, room: @room)
+    assert_equal snapshot, @service.verify_token!(token: token, actor: @alice, room: @room,
+      prepared: @prepared, selected_ids: [old.id])
+    [nil, [other.id], [old.id, other.id]].each do |ids|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        @service.verify_token!(token: token, actor: @alice, room: @room,
+          prepared: @prepared, selected_ids: ids)
+      end
+    end
+    old.update!(body: "Staging deployment is now proposed; written approval still required.")
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { revalidate(snapshot) }
+    current = @service.prepare(actor: @alice, room: @room, prepared: @prepared, selected_ids: [old.id])
+    @room.participants.find_by!(user: @alice).destroy!
+    @room.participants.create!(user: @alice)
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { revalidate(current) }
+  end
+
+  test "explicit draft history never substitutes invalid withheld unsafe or foreign sources" do
+    own = @room.messages.create!(user: @alice, body: "Private scope note.")
+    unsafe = @room.messages.create!(user: @bob, body: "Contact unsafe@example.test.")
+    foreign_room = Room.create!(name: "Other context")
+    foreign_room.joinables.create!(user: @bob)
+    foreign = foreign_room.messages.create!(user: @bob, body: "Unrelated scope.")
+    [[], [@source.id.to_s], [@source.id, @source.id], [@source.id, own.id],
+      [@source.id, unsafe.id], [@source.id, foreign.id], [@source.id, 99_999_999]].each do |ids|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        @service.prepare(actor: @alice, room: @room, prepared: @prepared, selected_ids: ids)
+      end
+    end
+    @grant.revoke!
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      @service.prepare(actor: @alice, room: @room, prepared: @prepared, selected_ids: [@source.id])
+    end
+  end
+
 end
