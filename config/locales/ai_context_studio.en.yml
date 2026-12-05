@@ -128,3 +128,4 @@ en:
       instructionChecking: "Checking with a free preview…"
       instructionFailed: "Not applied. Reload and review the current revision; the previous choice was kept."
       instructionRetry: "Reload instructions"
+      selectionEmpty: "No eligible messages in this selection. Nothing was applied."

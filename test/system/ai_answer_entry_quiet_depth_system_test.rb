@@ -479,6 +479,39 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_field "chat-text", with: ""
   end
 
+  test "Context Studio author scope uses permitted older messages beyond the visible page for Answer" do
+    save_instruction
+    grant_all
+    older = @room.messages.first
+    26.times do |index|
+      @room.messages.create!(user: @alice,
+        body: "Staging checklist item #{index + 1}: approval pending; no production commitment.")
+    end
+    recent = @room.messages.create!(user: @bob,
+      body: "Confirm both Rails signup validation cases before accepting the USD 1,200 estimate.")
+    open_room
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      open_context_via_workspace
+      assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}']", wait: 10
+      assert_no_selector ".sd-ai-context-message__switch[data-id='#{older.id}']"
+      find(".sd-ai-context-studio__scope[data-scope='answer']").click
+      find(".sd-ai-context-studio__preset[data-preset='author']").click
+      click_button "Apply selection"
+      assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to AI Answer", wait: 10
+      find(".sd-ai-context-studio__close").click
+      open_plan_via_workspace
+      within "[data-plan-reviewed-sources]" do
+        assert_selector "[data-source-ref='M#{older.id}'] .sd-ai-plan-source__exact",
+          text: older.body, exact_text: true, wait: 10
+        assert_selector "[data-source-ref='M#{recent.id}'] .sd-ai-plan-source__exact",
+          text: recent.body, exact_text: true
+        assert_selector ".sd-ai-plan-source", count: 2
+        assert_selector ".sd-ai-plan-source--target[data-source-ref='M#{recent.id}']"
+      end
+      assert_field "chat-text", with: ""
+    end
+  end
+
   test "Context Studio autosaves distinct shared and Answer selections and restores only drafts" do
     save_instruction
     grant_all

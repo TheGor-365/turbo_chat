@@ -151,6 +151,7 @@ class RoomAiContextMessagesControllerTest < ActionDispatch::IntegrationTest
     peer = @room.messages.create!(user: @bob, body: "Confirm the checkout acceptance criteria.")
     sensitive = @room.messages.create!(user: @bob, body: "My password is sk-proj-1234567890123456789")
     other = Room.create!(name: "Other inventory selection scope")
+    other.joinables.create!(user: @alice)
     foreign = other.messages.create!(user: @alice, body: "Other room source")
     sign_in @alice
     post @path, as: :json

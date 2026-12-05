@@ -1127,7 +1127,55 @@ export default class extends Controller {
       this.element, "ai-answer-entry")
   }
 
-  async applyBeautify(cfg, accept) {
+  // The inventory resolves author/complement over the complete eligible
+  // snapshot, not the rendered page or the automatic model subset.
+  // Its IDs confer no model authorization; the caller must use exact Preview.
+  async resolveExactSelection(cfg, snapshot, accept) {
+    if (["last", "single", "custom"].includes(cfg.kind)) {
+      if (!cfg.included.length) throw new Error("selectionEmpty")
+      if (cfg.included.length > 16) throw new Error("notBounded")
+      return {ids: [...cfg.included]}
+    }
+    const selection = {snapshot_fingerprint: snapshot.snapshot_fingerprint}
+    if (cfg.kind === "author") {
+      selection.kind = "author"
+      selection.author_id = cfg.authorId
+    } else if (cfg.kind === "all" && cfg.excluded.length) {
+      selection.kind = "all_except"
+      selection.excluded_ids = cfg.excluded
+    } else throw new Error("stale")
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+    if (!csrf || !accept()) throw new Error("stale")
+    const response = await fetch(this.urlValue, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf},
+      body: JSON.stringify({selection})
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!accept()) throw new Error("stale")
+    if (!response.ok) throw new Error(data.error === "selection_exceeds_capacity" ?
+      "notBounded" : data.error === "selection_empty" ? "selectionEmpty" : "stale")
+    const ids = data.selected_ids
+    if (data.version !== 1 || data.room_id !== this.roomIdValue ||
+        data.state !== "local_selection_only" || data.snapshot_fingerprint !== selection.snapshot_fingerprint ||
+        data.model_receives_full_history !== false || data.max_sources !== 16 ||
+        !Array.isArray(ids) || !ids.length || ids.length > 16 ||
+        data.selected_count !== ids.length || new Set(ids).size !== ids.length ||
+        !ids.every(id => Number.isSafeInteger(id) && id > 0) ||
+        typeof data.has_incoming !== "boolean" ||
+        ["messages", "sources", "source_token", "context_token", "prepared_review_token", "prepared_request_id"]
+          .some(key => Object.hasOwn(data, key))) throw new Error("stale")
+    if (cfg.kind === "all" && ids.some(id => cfg.excluded.includes(id))) throw new Error("stale")
+    return {ids, hasIncoming: data.has_incoming}
+  }
+
+  selectionFailure(error) {
+    return error.message === "notBounded" ? this.copyValue.boundedLimit :
+      error.message === "selectionEmpty" ? this.copyValue.selectionEmpty :
+      error.message === "noIncoming" ? this.copyValue.noIncoming : this.copyValue.unavailable
+  }
+
+  async applyBeautify(cfg, accept, snapshot) {
     const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
     if (!quick?.canSelectKnowledge()) {
       this.noticeTarget.textContent = this.copyValue.beautifyUnavailable
@@ -1139,12 +1187,15 @@ export default class extends Controller {
     try {
       let ok
       if (cfg.kind === "all" && !cfg.excluded.length) ok = quick.clearHistorySelection(accept)
-      else if (["last", "single", "custom"].includes(cfg.kind) &&
-          cfg.included.length && cfg.included.length <= 16) {
-        ok = await quick.applyHistorySelection(cfg.included, accept)
-      } else {
-        this.noticeTarget.textContent = this.copyValue.boundedLimit
-        return
+      else {
+        const key = quick.knowledgeKey(), options = quick.optionsKey()
+        const draft = this.answer().editor().value
+        const current = () => accept() && quick.canSelectKnowledge() &&
+          quick.knowledgeKey() === key && quick.optionsKey() === options &&
+          this.answer().editor().value === draft
+        const {ids} = await this.resolveExactSelection(cfg, snapshot, current)
+        if (!current()) return
+        ok = await quick.applyHistorySelection(ids, current)
       }
       if (!accept()) return
       if (!ok) throw new Error("stale")
@@ -1156,8 +1207,8 @@ export default class extends Controller {
       this.noticeTarget.textContent = (cfg.kind === "all" && !cfg.excluded.length ?
         this.copyValue.beautifyAutomatic : this.copyValue.appliedBeautifyBounded) +
         (stored ? "" : " " + this.copyValue.storageFailed)
-    } catch (_) {
-      if (accept()) this.noticeTarget.textContent = this.copyValue.unavailable
+    } catch (error) {
+      if (accept()) this.noticeTarget.textContent = this.selectionFailure(error)
     } finally {
       this.applying = false
       if (this.element.isConnected) this.applyTarget.disabled = !this.snapshot || this.loading
@@ -1171,14 +1222,16 @@ export default class extends Controller {
     const snapshot = this.snapshot
     const serial = this.serial
     const configKey = JSON.stringify(cfg)
+    const draft = this.answer()?.editor().value
+    const mode = draft?.trim() ? "beautify" : "answer"
     const accept = () => this.element.isConnected && this.dialogTarget.open &&
       this.serial === serial && this.snapshot === snapshot &&
-      this.activeScope === scope && JSON.stringify(this.current()) === configKey
-    const mode = this.answer()?.editor().value.trim() ? "beautify" : "answer"
+      this.activeScope === scope && JSON.stringify(this.current()) === configKey &&
+      this.answer()?.editor().value === draft
     const target = this.activeScope === "shared" ?
       (!this.overrides[mode] ? mode : "none") : this.activeScope
     if (target === "beautify") {
-      await this.applyBeautify(cfg, accept)
+      await this.applyBeautify(cfg, accept, snapshot)
       return
     }
     // Modes not yet wired to the common input contract are explicitly local
@@ -1202,30 +1255,15 @@ export default class extends Controller {
     try {
       if (cfg.kind === "all" && cfg.excluded.length === 0) {
         if (!await answer.clearContextSelection(accept)) throw new Error("stale")
-      } else if (["last", "single", "custom"].includes(cfg.kind)) {
-        const ids = cfg.included
-        if (!ids.length) throw new Error("noIncoming")
-        if (ids.length > 16) throw new Error("notBounded")
-        // IDs alone authorize nothing. Server resolves the incoming target
-        // across the exact selection and returns a new signed preview.
-        if (!await answer.applyContextSelection({ids,
-          goalRevision: answer.goal.current_revision}, accept)) throw new Error("stale")
       } else {
-        if (cfg.kind === "author") throw new Error("notBounded")
-        // All-except keeps the original bounded automatic subset semantics.
-        if (!await answer.reloadPlan(null, {allowClosed: true, defaultContext: true, accept})) {
-          throw new Error("stale")
-        }
-        const rows = (answer.planFullSources || []).filter(row =>
-          !cfg.excluded.includes(Number(row.ref.slice(1))))
-        const incoming = rows.filter(row => row.speaker !== "you")
-        if (!incoming.length) throw new Error("noIncoming")
-        const ids = rows.map(row => Number(row.ref.slice(1)))
-        const targetId = Number(incoming[incoming.length - 1].ref.slice(1))
-        if (!await answer.applyContextSelection({
-          sourceToken: answer.planSourceToken, ids, targetId,
-          goalRevision: answer.goal.current_revision
-        }, accept)) throw new Error("stale")
+        const goalRevision = answer.goal.current_revision
+        const current = () => accept() && answer.goal?.current_revision === goalRevision && answer.access?.ready
+        const {ids, hasIncoming} = await this.resolveExactSelection(cfg, snapshot, current)
+        if (!current()) return
+        if (hasIncoming === false) throw new Error("noIncoming")
+        // Server independently resolves the incoming target across the exact
+        // IDs and returns a fresh signed preview. No automatic subset token.
+        if (!await answer.applyContextSelection({ids, goalRevision}, current)) throw new Error("stale")
       }
       if (!accept()) return
       this.appliedAnswer = JSON.stringify(cfg)
@@ -1237,9 +1275,7 @@ export default class extends Controller {
         (stored ? "" : " " + this.copyValue.storageFailed)
     } catch (error) {
       if (!accept()) return
-      this.noticeTarget.textContent = error.message === "notBounded" ?
-        this.copyValue.boundedLimit : error.message === "noIncoming" ?
-          this.copyValue.noIncoming : this.copyValue.unavailable
+      this.noticeTarget.textContent = this.selectionFailure(error)
     } finally {
       this.applying = false
       if (this.element.isConnected) {

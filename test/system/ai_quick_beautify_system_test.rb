@@ -791,6 +791,58 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Context Studio author and complement scopes prepare exact Beautify sources without spend" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    older = room.messages.create!(user: peer, body: "Checkout: two staging cases only; production and USD 1,200 are not approved.")
+    excluded = room.messages.create!(user: actor, body: "Unrelated invoice discussion; no agreed payment.")
+    recent = room.messages.create!(user: peer, body: "Confirm both checkout validation cases before discussing delivery.")
+    original = "Please confirm both checkout cases before agreeing to delivery."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        mock_beautify("Please confirm both checkout cases before we agree to delivery.")
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{excluded.id}']", wait: 10
+          find("[data-scope='beautify']").click
+          find(".sd-ai-context-message__switch[data-id='#{excluded.id}']").click
+          click_button "Apply selection"
+          assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
+          find(".sd-ai-context-studio__close").click
+          find(".sd-next-generation-options").click
+          assert_selector "#sd-ai-effective-plan [data-plan-reviewed-sources]", wait: 10
+          within "#sd-ai-effective-plan [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}']"
+            assert_selector "[data-source-ref='M#{recent.id}']"
+            assert_no_selector "[data-source-ref='M#{excluded.id}']"
+          end
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}']", wait: 10
+          find(".sd-ai-context-studio__preset[data-preset='author']").click
+          click_button "Apply selection"
+          assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
+          find(".sd-ai-context-studio__close").click
+          beautify(confirm_own: false)
+          within "[data-quick-reviewed-knowledge] [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}'] .sd-ai-plan-source__exact", text: older.body, exact_text: true
+            assert_selector "[data-source-ref='M#{recent.id}'] .sd-ai-plan-source__exact", text: recent.body, exact_text: true
+            assert_no_selector "[data-source-ref='M#{excluded.id}']"
+          end
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          assert_field "chat-text", with: original
+        end
+      end
+    end
+  end
+
   test "Context Studio hands off the saved Beautify instruction revision without spend and rejects stale selection" do
     actor, peer = users(:one), users(:two)
     [actor, peer].each do |author|

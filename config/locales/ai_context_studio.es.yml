@@ -128,3 +128,4 @@ es:
       instructionChecking: "Comprobando con una vista previa gratuita…"
       instructionFailed: "No se aplicó. Recarga y revisa la versión actual; se conservó la selección anterior."
       instructionRetry: "Recargar instrucciones"
+      selectionEmpty: "No hay mensajes autorizados en esta selección. No se aplicaron cambios."
