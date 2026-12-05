@@ -43,7 +43,8 @@ module AiWorkspace
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
         raise Errors::InvalidSelection, "No relevant authorized context." unless context_snapshot.input
         context_receipt = ContextualDraftReceipt.capture!(actor: actor, room: room,
-          source_ids: context_snapshot.bundle.source_ids, knowledge_receipt: context_snapshot.knowledge&.receipt)
+          source_ids: context_snapshot.bundle.source_ids, knowledge_receipt: context_snapshot.knowledge&.receipt,
+          instruction_revision: context_snapshot.room_instruction&.revision_number)
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
@@ -68,7 +69,9 @@ module AiWorkspace
           prepared.target_locale, prepared.writing_language, prepared.writing_tone,
           context_snapshot&.input, context_snapshot&.grant_fingerprint,
           context_snapshot&.selected_ids] +
-          (context_snapshot&.knowledge ? [context_snapshot.knowledge.receipt] : [])))
+          (context_snapshot&.knowledge ? [context_snapshot.knowledge.receipt] : []) +
+          (context_snapshot&.room_instruction ? [[context_snapshot.room_instruction.revision_number,
+            context_snapshot.room_instruction.sha256]] : [])))
       durable = @ledger.is_a?(PostgresUsageLedger)
       reservation = if durable
         @ledger.reserve!(actor: actor, room: room, request_id: request_id,
@@ -100,7 +103,8 @@ module AiWorkspace
       output = if context_snapshot
         provider.generate_contextual_draft!(prepared, bundle: context_snapshot.bundle,
           room_id: room.id, actor_id: actor.id,
-          **(context_snapshot.knowledge ? { knowledge: context_snapshot.knowledge } : {}))
+          **(context_snapshot.knowledge ? { knowledge: context_snapshot.knowledge } : {}),
+          **(context_snapshot.room_instruction ? { room_instruction: context_snapshot.room_instruction } : {}))
       else
         provider.generate!(prepared)
       end
@@ -133,6 +137,8 @@ module AiWorkspace
           request_metadata: output.request_metadata
         }.merge(context_snapshot&.knowledge ? {
           knowledge_refs: context_snapshot.knowledge.rows.map(&:ref).freeze
+        } : {}).merge(context_snapshot&.room_instruction ? {
+          instruction_revision: context_snapshot.room_instruction.revision_number
         } : {}).freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable => error
       if Rails.env.development? && reservation

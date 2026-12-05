@@ -249,4 +249,95 @@ class ContextualDraftHttpTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "explicit room instruction revision binds contextual preview transport and Send without copying instructions into receipt" do
+    instruction = @room.ai_instruction_revisions.create!(editor: @alice, revision_number: 1,
+      content: "Purpose: clarify staging scope. Preserve pending approval and do not propose a fee.")
+    calls = []
+    fake = Object.new
+    fake.define_singleton_method(:generate_contextual_draft!) do |prepared, bundle:, room_id:, actor_id:, room_instruction:|
+      transport = AiWorkspace::Providers::XaiResponses.compile_contextual_draft(prepared,
+        bundle: bundle, room_id: room_id, actor_id: actor_id, room_instruction: room_instruction)
+      calls << [JSON.parse(transport.fetch(:body)), transport.fetch(:request_metadata)]
+      AiWorkspace::Providers::XaiResponses::Result.new(text: "Please confirm the staging scope.",
+        model: "grok-4.3", cost_in_usd_ticks: 500_000)
+    end
+    generation = AiWorkspace::ManualDraftGeneration.new(provider_factory: ->(_key) { fake })
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        AiWorkspace::ManualDraftGeneration.stub(:new, -> { generation }) do
+          ENV.stub(:fetch, "xai-test-only-no-network") do
+            text = "staging scope confirm."
+            plan = nil
+            assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+              post room_ai_generation_input_preview_path(@room), params: {preview: {
+                mode: "beautify", contextual: true, draft_text: text, preset_id: "polish_clarity",
+                instruction_revision: 1
+              }}, as: :json
+              assert_response :success
+              plan = response.parsed_body
+              assert_equal "ready", plan.fetch("context_status")
+              assert_empty plan.fetch("source_ids")
+              assert_equal instruction.content, plan.dig("room_instruction", "text")
+              assert_equal 1, plan.dig("room_instruction", "revision_number")
+              assert_empty calls
+              generate(plan, text)
+              assert_response :unprocessable_entity
+              assert_empty calls
+            end
+            assert_difference "AiUsageReservation.count", 1 do
+              assert_no_difference "Message.count" do
+                generate(plan, text, instruction_revision: 1)
+                assert_response :success
+              end
+            end
+            result = response.parsed_body
+            wire, metadata = calls.sole
+            assert_equal true, metadata.fetch(:room_instructions_included)
+            assert_not_includes wire.fetch("input").first.fetch("content"), instruction.content
+            assert_equal instruction.content, JSON.parse(wire.fetch("input").last.fetch("content")).dig("room_instruction", "text")
+            assert_equal 1, result.dig("generation_details", "instruction_revision")
+            assert_not_includes response.body, instruction.content
+            assert_equal "settled", AiUsageReservation.sole.state
+            proof = {token: result.fetch("provenance_token"), actor: @alice, room: @room, source_text: result.fetch("text")}
+            assert AiWorkspace::DraftProvenance.valid?(**proof)
+            @room.ai_instruction_revisions.create!(editor: @bob, revision_number: 2,
+              content: "Purpose revised: review quantity only. Staging remains unapproved.")
+            refute AiWorkspace::DraftProvenance.valid?(**proof)
+            assert_no_difference "Message.count" do
+              post room_messages_path(@room), params: {message: {
+                body: "Never silently send fallback", send_variant: "ai", ai_body: result.fetch("text"),
+                ai_source: result.fetch("text"), ai_proof: result.fetch("provenance_token")
+              }}, headers: {"Accept" => "text/vnd.turbo-stream.html"}
+              assert_response :unprocessable_entity
+            end
+          end
+        end
+      end
+    end
+  end
+
+  test "instruction revision is opt in only and stale or malformed values fail closed" do
+    @room.ai_instruction_revisions.create!(editor: @alice, revision_number: 1,
+      content: "Preserve quantity investigation uncertainty.")
+    with_fake_transport do |calls, path|
+      plan = preview
+      refute plan.key?("room_instruction")
+      assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+        [nil, "1", 0, true, 2].each do |revision|
+          post room_ai_generation_input_preview_path(@room), params: {preview: {
+            mode: "beautify", contextual: true, draft_text: @draft, preset_id: "polish_clarity",
+            instruction_revision: revision
+          }}, as: :json
+          assert_response :unprocessable_entity
+        end
+        post room_ai_generation_input_preview_path(@room), params: {preview: {
+          mode: "beautify", draft_text: @draft, preset_id: "polish_clarity", instruction_revision: 1
+        }}, as: :json
+        assert_response :unprocessable_entity
+      end
+      assert_empty calls
+      assert_not File.exist?(path)
+    end
+  end
+
 end

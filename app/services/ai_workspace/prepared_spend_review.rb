@@ -183,9 +183,11 @@ module AiWorkspace
         preflight = ContextualDraftPreflight.new
         preflight.revalidate!(snapshot: snapshot, actor: actor, room: room, prepared: prepared)
         transport = Providers::XaiResponses.compile_contextual_draft(prepared,
-          bundle: snapshot.bundle, room_id: room.id, actor_id: actor.id, knowledge: snapshot.knowledge)
+          bundle: snapshot.bundle, room_id: room.id, actor_id: actor.id, knowledge: snapshot.knowledge,
+          room_instruction: snapshot.room_instruction)
         sources = ContextualDraftReceipt.capture!(actor: actor, room: room,
-          source_ids: snapshot.bundle.source_ids, knowledge_receipt: snapshot.knowledge&.receipt)
+          source_ids: snapshot.bundle.source_ids, knowledge_receipt: snapshot.knowledge&.receipt,
+          instruction_revision: snapshot.room_instruction&.revision_number)
         preflight.revalidate!(snapshot: snapshot, actor: actor, room: room, prepared: prepared)
         # Bind full source versions as well as the actual excerpts used by
         # transport; changes beyond a truncated excerpt invalidate review.

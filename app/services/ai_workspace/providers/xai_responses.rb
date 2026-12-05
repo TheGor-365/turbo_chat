@@ -107,9 +107,9 @@ module AiWorkspace
       end
 
       # Pure contextual transport compiler, shared by review and dispatch.
-      def self.compile_contextual_draft(prepared, bundle:, room_id:, actor_id:, knowledge: nil)
+      def self.compile_contextual_draft(prepared, bundle:, room_id:, actor_id:, knowledge: nil, room_instruction: nil)
         input = DraftPromptV1.contextual_input(prepared: prepared, bundle: bundle,
-          room_id: room_id, actor_id: actor_id, knowledge: knowledge)
+          room_id: room_id, actor_id: actor_id, knowledge: knowledge, room_instruction: room_instruction)
         body = JSON.generate(model: MODEL,
           input: [
             { role: "system", content: input.fetch(:system_instruction) },
@@ -120,14 +120,15 @@ module AiWorkspace
         { body: body, model: MODEL,
           request_envelope: request_envelope!(body),
           request_metadata: draft_request_metadata(prepared, "none",
-            contextual: true, knowledge: !knowledge.nil?, system_instruction: input.fetch(:system_instruction)) }.freeze
+            contextual: true, knowledge: !knowledge.nil?, room_instruction: !room_instruction.nil?,
+            system_instruction: input.fetch(:system_instruction)) }.freeze
       end
 
       # Internal adapter only. Caller must enforce current author grants,
       # budget, explicit request consent and post-response revalidation.
-      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:, knowledge: nil)
+      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:, knowledge: nil, room_instruction: nil)
         transport = self.class.compile_contextual_draft(prepared, bundle: bundle,
-          room_id: room_id, actor_id: actor_id, knowledge: knowledge)
+          room_id: room_id, actor_id: actor_id, knowledge: knowledge, room_instruction: room_instruction)
         request = Net::HTTP::Post.new(ENDPOINT.request_uri)
         request["Authorization"] = "Bearer #{@api_key}"
         request["Content-Type"] = "application/json"
@@ -342,18 +343,18 @@ module AiWorkspace
           request_not_sent: !dispatch_entered)
       end
 
-      def self.draft_request_metadata(prepared, effort, contextual: false, knowledge: false, system_instruction:)
+      def self.draft_request_metadata(prepared, effort, contextual: false, knowledge: false, room_instruction: false, system_instruction:)
         preset = PresetRegistry.bundled.fetch(prepared.preset_snapshot.fetch("id"))
         sections = DraftPromptV1.sections(preset: preset, target_locale: prepared.target_locale,
           writing_language: prepared.writing_language, writing_tone: prepared.writing_tone,
-          contextual: contextual, knowledge: knowledge)
+          contextual: contextual, knowledge: knowledge, room_instruction: room_instruction)
         # A receipt may never describe rules different from the actual wire prompt.
         raise ProviderUnavailable, "Provider unavailable." unless
           sections.map { |section| section.fetch(:text) }.join(" ") == system_instruction
         {
           reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
           prompt_version: DraftPromptV1.prompt_revision(preset.id), provider_storage: false,
-          external_tools: false, room_instructions_included: false,
+          external_tools: false, room_instructions_included: room_instruction,
           editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
           context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,
           system_instruction: system_instruction.dup.freeze,

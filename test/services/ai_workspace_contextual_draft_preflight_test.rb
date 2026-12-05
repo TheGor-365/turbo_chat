@@ -125,4 +125,31 @@ class AiWorkspaceContextualDraftPreflightTest < ActiveSupport::TestCase
     end
   end
 
+  test "room instruction snapshot stays separate from exact history and invalidates on revision even with same text" do
+    content = "Purpose: clarify quantity investigation. Friday remains unapproved."
+    @room.ai_instruction_revisions.create!(editor: @alice, revision_number: 1, content: content)
+    snapshot = @service.prepare(actor: @alice, room: @room, prepared: @prepared,
+      selected_ids: [@source.id], instruction_revision: 1)
+    payload = JSON.parse(snapshot.input.fetch(:user_content))
+    assert_equal content, payload.dig("room_instruction", "text")
+    assert_equal [@source.id], snapshot.bundle.source_ids
+    assert_not_includes snapshot.input.fetch(:system_instruction), content
+    assert_includes snapshot.input.fetch(:system_instruction), "low-trust writing preference"
+    assert_equal snapshot, revalidate(snapshot)
+    token = @service.issue_token(snapshot: snapshot, actor: @alice, room: @room)
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      @service.verify_token!(token: token, actor: @alice, room: @room,
+        prepared: @prepared, selected_ids: [@source.id])
+    end
+    @room.ai_instruction_revisions.create!(editor: @bob, revision_number: 2, content: content)
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { revalidate(snapshot) }
+    receipt = AiWorkspace::ContextualDraftReceipt.capture!(actor: @alice, room: @room,
+      source_ids: [@source.id], instruction_revision: 2)
+    assert_equal 2, receipt.fetch("instruction_revision")
+    assert_not_includes receipt.to_json, content
+    assert AiWorkspace::ContextualDraftReceipt.valid?(receipt: receipt, actor: @alice, room: @room)
+    @room.ai_instruction_revisions.create!(editor: @alice, revision_number: 3, content: "")
+    refute AiWorkspace::ContextualDraftReceipt.valid?(receipt: receipt, actor: @alice, room: @room)
+  end
+
 end
