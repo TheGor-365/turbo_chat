@@ -89,7 +89,8 @@ module AiWorkspace
         goal_source: "room_instructions",
         expected_goal_revision: context["goal_revision"],
         source_token: context["source_token"], selected_ids: context["selected_ids"],
-        reply_target_id: context["reply_target_id"], writing_overrides: context["writing_overrides"])
+        reply_target_id: context["reply_target_id"], writing_overrides: context["writing_overrides"],
+        knowledge_ids: context["knowledge_ids"])
       plan = GenerationOrchestrator.new(access: RoomContextAccess::Independent.new).revalidate_answer_proof(request: request)
       compiled = GenerationInputContract.build!(plan: plan, request: request)
       ActiveSupport::SecurityUtils.secure_compare(
@@ -110,6 +111,10 @@ module AiWorkspace
       if context.key?("writing_overrides")
         AnswerRequestPreferences.parse!(context["writing_overrides"])
         keys = keys - ["writing_overrides"]
+      end
+      if context.key?("knowledge_ids")
+        return false unless KnowledgeAssets.valid_ids?(context["knowledge_ids"])
+        keys = keys - ["knowledge_ids"]
       end
       return false unless keys == base || keys == selected
       return false unless context["request_id"].is_a?(String) &&

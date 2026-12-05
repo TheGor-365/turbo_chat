@@ -534,4 +534,68 @@ class RoomAiAnswersControllerTest < ActionDispatch::IntegrationTest
     refute AiWorkspace::DraftProvenance.valid?(**proof)
   end
 
+  test "free Preview and synthetic Answer bind exact knowledge and stale Send fails closed" do
+    sign_in @alice
+    source = @room.messages.create!(user: @bob, body: "Confirm Rails checkout validation scope.")
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Ask for confirmed evidence before agreeing.")
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    service = AiWorkspace::KnowledgeAssets.new
+    asset = service.create!(room: @room, actor: @bob,
+      text: "Catalogue quantities are provisional; no delivery deadline agreed.")
+    asset = service.share!(room: @room, actor: @bob, id: asset.id,
+      expected_revision: asset.lock_version, confirmed: true)
+    path = room_ai_generation_input_preview_path(@room)
+    base = @payload.fetch(:answer).except(:confirmed, :request_id).merge(mode: "answer")
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      post path, params: {preview: base}, as: :json
+      assert_response :success
+      assert_not response.parsed_body.key?("knowledge_sources")
+      post path, params: {preview: base.merge(knowledge_ids: [asset.id])}, as: :json
+      assert_response :success
+      data = response.parsed_body
+      assert_equal [source.id], data.fetch("source_ids")
+      assert_equal [asset.id], data.fetch("knowledge_ids")
+      assert_equal [{"ref" => "K#{asset.id}", "revision" => asset.lock_version, "text" => asset.body}],
+        data.fetch("knowledge_sources")
+      assert_equal 2400, data.dig("effective_plan", "knowledge", "combined_max_characters")
+      args = @payload.fetch(:answer).merge(knowledge_ids: [asset.id],
+        request_id: data.fetch("prepared_request_id"), prepared_review_token: data.fetch("prepared_review_token"))
+      AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+        AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+          post @url, params: {answer: args.except(:knowledge_ids)}, as: :json
+          assert_response :unprocessable_entity
+          post @url, params: {answer: args}, as: :json
+          assert_response :success
+        end
+      end
+      result = response.parsed_body
+      assert_equal ["K#{asset.id}"], result.dig("generation_details", "knowledge_refs")
+      assert_not_includes response.body, asset.body
+      assert_equal false, result.fetch("provider_called")
+      proof = {token: result.fetch("provenance_token"), actor: @alice, room: @room,
+        source_text: result.fetch("text")}
+      assert AiWorkspace::DraftProvenance.valid?(**proof)
+      service.revoke!(room: @room, actor: @bob, id: asset.id, expected_revision: asset.lock_version)
+      refute AiWorkspace::DraftProvenance.valid?(**proof)
+      post room_messages_path(@room), params: {message: {
+        body: "Never send fallback", send_variant: "ai", ai_body: result.fetch("text"),
+        ai_source: result.fetch("text"), ai_proof: result.fetch("provenance_token")
+      }}, headers: {"Accept" => "text/vnd.turbo-stream.html"}
+      assert_response :unprocessable_entity
+    end
+  end
+
+  test "knowledge fields are rejected in own-draft preview and malformed canonical selection" do
+    sign_in @alice
+    path = room_ai_generation_input_preview_path(@room)
+    post path, params: {preview: {mode: "beautify", draft_text: "Review checkout.", knowledge_ids: [1]}}, as: :json
+    assert_response :unprocessable_entity
+    base = @payload.fetch(:answer).except(:confirmed, :request_id).merge(mode: "answer")
+    [nil, [], ["1"], [1, 1], {"id" => 1}].each do |ids|
+      post path, params: {preview: base.merge(knowledge_ids: ids)}, as: :json
+      assert_response :unprocessable_entity
+    end
+  end
+
 end

@@ -42,7 +42,7 @@ module AiWorkspace
 
     def call(actor:, room:, request_id:, expected_goal_revision:,
       confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil,
-      writing_overrides: nil, prepared_review_token: nil)
+      writing_overrides: nil, prepared_review_token: nil, knowledge_ids: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
@@ -54,7 +54,7 @@ module AiWorkspace
         goal_source: "room_instructions",
         expected_goal_revision: expected_goal_revision,
         source_token: source_token, selected_ids: selected_ids,
-        reply_target_id: reply_target_id, writing_overrides: delta
+        reply_target_id: reply_target_id, writing_overrides: delta, knowledge_ids: knowledge_ids
       )
       before, = compile!(request)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
@@ -163,7 +163,10 @@ module AiWorkspace
         output_tokens: synthetic ? nil : output.output_tokens,
         cost_ticks: synthetic ? 0 : output.cost_in_usd_ticks,
         request_metadata: synthetic ? nil : output.request_metadata
-      }.merge(compiled.writing_overrides ? { writing_overrides: compiled.writing_overrides } : {}).freeze
+      }.merge(compiled.writing_overrides ? { writing_overrides: compiled.writing_overrides } : {})
+        .merge(compiled.knowledge_ids ? {
+          knowledge_refs: compiled.knowledge_ids.map { |id| "K#{id}".freeze }.freeze
+        } : {}).freeze
     end
 
     def validate_output!(text:, plan:)

@@ -11,6 +11,11 @@ module AiWorkspace
     Snapshot = Struct.new(:rows, :receipt, keyword_init: true)
     Row = Struct.new(:ref, :id, :revision, :text, keyword_init: true)
 
+    def self.valid_ids?(ids)
+      ids.is_a?(Array) && ids.size.between?(1, MAX_SELECTED) &&
+        ids.all? { |id| id.instance_of?(Integer) && id.positive? } && ids.uniq.size == ids.size
+    end
+
     def create!(room:, actor:, text:)
       room.with_lock do
         membership!(room, actor)
@@ -110,8 +115,7 @@ module AiWorkspace
     end
 
     def valid_ids?(ids)
-      ids.is_a?(Array) && ids.size.between?(1, MAX_SELECTED) &&
-        ids.all? { |id| id.instance_of?(Integer) && id.positive? } && ids.uniq.size == ids.size
+      self.class.valid_ids?(ids)
     end
 
     def snapshot!(room, actor, ids)

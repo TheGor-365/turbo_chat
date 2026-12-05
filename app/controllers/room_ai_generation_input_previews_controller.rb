@@ -40,7 +40,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       return head :service_unavailable unless available
     end
     allowed = mode == "answer" ?
-      %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides] :
+      %w[draft_text expected_goal_revision goal_source mode source_token selected_ids reply_target_id writing_overrides knowledge_ids] :
       %w[draft_text mode preset_id writing_language writing_tone contextual working_copy target_locale]
     return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) } &&
       raw.keys.include?("mode") && raw.keys.include?("draft_text")
@@ -51,6 +51,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       return head :unprocessable_entity unless revision.is_a?(Integer) &&
         revision.between?(1, 1_000_000_000) && raw.key?(:expected_goal_revision)
       return head :unprocessable_entity unless [nil, "room_instructions"].include?(raw[:goal_source])
+      if raw.key?(:knowledge_ids)
+        return head :unprocessable_entity unless raw[:goal_source] == "room_instructions" &&
+          AiWorkspace::KnowledgeAssets.valid_ids?(raw[:knowledge_ids])
+      end
       selection = raw.key?(:source_token) || raw.key?(:selected_ids)
       return head :unprocessable_entity if raw.key?(:reply_target_id) && !selection
       return head :unprocessable_entity if raw.key?(:source_token) && !raw.key?(:reply_target_id)
@@ -90,7 +94,7 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       source_token: (mode == "answer" ? raw[:source_token] : nil),
       selected_ids: (mode == "answer" ? raw[:selected_ids] : nil),
       reply_target_id: (mode == "answer" ? raw[:reply_target_id] : nil),
-      writing_overrides: delta
+      writing_overrides: delta, knowledge_ids: raw[:knowledge_ids]
     )
     if raw.key?(:contextual)
       return head :unprocessable_entity unless mode == "beautify" && raw[:contextual] == true
@@ -165,6 +169,12 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       on_paid_request_reservation_usd: "0.100000",
       separate_manual_send_required: true
     }
+    if compiled.knowledge_ids
+      effective[:knowledge] = { selected: compiled.knowledge_ids.size,
+        included: compiled.knowledge_ids.size, characters: plan.knowledge.rows.sum { |row| row.text.length },
+        combined_max_characters: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
+        combined_max_sources: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES }
+    end
     if translation
       effective[:one_shot_options][:target_locale] = plan.prepared.target_locale
     end
@@ -231,7 +241,9 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       draft_preview: (mode == "beautify" ? plan.prepared.rows.first.text : nil),
       provider_called: false, budget_reserved: false,
       message_sent: false, automatic_send_active: false
-    }.merge(spend_review)
+    }.merge(compiled.knowledge_ids ? {
+      knowledge_ids: compiled.knowledge_ids, knowledge_sources: payload.fetch("knowledge_sources")
+    } : {}).merge(spend_review)
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
   rescue AiWorkspace::Errors::ConsentRequired

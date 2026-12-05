@@ -7,7 +7,7 @@ module PreparedAnswerReviewFixture
     request = AiWorkspace::GenerationOrchestrator::Request.new(
       **args.slice(:actor, :room, :request_id, :expected_goal_revision,
         :confirmed, :draft_text, :source_token, :selected_ids, :reply_target_id,
-        :writing_overrides), mode: "answer", goal_source: "room_instructions")
+        :writing_overrides, :knowledge_ids), mode: "answer", goal_source: "room_instructions")
     planner = AiWorkspace::GenerationOrchestrator.new(access: AiWorkspace::RoomContextAccess::Independent.new)
     plan = planner.prepare(request: request)
     compiled = AiWorkspace::GenerationInputContract.build!(plan: plan, request: request)

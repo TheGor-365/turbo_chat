@@ -12,7 +12,7 @@ module AiWorkspace
     VERSION = 1
     Compiled = Struct.new(:version, :mode, :system_instruction, :user_content,
       :fingerprint, :source_ids, :goal_revision, :room_id, :actor_id,
-      :provider_called, :message_sent, :writing_overrides, keyword_init: true)
+      :provider_called, :message_sent, :writing_overrides, :knowledge_ids, keyword_init: true)
 
     class << self
       def build!(plan:, request:)
@@ -45,6 +45,14 @@ module AiWorkspace
           plan.mode == "answer" ? answer_input(plan, request, preferences) :
             beautify_input(plan, request, preferences)
 
+        knowledge_rows = KnowledgeInputV1.build!(snapshot: plan.knowledge,
+          ids: request.knowledge_ids, history: plan.prepared)
+        if knowledge_rows.any?
+          raise Errors::InvalidSelection unless plan.mode == "answer" &&
+            request.goal_source == "room_instructions"
+          system_instruction = system_instruction + KnowledgeInputV1::SYSTEM_SUFFIX
+          user_payload["knowledge_sources"] = knowledge_rows
+        end
         user_content = JSON.generate(user_payload).freeze
         source_ids = ids.dup.freeze
         # Include private authorization metadata in the hash, NOT model text.
@@ -61,6 +69,8 @@ module AiWorkspace
           fingerprint_fields << ["answer-source-versions-v1",
             plan.prepared.rows.map { |row| [row.message_id, row.source_version] }]
         end
+        # Bind complete authorized knowledge versions as private metadata.
+        fingerprint_fields << ["knowledge-v1", plan.knowledge.receipt] if knowledge_rows.any?
         # Bind the saved base even where a temporary field masks it.
         fingerprint_fields << ["answer-writing-overrides-v1", base_preferences, delta] if delta
         digest = Digest::SHA256.hexdigest(JSON.generate(fingerprint_fields)).freeze
@@ -69,7 +79,8 @@ module AiWorkspace
           user_content: user_content, fingerprint: digest,
           source_ids: source_ids, goal_revision: revision,
           room_id: plan.room_id, actor_id: plan.actor_id,
-          provider_called: false, message_sent: false, writing_overrides: delta).freeze
+          provider_called: false, message_sent: false, writing_overrides: delta,
+          knowledge_ids: (request.knowledge_ids&.dup&.freeze)).freeze
       end
 
       private
