@@ -889,4 +889,55 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Context Studio history blocks are free paginated review and clear on permission change and close" do
+    save_instruction
+    grant_all
+    8.times do |i|
+      @room.messages.create!(user: @bob, body: "Checkout milestone #{i}: no confirmed deadline.")
+    end
+    newest = @room.messages.order(:id).last
+    open_room
+    open_context_via_workspace
+    assert_selector ".sd-ai-context-message__switch", count: 9, wait: 10
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article"
+    within "#sd-ai-context-studio" do
+      click_button "History blocks"
+      within ".sd-ai-context-summary" do
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+        assert_selector "article", count: 8
+        assert_selector "a[href='#{room_path(@room, focus: @room.messages.order(:id).first.id)}'][target='_blank']"
+        click_button "Next block"
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/2", wait: 10
+        assert_selector "article", count: 1
+        assert_text newest.body
+        click_button "Previous block"
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+      end
+      assert_selector ".sd-ai-context-message__switch", count: 9
+    end
+    assert_equal 0, AiUsageReservation.count
+    assert_equal 9, @room.messages.count
+    @room.messages.order(:id).last.update_columns(body: "Checkout scope changed; no deadline.")
+    within ".sd-ai-context-summary" do
+      click_button "Next block"
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Review unavailable or expired", wait: 10
+      assert_no_selector "article"
+      click_button "Reload review"
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+    end
+    AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+    page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+    assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+    click_button "History blocks"
+    within ".sd-ai-context-summary" do
+      assert_text "No eligible messages.", wait: 10
+      assert_no_selector "article"
+    end
+    find(".sd-ai-context-studio__close").click
+    assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+    assert_equal 0, AiUsageReservation.count
+    assert_equal 9, @room.messages.count
+  end
 end

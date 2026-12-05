@@ -10,9 +10,11 @@ export default class extends Controller {
     "name", "search", "author", "from", "to", "more", "apply", "inherit",
     "preset", "notice", "effective", "replyTarget", "board",
     "savedToggle", "savedPanel", "savedCount", "participantLegend",
-    "libraryShortcut", "presetAuthor", "presetAuthorWrap"
+    "libraryShortcut", "presetAuthor", "presetAuthorWrap",
+    "summarySection", "summaryToggle", "summaryPanel", "summaryList",
+    "summaryStatus", "summaryPrevious", "summaryNext", "summaryRetry"
   ]
-  static values = { url: String, roomId: Number, userId: Number,
+  static values = { url: String, summaryUrl: String, roomId: Number, userId: Number,
     roomName: String, copy: Object }
 
   connect() {
@@ -28,6 +30,10 @@ export default class extends Controller {
     this.loading = false
     this.serial = 0
     this.filterTimer = null
+    this.summarySerial = 0
+    this.summaryResult = null
+    this.summaryLoading = false
+    this.summaryQuery = ""
     this.loadLocal()
     this.onOutsidePointer = event => {
       if (!this.hasDialogTarget || !this.dialogTarget.open ||
@@ -46,6 +52,7 @@ export default class extends Controller {
     this.onContextChanged = () => {
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
+      this.resetSummary()
       this.snapshot = null
       this.items = []
       this.render()
@@ -53,6 +60,8 @@ export default class extends Controller {
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
+    this.onSummaryCache = () => this.resetSummary()
+    document.addEventListener("turbo:before-cache", this.onSummaryCache)
   }
 
   disconnect() {
@@ -60,6 +69,8 @@ export default class extends Controller {
     document.removeEventListener("keydown", this.onEscape)
     document.removeEventListener("ai-room-context:updated", this.onContextChanged)
     window.removeEventListener("resize", this.onResize)
+    document.removeEventListener("turbo:before-cache", this.onSummaryCache)
+    this.resetSummary()
     clearTimeout(this.filterTimer)
     ++this.serial
     if (this.hasDialogTarget && this.dialogTarget.open) this.dialogTarget.close()
@@ -169,10 +180,12 @@ export default class extends Controller {
   }
 
   close() {
+    this.resetSummary()
     if (this.dialogTarget.open) this.dialogTarget.close()
   }
 
   closed() {
+    this.resetSummary()
     ++this.serial
     clearTimeout(this.filterTimer)
     this.returnFocus?.focus?.({preventScroll: true})
@@ -286,6 +299,7 @@ export default class extends Controller {
   }
 
   filterChanged() {
+    this.resetSummary()
     clearTimeout(this.filterTimer)
     this.filterTimer = setTimeout(() => void this.loadPage(1), 280)
   }
@@ -329,6 +343,7 @@ export default class extends Controller {
     } catch (_) {
       if (serial !== this.serial || !this.dialogTarget.open) return
       // Never continue displaying a stale snapshot after consent or DLP failure.
+      this.resetSummary()
       this.snapshot = null
       this.items = []
       this.render()
@@ -338,6 +353,164 @@ export default class extends Controller {
         this.loading = false
         this.applyTarget.disabled = !this.snapshot
       }
+    }
+  }
+
+  resetSummary() {
+    ++this.summarySerial
+    this.summaryAbort?.abort()
+    this.summaryAbort = null
+    this.summaryResult = null
+    this.summaryLoading = false
+    this.summaryQuery = ""
+    if (!this.hasSummarySectionTarget) return
+    this.summarySectionTarget.dataset.open = "false"
+    this.summaryToggleTarget.setAttribute("aria-expanded", "false")
+    this.summaryPanelTarget.inert = true
+    this.summaryListTarget.replaceChildren()
+    this.summaryStatusTarget.textContent = ""
+    this.summaryPreviousTarget.disabled = true
+    this.summaryNextTarget.disabled = true
+    this.summaryRetryTarget.hidden = true
+  }
+
+  toggleSummary() {
+    if (this.summarySectionTarget.dataset.open === "true") {
+      this.resetSummary()
+      return
+    }
+    this.summarySectionTarget.dataset.open = "true"
+    this.summaryToggleTarget.setAttribute("aria-expanded", "true")
+    this.summaryPanelTarget.inert = false
+    this.summaryQuery = this.searchTarget.value.trim()
+    void this.loadSummary(1)
+  }
+
+  summaryPrevious() {
+    if (!this.summaryLoading && this.summaryResult?.page > 1) {
+      void this.loadSummary(this.summaryResult.page - 1)
+    }
+  }
+
+  summaryNext() {
+    if (!this.summaryLoading && this.summaryResult?.has_more) {
+      void this.loadSummary(this.summaryResult.page + 1)
+    }
+  }
+
+  summaryRetry() {
+    if (!this.summaryLoading) void this.loadSummary(1)
+  }
+
+  async loadSummary(page) {
+    if (!this.dialogTarget.open || this.summarySectionTarget.dataset.open !== "true" ||
+        this.summaryLoading) return
+    const serial = ++this.summarySerial
+    const token = page === 1 && !this.summaryResult ? null : this.summaryResult?.review_token
+    this.summaryLoading = true
+    this.summaryListTarget.replaceChildren()
+    this.summaryPreviousTarget.disabled = true
+    this.summaryNextTarget.disabled = true
+    this.summaryRetryTarget.hidden = true
+    this.summaryStatusTarget.textContent = this.copyValue.summaryLoading
+    const abort = new AbortController()
+    this.summaryAbort = abort
+    try {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+      if (!csrf) throw new Error("csrf")
+      const preview = {page, query: this.summaryQuery}
+      if (token) preview.token = token
+      const res = await fetch(this.summaryUrlValue, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json",
+          "X-CSRF-Token": csrf}, body: JSON.stringify({preview}), signal: abort.signal
+      })
+      const data = await res.json().catch(() => ({}))
+      if (serial !== this.summarySerial || !this.dialogTarget.open) return
+      if (!res.ok || !this.validSummary(data, page, token)) throw new Error("denied")
+      this.summaryResult = data
+      this.renderSummary()
+    } catch (_) {
+      if (serial !== this.summarySerial || !this.dialogTarget.open) return
+      this.summaryResult = null
+      this.summaryListTarget.replaceChildren()
+      this.summaryStatusTarget.textContent = this.copyValue.summaryUnavailable
+      this.summaryRetryTarget.hidden = false
+    } finally {
+      if (serial === this.summarySerial) {
+        this.summaryLoading = false
+        this.summaryAbort = null
+        this.summaryPreviousTarget.disabled = !(this.summaryResult?.page > 1)
+        this.summaryNextTarget.disabled = !this.summaryResult?.has_more
+      }
+    }
+  }
+
+  validSummary(data, page, token) {
+    if (!data || data.version !== 1 || data.state !== "local_extractive_review_not_ai" ||
+        data.provider_called !== false || data.budget_reserved !== false ||
+        data.message_sent !== false || data.coverage?.full_history_covered !== false ||
+        data.page !== page || !Number.isSafeInteger(data.total_pages) ||
+        data.total_pages < page || data.has_more !== (page < data.total_pages) ||
+        typeof data.review_token !== "string" || !data.review_token.length ||
+        data.review_token.length > 4096 || (token && token !== data.review_token) ||
+        !Array.isArray(data.sources) || data.sources.length > 8) return false
+    const counts = ["eligible_sources", "excluded_messages", "represented_sources",
+      "omitted_eligible_sources", "truncated_sources", "rendered_characters"]
+    if (!counts.every(key => Number.isSafeInteger(data.coverage[key]) &&
+        data.coverage[key] >= 0) || data.coverage.rendered_characters > 2400 ||
+        data.coverage.represented_sources !== data.sources.length) return false
+    return data.sources.every(row => {
+      if (!Number.isSafeInteger(row.id) || row.id <= 0 || row.ref !== "M" + row.id ||
+          typeof row.text !== "string" || Array.from(row.text).length > 2400 ||
+          typeof row.truncated !== "boolean" ||
+          !Number.isSafeInteger(row.source_characters) || row.source_characters <= 0 ||
+          !Array.isArray(row.source_spans) || !row.source_spans.length ||
+          !row.source_spans.every((span, index) => Array.isArray(span) &&
+            span.length === 2 && span.every(Number.isSafeInteger) &&
+            span[0] >= 0 && span[0] < span[1] && span[1] <= row.source_characters &&
+            (!index || span[0] > row.source_spans[index - 1][1])) ||
+          typeof row.url !== "string") return false
+      return row.url === "/rooms/" + this.roomIdValue + "?focus=" + row.id
+    })
+  }
+
+  renderSummary() {
+    const data = this.summaryResult
+    const c = data.coverage
+    this.summaryStatusTarget.textContent = this.copyValue.summaryCounts
+      .replace("{page}", String(data.page)).replace("{pages}", String(data.total_pages))
+      .replace("{shown}", String(c.represented_sources))
+      .replace("{omitted}", String(c.omitted_eligible_sources))
+      .replace("{excluded}", String(c.excluded_messages))
+      .replace("{truncated}", String(c.truncated_sources))
+    for (const row of data.sources) {
+      const card = this.el("article", "sd-ai-context-message" +
+        (row.speaker === "you" ? " sd-ai-context-message--own" : ""))
+      const head = this.el("div", "sd-ai-context-message__head")
+      const number = Number(row.speaker?.split("_")[1])
+      const person = this.snapshot?.participants?.find(p =>
+        row.speaker === "you" ? p.own : p.participant_no === number)
+      let avatar = this.el("span", "sd-ai-context-message__avatar",
+        person?.name?.trim()?.charAt(0)?.toUpperCase() || "?")
+      if (typeof person?.avatar_url === "string" && /^\/(?!\/)/.test(person.avatar_url)) {
+        avatar = this.el("img", "sd-ai-context-message__avatar")
+        avatar.src = person.avatar_url
+        avatar.alt = ""
+        avatar.loading = "lazy"
+      }
+      const link = this.el("a", "sd-ai-context-summary__link", row.ref)
+      link.href = row.url
+      link.target = "_blank"
+      link.rel = "noopener noreferrer"
+      link.setAttribute("aria-label", this.copyValue.summaryOriginal.replace("{id}", row.ref))
+      head.append(avatar, this.el("strong", "", person?.name || this.copyValue.member), link)
+      if (row.truncated) head.append(this.el("span", "", this.copyValue.summaryTruncated))
+      card.append(head, this.el("p", "sd-ai-context-message__text", row.text))
+      this.summaryListTarget.append(card)
+    }
+    if (!data.sources.length) {
+      this.summaryListTarget.append(this.el("p", "sd-ai-context-empty", this.copyValue.summaryEmpty))
     }
   }
 

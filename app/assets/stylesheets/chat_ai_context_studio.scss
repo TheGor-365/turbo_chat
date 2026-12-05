@@ -584,3 +584,28 @@
   background:var(--sd-surface);color:var(--sd-text);
 }
 .sd-app .sd-ai-context-studio__preset-person[hidden] {display:none!important;}
+
+/* Extractive review: reuse the existing disclosure, messages and action row. */
+.sd-app .sd-ai-context-summary .sd-ai-context-studio__messages {min-height:0;}
+.sd-app .sd-ai-context-summary .sd-ai-context-message {max-width:100%;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-context-summary__link {
+  min-height:44px;transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-context-summary__link {
+  display:inline-flex;align-items:center;padding:0 8px;
+  color:var(--sd-accent);overflow-wrap:anywhere;border-radius:var(--sd-radius-input);
+}
+.sd-app .sd-ai-context-summary__link:hover,
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app .sd-ai-context-summary__link:focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button[hidden] {display:none;}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-context-summary__link,
+  .sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button {transition:none;}
+}

@@ -25,6 +25,7 @@
 <div class="msg-form sd-composer-dock" data-controller="ai-draft quick-beautify mobile-composer-hub composer-settings-hub personal-ai-readiness<%= " ai-answer-entry ai-context-studio" if @single_room.is_private? %>"
      <% if @single_room.is_private? %>
      data-ai-context-studio-url-value="<%= room_ai_context_messages_path(@single_room) %>"
+     data-ai-context-studio-summary-url-value="<%= room_ai_coverage_summary_preview_path(@single_room) %>"
      data-ai-context-studio-room-id-value="<%= @single_room.id %>"
      data-ai-context-studio-user-id-value="<%= current_user.id %>"
      data-ai-context-studio-room-name-value="<%= writing_room_label %>"
@@ -1796,6 +1797,34 @@
                     data-action="click->ai-context-studio#loadMore" hidden>
               <%= sd_icon("chevron-down", size: 16) %> <%= t("ui.ai_context_studio.more") %>
             </button>
+          </section>
+
+          <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-summary"
+                   data-ai-context-studio-target="summarySection" data-open="false">
+            <button type="button" class="sd-ai-context-studio__accordion-toggle"
+                    aria-expanded="false" aria-controls="sd-ai-context-summary-panel"
+                    data-ai-context-studio-target="summaryToggle"
+                    data-action="click->ai-context-studio#toggleSummary">
+              <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_context_studio.summaryTitle") %></span>
+              <%= sd_icon("chevron-down", size: 16) %>
+            </button>
+            <div id="sd-ai-context-summary-panel" class="sd-ai-context-studio__reveal"
+                 data-ai-context-studio-target="summaryPanel" inert>
+              <div class="sd-ai-context-studio__reveal-inner">
+                <p class="sd-ai-context-studio__hint"><%= t("ui.ai_context_studio.summaryScope") %></p>
+                <p class="sd-ai-context-studio__hint" data-ai-context-studio-target="summaryStatus"
+                   role="status" aria-live="polite"></p>
+                <div class="sd-ai-context-studio__messages" data-ai-context-studio-target="summaryList"></div>
+                <div class="sd-ai-context-saved__actions">
+                  <button type="button" data-ai-context-studio-target="summaryPrevious"
+                          data-action="click->ai-context-studio#summaryPrevious" disabled><%= t("ui.ai_context_studio.summaryPrevious") %></button>
+                  <button type="button" data-ai-context-studio-target="summaryNext"
+                          data-action="click->ai-context-studio#summaryNext" disabled><%= t("ui.ai_context_studio.summaryNext") %></button>
+                  <button type="button" data-ai-context-studio-target="summaryRetry"
+                          data-action="click->ai-context-studio#summaryRetry" hidden><%= t("ui.ai_context_studio.summaryRetry") %></button>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved" data-open="false">
