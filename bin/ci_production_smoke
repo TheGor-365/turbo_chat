@@ -248,7 +248,8 @@ PY
     -o "$scratch/$role-login-result.html" -w '%{http_code}' "$url/users/sign_in")"
   [[ "$code" == 302 || "$code" == 303 ]] ||
     { echo "Production sign-in rejected $role: HTTP $code" >&2; exit 1; }
-  code="$(curl --ipv4 -sS --max-time 12 -b "$jar" \
+  # Preserve the session cookie issued when the authenticated page renders its CSRF token.
+  code="$(curl --ipv4 -sS --max-time 12 -b "$jar" -c "$jar" \
     -H 'X-Forwarded-Proto: https' \
     -o "$scratch/$role-home.html" -w '%{http_code}' "$url/")"
   # G1 signed-in home is a real conversation inbox, not a marketing hero.
@@ -291,7 +292,7 @@ ai_http_counts() {
 deny_ai_post() {
   local role="$1" endpoint="$2" expected="$3" payload="$4" csrf="$5"
   local code
-  code="$(curl --ipv4 -sS --max-time 15 -b "$scratch/$role.cookies" \
+  code="$(curl --ipv4 -sS --max-time 15 -b "$scratch/$role.cookies" -c "$scratch/$role.cookies" \
     -H 'X-Forwarded-Proto: https' -H 'Accept: application/json' \
     -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" \
     --data-binary "$payload" -o "$scratch/$role-ai-$endpoint.json" \
