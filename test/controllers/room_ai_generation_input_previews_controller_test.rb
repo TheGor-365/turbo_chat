@@ -51,6 +51,11 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     assert_equal "bounded_room_context", effective.dig("context", "policy")
     assert_equal "M#{@incoming.id}", effective.dig("context", "reply_to_ref")
     assert_equal false, effective.dig("context", "full_history_covered")
+    envelope = effective.fetch("request_envelope")
+    assert_equal 384, envelope.fetch("max_output_tokens")
+    assert_equal false, envelope.fetch("pricing_verified")
+    assert_nil envelope.fetch("estimated_cost_usd")
+    assert_operator envelope.fetch("request_bytes"), :>, 0
     assert_nil effective.dig("context", "candidate_limit")
     assert_equal AiWorkspace::ReplyContextBuilder::CANDIDATE_BATCH_SIZE,
       effective.dig("context", "candidate_batch_size")

@@ -48,6 +48,12 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_not_includes transmitted.body, "xai-test-key-never-real"
     compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(@prepared)
     assert_equal compiled.fetch(:body), transmitted.body
+    envelope = compiled.fetch(:request_envelope)
+    assert_equal transmitted.body.bytesize, envelope.fetch(:request_bytes)
+    assert_equal 800, envelope.fetch(:max_output_tokens)
+    assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, envelope.fetch(:reserved_ticks)
+    assert_equal false, envelope.fetch(:pricing_verified)
+    assert_nil envelope.fetch(:estimated_cost_usd)
     assert_equal compiled.fetch(:request_metadata), output.request_metadata
     assert_equal payload.fetch("input").first.fetch("content"), output.request_metadata.fetch(:system_instruction)
     assert compiled.frozen?
@@ -89,6 +95,8 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_empty bodies
     adapter.generate_reply!(bundle, hint: hint)
     assert_equal reply.fetch(:body), bodies.last
+    assert_equal bodies.last.bytesize, reply.fetch(:request_envelope).fetch(:request_bytes)
+    assert_equal 384, reply.fetch(:request_envelope).fetch(:max_output_tokens)
     assert_equal({
       "model" => "grok-4.3",
       "input" => [
@@ -108,6 +116,9 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
       adapter.generate_context_task!(bundle, kind: kind, hint: hint)
       assert_equal before + 1, bodies.length
       assert_equal compiled.fetch(:body), bodies.last
+      assert_equal bodies.last.bytesize, compiled.fetch(:request_envelope).fetch(:request_bytes)
+      assert_equal JSON.parse(bodies.last).fetch("max_output_tokens"),
+        compiled.fetch(:request_envelope).fetch(:max_output_tokens)
       assert_equal({
         "model" => "grok-4.3",
         "input" => [

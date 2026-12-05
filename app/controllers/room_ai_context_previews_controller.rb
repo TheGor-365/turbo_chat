@@ -145,6 +145,7 @@ class RoomAiContextPreviewsController < ApplicationController
       reserved_ticks: AiWorkspace::PostgresUsageLedger::REQUEST_TICKS,
       model: review.context.transport.fetch(:model),
       provider_request: JSON.parse(review.context.transport.fetch(:body)),
+      request_envelope: review.context.transport.fetch(:request_envelope),
       room_instruction: review.context.room_instruction&.public_snapshot,
       retrieval_version: bundle.retrieval_version,
       scanned_messages: bundle.scanned_messages,

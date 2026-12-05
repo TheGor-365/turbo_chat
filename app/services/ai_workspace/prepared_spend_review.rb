@@ -155,6 +155,7 @@ module AiWorkspace
         end
         digest = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
           JSON.generate(["prepared-spend-legacy-context/v1", context.transport.fetch(:body),
+            context.transport.fetch(:request_envelope),
             context.kind, context.grant_fingerprint, context.sources,
             context.bundle.retrieval_version, context.bundle.scanned_messages,
             context.bundle.omitted]))
@@ -190,6 +191,7 @@ module AiWorkspace
         # transport; changes beyond a truncated excerpt invalidate review.
         digest = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
           JSON.generate(["prepared-spend-contextual-draft/v1", transport.fetch(:body),
+            transport.fetch(:request_envelope),
             prepared.preset_snapshot, snapshot.grant_fingerprint, sources]))
         {
           "version" => VERSION, "scope" => "contextual_draft",
@@ -219,6 +221,7 @@ module AiWorkspace
         # Key both it and the exact transport body; no raw context in token.
         digest = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
           JSON.generate(["prepared-spend-answer/v1", transport.fetch(:body),
+            transport.fetch(:request_envelope),
             compiled.fingerprint]))
         {
           "version" => VERSION, "scope" => "answer",
@@ -249,6 +252,7 @@ module AiWorkspace
         # No raw prompt, draft or unkeyed content digest in the signed token.
         digest = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
           JSON.generate(["prepared-spend-review/v1", transport.fetch(:body),
+            transport.fetch(:request_envelope),
             prepared.preset_snapshot, prepared.target_locale,
             prepared.writing_language, prepared.writing_tone]))
         {

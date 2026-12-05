@@ -157,8 +157,13 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     # This is the actual own-draft transport compiler, not the illustrative
     # orchestration JSON envelope. Project only code-owned rules and settings;
     # never expose headers, body, credentials or an authorization token.
+    transport = if mode == "beautify"
+      AiWorkspace::Providers::XaiResponses.compile_own_draft(plan.prepared)
+    else
+      AiWorkspace::Providers::XaiResponses.compile_answer(compiled)
+    end
+    effective[:request_envelope] = transport.fetch(:request_envelope)
     if mode == "beautify"
-      transport = AiWorkspace::Providers::XaiResponses.compile_own_draft(plan.prepared)
       effective[:provider_request] = {
         model: transport.fetch(:model),
         request_metadata: transport.fetch(:request_metadata)
@@ -236,6 +241,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
       {}
     end
     service.revalidate!(snapshot: snapshot, actor: current_user, room: @room, prepared: plan.prepared)
+    envelope = if token
+      AiWorkspace::Providers::XaiResponses.compile_contextual_draft(plan.prepared,
+        bundle: bundle, room_id: @room.id, actor_id: current_user.id).fetch(:request_envelope)
+    end
     render json: {
       mode: "beautify", context_token: token,
       context_status: token ? "ready" : "no_relevant_context",
@@ -246,7 +255,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         scanned: bundle.scanned_messages, included: bundle.rows.size,
         max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
         max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
-        full_history_covered: false }, provider_called: false, budget_reserved: false,
+        full_history_covered: false }, request_envelope: envelope,
+        provider_called: false, budget_reserved: false,
         on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
       provider_called: false, budget_reserved: false, message_sent: false,
       automatic_send_active: false

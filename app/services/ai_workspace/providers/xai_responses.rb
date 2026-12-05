@@ -61,6 +61,7 @@ module AiWorkspace
         ).freeze
         {
           body: body, draft: draft.freeze, model: MODEL,
+          request_envelope: request_envelope!(body),
           request_metadata: draft_request_metadata(prepared, effort, system_instruction: prompt)
         }.freeze
       end
@@ -117,6 +118,7 @@ module AiWorkspace
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
           reasoning: { effort: "none" }).freeze
         { body: body, model: MODEL,
+          request_envelope: request_envelope!(body),
           request_metadata: draft_request_metadata(prepared, "none",
             contextual: true, system_instruction: input.fetch(:system_instruction)) }.freeze
       end
@@ -160,7 +162,7 @@ module AiWorkspace
           store: false, tools: [], max_output_tokens: 384,
           reasoning: { effort: "none" }
         ).freeze
-        { body: body, model: MODEL }.freeze
+        { body: body, model: MODEL, request_envelope: request_envelope!(body) }.freeze
       rescue AiWorkspace::Errors::InvalidSelection
         raise ProviderUnavailable, "Provider unavailable."
       end
@@ -201,7 +203,7 @@ module AiWorkspace
           store: false, tools: [], max_output_tokens: spec.fetch(:max_output_tokens),
           reasoning: { effort: "none" }
         ).freeze
-        { body: body, model: MODEL }.freeze
+        { body: body, model: MODEL, request_envelope: request_envelope!(body) }.freeze
       rescue AiWorkspace::Errors::InvalidSelection
         raise ProviderUnavailable, "Provider unavailable."
       end
@@ -241,7 +243,7 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: 384,
           reasoning: { effort: "none" }).freeze
-        { body: body, model: MODEL, request_metadata: {
+        { body: body, model: MODEL, request_envelope: request_envelope!(body), request_metadata: {
           reasoning_effort: "none", max_output_tokens: 384,
           prompt_version: compiled.version, provider_storage: false,
           external_tools: false, room_instructions_included: true
@@ -267,6 +269,15 @@ module AiWorkspace
       end
 
       private
+
+      def self.request_envelope!(body)
+        ProviderRequestEnvelope.inspect!(body: body, expected_model: MODEL)
+      rescue Errors::InvalidSelection
+        # Compilation is local; this specific failure proves no transport.
+        raise ProviderUnavailable.new("Request envelope unavailable.",
+          reason: "invalid_request_envelope", request_not_sent: true)
+      end
+      private_class_method :request_envelope!
 
       def self.validate_context_bundle!(bundle)
         raise ProviderUnavailable, "Provider unavailable." unless
