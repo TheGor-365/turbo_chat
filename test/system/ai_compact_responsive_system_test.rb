@@ -362,8 +362,27 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-room-settings .sd-ai-option-disclosure--smart > summary").click
 
       find("#ai-room-settings .sd-ai-option-disclosure--auto > summary").click
-      assert_selector "#ai-room-settings #ai-room-auto-explanation",
-        text: /Automatic AI editing is not implemented/
+      begin
+        assert_selector "#ai-room-settings #ai-room-auto-explanation",
+          text: /Automatic AI editing is not implemented/
+      rescue Minitest::Assertion
+        # Keep the original assertion; capture disclosure state for the
+        # isolated c599fc81 failure instead of assuming a timing flake.
+        diagnostic = page.evaluate_script(<<~JS)
+          (() => {
+            const detail = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--auto")
+            const explanation = document.querySelector("#ai-room-settings #ai-room-auto-explanation")
+            const style = explanation && getComputedStyle(explanation)
+            return { open: detail?.open, text: explanation?.textContent,
+              visibleText: explanation?.innerText, hidden: explanation?.hidden,
+              display: style?.display, visibility: style?.visibility,
+              height: explanation?.getBoundingClientRect().height,
+              activeTag: document.activeElement?.tagName }
+          })()
+        JS
+        warn "AUTO_EXPLANATION_DIAGNOSTIC #{diagnostic.to_json}"
+        raise
+      end
       find("#ai-room-settings .sd-ai-option-disclosure--auto > summary").click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure:not([open])", count: 3
       assert_equal 0, room.messages.count
