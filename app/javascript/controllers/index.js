@@ -109,7 +109,9 @@ import AiAnswerEntryController from "./ai_answer_entry_controller"
 application.register("ai-answer-entry", AiAnswerEntryController)
 
 import AiContextStudioController from "./ai_context_studio_controller"
+import AiKnowledgeManagerController from "./ai_knowledge_manager_controller"
 application.register("ai-context-studio", AiContextStudioController)
+application.register("ai-knowledge-manager", AiKnowledgeManagerController)
 
 import ComposerSettingsHubController from "./composer_settings_hub_controller"
 application.register("composer-settings-hub", ComposerSettingsHubController)

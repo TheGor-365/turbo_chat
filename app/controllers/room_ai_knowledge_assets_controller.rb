@@ -21,7 +21,8 @@ class RoomAiKnowledgeAssetsController < ApplicationController
 
   def index
     cursor = params[:after_id]
-    if !cursor.nil? && (!cursor.is_a?(String) || !cursor.match?(/\A[1-9]\d{0,17}\z/))
+    if !cursor.nil? && (!(cursor.instance_of?(String) || cursor.instance_of?(Integer)) ||
+        !cursor.to_s.match?(/\A[1-9]\d{0,17}\z/))
       return head :unprocessable_entity
     end
     render json: inventory.list!(room: @room, actor: current_user, after_id: cursor&.to_i)

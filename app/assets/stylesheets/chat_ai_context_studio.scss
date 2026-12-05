@@ -615,3 +615,34 @@
   .sd-app .sd-ai-context-summary__link,
   .sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button {transition:none;}
 }
+
+/* S5: one disclosure inside the current Context Studio scroll region. */
+.sd-app #sd-ai-context-studio .sd-ai-knowledge {flex:0 0 auto;min-width:0;}
+.sd-app .sd-ai-knowledge__items,
+.sd-app .sd-ai-knowledge__editor {display:grid;gap:12px;min-width:0;}
+.sd-app .sd-ai-knowledge__entry {
+  display:grid;gap:8px;min-width:0;padding:12px;
+  background:var(--sd-surface);border-radius:var(--sd-radius-card);
+}
+.sd-app .sd-ai-knowledge__entry p {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;}
+.sd-app .sd-ai-knowledge__entry small {color:var(--sd-muted);}
+.sd-app .sd-ai-knowledge textarea {
+  width:100%;min-width:0;min-height:96px;resize:vertical;padding:12px;
+  font-size:16px;color:var(--sd-text);background:var(--sd-field,var(--sd-surface));
+  border:1px solid var(--sd-control-boundary);border-radius:var(--sd-radius-input);
+}
+.sd-app .sd-ai-knowledge textarea:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-knowledge .sd-ai-context-studio__more {
+  min-height:44px;min-width:44px;white-space:normal;overflow-wrap:anywhere;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app .sd-ai-knowledge button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-knowledge__delete {color:var(--sd-danger,var(--sd-text));}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-knowledge button {transition:none;}
+}

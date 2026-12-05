@@ -1,0 +1,43 @@
+<section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-knowledge"
+         data-controller="ai-knowledge-manager"
+         data-ai-knowledge-manager-url-value="<%= room_ai_knowledge_assets_path(room) %>"
+         data-ai-knowledge-manager-copy-value="<%= t('ui.ai_knowledge').to_json %>"
+         data-open="false">
+  <button type="button" class="sd-ai-context-studio__accordion-toggle"
+          aria-expanded="false" aria-controls="sd-ai-knowledge-panel"
+          data-ai-knowledge-manager-target="toggle"
+          data-action="click->ai-knowledge-manager#toggle">
+    <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_knowledge.title") %></span>
+    <%= sd_icon("chevron-down", size: 16) %>
+  </button>
+  <div id="sd-ai-knowledge-panel" class="sd-ai-context-studio__reveal"
+       data-ai-knowledge-manager-target="panel" inert>
+    <div class="sd-ai-context-studio__reveal-inner">
+      <p class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.description") %></p>
+      <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="status" role="status" aria-live="polite"></p>
+      <div class="sd-ai-context-saved__actions">
+        <button type="button" data-ai-knowledge-manager-target="add"
+                data-action="click->ai-knowledge-manager#newAsset"><%= t("ui.ai_knowledge.add") %></button>
+        <button type="button" data-ai-knowledge-manager-target="refresh"
+                data-action="click->ai-knowledge-manager#refresh"><%= t("ui.ai_knowledge.refresh") %></button>
+      </div>
+      <div class="sd-ai-knowledge__editor" data-ai-knowledge-manager-target="editor" hidden>
+        <label for="sd-ai-knowledge-text" data-ai-knowledge-manager-target="editorLabel"><%= t("ui.ai_knowledge.text") %></label>
+        <textarea id="sd-ai-knowledge-text" class="sd-textarea" rows="4" maxlength="2400"
+                  data-ai-knowledge-manager-target="text"
+                  data-action="input->ai-knowledge-manager#remember"></textarea>
+        <p class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
+        <div class="sd-ai-context-saved__actions">
+          <button type="button" data-ai-knowledge-manager-target="save"
+                  data-action="click->ai-knowledge-manager#save"><%= t("ui.ai_knowledge.save") %></button>
+          <button type="button" data-ai-knowledge-manager-target="cancel"
+                  data-action="click->ai-knowledge-manager#cancel"><%= t("ui.ai_knowledge.cancel") %></button>
+        </div>
+      </div>
+      <div class="sd-ai-context-saved__items sd-ai-knowledge__items" data-ai-knowledge-manager-target="list"></div>
+      <button type="button" class="sd-ai-context-studio__more" hidden
+              data-ai-knowledge-manager-target="more"
+              data-action="click->ai-knowledge-manager#more"><%= t("ui.ai_knowledge.more") %></button>
+    </div>
+  </div>
+</section>

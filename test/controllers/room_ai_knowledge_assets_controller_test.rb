@@ -148,6 +148,10 @@ class RoomAiKnowledgeAssetsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal rows.first(3).map(&:id).reverse, response.parsed_body.fetch("items").map { |x| x.fetch("id") }
     assert_nil response.parsed_body.fetch("next_cursor")
+    # A normal browser query serializes the same cursor as a string.
+    get "#{@url}?after_id=#{data.fetch('next_cursor')}", as: :json
+    assert_response :success
+    assert_equal rows.first(3).map(&:id).reverse, response.parsed_body.fetch("items").map { |x| x.fetch("id") }
     @room.participants.find_by!(user: @bob).destroy!
     @room.participants.create!(user: @bob)
     get item_path(peer), as: :json
@@ -165,7 +169,9 @@ class RoomAiKnowledgeAssetsControllerTest < ActionDispatch::IntegrationTest
         assert_response :unprocessable_entity
       end
     end
-    get @url, params: {after_id: ["1"]}, as: :json
-    assert_response :unprocessable_entity
+    [["1"], {"id" => 1}, 0, -1, 1.5, true, "01", "1e2", "9" * 19].each do |cursor|
+      get @url, params: {after_id: cursor}, as: :json
+      assert_response :unprocessable_entity
+    end
   end
 end

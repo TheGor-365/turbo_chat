@@ -992,4 +992,76 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Context Studio knowledge management stays explicit local and clears revoked peer text" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    peer = service.create!(room: @room, actor: @bob,
+      text: "Peer reference: staging logs only; production scope not agreed.")
+    peer = service.share!(room: @room, actor: @bob, id: peer.id,
+      expected_revision: peer.lock_version, confirmed: true)
+    hidden = service.create!(room: @room, actor: @bob, text: "Private peer draft not shared.")
+    original = "Checkout scope: validate quantity on staging only. Price and deadline not approved."
+    edited = "Checkout scope: validate quantity and coupon on staging. Production remains excluded."
+    open_room
+    open_context_via_workspace
+    assert_selector ".sd-ai-knowledge[data-open='false']", visible: true
+    assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
+        assert_no_text hidden.body
+        click_button "New knowledge"
+        fill_in "Knowledge text", with: original
+        click_button "Knowledge"
+        assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+        click_button "Knowledge"
+        assert_field "Knowledge text", with: original, wait: 10
+        assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
+        click_button "Save knowledge"
+        assert_selector ".sd-ai-knowledge__entry", text: original, wait: 10
+        own = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: original)
+        within "[data-knowledge-id='#{own.id}']" do
+          assert_text "Private"
+          accept_confirm { click_button "Share knowledge" }
+          assert_text "Shared for selection", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          click_button "Edit knowledge"
+        end
+        fill_in "Edit knowledge text", with: edited
+        click_button "Save knowledge"
+        within "[data-knowledge-id='#{own.id}']" do
+          assert_text edited, wait: 10
+          assert_text "Private"
+          accept_confirm { click_button "Share knowledge" }
+          assert_text "Shared for selection", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          click_button "Revoke sharing"
+          assert_text "Private", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          accept_confirm { click_button "Delete knowledge" }
+        end
+        assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
+        assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
+        assert_not AiKnowledgeAsset.exists?(own.id)
+      end
+      AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+      page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+      assert_selector ".sd-ai-knowledge[data-open='false']", visible: :all
+      assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_text "No visible knowledge yet.", wait: 10
+        assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+      end
+      find(".sd-ai-context-studio__close").click
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+    end
+  end
+
 end
