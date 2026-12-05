@@ -117,7 +117,8 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     payload = JSON.parse(compiled.user_content)
     context = if mode == "answer"
       bundle = plan.prepared
-      { policy: "bounded_room_context", candidate_limit: AiWorkspace::ReplyContextBuilder::CANDIDATE_LIMIT,
+      { policy: "bounded_room_context", candidate_limit: nil,
+        candidate_batch_size: AiWorkspace::ReplyContextBuilder::CANDIDATE_BATCH_SIZE,
         scanned: bundle.scanned_messages, included: bundle.rows.size,
         omitted_within_scan: bundle.omitted, truncated: bundle.rows.count(&:truncated),
         max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,

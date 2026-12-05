@@ -31,7 +31,7 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
     assert_not payload.key?("prepared_review_token")
     assert_not payload.key?("prepared_request_id")
     assert_operator payload.fetch("source_token").length, :<, 4096
-    assert_equal 2, payload.fetch("retrieval_version")
+    assert_equal 3, payload.fetch("retrieval_version")
     # The latest consent-approved text and hint explicitly mention client proposal.
     assert_equal({ "version" => 1, "kind" => "client_proposal",
       "style_id" => "professional_client_reply" }, payload.fetch("smart_workflow"))

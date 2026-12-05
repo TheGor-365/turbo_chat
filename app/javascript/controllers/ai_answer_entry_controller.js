@@ -744,7 +744,7 @@ export default class extends Controller {
       const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
       this.planPair(coverage, copy.replyTarget, ctx.reply_to_ref, true)
       this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
-      this.planPair(coverage, copy.candidateLimit, ctx.candidate_limit)
+      if (ctx.candidate_limit != null) this.planPair(coverage, copy.candidateLimit, ctx.candidate_limit)
       this.planPair(coverage, copy.omitted, ctx.omitted_within_scan)
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))

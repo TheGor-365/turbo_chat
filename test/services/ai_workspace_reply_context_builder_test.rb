@@ -108,7 +108,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     bundle = @builder.build(room: @room, actor: @alice)
     assert_includes bundle.source_ids, latest.id
     assert_includes bundle.source_ids, old.id
-    assert_equal 2, bundle.retrieval_version
+    assert_equal 3, bundle.retrieval_version
     assert_equal "latest_incoming", bundle.selection_reasons.fetch(latest.id)
     assert_equal "keyword_match", bundle.selection_reasons.fetch(old.id)
     assert_operator bundle.scanned_messages, :>, 24
@@ -208,11 +208,11 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     end
   end
 
-  test "the retrieval window is finite and repeated calls are deterministic" do
+  test "paged history retrieves older relevant facts beyond 240 and remains deterministic" do
     grant(@alice)
     grant(@bob)
     outside = @room.messages.create!(user: @bob,
-      body: "Ancient release detail unavailable beyond bounded history.")
+      body: "Release detail: staging validation is required; production deployment is not approved.")
     246.times do |i|
       @room.messages.create!(user: @alice,
         body: "Daily review checkpoint #{i} for unrelated activity.")
@@ -223,9 +223,46 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     second = @builder.build(room: @room, actor: @alice)
     assert_equal first.source_ids, second.source_ids
     assert_includes first.source_ids, newest.id
-    assert_not_includes first.source_ids, outside.id
-    assert_equal 240, first.scanned_messages
+    assert_includes first.source_ids, outside.id
+    assert_equal 248, first.scanned_messages
+    assert_equal first, second
+    assert_equal "keyword_match", first.selection_reasons.fetch(outside.id)
     assert_operator first.rows.size, :<=, 9
     assert_operator first.characters, :<=, 2_400
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      draft = @builder.build(room: @room, actor: @alice,
+        draft_text: "Confirm staging validation before production deployment.")
+      assert_includes draft.source_ids, outside.id
+      assert_equal "draft_keyword_match", draft.selection_reasons.fetch(outside.id)
+      assert_equal 248, draft.scanned_messages
+    end
+    newest.destroy!
+    latest = @builder.build(room: @room, actor: @alice)
+    assert_includes latest.source_ids, outside.id
+    assert_equal "latest_incoming", latest.selection_reasons.fetch(outside.id)
+    assert_equal 247, latest.scanned_messages
+  end
+
+  test "pagination with identical timestamps preserves source ordering and excludes unsafe historical bodies" do
+    grant(@alice)
+    grant(@bob)
+    time = Time.current.change(usec: 0)
+    old = @room.messages.create!(user: @bob, created_at: time,
+      body: "Checkout validation: quantity must be positive, migration not approved.")
+    flagged = @room.messages.create!(user: @bob, created_at: time,
+      body: "Checkout validation " + ("unrelated text " * 40) + "unsafe@example.test")
+    241.times do |i|
+      @room.messages.create!(user: @alice, created_at: time,
+        body: "Independent layout inspection checkpoint #{i}.")
+    end
+    incoming = @room.messages.create!(user: @bob, created_at: time,
+      body: "Can you confirm checkout validation and quantity requirements?")
+    result = @builder.build(room: @room, actor: @alice)
+    assert_equal 244, result.scanned_messages
+    assert_includes result.source_ids, old.id
+    assert_includes result.source_ids, incoming.id
+    assert_not_includes result.source_ids, flagged.id
+    assert_equal result.source_ids.sort, result.source_ids
+    assert_equal result, @builder.build(room: @room, actor: @alice)
   end
 end

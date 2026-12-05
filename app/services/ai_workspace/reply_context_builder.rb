@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
 module AiWorkspace
-  # H3g.1: bounded, deterministic retrieval with recent conversation anchors
-  # and older keyword-matched evidence. PostgreSQL remains source of truth.
-  # Never treat lexical matches as factual verification or full-history RAG.
+  # C1/T5: paged, deterministic retrieval across eligible text history.
+  # The provider envelope remains bounded; scanning is not transmission,
+  # factual verification, or a claim of complete semantic coverage.
   class ReplyContextBuilder
     VERSION = 1 # Provider input contract unchanged.
-    RETRIEVAL_VERSION = 2
-    CANDIDATE_LIMIT = 240
+    RETRIEVAL_VERSION = 3
+    CANDIDATE_BATCH_SIZE = 240
     RECENT_ANCHORS = 3
     HISTORICAL_HITS = 3
     MAX_MESSAGES = 9
@@ -27,12 +27,21 @@ module AiWorkspace
     # A validated note can refine old-context retrieval without granting
     # additional access. The service re-runs this builder after budget reserve.
     def build(room:, actor:, hint: nil, draft_text: nil)
+      ActiveRecord::Base.uncached do
+        build_uncached(room: room, actor: actor, hint: hint, draft_text: draft_text)
+      end
+    end
+
+    private
+
+    def build_uncached(room:, actor:, hint:, draft_text:)
       @access.authorize!(room: room, actor: actor)
       member_ids = room.participants.distinct.pluck(:user_id).sort
       raise Errors::Unauthorized, "Conversation unavailable." unless member_ids.include?(actor.id)
 
       # Defense in depth: retain the legacy gate until downstream receipt and
       # provider authorization are migrated, but restrict retrieval independently.
+      grant_fingerprint = @author_policy.fingerprint(room: room, actor: actor)
       permitted = @author_policy.resolve(room: room, actor: actor)
       allowed_author_ids = member_ids & permitted.allowed_author_ids
       note = ContextReplyPromptV1.validate_hint!(hint)
@@ -40,73 +49,61 @@ module AiWorkspace
         checked = Preprocessors::Text.call(draft_text)
         raise Errors::InvalidSelection, "Sensitive draft data." if checked.warnings.any?
       end
-      # Query is bounded to this room and currently participating authors.
-      # No attachment associations, blobs, files or messages from other rooms.
-      candidates = room.messages.where(user_id: allowed_author_ids)
+      # Only room-local bodies belonging to currently granted authors are
+      # read. Fix a high-water mark for this scan; page by chronological
+      # tuple, not OFFSET, and never accumulate all historical bodies.
+      scope = room.messages.where(user_id: allowed_author_ids)
         .where("NULLIF(BTRIM(messages.body), '') IS NOT NULL")
-        .order(created_at: :desc, id: :desc)
-        .limit(CANDIDATE_LIMIT)
-        .select(:id, :room_id, :user_id, :body, :created_at).to_a
+      watermark = scope.maximum(:id).to_i
+      scope = scope.where("messages.id <= ?", watermark)
+      scan = ->(&block) { each_safe_candidate(scope, room, actor, grant_fingerprint, &block) }
 
-      # DLP checks the WHOLE source before truncation; never seed relevance
-      # from a private address/token or include a flagged message.
-      safe = candidates.filter_map do |message|
-        begin
-          normalized = Preprocessors::Text.call(message.body)
-          next if normalized.warnings.any?
-          original = normalized.text.strip
-          next if original.empty?
-          { id: message.id, user_id: message.user_id,
-            at: message.created_at, text: original.freeze }.freeze
-        rescue Errors::InvalidSelection
-          nil
-        end
-      end
-      latest_incoming = safe.find { |item| item[:user_id] != actor.id }
-      unless latest_incoming || draft_text
-        raise Errors::InvalidSelection, "No usable incoming message in the permitted context."
-      end
-
+      ranked = []
       if draft_text
-        # Editing a draft is not answering the latest incoming message.
-        # Rank against the author's actual text, without unrelated fallbacks.
         terms = ContextRelevanceV2.terms(checked.text)
-        priority = safe.map { |item| [item, ContextRelevanceV2.score(item[:text], terms: terms)] }
-          .select { |_item, score| score.positive? }
-          .sort_by { |item, score| [-score, -item[:at].to_f, -item[:id]] }
-          .map { |item, _score| [item, "draft_keyword_match"] }
+        scanned = scan.call do |item|
+          retain_ranked!(ranked, item, terms, MAX_MESSAGES)
+        end
+        priority = ranked.map { |item, _score| [item, "draft_keyword_match"] }
       else
-        # Keep latest incoming request and adjacent turns; rank older excerpts
-        # by meaningful Unicode word overlap with this turn and author note.
-        anchors = (safe.first(RECENT_ANCHORS) + [latest_incoming]).uniq { |item| item[:id] }
-        # The actual incoming question and an explicit user note outrank
-        # repetitive adjacent chatter. Adjacent turns enrich the topic ONLY
-        # if the question itself has too few meaningful terms.
+        # First locate safe recent anchors, including the newest permitted
+        # incoming text even if hundreds of own messages follow it.
+        recent = []
+        latest_incoming = nil
+        scan.call do |item|
+          recent << item if recent.size < RECENT_ANCHORS
+          latest_incoming ||= item if item[:user_id] != actor.id
+          break if recent.size == RECENT_ANCHORS && latest_incoming
+        end
+        raise Errors::InvalidSelection, "No usable incoming message in the permitted context." unless latest_incoming
+
+        anchors = (recent + [latest_incoming]).uniq { |item| item[:id] }
+        anchor_ids = anchors.map { |item| item[:id] }
         terms = ContextRelevanceV2.terms([note, latest_incoming[:text]].join(" "))
         if terms.size < 2
-          terms = ContextRelevanceV2.terms([
-            note, latest_incoming[:text],
-            *safe.first(RECENT_ANCHORS).map { |item| item[:text] }
-          ].join(" "))
+          terms = ContextRelevanceV2.terms([note, latest_incoming[:text], *recent.map { |item| item[:text] }].join(" "))
         end
-        anchor_ids = anchors.map { |item| item[:id] }
-        historical = safe.reject { |item| anchor_ids.include?(item[:id]) }
-          .map { |item| [item, ContextRelevanceV2.score(item[:text], terms: terms)] }
-          .select { |_item, score| score.positive? }
-          .sort_by { |item, score| [-score, -item[:at].to_f, -item[:id]] }
-          .first(HISTORICAL_HITS).map(&:first)
-
+        fallback = []
+        observed_recent = []
+        observed_incoming = nil
+        scanned = scan.call do |item|
+          observed_recent << item if observed_recent.size < RECENT_ANCHORS
+          observed_incoming ||= item if item[:user_id] != actor.id
+          fallback << item if fallback.size < MAX_MESSAGES
+          retain_ranked!(ranked, item, terms, HISTORICAL_HITS) unless anchor_ids.include?(item[:id])
+        end
+        unless observed_recent == recent && observed_incoming == latest_incoming
+          raise Errors::InvalidSelection, "Conversation anchors changed during retrieval."
+        end
+        historical = ranked.map(&:first)
         selected_ids = (anchors + historical).map { |item| item[:id] }
-        remaining = safe.reject { |item| selected_ids.include?(item[:id]) }
-        latest_id = latest_incoming[:id]
-        # Explain the retrieval algorithm, not whether a claim is factually true.
         priority = (
-          anchors.map { |item| [item, item[:id] == latest_id ? "latest_incoming" : "recent_turn"] } +
+          anchors.map { |item| [item, item[:id] == latest_incoming[:id] ? "latest_incoming" : "recent_turn"] } +
           historical.map { |item| [item, "keyword_match"] } +
-          remaining.map { |item| [item, "context_fallback"] }
+          fallback.reject { |item| selected_ids.include?(item[:id]) }.map { |item| [item, "context_fallback"] }
         ).uniq { |item, _reason| item[:id] }
-
       end
+      check_grants!(room, actor, grant_fingerprint)
 
       used = 0
       rows = []
@@ -123,16 +120,65 @@ module AiWorkspace
         selection_reasons[item[:id]] = reason
         used += content.length
       end
-      time_by_id = safe.to_h { |item| [item[:id], item[:at]] }
+      time_by_id = priority.to_h { |item, _reason| [item[:id], item[:at]] }
       rows.sort_by! { |row| [time_by_id.fetch(row.message_id), row.message_id] }
 
-      # "Omitted" means omitted among scanned candidates, NOT full history.
+      # Scanned counts authorized nonblank text candidates, including DLP
+      # exclusions. It excludes withheld/departed/nontext history and does
+      # not imply that all scanned content entered the provider request.
       Bundle.new(version: VERSION, room_id: room.id, actor_id: actor.id,
         rows: rows.freeze, source_ids: rows.map(&:message_id).freeze,
-        characters: used, omitted: candidates.size - rows.size,
+        characters: used, omitted: scanned - rows.size,
         retrieval_version: RETRIEVAL_VERSION,
-        scanned_messages: candidates.size,
+        scanned_messages: scanned,
         selection_reasons: selection_reasons.freeze).freeze
+    end
+
+    def check_grants!(room, actor, fingerprint)
+      @access.authorize!(room: room.reload, actor: actor)
+      unless @author_policy.fingerprint(room: room, actor: actor) == fingerprint
+        raise Errors::InvalidSelection, "Context permissions changed during retrieval."
+      end
+    end
+
+    def each_safe_candidate(scope, room, actor, grant_fingerprint)
+      cursor = nil
+      scanned = 0
+      loop do
+        check_grants!(room, actor, grant_fingerprint)
+        page = scope.reorder(created_at: :desc, id: :desc)
+        if cursor
+          page = page.where("(messages.created_at, messages.id) < (?, ?)", cursor[0], cursor[1])
+        end
+        records = page.limit(CANDIDATE_BATCH_SIZE)
+          .select(:id, :user_id, :body, :created_at).to_a
+        break if records.empty?
+        scanned += records.size
+        records.each do |message|
+          begin
+            normalized = Preprocessors::Text.call(message.body)
+            next if normalized.warnings.any?
+            original = normalized.text.strip
+            next if original.empty?
+          rescue Errors::InvalidSelection
+            next
+          end
+          # DLP runs on the whole message before scoring or truncating.
+          yield({id: message.id, user_id: message.user_id,
+            at: message.created_at, text: original.freeze}.freeze)
+        end
+        cursor = [records.last.created_at, records.last.id]
+        break if records.size < CANDIDATE_BATCH_SIZE
+      end
+      scanned
+    end
+
+    def retain_ranked!(ranked, item, terms, limit)
+      score = ContextRelevanceV2.score(item[:text], terms: terms)
+      return unless score.positive?
+      ranked << [item, score]
+      ranked.sort_by! { |candidate, rank| [-rank, -candidate[:at].to_f, -candidate[:id]] }
+      ranked.pop while ranked.size > limit
     end
   end
 end
