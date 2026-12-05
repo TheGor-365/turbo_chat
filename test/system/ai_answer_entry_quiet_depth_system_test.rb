@@ -971,10 +971,15 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_equal 18, @room.messages.count
         find(".sd-ai-context-studio__close").click
         prepare_answer_from_entry
-        assert_selector ".sd-ai-effective-plan__body", text: older.body
-        assert_selector ".sd-ai-effective-plan__body", text: recent.body
-        within ".sd-ai-effective-plan__body" do
+        within "[data-plan-reviewed-sources]" do
+          assert_selector ".sd-ai-plan-source", count: 2, visible: :all
+          assert_selector ".sd-ai-plan-source[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact",
+            text: older.body, exact_text: true
+          assert_selector ".sd-ai-plan-source[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact",
+            text: recent.body, exact_text: true
+          assert_selector ".sd-ai-plan-source--target[data-source-ref='M#{recent.id}']"
           assert_no_text "Weather forecast discussion checkpoint"
+          assert_no_selector "input, select", visible: :all
         end
         assert_equal 0, AiUsageReservation.count
         accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
@@ -982,6 +987,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_equal 0, AiUsageReservation.count
         assert_equal 18, @room.messages.count
         assert_field "chat-text", with: ""
+        assert_no_selector "[data-plan-reviewed-sources]", visible: :all
       end
     end
   end

@@ -64,6 +64,14 @@ export default class extends Controller {
       this.refresh()
     }
     document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
+    this.boundPlanCache = () => {
+      this.clearPlanSourceReview()
+      this.planFullSources = null
+      this.planSourceToken = null
+      this.answerSelection = null
+      this.invalidateAnswerReview()
+    }
+    document.addEventListener("turbo:before-cache", this.boundPlanCache)
     this.changed()
     this.refresh()
   }
@@ -77,6 +85,8 @@ export default class extends Controller {
     this.planMotion = null
     this.form?.removeEventListener("formdata", this.boundFormData)
     document.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
+    document.removeEventListener("turbo:before-cache", this.boundPlanCache)
+    this.clearPlanSourceReview()
     window.removeEventListener("resize", this.boundResize)
     document.removeEventListener("pointerdown", this.boundPlanOutside)
     document.removeEventListener("keydown", this.boundPlanKeydown)
@@ -415,6 +425,9 @@ export default class extends Controller {
     if (!this.planOpen) return
     this.planOpen = false
     this.planEpoch += 1
+    // Review text is transient; keep the signed identity for the explicit
+    // next click, not a hidden copy of the reviewed historical excerpts.
+    this.clearPlanSourceReview()
     this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
       ?.setAttribute("aria-expanded", "false")
     if (this.hasPlanPanelTarget) this.animatePlan(false)
@@ -727,6 +740,53 @@ export default class extends Controller {
     return labels[raw] || (raw == null ? "—" : String(raw))
   }
 
+  clearPlanSourceReview() {
+    if (!this.hasPlanBodyTarget) return
+    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources]").forEach(node => node.remove())
+  }
+
+  // Only the actual free server response is rendered here. This is a
+  // read-only projection, not another selection editor or DOM retrieval.
+  planReviewedSources(parent, data, copy) {
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedSources = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.sources))
+    for (const row of data.sources) {
+      const target = row.ref === data.effective_plan.context.reply_to_ref
+      const details = this.planElement("details", "sd-ai-plan-source" +
+        (target ? " sd-ai-plan-source--target" : ""))
+      details.dataset.sourceRef = row.ref
+      // Keep the default automatic history compact. Explicit selections
+      // open by default so the operator can see the actual excerpts.
+      details.open = Boolean(this.answerSelection)
+      const summary = this.planElement("summary", "sd-ai-plan-source__summary")
+      summary.append(this.planElement("span", "sd-ai-plan-source__ref", row.ref),
+        this.planElement("span", "sd-ai-plan-source__speaker", this.planSpeakerLabel(row.speaker, copy)))
+      if (target) summary.append(this.planElement("span", "sd-ai-plan-source__target", copy.currentTarget))
+      const body = this.planElement("div", "sd-ai-plan-source__text")
+      if (row.truncated === true) {
+        body.append(this.planElement("p", "sd-ai-plan-tip", copy.sourceExcerptShortened))
+      }
+      body.append(this.planElement("p", "sd-ai-plan-source__exact", row.text))
+      details.append(summary, body)
+      section.append(details)
+    }
+    parent.append(section)
+  }
+
+  validPlanSources(data) {
+    const ids = data.source_ids
+    const rows = data.sources
+    if (ids.length < 1 || ids.length > 16 || rows.length !== ids.length ||
+        new Set(ids).size !== ids.length ||
+        !ids.every(id => Number.isSafeInteger(id) && id > 0)) return false
+    if (!rows.every((row, index) => row && row.ref === "M" + ids[index] &&
+        typeof row.speaker === "string" && /^(you|participant_[1-9]\d*)$/.test(row.speaker) &&
+        typeof row.text === "string" && row.text.length > 0)) return false
+    return rows.reduce((sum, row) => sum + Array.from(row.text).length, 0) <= 2400 &&
+      rows.some(row => row.ref === data.effective_plan.context?.reply_to_ref && row.speaker !== "you")
+  }
+
   renderPlanCards(data) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
@@ -763,6 +823,7 @@ export default class extends Controller {
       this.planPair(coverage, copy.omitted, ctx.omitted_within_scan)
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
+      this.planReviewedSources(coverage, data, copy)
 
     } else {
       const options = plan.one_shot_options || {}
@@ -910,6 +971,8 @@ export default class extends Controller {
     // Replacing them with an empty panel caused a disruptive visible flash.
     const scrollTop = this.planBodyTarget.scrollTop
     const previousNotice = this.planNotice
+    // On a fresh check, never continue showing stale source text.
+    this.clearPlanSourceReview()
     this.planStatusTarget.textContent = proposedSelection ?
       copy.sourcesSaving : copy.checking
     try {
@@ -960,7 +1023,7 @@ export default class extends Controller {
       if (mode === "answer") {
         review = readPreparedSpendReview(data)
         if (data.goal_revision !== preview.expected_goal_revision ||
-            !data.source_ids.length || typeof data.source_token !== "string" || !data.source_token) {
+            !this.validPlanSources(data) || typeof data.source_token !== "string" || !data.source_token) {
           throw new Error("invalid")
         }
         // A new exact selection gets its own server receipt. Keep the

@@ -17,6 +17,7 @@ es:
       unavailable: 'Vista previa no disponible. Actualiza e inténtalo de nuevo.'
       mode: 'Modo'
       sources: 'Fuentes permitidas'
+      sourceExcerptShortened: "Fragmento abreviado; el texto omitido no se incluye."
       fingerprint: 'Huella del contrato'
       goal: "Instrucciones de la sala"
       draft: 'Tu borrador'

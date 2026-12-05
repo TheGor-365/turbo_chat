@@ -17,6 +17,7 @@ en:
       unavailable: 'Input preview unavailable. Refresh the page and retry.'
       mode: 'Mode'
       sources: 'Approved sources'
+      sourceExcerptShortened: "Shortened excerpt; text in the gaps is not included."
       fingerprint: 'Contract fingerprint'
       goal: "Room instructions"
       draft: 'Your draft'
