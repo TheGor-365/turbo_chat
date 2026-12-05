@@ -40,6 +40,13 @@ Rails.application.routes.draw do
   patch "rooms/:room_id/ai/shared-writing-preference", to: "room_ai_shared_writing_preferences#update"
 
   # Human-authored room context metadata, no automatic provider call.
+  get "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#index", as: :room_ai_knowledge_assets
+  post "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#create"
+  get "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#show", as: :room_ai_knowledge_asset
+  patch "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#update"
+  delete "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#destroy"
+  post "rooms/:room_id/ai/knowledge/:id/share", to: "room_ai_knowledge_assets#share", as: :share_room_ai_knowledge_asset
+  post "rooms/:room_id/ai/knowledge/:id/revoke", to: "room_ai_knowledge_assets#revoke", as: :revoke_room_ai_knowledge_asset
   get "rooms/:room_id/ai/instructions", to: "room_ai_instructions#show",
     as: :room_ai_instructions
   patch "rooms/:room_id/ai/instructions", to: "room_ai_instructions#update"

@@ -4,8 +4,8 @@ require "json"
 require "openssl"
 
 module AiWorkspace
-  # Minimal S5 room-text lifecycle. Internal service only: no route, provider,
-  # budget reservation, automatic inclusion, persistent excerpts or Send.
+  # Minimal S5 room-text lifecycle. No provider, budget reservation,
+  # automatic inclusion, persistent excerpts or Send.
   class KnowledgeAssets
     MAX_SELECTED = 16
     Snapshot = Struct.new(:rows, :receipt, keyword_init: true)
