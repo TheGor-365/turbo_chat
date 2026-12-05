@@ -254,14 +254,25 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     row = plan.prepared.rows.sole
     assert row.truncated
     assert_includes row.text, "Production deployment is NOT approved."
-    refute_includes row.text, "Internal status: A."
+    # V7 can retrieve the previously hard-coded middle fragment. Choose
+    # an actually omitted punctuation character from the current ranges,
+    # preserving word matches, length and exact transmitted excerpts.
+    offset = row.source_spans.each_cons(2).filter_map do |left, right|
+      (left.last...right.first).find { |index| content[index] == "." }
+    end.first
+    assert offset, "fixture must have an omitted sentence delimiter"
+    refute row.source_spans.any? { |left, right| offset >= left && offset < right }
     assert_not_includes first.user_content, row.source_version
     assert_equal row.source_spans, JSON.parse(first.user_content).fetch("excerpts").sole.fetch("source_spans")
     token = AiWorkspace::SourceSelection.issue(room: @room, actor: @alice,
       bundle: plan.prepared, hint: "")
-    @incoming.update!(body: content.sub("Internal status: A.", "Internal status: B."))
+    changed = content.dup
+    changed[offset] = ";"
+    @incoming.update!(body: changed)
+    assert_not_equal content, changed
     fresh = @planner.prepare(request: req)
     second = AiWorkspace::GenerationInputContract.build!(plan: fresh, request: req)
+    assert_equal row.source_spans, fresh.prepared.rows.sole.source_spans
     assert_equal first.user_content, second.user_content
     refute_equal first.fingerprint, second.fingerprint
     assert_raises(AiWorkspace::Errors::InvalidSelection) do
