@@ -136,6 +136,9 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
       assert_equal "private, no-store", response.headers["Cache-Control"]
       payload = JSON.parse(response.body)
       assert_equal "reply", payload.fetch("operation")
+      %w[provider_called budget_reserved message_sent automatic_send_active].each do |key|
+        assert_equal false, payload.fetch(key)
+      end
       assert_nil payload.fetch("kind")
       assert_equal "reply_proposal", payload.fetch("purpose")
       assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, payload.fetch("reserved_ticks")

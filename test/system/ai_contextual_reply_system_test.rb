@@ -41,7 +41,16 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "one click contextual suggestion uses authorized sources but needs Apply and separate Send" do
+  # The same action first prepares a real free server review, then becomes
+  # the distinct paid confirmation. Existing mocked provider responses stay inert.
+  def prepare_and_confirm_legacy(button)
+    click_button button
+    assert_selector "#ai-draft-panel [data-ai-draft-target='legacyReview']:not([hidden])",
+      text: "Prepared locally", wait: 10
+    click_button "Confirm paid request"
+  end
+
+  test "signed contextual suggestion uses authorized sources but needs Apply and separate Send" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob],
       "private_#{[alice.id, bob.id].sort.join('_')}")
@@ -60,6 +69,11 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         window.__h3gCount = 0
         window.__h3gFetch = window.fetch
         window.fetch = async (url, options) => {
+          if (String(url).includes("/ai/context-preview")) {
+            const response = await window.__h3gFetch(url, options)
+            window.__h3gReview = await response.clone().json()
+            return response
+          }
           if (String(url).includes("/ai/reply")) {
             window.__h3gCount += 1
             window.__h3gPayload = JSON.parse(options.body)
@@ -74,8 +88,26 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         }
       JS
       assert_equal 0, room.messages.where(user: alice).count
+      before_reservations = AiUsageReservation.count
       click_button "Suggest reply with AI"
+      assert_selector "#ai-draft-panel [data-ai-draft-target='legacyReview']:not([hidden])",
+        text: "Prepared locally", wait: 10
+      assert_selector "[data-ai-draft-target='legacyReviewSources']", text: incoming.body
+      assert_selector "[data-ai-draft-target='legacyReviewFacts']", text: /0\.10/
+      assert_equal 0, page.evaluate_script("window.__h3gCount")
+      assert_equal before_reservations, AiUsageReservation.count
+      assert_field "chat-text", with: ""
+      # Changing the working copy invalidates the review without dispatch.
+      fill_in "Editable working copy", with: "Please clarify the proposal revision."
+      assert_no_selector "[data-ai-draft-target='legacyReview']:not([hidden])"
+      assert_equal 0, page.evaluate_script("window.__h3gCount")
+      fill_in "Editable working copy", with: ""
+      prepare_and_confirm_legacy("Suggest reply with AI")
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Suggested reply/
+      assert_equal page.evaluate_script("window.__h3gReview.prepared_request_id"),
+        page.evaluate_script("window.__h3gPayload.reply.request_id")
+      assert_equal page.evaluate_script("window.__h3gReview.prepared_review_token"),
+        page.evaluate_script("window.__h3gPayload.reply.prepared_review_token")
       assert_equal "1", page.evaluate_script("window.__h3gPayload.reply.consent")
       assert_equal "", page.evaluate_script("window.__h3gPayload.reply.hint")
       assert_equal 1, page.evaluate_script("window.__h3gCount")
@@ -125,7 +157,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
           }
         JS
         check "Authorize one paid Client Brief request"
-        click_button "Generate with AI"
+        prepare_and_confirm_legacy("Generate with AI")
         assert_field "Editable working copy", with: brief
         assert_equal 1, page.evaluate_script("window.__recoverCalls")
         assert_equal 0, room.messages.where(user: alice).count
@@ -353,7 +385,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
           return window.__oldFetch(url, options)
         }
       JS
-      click_button "Generate with AI"
+      prepare_and_confirm_legacy("Generate with AI")
       assert_selector "#ai-draft-panel [data-ai-draft-target='status']", text: /Context task/
       assert_equal "client_brief", page.evaluate_script("window.__taskPayload.task.kind")
       assert_equal "1", page.evaluate_script("window.__taskPayload.task.consent")
@@ -412,7 +444,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
           }
         JS
 
-        click_button "Suggest reply with AI"
+        prepare_and_confirm_legacy("Suggest reply with AI")
         assert_field "Editable working copy", with: reply
         assert_button "Improve with AI", disabled: false
         click_button "Improve with AI"
@@ -500,7 +532,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
           }
         JS
         before = Message.count
-        click_button "Generate with AI"
+        prepare_and_confirm_legacy("Generate with AI")
         assert_selector "#ai-draft-panel .sd-ai-deliverable-preview[open]", wait: 10
         assert_selector "#ai-draft-panel .sd-ai-deliverable-preview__body h4", text: "Client Brief"
         assert_selector "#ai-draft-panel .sd-ai-deliverable-preview__body li", count: 2
@@ -612,7 +644,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         assert_button "Generate with AI", disabled: true
         check "Authorize one paid Client Brief request"
         assert_button "Generate with AI", disabled: false, wait: 10
-        click_button "Generate with AI"
+        prepare_and_confirm_legacy("Generate with AI")
         assert_field "Editable working copy", with: "Check scope [M#{incoming.id}]"
         assert_equal updated, page.evaluate_script("window.__customTaskPayload.task.hint")
         assert_equal "1", page.evaluate_script("window.__customTaskPayload.task.consent")
@@ -823,7 +855,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         check "Authorize one paid Client Brief request"
         assert_button "Generate with AI", disabled: false, wait: 10
         assert_equal 0, page.evaluate_script("window.__selectedTaskCalls")
-        click_button "Generate with AI"
+        prepare_and_confirm_legacy("Generate with AI")
         # The mocked async task resolves after DOM transition; wait for the
         # working copy to be populated rather than assuming one render frame.
         assert_field "Editable working copy",

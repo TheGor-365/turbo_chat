@@ -138,6 +138,7 @@ class RoomAiContextPreviewsController < ApplicationController
     AiWorkspace::PreparedSpendReview.verify_legacy_context!(token: review.token, **args)
     render json: {
       operation: operation, kind: kind,
+      provider_called: false, budget_reserved: false, message_sent: false, automatic_send_active: false,
       prepared_review_token: review.token, prepared_request_id: request_id,
       expires_in_seconds: AiWorkspace::PreparedSpendReview::TTL.to_i,
       purpose: kind.nil? ? "reply_proposal" : "conversation_outcome",

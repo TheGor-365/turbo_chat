@@ -41,6 +41,7 @@ export default class extends Controller {
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
     "replyButton", "replyLabel", "contextSources",
+    "legacyReview", "legacyReviewFacts", "legacyReviewSources", "legacyReviewRequest", "legacyReviewDetails",
     "taskControls", "taskSelect", "taskButton", "taskLabel", "contextAvailability",
     "briefSpendConsentRow", "briefSpendConsent",
     "taskPicker", "taskOption", "taskSummaryLabel",
@@ -109,6 +110,8 @@ export default class extends Controller {
     this.briefRecoveryKey = briefSessionKey(
       this.element.dataset.aiDraftUserId, this.element.dataset.aiDraftRoomId
     )
+    this.legacyReviewEpoch = 0
+    this.legacyReviewSnapshot = null
     this.sourceReviewEpoch = 0
     this.reviewingSources = false
     this.sourceSelectionToken = null
@@ -159,6 +162,7 @@ export default class extends Controller {
     this.profileAnimation?.cancel()
     this.element.removeEventListener("shared-writing-defaults:confirmed", this.boundSharedDefaults)
     this.sharedPreferenceRead?.abort()
+    this.clearLegacyReview()
     this.sourceReviewEpoch += 1
     document.removeEventListener("keydown", this.boundSheetKeydown)
     window.removeEventListener("resize", this.boundPositionSheet)
@@ -1316,6 +1320,19 @@ export default class extends Controller {
   }
 
   updateButtons() {
+    const review = this.legacyReviewSnapshot
+    if (review && (!this.contextReady || this.panelTarget.hidden ||
+        this.element.dataset.personalAiEnabled !== "true" ||
+        review.key !== this.legacyReviewKey(review.kind) || Date.now() >= review.expiresAt)) {
+      this.clearLegacyReview()
+    }
+    if (!this.generating) {
+      const armed = this.legacyReviewSnapshot
+      if (this.hasReplyLabelTarget) this.replyLabelTarget.textContent = this.aiText(
+        armed && armed.kind === null ? "context_confirm_spend" : "context_suggest_label")
+      if (this.hasTaskLabelTarget) this.taskLabelTarget.textContent = this.aiText(
+        armed && armed.kind !== null ? "context_confirm_spend" : "context_generate_label")
+    }
     this.renderManualOptions()
     const validCopy = this.valid(this.editorTarget.value)
     if (this.hasPreviewDraftButtonTarget) {
@@ -1730,6 +1747,7 @@ export default class extends Controller {
   }
 
   changeContextTask() {
+    this.clearLegacyReview()
     if (this.hasBriefSpendConsentRowTarget && this.hasTaskSelectTarget) {
       const isBrief = this.taskSelectTarget.value === "client_brief"
       this.briefSpendConsentRowTarget.hidden = !isBrief
@@ -1763,6 +1781,7 @@ export default class extends Controller {
   }
 
   clearSourceReview() {
+    this.clearLegacyReview()
     this.sourceReviewEpoch += 1
     this.roomInstructionReview = null
     if (this.hasRoomInstructionPreviewTarget) {
@@ -1787,6 +1806,7 @@ export default class extends Controller {
 
   changeSourceSelection() {
     if (!this.sourceSelectionToken || this.generating) return
+    this.clearLegacyReview()
     const ids = Array.from(this.sourceReviewListTarget.querySelectorAll("input[type=checkbox]:checked"))
       .map(input => Number(input.dataset.sourceId))
     this.sourceSelectionIds = ids
@@ -1861,6 +1881,7 @@ export default class extends Controller {
       return
     }
     if (!csrf || !url) return
+    this.clearLegacyReview()
     const epoch = ++this.sourceReviewEpoch
     const bodyBefore = this.bodyTarget.value, copyBefore = this.editorTarget.value
     this.reviewingSources = true
@@ -2059,6 +2080,101 @@ export default class extends Controller {
     await this.requestContextResult({ kind, label: this.aiText("context_selected_task") })
   }
 
+  legacyReviewKey(kind) {
+    return JSON.stringify([kind, this.bodyTarget.value, this.editorTarget.value, this.sourceText,
+      this.hasCustomHintTarget ? this.customHintTarget.value : "",
+      this.sourceReviewEpoch, this.sourceSelectionToken, this.sourceSelectionIds,
+      this.hasRoomInstructionToggleTarget && this.roomInstructionToggleTarget.checked,
+      this.roomInstructionReview, this.hasTaskSelectTarget ? this.taskSelectTarget.value : null,
+      this.element.dataset.personalAiEnabled, this.contextReady])
+  }
+
+  clearLegacyReview() {
+    ++this.legacyReviewEpoch
+    this.legacyReviewSnapshot = null
+    if (!this.hasLegacyReviewTarget) return
+    this.cancelPreviewEntrance(this.legacyReviewTarget)
+    this.legacyReviewTarget.hidden = true
+    this.legacyReviewFactsTarget.textContent = ""
+    this.legacyReviewSourcesTarget.textContent = ""
+    this.legacyReviewRequestTarget.textContent = ""
+    this.legacyReviewDetailsTarget.open = false
+    if (!this.generating) {
+      if (this.hasReplyLabelTarget) this.replyLabelTarget.textContent = this.aiText("context_suggest_label")
+      if (this.hasTaskLabelTarget) this.taskLabelTarget.textContent = this.aiText("context_generate_label")
+    }
+  }
+
+  async prepareLegacyReview(kind, selection, csrf) {
+    const url = this.element.dataset.aiDraftContextPreviewUrl
+    if (!url || !this.hasLegacyReviewTarget) {
+      this.setStatus(this.aiText("context_secure_missing"))
+      return
+    }
+    this.clearLegacyReview()
+    const epoch = this.legacyReviewEpoch
+    const key = this.legacyReviewKey(kind)
+    const startedAt = Date.now()
+    const current = () => this.element.isConnected && !this.panelTarget.hidden &&
+      this.contextReady && this.element.dataset.personalAiEnabled === "true" &&
+      epoch === this.legacyReviewEpoch && key === this.legacyReviewKey(kind)
+    this.generating = true
+    this.updateButtons()
+    this.setStatus(this.aiText("source_reviewing"))
+    try {
+      const response = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf},
+        body: JSON.stringify({preview: {operation: kind ? "task" : "reply", ...selection}})
+      })
+      if (!current()) return
+      if (!response.ok) throw new Error("invalid preview")
+      const data = await response.json()
+      if (!current()) return
+      const review = readPreparedSpendReview(data)
+      const request = data.provider_request
+      const ids = data.sources?.map(row => row.id)
+      if (data.operation !== (kind ? "task" : "reply") || data.kind !== kind ||
+          data.purpose !== (kind ? "conversation_outcome" : "reply_proposal") ||
+          data.reserved_ticks !== 1000000000 || data.expires_in_seconds !== 600 ||
+          typeof data.model !== "string" || request?.model !== data.model ||
+          request.store !== false || !Array.isArray(request.tools) || request.tools.length ||
+          !Array.isArray(request.input) || request.input.length !== 2 ||
+          request.input[0]?.role !== "system" || request.input[1]?.role !== "user" ||
+          !request.input.every(item => typeof item.content === "string") ||
+          !Array.isArray(ids) || !ids.length || ids.length > 9 ||
+          new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0) ||
+          !data.sources.every(row => typeof row.text === "string" && row.text.length <= 420) ||
+          !data.sources.some(row => row.speaker !== "you") ||
+          (selection.source_ids && (ids.length !== selection.source_ids.length ||
+            !ids.every(id => selection.source_ids.includes(id)))) ||
+          (selection.include_room_instructions === "1" ?
+            data.room_instruction?.revision_number !== this.roomInstructionReview?.revision_number ||
+              data.room_instruction?.text !== this.roomInstructionReview?.text :
+            data.room_instruction !== null)) throw new Error("invalid preview")
+      const taskLabel = kind ? this.taskSelectTarget.selectedOptions[0]?.textContent.trim() :
+        this.aiText("context_suggest_label")
+      this.legacyReviewFactsTarget.textContent =
+        taskLabel + " · " + data.model + " · " + this.aiText("context_review_cap", {amount: "0.10"})
+      this.legacyReviewSourcesTarget.textContent = data.sources.map(row =>
+        "M" + row.id + ": " + row.text).join("\n\n")
+      this.legacyReviewRequestTarget.textContent = JSON.stringify(request, null, 2)
+      this.legacyReviewSnapshot = {kind, key, review, expiresAt: startedAt + 540000}
+      this.legacyReviewTarget.hidden = false
+      this.animatePreviewEntrance(this.legacyReviewTarget)
+      this.setStatus(this.aiText("context_review_ready"))
+      this.legacyReviewTarget.scrollIntoView({block: "nearest"})
+    } catch (_) {
+      if (current()) {
+        this.clearLegacyReview()
+        this.setStatus(this.aiText("context_review_failed"))
+      }
+    } finally {
+      this.generating = false
+      if (this.element.isConnected) this.updateButtons()
+    }
+  }
+
   async requestContextResult({ kind, label }) {
     // One real user click permits one billable request. Never publish chat
     // messages or retry automatically. The server checks each member's grant.
@@ -2069,7 +2185,7 @@ export default class extends Controller {
     const url = kind ? this.element.dataset.aiDraftContextTaskUrl :
       this.element.dataset.aiDraftContextReplyUrl
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (!url || !csrf || !globalThis.crypto?.randomUUID) {
+    if (!url || !csrf) {
       this.setStatus(this.aiText("context_secure_missing"))
       return
     }
@@ -2101,13 +2217,23 @@ export default class extends Controller {
         return
       }
     }
-    const payload = { hint, consent: "1", request_id: globalThis.crypto.randomUUID() }
+    const selection = {hint}
     if (selectionToken) {
-      payload.source_token = selectionToken
-      payload.source_ids = selectionIds
+      selection.source_token = selectionToken
+      selection.source_ids = selectionIds
     }
-    if (includeRoomInstructions) payload.include_room_instructions = "1"
-    if (kind) payload.kind = kind
+    if (includeRoomInstructions) selection.include_room_instructions = "1"
+    if (kind) selection.kind = kind
+    const snapshot = this.legacyReviewSnapshot
+    if (!snapshot || snapshot.kind !== kind || snapshot.key !== this.legacyReviewKey(kind) ||
+        Date.now() >= snapshot.expiresAt) {
+      await this.prepareLegacyReview(kind, selection, csrf)
+      return
+    }
+    const payload = {...selection, consent: "1", request_id: snapshot.review.requestId,
+      prepared_review_token: snapshot.review.token}
+    // Consume on the second explicit click only. No auto retry or reuse.
+    this.clearLegacyReview()
     // Each Client Brief authorization is strictly single-use, even if the
     // request fails, the room grant changes, or the editor is reopened.
     if (kind === "client_brief" && this.hasBriefSpendConsentTarget) {

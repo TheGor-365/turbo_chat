@@ -1494,6 +1494,18 @@
           </div>
         </section>
       <% end %>
+      <% if contextual_ai_available %>
+        <section class="sd-ai-manual-request-preview" data-ai-draft-target="legacyReview" hidden
+                 aria-label="<%= t("ui.chat_compose.quick.manualPreviewTitle") %>">
+          <p class="sd-ai-plan-tip"><%= t("ui.chat_runtime.ai.context_review_ready") %></p>
+          <p class="sd-ai-plan-tip" data-ai-draft-target="legacyReviewFacts"></p>
+          <pre class="sd-ai-manual-preview-draft" data-ai-draft-target="legacyReviewSources"></pre>
+          <details class="sd-ai-provider-details" data-ai-draft-target="legacyReviewDetails">
+            <summary><%= t("ui.chat_compose.details") %></summary>
+            <pre class="sd-ai-manual-preview-draft" data-ai-draft-target="legacyReviewRequest"></pre>
+          </details>
+        </section>
+      <% end %>
       <section class="sd-ai-ui-section sd-ai-ui-section--safety" aria-label="<%= t("ui.chat_compose.ai_permissions_costs") %>">
        <details class="sd-ai-provider-details">
          <summary><%= sd_icon("shield-check", size: 17) %> <%= t("ui.chat_compose.details") %> <span class="sd-ai-ui-inline-note"><%= t("ui.chat_compose.privacy_pricing") %></span></summary>
