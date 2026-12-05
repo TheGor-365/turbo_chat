@@ -133,6 +133,32 @@ class AiWorkspaceSourceSelectionTest < ActiveSupport::TestCase
     end
   end
 
+  # R1 side PR #18: retain the distinct wrong-author QA case without
+  # rewriting or deleting historical messages or changing authorization.
+  test "explicit selection excludes wrong-author duplicate and retains genuine incoming sources" do
+    duplicate = @room.messages.create!(user: @alice,
+      body: "I can examine the scope first; duplicated under the client identity.")
+    actual = @room.messages.create!(user: @bob,
+      body: "I can examine the scope first; please send the design files and acceptance criteria.")
+    original = bundle
+    assert_includes original.source_ids, duplicate.id
+    assert_includes original.source_ids, actual.id
+    token = AiWorkspace::SourceSelection.issue(
+      room: @room, actor: @alice, bundle: original, hint: "")
+    before_messages = Message.count
+    before_reservations = AiUsageReservation.count
+
+    chosen = AiWorkspace::SourceSelection.apply!(
+      room: @room, actor: @alice, bundle: bundle, hint: "",
+      source_token: token, selected_ids: [actual.id, @incoming.id])
+    assert_equal [@incoming.id, actual.id], chosen.source_ids
+    assert_equal [@incoming.id, actual.id], chosen.rows.map(&:message_id)
+    assert chosen.rows.all? { |row| row.speaker != "you" }
+    assert_not_includes chosen.source_ids, duplicate.id
+    assert_equal before_messages, Message.count
+    assert_equal before_reservations, AiUsageReservation.count
+  end
+
   test "deleted source invalidates old bundle even with all grants active" do
     original = bundle
     @incoming.destroy!
