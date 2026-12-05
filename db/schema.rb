@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_03_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -108,6 +108,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_140000) do
     t.index ["room_id"], name: "index_ai_evidence_review_events_on_room_id"
     t.check_constraint "length(source_version_sha256::text) = 64", name: "ai_evidence_reviews_version_length"
     t.check_constraint "stance::text = ANY (ARRAY['acknowledged'::character varying::text, 'disputed'::character varying::text, 'withdrawn'::character varying::text])", name: "ai_evidence_reviews_allowed_stance"
+  end
+
+  create_table "ai_knowledge_assets", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "owner_id", null: false
+    t.bigint "shared_membership_id"
+    t.text "body", null: false
+    t.string "body_sha256", limit: 64, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["owner_id"], name: "index_ai_knowledge_assets_on_owner_id"
+    t.index ["room_id"], name: "index_ai_knowledge_assets_on_room_id"
+    t.index ["shared_membership_id"], name: "index_ai_knowledge_assets_on_shared_membership_id"
+    t.check_constraint "char_length(body) >= 1 AND char_length(body) <= 2400 AND octet_length(body) <= 9600", name: "knowledge_assets_body_bounds"
+    t.check_constraint "lock_version >= 0", name: "knowledge_assets_nonnegative_lock"
   end
 
   create_table "ai_personal_enablements", force: :cascade do |t|
@@ -364,6 +380,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_03_140000) do
   add_foreign_key "ai_evidence_review_events", "messages"
   add_foreign_key "ai_evidence_review_events", "rooms"
   add_foreign_key "ai_evidence_review_events", "users", column: "reviewer_id"
+  add_foreign_key "ai_knowledge_assets", "participants", column: "shared_membership_id", on_delete: :nullify
+  add_foreign_key "ai_knowledge_assets", "rooms", on_delete: :cascade
+  add_foreign_key "ai_knowledge_assets", "users", column: "owner_id", on_delete: :cascade
   add_foreign_key "ai_personal_enablements", "users", on_delete: :cascade
   add_foreign_key "ai_room_context_consents", "rooms"
   add_foreign_key "ai_room_context_consents", "users"

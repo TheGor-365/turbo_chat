@@ -289,3 +289,49 @@ jobs:
           bundle exec ruby script/sc1_custom_preferences_migration_drill.rb verify_down
           bin/rails db:migrate VERSION=20261203140000
           bundle exec ruby script/sc1_custom_preferences_migration_drill.rb verify_up
+
+  knowledge-assets-upgrade-drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      S5_DRILL_DB: turbo_chat_s5_drill_knowledge
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/turbo_chat_s5_drill_knowledge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+      - name: Preserve prior data through additive knowledge migration roundtrip
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          test "$S5_DRILL_DB" = turbo_chat_s5_drill_knowledge
+          test "$RAILS_ENV" = test
+          test "$DATABASE_URL" = postgresql://postgres:postgres@localhost:5432/turbo_chat_s5_drill_knowledge
+          trap 'dropdb --if-exists --force "$S5_DRILL_DB"' EXIT
+          createdb "$S5_DRILL_DB"
+          bin/rails db:migrate VERSION=20261203140000
+          bundle exec ruby script/s5_knowledge_assets_migration_drill.rb seed
+          bin/rails db:migrate VERSION=20261205150000
+          bundle exec ruby script/s5_knowledge_assets_migration_drill.rb verify_up
+          bin/rails db:rollback STEP=1
+          bundle exec ruby script/s5_knowledge_assets_migration_drill.rb verify_down
+          bin/rails db:migrate VERSION=20261205150000
+          bundle exec ruby script/s5_knowledge_assets_migration_drill.rb verify_up
