@@ -20,4 +20,14 @@ class AiConversationGoalLogRedactionTest < ActiveSupport::TestCase
     end
     assert_equal "[FILTERED]", filter.filter(goal: params.fetch("goal")).fetch(:goal)
   end
+
+  test "private AI consent choices are redacted without hiding unrelated route metadata" do
+    filter = ActiveSupport::ParameterFilter.new(Rails.application.config.filter_parameters)
+    %w[0 1].each do |enabled|
+      result = filter.filter("room_id" => "42", "consent" => { "enabled" => enabled })
+      assert_equal "[FILTERED]", result.fetch("consent")
+      assert_equal "42", result.fetch("room_id")
+      assert_equal "[FILTERED]", filter.filter(consent: { enabled: enabled }).fetch(:consent)
+    end
+  end
 end

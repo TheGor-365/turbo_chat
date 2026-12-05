@@ -5,7 +5,7 @@
 # notations and behaviors.
 Rails.application.config.filter_parameters += [
   :passw, :secret, :token, :_key, :crypt, :salt, :certificate, :otp, :ssn, :body, :attachments, :avatar, :email,
-  :hint, :instruction, :preview, :source_token, :evidence_query, :goal,
+  :hint, :instruction, :preview, :source_token, :evidence_query, :goal, :consent,
   # AI inputs and provenance may contain private unsent drafts or source metadata.
   :draft, :answer, :ai_source, :ai_proof, :context_token, :knowledge
 ]

@@ -1,5 +1,5 @@
 # C1 — isolated local QA preflight (read-only)
-2026-12-06. Candidate 6be0088b449ec5fec5d263f493f22ce7e65c7bf6, exact six CI workflows PASS. Last known local runtime 4e9af35425abd43a3d8c969b3dc5e83782521b7d. This is a preflight only, NOT an activation, migration, paid request or R1 acceptance. See [CURRENT](../release_control/CURRENT.md).
+2026-12-06. Last fully CI-verified candidate 5a299d4a09c22b852fffd6c7be4c220df58462bf; newer privacy corrections must pass exact CI before activation. Last known local runtime 4e9af35425abd43a3d8c969b3dc5e83782521b7d. This read-only preflight is independent of final candidate selection: NOT an activation, migration, paid request or R1 acceptance. See [CURRENT](../release_control/CURRENT.md). Re-pin and recheck exact candidate delta before activation.
 
 Prior QA uses project turbo-chat-p4-qa, private Compose configuration, port 3001 and cloned DB turbo_chat_p4_clone. Do not use default Compose from source root (its project is turbo-chat-dev). Other worktree and production remain untouched. The delta has one additive migration 20261205150000_create_ai_knowledge_assets.rb, no backfill, and unchanged dependency/Compose/Dockerfile/importmap files. Exact CI upgrade drills PASS. Do not migrate until target and owner decision verified.
 
