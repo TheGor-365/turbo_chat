@@ -271,6 +271,60 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 1, @room.messages.count
   end
 
+  test "reduced motion keeps Plan and Context Studio keyboard closure and draft isolation on mobile" do
+    save_instruction
+    grant_all
+    open_room
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia",
+      features: [{name: "prefers-reduced-motion", value: "reduce"}])
+    page.current_window.resize_to(390, 844)
+    assert_equal true, page.evaluate_script("matchMedia('(prefers-reduced-motion: reduce)').matches")
+    original = "Please confirm two staging signup validation cases. Production is not approved; USD 1,200 remains a proposed estimate."
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      open_plan_via_workspace
+      assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+      assert_selector ".sd-ai-effective-plan[data-motion='open']"
+      assert_equal 0, page.evaluate_script(
+        "document.querySelector('.sd-ai-effective-plan').getAnimations().length")
+      find(".sd-ai-effective-plan__close").send_keys(:escape)
+      assert_selector ".sd-ai-effective-plan[hidden][data-motion='closed']", visible: :all
+      assert_equal false, page.evaluate_script(
+        "document.querySelector('.sd-ai-effective-plan').contains(document.activeElement)")
+
+      fill_in "chat-text", with: original
+      open_context_via_workspace
+      assert_selector ".sd-ai-context-message__switch", wait: 10
+      assert_selector "[data-ai-context-studio-target='instructionPanel'][inert]", visible: :all
+      geometry = page.evaluate_script(<<~JS)
+        (() => {
+          const dialog = document.querySelector("#sd-ai-context-studio")
+          const rect = dialog.getBoundingClientRect()
+          const scope = dialog.querySelector(".sd-ai-context-studio__scope")
+          return {left: rect.left, right: rect.right, viewport: innerWidth,
+            animation: getComputedStyle(dialog).animationName,
+            transition: getComputedStyle(scope).transitionDuration}
+        })()
+      JS
+      assert_operator geometry.fetch("left"), :>=, -1
+      assert_operator geometry.fetch("right"), :<=, geometry.fetch("viewport") + 1
+      assert_equal "none", geometry.fetch("animation")
+      assert_equal "0s", geometry.fetch("transition")
+      find(".sd-ai-context-studio__close").send_keys(:enter)
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_equal false, page.evaluate_script(
+        "document.querySelector('#sd-ai-context-studio').contains(document.activeElement)")
+      assert_field "chat-text", with: original
+      open_context_via_workspace
+      assert_selector ".sd-ai-context-message__switch", wait: 10
+      find(".sd-ai-context-studio__close").click
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_field "chat-text", with: original
+    end
+  ensure
+    page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "AI plan previews the saved room revision read-only and opens canonical editor" do
     RoomAiInstructionRevision.create!(room: @room, editor: @alice,
       revision_number: 1,
