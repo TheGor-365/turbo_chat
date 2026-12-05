@@ -103,6 +103,8 @@ jobs:
           SYSTEM_TEST_REALTIME: '1'
           REDIS_CABLE_INTEGRATION: '1'
           REDIS_URL: redis://localhost:6379/4
+          PARALLEL_WORKERS: '4'
+          CI_REDIS_WORKER_ISOLATION: '1'
         run: |
           google-chrome --version
           # The 225-test suite reached the previous 360s wall-clock cap
