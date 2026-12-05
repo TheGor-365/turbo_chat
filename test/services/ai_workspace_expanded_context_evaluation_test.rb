@@ -73,10 +73,19 @@ class AiWorkspaceExpandedContextEvaluationTest < ActiveSupport::TestCase
       snapshot = AiWorkspace::ContextualDraftPreflight.new.prepare(actor: alice, room: room,
         prepared: prepared, selected_ids: [source.id], knowledge_ids: [asset.id],
         instruction_revision: instruction.revision_number)
+      # The orchestrator is the signed-selection path, not the free HTTP
+      # resolver that creates a receipt for bare IDs. Issue the exact local
+      # receipt before preparing Answer, retaining the production gate.
+      access = AiWorkspace::RoomContextAccess.new
+      selected = AiWorkspace::ReplyContextBuilder.new(access: access).build_selected(
+        room: room, actor: alice, selected_ids: [source.id])
+      token = AiWorkspace::SourceSelection.issue_explicit!(room: room, actor: alice,
+        bundle: selected, hint: "", access: access)
       request = AiWorkspace::GenerationOrchestrator::Request.new(mode: "answer", actor: alice,
         room: room, request_id: SecureRandom.uuid, draft_text: "", confirmed: "1",
         expected_goal_revision: 1, goal_source: "room_instructions",
-        selected_ids: [source.id], knowledge_ids: [asset.id])
+        source_token: token, selected_ids: [source.id], knowledge_ids: [asset.id],
+        reply_target_id: source.id)
       plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
       input = AiWorkspace::GenerationInputContract.build!(plan: plan, request: request)
       calls = {
