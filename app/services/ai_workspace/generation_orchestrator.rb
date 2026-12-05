@@ -13,13 +13,13 @@ module AiWorkspace
     Request = Struct.new(:mode, :actor, :room, :draft_text, :request_id,
       :confirmed, :preset_id, :target_locale, :writing_language, :writing_tone,
       :hint, :expected_goal_revision, :goal_source, :source_token, :selected_ids,
-      :reply_target_id,
+      :reply_target_id, :writing_overrides, :knowledge_ids,
       keyword_init: true)
 
     Plan = Struct.new(:mode, :request_id, :room_id, :actor_id, :source,
       :source_ids, :prepared, :goal_snapshot, :preferences,
       :preference_source, :shared_revision,
-      :participant_ids, :consent_fingerprint,
+      :participant_ids, :consent_fingerprint, :knowledge,
       :provider_called, :budget_reserved, :message_sent,
       keyword_init: true)
 
@@ -68,7 +68,7 @@ module AiWorkspace
       end
     end
 
-    def plan(request, actor, room, source:, source_ids:, prepared:, goal: nil)
+    def plan(request, actor, room, source:, source_ids:, prepared:, goal: nil, knowledge: nil)
       resolved = WritingPreferenceResolver.for(user: actor, room: room)
       Plan.new(mode: request.mode, request_id: request.request_id,
         room_id: room.id, actor_id: actor.id, source: source,
@@ -78,13 +78,15 @@ module AiWorkspace
         shared_revision: (resolved.source == "shared" ? resolved.shared_revision : 0),
         participant_ids: (request.mode == "answer" ? room.participants.distinct.pluck(:user_id).sort.freeze : [].freeze),
         consent_fingerprint: (request.mode == "answer" ? consent_fingerprint(room) : nil),
+        knowledge: knowledge,
         provider_called: false, budget_reserved: false, message_sent: false).freeze
     end
 
     def prepare_beautify(request, actor, room)
       unless request.draft_text.strip.present? && request.hint.nil? &&
+          request.writing_overrides.nil? &&
           request.expected_goal_revision.nil? && request.source_token.nil? &&
-          request.selected_ids.nil?
+          request.selected_ids.nil? && request.knowledge_ids.nil?
         raise Errors::InvalidSelection, "Beautify requires one human draft."
       end
       prepared = @own_draft.prepare(actor: actor, room: room,
@@ -108,14 +110,28 @@ module AiWorkspace
           request.expected_goal_revision.is_a?(Integer) && request.expected_goal_revision.positive?
         raise Errors::InvalidSelection, "Answer requires an empty editor and current goal."
       end
+      AnswerRequestPreferences.parse!(request.writing_overrides) unless request.writing_overrides.nil?
       goal = current_goal!(request, actor, room)
+      if !request.knowledge_ids.nil? &&
+          (request.goal_source != "room_instructions" || !KnowledgeAssets.valid_ids?(request.knowledge_ids))
+        raise Errors::InvalidSelection, "Invalid knowledge selection."
+      end
       note = ContextReplyPromptV1.validate_hint!(request.hint)
       @access.authorize!(room: room, actor: actor)
       initial_grant_revision = consent_fingerprint(room)
-      bounded = @context_builder.build(room: room, actor: actor, hint: note)
-      selected = SourceSelection.apply!(room: room, actor: actor, bundle: bounded,
-        hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
-        access: @access)
+      selected = if SourceSelection.explicit_token?(request.source_token)
+        raise Errors::InvalidSelection unless request.goal_source == "room_instructions"
+        bounded = @context_builder.build_selected(room: room, actor: actor,
+          hint: note, selected_ids: request.selected_ids)
+        SourceSelection.apply_explicit!(room: room, actor: actor, bundle: bounded,
+          hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
+          access: @access)
+      else
+        bounded = @context_builder.build(room: room, actor: actor, hint: note)
+        SourceSelection.apply!(room: room, actor: actor, bundle: bounded,
+          hint: note, source_token: request.source_token, selected_ids: request.selected_ids,
+          access: @access)
+      end
       if request.reply_target_id
         unless request.reply_target_id.instance_of?(Integer) &&
             selected.rows.any? { |row|
@@ -131,8 +147,12 @@ module AiWorkspace
       # Reauthorize the exact selected sources, not only room membership.
       SourceSelection.apply!(room: room, actor: actor, bundle: selected, hint: note, access: @access)
       goal = current_goal!(request, actor, room)
+      knowledge = if request.knowledge_ids
+        KnowledgeAssets.new.prepare!(room: room, actor: actor, ids: request.knowledge_ids)
+      end
+      KnowledgeInputV1.build!(snapshot: knowledge, ids: request.knowledge_ids, history: selected)
       result = plan(request, actor, room, source: "bounded_room_context",
-        source_ids: selected.source_ids, prepared: selected, goal: goal)
+        source_ids: selected.source_ids, prepared: selected, goal: goal, knowledge: knowledge)
       unless result.consent_fingerprint == initial_grant_revision &&
           consent_fingerprint(room) == initial_grant_revision
         raise Errors::InvalidSelection, "Context permissions changed during preparation."

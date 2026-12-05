@@ -10,9 +10,13 @@ export default class extends Controller {
     "name", "search", "author", "from", "to", "more", "apply", "inherit",
     "preset", "notice", "effective", "replyTarget", "board",
     "savedToggle", "savedPanel", "savedCount", "participantLegend",
-    "libraryShortcut", "presetAuthor", "presetAuthorWrap"
+    "libraryShortcut", "presetAuthor", "presetAuthorWrap",
+    "summarySection", "summaryToggle", "summaryPanel", "summaryList",
+    "summaryStatus", "summaryPrevious", "summaryNext", "summaryRetry",
+    "instructionSection", "instructionToggle", "instructionPanel", "instructionStatus",
+    "instructionText", "instructionApply", "instructionClear", "instructionRetry"
   ]
-  static values = { url: String, roomId: Number, userId: Number,
+  static values = { url: String, summaryUrl: String, roomId: Number, userId: Number,
     roomName: String, copy: Object }
 
   connect() {
@@ -22,12 +26,22 @@ export default class extends Controller {
     this.namedSets = []
     this.appliedAnswer = JSON.stringify(this.shared)
     this.appliedAnswerScope = "shared"
+    this.appliedBeautify = null
+    this.appliedBeautifyScope = null
     this.page = 0
     this.snapshot = null
     this.items = []
     this.loading = false
+    this.applying = false
     this.serial = 0
     this.filterTimer = null
+    this.summarySerial = 0
+    this.summaryResult = null
+    this.summaryLoading = false
+    this.summaryQuery = ""
+    this.instructionSerial = 0
+    this.instructionSnapshot = null
+    this.instructionBusy = false
     this.loadLocal()
     this.onOutsidePointer = event => {
       if (!this.hasDialogTarget || !this.dialogTarget.open ||
@@ -43,16 +57,32 @@ export default class extends Controller {
     this.onResize = () => { if (this.hasDialogTarget && this.dialogTarget.open) this.positionPanel() }
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
-    this.onContextChanged = () => {
+    this.onContextChanged = event => {
+      this.appliedAnswer = null
+      this.appliedBeautify = null
+      this.resetInstruction()
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
       // Clear possibly revoked excerpts before requesting a fresh server snapshot.
+      this.resetSummary()
       this.snapshot = null
       this.items = []
+      ++this.serial
+      this.loading = false
       this.render()
-      this.loadPage(1)
+      if (event.detail?.recovery && navigator.onLine === false) {
+        this.statusTarget.textContent = this.copyValue.unavailable
+      } else {
+        this.loadPage(1)
+      }
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
+    this.onSummaryCache = () => { this.resetSummary(); this.resetInstruction() }
+    this.onInstructionSaved = () => this.resetInstruction()
+    this.onInstructionVisibility = () => { if (document.hidden) this.resetInstruction() }
+    this.element.addEventListener("room-ai-instructions:saved", this.onInstructionSaved)
+    document.addEventListener("visibilitychange", this.onInstructionVisibility)
+    document.addEventListener("turbo:before-cache", this.onSummaryCache)
   }
 
   disconnect() {
@@ -60,6 +90,11 @@ export default class extends Controller {
     document.removeEventListener("keydown", this.onEscape)
     document.removeEventListener("ai-room-context:updated", this.onContextChanged)
     window.removeEventListener("resize", this.onResize)
+    document.removeEventListener("turbo:before-cache", this.onSummaryCache)
+    this.element.removeEventListener("room-ai-instructions:saved", this.onInstructionSaved)
+    document.removeEventListener("visibilitychange", this.onInstructionVisibility)
+    this.resetInstruction()
+    this.resetSummary()
     clearTimeout(this.filterTimer)
     ++this.serial
     if (this.hasDialogTarget && this.dialogTarget.open) this.dialogTarget.close()
@@ -169,16 +204,21 @@ export default class extends Controller {
   }
 
   close() {
+    this.resetInstruction()
+    this.resetSummary()
     if (this.dialogTarget.open) this.dialogTarget.close()
   }
 
   closed() {
+    this.resetInstruction()
+    this.resetSummary()
     ++this.serial
     clearTimeout(this.filterTimer)
     this.returnFocus?.focus?.({preventScroll: true})
   }
 
   setScope(event) {
+    this.resetInstruction()
     this.activeScope = event.currentTarget.dataset.scope
     this.noticeTarget.textContent = ""
     this.render()
@@ -260,8 +300,8 @@ export default class extends Controller {
     const enabled = event.currentTarget.getAttribute("aria-checked") === "true"
     const cfg = this.editConfig()
     if (cfg.kind !== "all" && cfg.kind !== "custom") {
-      cfg.included = this.items.filter(item => this.selected(item, cfg))
-        .map(item => item.id)
+      cfg.included = cfg.kind === "single" || cfg.kind === "last" ?
+        [...cfg.included] : this.items.filter(item => this.selected(item, cfg)).map(item => item.id)
       cfg.kind = "custom"
       cfg.excluded = []
     }
@@ -286,6 +326,7 @@ export default class extends Controller {
   }
 
   filterChanged() {
+    this.resetSummary()
     clearTimeout(this.filterTimer)
     this.filterTimer = setTimeout(() => void this.loadPage(1), 280)
   }
@@ -329,6 +370,7 @@ export default class extends Controller {
     } catch (_) {
       if (serial !== this.serial || !this.dialogTarget.open) return
       // Never continue displaying a stale snapshot after consent or DLP failure.
+      this.resetSummary()
       this.snapshot = null
       this.items = []
       this.render()
@@ -336,8 +378,309 @@ export default class extends Controller {
     } finally {
       if (serial === this.serial) {
         this.loading = false
-        this.applyTarget.disabled = !this.snapshot
+        this.applyTarget.disabled = !this.snapshot || this.applying
       }
+    }
+  }
+
+  quickBeautify() {
+    return this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+  }
+
+  get instructionOpened() {
+    return this.hasInstructionSectionTarget && this.dialogTarget.open &&
+      this.instructionSectionTarget.dataset.open === "true"
+  }
+
+  resetInstruction() {
+    ++this.instructionSerial
+    this.instructionSnapshot = null
+    this.instructionBusy = false
+    if (!this.hasInstructionSectionTarget) return
+    this.instructionSectionTarget.dataset.open = "false"
+    this.instructionToggleTarget.setAttribute("aria-expanded", "false")
+    this.instructionPanelTarget.inert = true
+    this.instructionTextTarget.textContent = ""
+    this.instructionTextTarget.hidden = true
+    this.instructionStatusTarget.textContent = ""
+    this.instructionApplyTarget.disabled = true
+    this.instructionClearTarget.disabled = true
+    this.instructionRetryTarget.hidden = true
+  }
+
+  toggleInstruction() {
+    if (this.instructionOpened) { this.resetInstruction(); return }
+    if (!this.dialogTarget.open) return
+    this.instructionSectionTarget.dataset.open = "true"
+    this.instructionToggleTarget.setAttribute("aria-expanded", "true")
+    this.instructionPanelTarget.inert = false
+    void this.loadInstruction()
+  }
+
+  instructionCanApply(quick = this.quickBeautify()) {
+    return Boolean(["shared", "beautify"].includes(this.activeScope) && quick?.canSelectKnowledge())
+  }
+
+  renderInstruction() {
+    if (!this.instructionOpened) return
+    const quick = this.quickBeautify(), saved = this.instructionSnapshot
+    const selected = quick?.beautifyInstructionRevision
+    const enabled = this.instructionCanApply(quick)
+    const present = Boolean(saved?.text.trim())
+    const withinLimit = present && Array.from(saved.text).length <= 1200 &&
+      new TextEncoder().encode(saved.text).length <= 4800
+    const copy = this.copyValue
+    this.instructionTextTarget.hidden = !present
+    this.instructionTextTarget.textContent = present ? saved.text : ""
+    this.instructionApplyTarget.disabled = this.instructionBusy || !enabled ||
+      !withinLimit || saved.revision === selected
+    this.instructionClearTarget.disabled = this.instructionBusy ||
+      !quick?.canChangeRequestOverrides() || !["shared", "beautify"].includes(this.activeScope) ||
+      selected == null
+    this.instructionRetryTarget.hidden = this.instructionBusy || Boolean(saved)
+    if (this.instructionBusy) return
+    const state = !saved ? copy.instructionUnavailable :
+      !present ? copy.instructionEmpty :
+      !withinLimit ? copy.instructionLimit :
+      selected === saved.revision ? copy.instructionSelected :
+      selected != null ? copy.instructionStale : copy.instructionAvailable
+    const version = saved?.revision ? copy.instructionVersion.replace("{revision}", String(saved.revision)) + " · " : ""
+    const selectedVersion = selected != null && selected !== saved?.revision ?
+      " · " + copy.instructionPrevious.replace("{revision}", String(selected)) : ""
+    this.instructionStatusTarget.textContent = version + state + selectedVersion +
+      (!enabled ? " · " + copy.beautifyUnavailable : "")
+  }
+
+  async loadInstruction() {
+    if (!this.instructionOpened || this.instructionBusy) return
+    const serial = ++this.instructionSerial
+    this.instructionSnapshot = null
+    this.instructionBusy = true
+    this.instructionStatusTarget.textContent = this.copyValue.instructionLoading
+    this.renderInstruction()
+    const saved = await this.answer()?.currentInstructionForPlan()
+    if (!this.instructionOpened || serial !== this.instructionSerial || !this.element.isConnected) return
+    this.instructionSnapshot = saved || null
+    this.instructionBusy = false
+    this.renderInstruction()
+  }
+
+  async applyInstruction() {
+    const quick = this.quickBeautify(), saved = this.instructionSnapshot
+    if (!this.instructionOpened || this.instructionBusy || !saved || !this.instructionCanApply(quick)) return
+    const serial = ++this.instructionSerial
+    const accept = () => this.instructionOpened && this.element.isConnected &&
+      this.instructionSerial === serial && this.instructionSnapshot === saved &&
+      this.instructionCanApply(quick)
+    this.instructionBusy = true
+    this.instructionStatusTarget.textContent = this.copyValue.instructionChecking
+    this.renderInstruction()
+    const ok = await quick.applyInstructionSelection(saved.revision, saved.text, accept)
+    if (!this.instructionOpened || this.instructionSerial !== serial || !this.element.isConnected) return
+    this.instructionBusy = false
+    if (!ok) {
+      this.instructionSnapshot = null
+      this.renderInstruction()
+      this.instructionStatusTarget.textContent = this.copyValue.instructionFailed
+      this.instructionRetryTarget.focus()
+      return
+    }
+    this.renderInstruction()
+    this.instructionClearTarget.focus()
+  }
+
+  clearInstruction() {
+    if (!this.instructionOpened || this.instructionBusy ||
+        !["shared", "beautify"].includes(this.activeScope) ||
+        !this.quickBeautify()?.setInstructionRevision(null)) return
+    this.renderInstruction()
+    if (!this.instructionApplyTarget.disabled) this.instructionApplyTarget.focus()
+    else this.instructionToggleTarget.focus()
+  }
+
+  resetSummary() {
+    ++this.summarySerial
+    this.summaryAbort?.abort()
+    this.summaryAbort = null
+    this.summaryResult = null
+    this.summaryLoading = false
+    this.summaryQuery = ""
+    if (!this.hasSummarySectionTarget) return
+    this.summarySectionTarget.dataset.open = "false"
+    this.summaryToggleTarget.setAttribute("aria-expanded", "false")
+    this.summaryPanelTarget.inert = true
+    this.summaryListTarget.replaceChildren()
+    this.summaryStatusTarget.textContent = ""
+    this.summaryPreviousTarget.disabled = true
+    this.summaryNextTarget.disabled = true
+    this.summaryRetryTarget.hidden = true
+  }
+
+  toggleSummary() {
+    if (this.summarySectionTarget.dataset.open === "true") {
+      this.resetSummary()
+      return
+    }
+    this.summarySectionTarget.dataset.open = "true"
+    this.summaryToggleTarget.setAttribute("aria-expanded", "true")
+    this.summaryPanelTarget.inert = false
+    this.summaryQuery = this.searchTarget.value.trim()
+    void this.loadSummary(1)
+  }
+
+  summaryPrevious() {
+    if (!this.summaryLoading && this.summaryResult?.page > 1) {
+      void this.loadSummary(this.summaryResult.page - 1)
+    }
+  }
+
+  summaryNext() {
+    if (!this.summaryLoading && this.summaryResult?.has_more) {
+      void this.loadSummary(this.summaryResult.page + 1)
+    }
+  }
+
+  summaryRetry() {
+    if (!this.summaryLoading) void this.loadSummary(1)
+  }
+
+  async loadSummary(page) {
+    if (!this.dialogTarget.open || this.summarySectionTarget.dataset.open !== "true" ||
+        this.summaryLoading) return
+    const serial = ++this.summarySerial
+    const token = page === 1 && !this.summaryResult ? null : this.summaryResult?.review_token
+    this.summaryLoading = true
+    this.summaryListTarget.replaceChildren()
+    this.summaryPreviousTarget.disabled = true
+    this.summaryNextTarget.disabled = true
+    this.summaryRetryTarget.hidden = true
+    this.summaryStatusTarget.textContent = this.copyValue.summaryLoading
+    const abort = new AbortController()
+    this.summaryAbort = abort
+    try {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+      if (!csrf) throw new Error("csrf")
+      const preview = {page, query: this.summaryQuery}
+      if (token) preview.token = token
+      const res = await fetch(this.summaryUrlValue, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json",
+          "X-CSRF-Token": csrf}, body: JSON.stringify({preview}), signal: abort.signal
+      })
+      const data = await res.json().catch(() => ({}))
+      if (serial !== this.summarySerial || !this.dialogTarget.open) return
+      if (!res.ok || !this.validSummary(data, page, token)) throw new Error("denied")
+      this.summaryResult = data
+      this.renderSummary()
+    } catch (_) {
+      if (serial !== this.summarySerial || !this.dialogTarget.open) return
+      this.summaryResult = null
+      this.summaryListTarget.replaceChildren()
+      this.summaryStatusTarget.textContent = this.copyValue.summaryUnavailable
+      this.summaryRetryTarget.hidden = false
+    } finally {
+      if (serial === this.summarySerial) {
+        this.summaryLoading = false
+        this.summaryAbort = null
+        this.summaryPreviousTarget.disabled = !(this.summaryResult?.page > 1)
+        this.summaryNextTarget.disabled = !this.summaryResult?.has_more
+      }
+    }
+  }
+
+  validSummary(data, page, token) {
+    if (!data || data.version !== 1 || data.state !== "local_extractive_review_not_ai" ||
+        data.provider_called !== false || data.budget_reserved !== false ||
+        data.message_sent !== false || data.coverage?.full_history_covered !== false ||
+        data.page !== page || !Number.isSafeInteger(data.total_pages) ||
+        data.total_pages < page || data.has_more !== (page < data.total_pages) ||
+        typeof data.review_token !== "string" || !data.review_token.length ||
+        data.review_token.length > 4096 || (token && token !== data.review_token) ||
+        !Array.isArray(data.sources) || data.sources.length > 8) return false
+    const counts = ["eligible_sources", "excluded_messages", "represented_sources",
+      "omitted_eligible_sources", "truncated_sources", "rendered_characters"]
+    if (!counts.every(key => Number.isSafeInteger(data.coverage[key]) &&
+        data.coverage[key] >= 0) || data.coverage.rendered_characters > 2400 ||
+        data.coverage.represented_sources !== data.sources.length) return false
+    return data.sources.every(row => {
+      if (!Number.isSafeInteger(row.id) || row.id <= 0 || row.ref !== "M" + row.id ||
+          typeof row.speaker !== "string" || !/^(you|participant_[1-9]\d*)$/.test(row.speaker) ||
+          typeof row.text !== "string" || Array.from(row.text).length > 2400 ||
+          typeof row.truncated !== "boolean" ||
+          !Number.isSafeInteger(row.source_characters) || row.source_characters <= 0 ||
+          !Array.isArray(row.source_spans) || !row.source_spans.length ||
+          !row.source_spans.every((span, index) => Array.isArray(span) &&
+            span.length === 2 && span.every(Number.isSafeInteger) &&
+            span[0] >= 0 && span[0] < span[1] && span[1] <= row.source_characters &&
+            (!index || span[0] > row.source_spans[index - 1][1])) ||
+          typeof row.url !== "string") return false
+      return row.url === "/rooms/" + this.roomIdValue + "?focus=" + row.id
+    })
+  }
+
+  renderSummary() {
+    const data = this.summaryResult
+    const c = data.coverage
+    this.summaryStatusTarget.textContent = this.copyValue.summaryCounts
+      .replace("{page}", String(data.page)).replace("{pages}", String(data.total_pages))
+      .replace("{shown}", String(c.represented_sources))
+      .replace("{omitted}", String(c.omitted_eligible_sources))
+      .replace("{excluded}", String(c.excluded_messages))
+      .replace("{truncated}", String(c.truncated_sources))
+    for (const row of data.sources) {
+      const card = this.el("article", "sd-ai-context-message" +
+        (row.speaker === "you" ? " sd-ai-context-message--own" : ""))
+      const head = this.el("div", "sd-ai-context-message__head")
+      const number = Number(row.speaker?.split("_")[1])
+      const person = this.snapshot?.participants?.find(p =>
+        row.speaker === "you" ? p.own : p.participant_no === number)
+      let avatar = this.el("span", "sd-ai-context-message__avatar",
+        person?.name?.trim()?.charAt(0)?.toUpperCase() || "?")
+      if (typeof person?.avatar_url === "string" && /^\/(?!\/)/.test(person.avatar_url)) {
+        avatar = this.el("img", "sd-ai-context-message__avatar")
+        avatar.src = person.avatar_url
+        avatar.alt = ""
+        avatar.loading = "lazy"
+      }
+      const link = this.el("a", "sd-ai-context-summary__link", row.ref)
+      link.href = row.url
+      link.target = "_blank"
+      link.rel = "noopener noreferrer"
+      link.setAttribute("aria-label", this.copyValue.summaryOriginal.replace("{id}", row.ref))
+      head.append(avatar, this.el("strong", "", person?.name || this.copyValue.member), link)
+      if (row.truncated) head.append(this.el("span", "", this.copyValue.summaryTruncated))
+      // Same selection model as the ordinary inventory. Start with Only
+      // this, then add/remove IDs across blocks without saving excerpt text.
+      const solo = this.el("button", "sd-ai-context-message__solo", this.copyValue.solo)
+      solo.type = "button"
+      solo.dataset.id = row.id
+      solo.setAttribute("aria-label", this.copyValue.onlyThis.replace("{id}", String(row.id)))
+      solo.addEventListener("click", event => this.sole(event))
+      const toggle = this.el("button", "sd-ai-context-message__switch")
+      toggle.type = "button"
+      toggle.dataset.id = row.id
+      toggle.setAttribute("role", "switch")
+      toggle.setAttribute("aria-label", this.copyValue.toggle.replace("{id}", String(row.id)))
+      toggle.addEventListener("click", event => this.toggle(event))
+      head.append(solo, toggle)
+      card.append(head, this.el("p", "sd-ai-context-message__text", row.text))
+      this.summaryListTarget.append(card)
+    }
+    if (!data.sources.length) {
+      this.summaryListTarget.append(this.el("p", "sd-ai-context-empty", this.copyValue.summaryEmpty))
+    }
+    this.syncSummarySelection()
+  }
+
+  syncSummarySelection() {
+    if (!this.hasSummaryListTarget) return
+    const cfg = this.current()
+    const explicit = ["single", "custom", "last"].includes(cfg.kind)
+    for (const button of this.summaryListTarget.querySelectorAll(".sd-ai-context-message__switch")) {
+      button.hidden = !explicit
+      const on = explicit && cfg.included.includes(Number(button.dataset.id))
+      button.setAttribute("aria-checked", String(on))
+      button.textContent = on ? this.copyValue.on : this.copyValue.off
     }
   }
 
@@ -443,8 +786,15 @@ export default class extends Controller {
       this.appliedAnswer === JSON.stringify(this.scopeConfig(actualMode))
   }
 
+  beautifyApplied() {
+    const scope = this.overrides.beautify ? "beautify" : "shared"
+    const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+    return Boolean(quick?.usesContext() && this.snapshot && this.appliedBeautifyScope === scope &&
+      this.appliedBeautify === JSON.stringify(this.scopeConfig(scope)))
+  }
+
   statusFor(mode) {
-    if (mode === "beautify") return this.copyValue.scopeBeautifyNote
+    if (mode === "beautify") return this.beautifyApplied() ? this.copyValue.applied : this.copyValue.needsApply
     if (mode === "auto_reply") return this.copyValue.scopeAutoNote
     if (mode === "finalize") return this.copyValue.scopeFinalizerNote
     const override = mode !== "shared" && Boolean(this.overrides[mode])
@@ -477,9 +827,9 @@ export default class extends Controller {
         (isOverride ? this.copyValue.own : this.copyValue.inheritedShort) :
         this.copyValue.localDraft))
       const description = this.el("div", "sd-ai-context-board__selection",
-        mode === "beautify" ? "0" : mode === "auto_reply" || mode === "finalize" ? "—" : this.selectionText(cfg))
+        mode === "auto_reply" || mode === "finalize" ? "—" : this.selectionText(cfg))
       const state = this.el("span", "sd-ai-context-board__state", this.statusFor(mode))
-      state.dataset.state = mode === "answer" ||
+      state.dataset.state = mode === "beautify" ? (this.beautifyApplied() ? "applied" : "draft") : mode === "answer" ||
         (mode === "shared" && !this.overrides.answer) ?
           (this.answerApplied() ? "applied" : "draft") : "local"
       row.append(name, description, state)
@@ -592,7 +942,7 @@ export default class extends Controller {
     this.scopeHelpTarget.textContent = this.activeScope === "shared" ?
       this.copyValue.sharedScope : (this.isInherited() ?
         this.copyValue.inheritedScope : this.copyValue.personalScope)
-    const liveScope = ["shared", "answer"].includes(this.activeScope)
+    const liveScope = ["shared", "answer", "beautify"].includes(this.activeScope)
     this.effectiveTarget.textContent = this.scopeLabel(this.activeScope) + " · " +
       (liveScope ? this.selectionText(cfg) + " · " + this.memberSummary(cfg) + " · " : "") +
       this.statusFor(this.activeScope)
@@ -601,7 +951,7 @@ export default class extends Controller {
     const people = new Map((this.snapshot?.participants || []).map(row =>
       [row.id, row]))
     const lastIncoming = this.items.find(row => row.incoming && this.selected(row, cfg))
-    this.replyTargetTarget.textContent = lastIncoming ?
+    this.replyTargetTarget.textContent = this.activeScope === "beautify" ? this.copyValue.draftNoTarget : lastIncoming ?
       this.copyValue.targetPreview.replace("{id}", this.sourceReference(lastIncoming)) :
       this.copyValue.targetUnknown
     for (const row of this.items) {
@@ -652,7 +1002,7 @@ export default class extends Controller {
       eligible: this.snapshot?.eligible_total ?? "—",
       found: this.snapshot?.filtered_total ?? "—",
       shown: this.items.length,
-      selected: this.activeScope === "beautify" ? 0 : !liveScope ? "—" : this.snapshot ? this.eligibleCount(cfg) : "—"
+      selected: !liveScope ? "—" : this.snapshot ? this.eligibleCount(cfg) : "—"
     }
     for (const [name, value] of Object.entries(values)) {
       const target = this.metricsTarget.querySelector('[data-metric="' + name + '"]')
@@ -660,7 +1010,8 @@ export default class extends Controller {
     }
     this.renderParticipantLegend()
     this.moreTarget.hidden = !this.snapshot?.has_more
-    this.applyTarget.disabled = !this.snapshot || this.loading
+    this.applyTarget.disabled = !this.snapshot || this.loading || this.applying
+    this.syncSummarySelection()
     this.renderSaved()
   }
 
@@ -776,10 +1127,60 @@ export default class extends Controller {
       this.element, "ai-answer-entry")
   }
 
+  async applyBeautify(cfg, accept) {
+    const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+    if (!quick?.canSelectKnowledge()) {
+      this.noticeTarget.textContent = this.copyValue.beautifyUnavailable
+      return
+    }
+    this.applying = true
+    this.applyTarget.disabled = true
+    this.noticeTarget.textContent = this.copyValue.applying
+    try {
+      let ok
+      if (cfg.kind === "all" && !cfg.excluded.length) ok = quick.clearHistorySelection(accept)
+      else if (["last", "single", "custom"].includes(cfg.kind) &&
+          cfg.included.length && cfg.included.length <= 16) {
+        ok = await quick.applyHistorySelection(cfg.included, accept)
+      } else {
+        this.noticeTarget.textContent = this.copyValue.boundedLimit
+        return
+      }
+      if (!accept()) return
+      if (!ok) throw new Error("stale")
+      this.appliedBeautify = JSON.stringify(cfg)
+      this.appliedBeautifyScope = this.activeScope
+      const stored = this.captureSet({automatic: true, applied: true})
+      this.openSaved()
+      this.render()
+      this.noticeTarget.textContent = (cfg.kind === "all" && !cfg.excluded.length ?
+        this.copyValue.beautifyAutomatic : this.copyValue.appliedBeautifyBounded) +
+        (stored ? "" : " " + this.copyValue.storageFailed)
+    } catch (_) {
+      if (accept()) this.noticeTarget.textContent = this.copyValue.unavailable
+    } finally {
+      this.applying = false
+      if (this.element.isConnected) this.applyTarget.disabled = !this.snapshot || this.loading
+    }
+  }
+
   async apply() {
-    const cfg = this.current()
+    if (this.applying || this.loading || !this.snapshot) return
+    const cfg = JSON.parse(JSON.stringify(this.current()))
+    const scope = this.activeScope
+    const snapshot = this.snapshot
+    const serial = this.serial
+    const configKey = JSON.stringify(cfg)
+    const accept = () => this.element.isConnected && this.dialogTarget.open &&
+      this.serial === serial && this.snapshot === snapshot &&
+      this.activeScope === scope && JSON.stringify(this.current()) === configKey
+    const mode = this.answer()?.editor().value.trim() ? "beautify" : "answer"
     const target = this.activeScope === "shared" ?
-      (!this.overrides.answer ? "answer" : "none") : this.activeScope
+      (!this.overrides[mode] ? mode : "none") : this.activeScope
+    if (target === "beautify") {
+      await this.applyBeautify(cfg, accept)
+      return
+    }
     // Modes not yet wired to the common input contract are explicitly local
     // configuration drafts, never misrepresented as live provider behavior.
     if (target !== "answer") {
@@ -795,28 +1196,28 @@ export default class extends Controller {
       this.noticeTarget.textContent = this.copyValue.unavailable
       return
     }
+    this.applying = true
     this.applyTarget.disabled = true
     this.noticeTarget.textContent = this.copyValue.applying
     try {
       if (cfg.kind === "all" && cfg.excluded.length === 0) {
-        if (!await answer.clearContextSelection()) throw new Error("stale")
+        if (!await answer.clearContextSelection(accept)) throw new Error("stale")
+      } else if (["last", "single", "custom"].includes(cfg.kind)) {
+        const ids = cfg.included
+        if (!ids.length) throw new Error("noIncoming")
+        if (ids.length > 16) throw new Error("notBounded")
+        // IDs alone authorize nothing. Server resolves the incoming target
+        // across the exact selection and returns a new signed preview.
+        if (!await answer.applyContextSelection({ids,
+          goalRevision: answer.goal.current_revision}, accept)) throw new Error("stale")
       } else {
         if (cfg.kind === "author") throw new Error("notBounded")
-        if (!answer.planFullSources || !answer.planSourceToken) {
-          if (!await answer.reloadPlan(null, {allowClosed: true})) throw new Error("stale")
+        // All-except keeps the original bounded automatic subset semantics.
+        if (!await answer.reloadPlan(null, {allowClosed: true, defaultContext: true, accept})) {
+          throw new Error("stale")
         }
-        const sources = answer.planFullSources || []
-        const rows = sources.filter(row => {
-          const id = Number(row.ref.slice(1))
-          if (cfg.kind === "all") return !cfg.excluded.includes(id)
-          if (cfg.kind === "last" || cfg.kind === "single" ||
-              cfg.kind === "custom") return cfg.included.includes(id)
-          return false
-        })
-        if ((cfg.kind === "last" || cfg.kind === "single" || cfg.kind === "custom") &&
-            cfg.included.some(id => !sources.some(row => Number(row.ref.slice(1)) === id))) {
-          throw new Error("notBounded")
-        }
+        const rows = (answer.planFullSources || []).filter(row =>
+          !cfg.excluded.includes(Number(row.ref.slice(1))))
         const incoming = rows.filter(row => row.speaker !== "you")
         if (!incoming.length) throw new Error("noIncoming")
         const ids = rows.map(row => Number(row.ref.slice(1)))
@@ -824,8 +1225,9 @@ export default class extends Controller {
         if (!await answer.applyContextSelection({
           sourceToken: answer.planSourceToken, ids, targetId,
           goalRevision: answer.goal.current_revision
-        })) throw new Error("stale")
+        }, accept)) throw new Error("stale")
       }
+      if (!accept()) return
       this.appliedAnswer = JSON.stringify(cfg)
       this.appliedAnswerScope = this.activeScope
       const stored = this.captureSet({automatic: true, applied: true})
@@ -834,11 +1236,15 @@ export default class extends Controller {
       this.noticeTarget.textContent = this.copyValue.appliedBounded +
         (stored ? "" : " " + this.copyValue.storageFailed)
     } catch (error) {
+      if (!accept()) return
       this.noticeTarget.textContent = error.message === "notBounded" ?
         this.copyValue.boundedLimit : error.message === "noIncoming" ?
           this.copyValue.noIncoming : this.copyValue.unavailable
     } finally {
-      this.applyTarget.disabled = false
+      this.applying = false
+      if (this.element.isConnected) {
+        this.applyTarget.disabled = !this.snapshot || this.loading
+      }
     }
   }
 }

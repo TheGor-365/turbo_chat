@@ -40,6 +40,13 @@ Rails.application.routes.draw do
   patch "rooms/:room_id/ai/shared-writing-preference", to: "room_ai_shared_writing_preferences#update"
 
   # Human-authored room context metadata, no automatic provider call.
+  get "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#index", as: :room_ai_knowledge_assets
+  post "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#create"
+  get "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#show", as: :room_ai_knowledge_asset
+  patch "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#update"
+  delete "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#destroy"
+  post "rooms/:room_id/ai/knowledge/:id/share", to: "room_ai_knowledge_assets#share", as: :share_room_ai_knowledge_asset
+  post "rooms/:room_id/ai/knowledge/:id/revoke", to: "room_ai_knowledge_assets#revoke", as: :revoke_room_ai_knowledge_asset
   get "rooms/:room_id/ai/instructions", to: "room_ai_instructions#show",
     as: :room_ai_instructions
   patch "rooms/:room_id/ai/instructions", to: "room_ai_instructions#update"
@@ -82,6 +89,9 @@ Rails.application.routes.draw do
   # consent-bound pagination. Never an AI generation or source selection API.
   get "rooms/:room_id/ai/coverage-preview/messages/:message_id",
     to: "room_ai_coverage_previews#message", as: :room_ai_coverage_message_preview
+  # C1/T5: local extractive history blocks; never a spend or source-selection token.
+  post "rooms/:room_id/ai/coverage-preview/summary",
+    to: "room_ai_coverage_previews#summary", as: :room_ai_coverage_summary_preview
   post "rooms/:room_id/ai/evidence-search",
     to: "room_ai_evidence_searches#create", as: :room_ai_evidence_search
   post "rooms/:room_id/ai/evidence-reviews",

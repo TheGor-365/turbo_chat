@@ -584,3 +584,75 @@
   background:var(--sd-surface);color:var(--sd-text);
 }
 .sd-app .sd-ai-context-studio__preset-person[hidden] {display:none!important;}
+
+/* Extractive review: reuse the existing disclosure, messages and action row. */
+/* Keep the review disclosure at its natural height inside the shared scroll body. */
+.sd-app .sd-ai-context-summary {flex:0 0 auto;}
+.sd-app .sd-ai-context-summary .sd-ai-context-studio__messages {min-height:0;}
+.sd-app .sd-ai-context-summary .sd-ai-context-message {max-width:100%;}
+.sd-app .sd-ai-context-summary :is(.sd-ai-context-message__solo,.sd-ai-context-message__switch) {
+  min-height:44px;min-width:44px;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-message__switch[hidden] {display:none;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-context-summary__link {
+  min-height:44px;transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-context-summary__link {
+  display:inline-flex;align-items:center;padding:0 8px;
+  color:var(--sd-accent);overflow-wrap:anywhere;border-radius:var(--sd-radius-input);
+}
+.sd-app .sd-ai-context-summary__link:hover,
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app .sd-ai-context-summary__link:focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button[hidden] {display:none;}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-context-summary__link,
+  .sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button {transition:none;}
+}
+
+/* S5: one disclosure inside the current Context Studio scroll region. */
+.sd-app #sd-ai-context-studio :is(.sd-ai-knowledge,.sd-ai-context-instructions) {flex:0 0 auto;min-width:0;}
+.sd-app .sd-ai-knowledge__items,
+.sd-app .sd-ai-knowledge__editor {display:grid;gap:12px;min-width:0;}
+.sd-app .sd-ai-knowledge__entry {
+  display:grid;gap:8px;min-width:0;padding:12px;
+  background:var(--sd-surface);border-radius:var(--sd-radius-card);
+}
+.sd-app .sd-ai-knowledge__entry p {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;}
+.sd-app .sd-ai-knowledge__entry small {color:var(--sd-muted);}
+.sd-app .sd-ai-knowledge textarea {
+  width:100%;min-width:0;min-height:96px;resize:vertical;padding:12px;
+  font-size:16px;color:var(--sd-text);background:var(--sd-field,var(--sd-surface));
+  border:1px solid var(--sd-control-boundary);border-radius:var(--sd-radius-input);
+}
+.sd-app .sd-ai-knowledge textarea:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-knowledge .sd-ai-context-studio__more {
+  min-height:44px;min-width:44px;white-space:normal;overflow-wrap:anywhere;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-instructions button[hidden] {display:none;}
+.sd-app .sd-ai-context-instructions button:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge__delete {color:var(--sd-danger,var(--sd-text));}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button {transition:none;}
+}
+
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"] {
+  background:color-mix(in srgb,var(--sd-ai) 18%,var(--sd-surface));
+  color:var(--sd-text);box-shadow:inset 0 0 0 1px var(--sd-ai);
+}
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"]:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sd-ai) 24%,var(--sd-surface));
+}

@@ -157,11 +157,10 @@
     var(--sd-surface) 46%,
     color-mix(in srgb,var(--sd-surface) 97%,#579ca8) 100%)!important;
 }
+/* The scroll viewport owns the entire conversation gradient. A second
+   gradient on this content-sized child creates a rectangular seam. */
 .sd-app #messages-container {
-  background:linear-gradient(165deg,
-    color-mix(in srgb,var(--sd-surface) 97%,var(--sd-accent)),
-    transparent 52%,
-    color-mix(in srgb,var(--sd-surface) 96%,#579ca8));
+  background: transparent;
 }
 .sd-app #messages-container .sd-message-bubble:not(.sd-message--own) {
   background:linear-gradient(325deg,

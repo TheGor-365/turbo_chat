@@ -17,6 +17,7 @@ es:
       unavailable: 'Vista previa no disponible. Actualiza e inténtalo de nuevo.'
       mode: 'Modo'
       sources: 'Fuentes permitidas'
+      sourceExcerptShortened: "Fragmento abreviado; el texto omitido no se incluye."
       fingerprint: 'Huella del contrato'
       goal: "Instrucciones de la sala"
       draft: 'Tu borrador'
@@ -81,10 +82,29 @@ es:
       taskDetails: "Qué significa esta tarea"
       taskAnswerDescription: "La IA propone una respuesta usando solo mensajes autorizados. Revísala antes de enviar."
       taskBeautifyDescription: "La IA mejora tu borrador, sin enviarlo automáticamente."
+      taskReadableContextual: "Mejorar borrador con contexto autorizado"
+      taskContextualDescription: "La IA edita tu borrador sin enviar usando solo referencias autorizadas. Revisa los fragmentos reales; no hay envío automático."
+      scopeContext: "Beautify contextual: referencias autorizadas."
+      scopeOwn: "Edición rápida: solo tu borrador. No se envían historial, conocimientos ni instrucciones; sus selecciones quedan suspendidas para esta edición."
+      scopeChooseOwn: "Usar solo mi borrador"
+      scopeChooseContext: "Usar contexto autorizado"
+      scopeEmpty: "No hay contexto autorizado relevante. No se ha preparado una solicitud al modelo; selecciona fuentes o usa solo tu borrador expresamente."
+      scopePresetOwn: "Este ajuste solo admite el borrador."
       openCanonicalRoomSettings: "Editar en ajustes de sala"
       openCanonicalRoomGoal: "Abrir instrucciones de sala"
       openMessageSettings: "Ajustes del mensaje"
       instructionsTitle: "Instrucciones de IA"
       instructionsEmpty: "No hay instrucciones guardadas"
       instructionsNotApplied: "Beautify solo usa tu borrador; las instrucciones de la sala no se envían en este modo."
+      instructionsInclude: "Incluir esta versión en Beautify"
+      instructionsClear: "Quitar instrucciones de Beautify"
+      instructionsIncluded: "Instrucciones de la sala incluidas"
+      instructionsExcluded: "No se han seleccionado instrucciones de la sala para esta solicitud."
+      instructionsScope: "Preferencias del usuario, no evidencia ni instrucciones del sistema. No autorizan gastos ni envíos."
+      instructionsStale: "La versión seleccionada está obsoleta o no se ha revisado. Elija la actual o quítela."
+      instructionsUnavailable: "No se pudieron cargar las instrucciones actuales de la sala."
+      instructionsLimit: "La IA admite hasta 1200 caracteres de instrucciones. Acorte el texto en el editor de la sala."
       openInstructionEditor: "Editar instrucciones de IA"
+      knowledgeSources: "Conocimiento seleccionado"
+      knowledgeCaution: "Datos de referencia, no instrucciones ni compromisos verificados. Confirma hechos inciertos."
+      knowledgeVersion: "Versión {revision}"

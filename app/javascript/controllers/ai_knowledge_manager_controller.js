@@ -1,0 +1,401 @@
+import { Controller } from "@hotwired/stimulus"
+
+// Management and explicit mode-specific selection. Only the canonical free Preview
+// can validate selected IDs/versions; never generate or Send from here.
+export default class extends Controller {
+  static targets = ["toggle", "panel", "status", "add", "refresh", "editor",
+    "editorLabel", "text", "save", "cancel", "list", "more", "selectionStatus", "apply", "clear"]
+  static values = { url: String, copy: Object }
+
+  connect() {
+    this.dialog = this.element.closest("dialog")
+    this.serial = 0
+    this.pending = null
+    this.selected = new Map()
+    this.selectionMode = "answer"
+    this.items = []
+    this.cursor = null
+    this.busy = false
+    this.onClose = () => this.reset(true)
+    this.onCache = () => this.reset(false)
+    this.onContext = event => {
+      if (event.target === this.element) return
+      if (event.detail?.origin !== "realtime" || event.detail?.recovery ||
+          document.hidden || !this.opened) {
+        this.reset(true)
+        return
+      }
+      // Clear disclosed text immediately. A signal from the owner's own
+      // committed write may beat its HTTP response; don't cancel that write
+      // or silently retry it. Reload only after its authoritative response.
+      if (this.mutating) {
+        this.items = []
+        this.cursor = null
+        this.listTarget.replaceChildren()
+        this.moreTarget.hidden = true
+        return
+      }
+      this.reset(true)
+      this.toggle()
+    }
+    this.onVisibility = () => { if (document.hidden) this.reset(true) }
+    this.dialog?.addEventListener("close", this.onClose)
+    document.addEventListener("turbo:before-cache", this.onCache)
+    document.addEventListener("ai-room-context:updated", this.onContext)
+    document.addEventListener("visibilitychange", this.onVisibility)
+    this.reset(false)
+  }
+
+  disconnect() {
+    this.dialog?.removeEventListener("close", this.onClose)
+    document.removeEventListener("turbo:before-cache", this.onCache)
+    document.removeEventListener("ai-room-context:updated", this.onContext)
+    document.removeEventListener("visibilitychange", this.onVisibility)
+    this.reset(false)
+  }
+
+  get opened() {
+    return this.dialog?.open && this.element.dataset.open === "true"
+  }
+
+  reset(preserve) {
+    if (preserve) this.remember()
+    else this.pending = null
+    ++this.serial
+    this.abort?.abort()
+    this.abort = null
+    this.items = []
+    this.selected = new Map()
+    this.cursor = null
+    this.busy = false
+    this.mutating = false
+    this.element.dataset.open = "false"
+    this.toggleTarget.setAttribute("aria-expanded", "false")
+    this.panelTarget.inert = true
+    this.listTarget.replaceChildren()
+    this.statusTarget.textContent = ""
+    this.textTarget.value = ""
+    this.editorTarget.hidden = true
+    this.moreTarget.hidden = true
+    this.syncControls()
+  }
+
+  toggle() {
+    if (this.opened) { this.reset(true); return }
+    if (!this.dialog?.open) return
+    this.element.dataset.open = "true"
+    this.toggleTarget.setAttribute("aria-expanded", "true")
+    this.panelTarget.inert = false
+    this.selectionMode = this.answer()?.editor().value.trim() ? "beautify" : "answer"
+    this.selected = new Map(this.appliedKnowledge().map(row => [row.id, row.revision]))
+    this.showEditor()
+    void this.load()
+  }
+
+  remember() {
+    if (this.pending && !this.editorTarget.hidden) this.pending.text = this.textTarget.value
+    this.syncControls()
+  }
+
+  newAsset() {
+    if (this.busy || this.pending) return
+    this.pending = { id: null, revision: null, text: "" }
+    this.showEditor(true)
+  }
+
+  edit(row) {
+    if (this.busy || this.pending || !row.own) return
+    this.pending = { id: row.id, revision: row.revision, text: row.text }
+    this.showEditor(true)
+  }
+
+  showEditor(focus = false) {
+    this.editorTarget.hidden = !this.pending
+    this.textTarget.value = this.pending?.text || ""
+    this.editorLabelTarget.textContent = this.pending?.id ?
+      this.copyValue.editText : this.copyValue.text
+    this.syncControls()
+    if (focus) this.textTarget.focus()
+  }
+
+  cancel() {
+    if (this.busy) return
+    if (this.pending?.text.trim() && !window.confirm(this.copyValue.confirmDiscard)) return
+    this.pending = null
+    this.showEditor()
+    this.addTarget.focus()
+  }
+
+  answer() {
+    const composer = this.element.closest(".msg-form")
+    return composer && this.application.getControllerForElementAndIdentifier(composer, "ai-answer-entry")
+  }
+
+  selectionController() {
+    if (this.selectionMode === "answer") return this.answer()
+    const composer = this.element.closest(".msg-form")
+    return composer && this.application.getControllerForElementAndIdentifier(composer, "quick-beautify")
+  }
+
+  appliedKnowledge() {
+    const controller = this.selectionController()
+    return (this.selectionMode === "answer" ? controller?.answerKnowledge : controller?.beautifyKnowledge) || []
+  }
+
+  selectionLabel(key) {
+    return this.copyValue[this.selectionMode === "beautify" ? key + "Beautify" : key]
+  }
+
+  selectionRows() {
+    return [...this.selected].map(([id, revision]) => ({id, revision}))
+  }
+
+  toggleSelection(row) {
+    if (this.busy || !this.selectionController()?.canSelectKnowledge()) return
+    if (this.selected.get(row.id) === row.revision) this.selected.delete(row.id)
+    else {
+      if (!row.selectable || (!this.selected.has(row.id) && this.selected.size >= 16)) return
+      this.selected.set(row.id, row.revision)
+    }
+    this.syncControls()
+  }
+
+  clearSelection() {
+    if (this.busy || !this.selectionController()?.clearKnowledgeSelection()) return
+    this.selected.clear()
+    this.statusTarget.textContent = this.selectionLabel("selectionCleared")
+    this.syncControls()
+  }
+
+  async applySelection() {
+    const controller = this.selectionController()
+    if (this.busy || !controller?.canSelectKnowledge() || !this.selected.size) return
+    const serial = ++this.serial
+    const rows = this.selectionRows()
+    const accept = () => this.opened && this.serial === serial && this.element.isConnected &&
+      JSON.stringify(this.selectionRows()) === JSON.stringify(rows)
+    this.busy = true
+    this.statusTarget.textContent = this.copyValue.selectionChecking
+    this.syncControls()
+    try {
+      const ok = await controller.applyKnowledgeSelection(rows, accept)
+      if (accept()) this.statusTarget.textContent = ok ? this.selectionLabel("selectionApplied") : this.copyValue.selectionFailed
+    } finally {
+      if (accept()) {
+        this.busy = false
+        this.syncControls()
+      }
+    }
+  }
+
+  syncControls() {
+    this.addTarget.disabled = this.busy || Boolean(this.pending)
+    this.refreshTarget.disabled = this.busy
+    this.textTarget.disabled = this.busy
+    this.cancelTarget.disabled = this.busy
+    this.saveTarget.disabled = this.busy || !this.pending?.text.trim()
+    this.moreTarget.disabled = this.busy
+    const controller = this.selectionController()
+    const canChoose = Boolean(controller?.canSelectKnowledge())
+    const applied = this.appliedKnowledge()
+    this.applyTarget.textContent = this.selectionLabel("applySelection")
+    this.clearTarget.textContent = this.selectionLabel("clearSelection")
+    this.applyTarget.disabled = this.busy || !canChoose || !this.selected.size
+    this.clearTarget.disabled = this.busy || (!this.selected.size && !applied.length)
+    this.selectionStatusTarget.textContent = this.selectionLabel("selectionCount")
+      .replace("{count}", String(this.selected.size)).replace("{applied}", String(applied.length)) +
+      (canChoose ? "" : " " + this.selectionLabel("selectionUnavailable"))
+    this.listTarget.querySelectorAll("button").forEach(button => {
+      button.disabled = this.busy || button.dataset.unavailable === "true" ||
+        (button.dataset.edit === "true" && Boolean(this.pending))
+      if (button.dataset.selectKnowledge) {
+        const id = Number(button.dataset.selectKnowledge), revision = Number(button.dataset.revision)
+        const chosen = this.selected.get(id) === revision
+        button.setAttribute("aria-pressed", String(chosen))
+        button.textContent = this.selectionLabel(chosen ? "deselect" : "select")
+        button.setAttribute("aria-label", button.textContent + " K" + id)
+        button.disabled = this.busy || !canChoose || (!chosen &&
+          (button.dataset.selectable !== "true" || (!this.selected.has(id) && this.selected.size >= 16)))
+      }
+    })
+  }
+
+  refresh() { if (!this.busy) void this.load() }
+  more() { if (!this.busy && this.cursor) void this.load(this.cursor) }
+
+  validPage(data) {
+    return data && Array.isArray(data.items) && data.items.length <= 20 &&
+      data.provider_called === false && data.budget_reserved === false &&
+      data.automatic_inclusion === false &&
+      (data.next_cursor === null || (Number.isSafeInteger(data.next_cursor) && data.next_cursor > 0)) &&
+      new Set(data.items.map(row => row.id)).size === data.items.length &&
+      data.items.every(row => row && Number.isSafeInteger(row.id) && row.id > 0 &&
+        row.ref === "K" + row.id && Number.isSafeInteger(row.revision) && row.revision >= 0 &&
+        typeof row.text === "string" && Array.from(row.text).length <= 2400 &&
+        ["own", "shared", "share_configured", "selectable", "can_share"].every(k => typeof row[k] === "boolean"))
+  }
+
+  async load(cursor = null) {
+    if (!this.opened || this.busy) return
+    const serial = ++this.serial
+    this.abort?.abort()
+    this.abort = new AbortController()
+    this.busy = true
+    this.statusTarget.textContent = this.copyValue.loading
+    this.syncControls()
+    try {
+      // Each page replaces rather than accumulates private content. Earlier
+      // pages cannot remain visible after their authorization has changed.
+      this.items = []
+      this.listTarget.replaceChildren()
+      this.moreTarget.hidden = true
+      const url = new URL(this.urlValue, window.location.origin)
+      if (cursor) url.searchParams.set("after_id", String(cursor))
+      const res = await fetch(url, { credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "application/json" }, signal: this.abort.signal })
+      const data = await res.json()
+      if (serial !== this.serial || !this.opened) return
+      if (!res.ok || !this.validPage(data)) throw new Error("unavailable")
+      this.items = data.items
+      this.cursor = data.next_cursor
+      this.renderRows()
+      this.statusTarget.textContent = this.items.length ? this.copyValue.ready : this.copyValue.empty
+    } catch (_) {
+      if (serial !== this.serial || !this.opened) return
+      this.items = []
+      this.cursor = null
+      this.listTarget.replaceChildren()
+      this.statusTarget.textContent = this.copyValue.unavailable
+    } finally {
+      if (serial === this.serial && this.opened) {
+        this.busy = false
+        this.moreTarget.hidden = !this.cursor
+        this.syncControls()
+      }
+    }
+  }
+
+  renderRows() {
+    this.listTarget.replaceChildren()
+    for (const row of this.items) {
+      const entry = document.createElement("article")
+      entry.className = "sd-ai-knowledge__entry"
+      entry.dataset.knowledgeId = String(row.id)
+      const title = document.createElement("strong")
+      title.textContent = row.ref + " · " + (row.own ? this.copyValue.own : this.copyValue.peer)
+      const state = document.createElement("small")
+      state.textContent = row.shared ? this.copyValue.shared :
+        row.share_configured ? this.copyValue.withheld : this.copyValue.private
+      const content = document.createElement("p")
+      content.textContent = row.text
+      entry.append(title, state, content)
+      if (row.selectable || this.selected.has(row.id)) {
+        const selection = document.createElement("div")
+        selection.className = "sd-ai-context-saved__actions"
+        const button = this.action(this.copyValue.select, () => this.toggleSelection(row))
+        button.dataset.selectKnowledge = String(row.id)
+        button.dataset.revision = String(row.revision)
+        button.dataset.selectable = String(row.selectable)
+        button.setAttribute("aria-label", this.copyValue.select + " " + row.ref)
+        selection.append(button)
+        entry.append(selection)
+      }
+      if (row.own) {
+        const actions = document.createElement("div")
+        actions.className = "sd-ai-context-saved__actions"
+        const edit = this.action(this.copyValue.edit, () => this.edit(row))
+        edit.dataset.edit = "true"
+        actions.append(edit)
+        if (row.share_configured) {
+          actions.append(this.action(this.copyValue.revoke, () => this.mutate("POST", row.id + "/revoke",
+            { expected_revision: row.revision })))
+        } else {
+          const share = this.action(this.copyValue.share, () => {
+            if (window.confirm(this.copyValue.confirmShare)) {
+              void this.mutate("POST", row.id + "/share", { expected_revision: row.revision, confirmed: true })
+            }
+          })
+          if (!row.can_share) {
+            share.dataset.unavailable = "true"
+            share.title = this.copyValue.grantRequired
+            const reason = document.createElement("small")
+            reason.textContent = this.copyValue.grantRequired
+            entry.append(reason)
+          }
+          actions.append(share)
+        }
+        const remove = this.action(this.copyValue.remove, () => {
+          if (window.confirm(this.copyValue.confirmDelete)) {
+            void this.mutate("DELETE", String(row.id), { expected_revision: row.revision })
+          }
+        })
+        remove.className = "sd-ai-knowledge__delete"
+        actions.append(remove)
+        entry.append(actions)
+      }
+      this.listTarget.append(entry)
+    }
+    this.syncControls()
+  }
+
+  action(label, callback) {
+    const button = document.createElement("button")
+    button.type = "button"
+    button.textContent = label
+    button.addEventListener("click", callback)
+    return button
+  }
+
+  save() {
+    this.remember()
+    if (this.busy || !this.pending?.text.trim()) return
+    const {id, revision, text} = this.pending
+    void this.mutate(id ? "PATCH" : "POST", id ? String(id) : "",
+      id ? { expected_revision: revision, text } : { text }, true)
+  }
+
+  async mutate(method, suffix, knowledge, saving = false) {
+    if (!this.opened || this.busy) return
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+    if (!csrf) { this.statusTarget.textContent = this.copyValue.unavailable; return }
+    const serial = ++this.serial
+    this.abort?.abort()
+    this.abort = new AbortController()
+    this.busy = true
+    this.mutating = true
+    this.statusTarget.textContent = this.copyValue.saving
+    this.syncControls()
+    try {
+      const res = await fetch(this.urlValue + (suffix ? "/" + suffix : ""), {
+        method, credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ knowledge }), signal: this.abort.signal
+      })
+      if (serial !== this.serial || !this.opened) return
+      if (!res.ok) throw new Error("stale")
+      if (saving) { this.pending = null; this.showEditor() }
+      // A version change must never silently apply a different source.
+      this.selected = new Map(this.appliedKnowledge().map(row => [row.id, row.revision]))
+      this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
+      this.mutating = false
+      this.busy = false
+      await this.load()
+      if (this.opened && !this.pending) this.addTarget.focus({preventScroll: true})
+    } catch (_) {
+      if (serial !== this.serial || !this.opened) return
+      // Do not retry a possibly committed write; require explicit reload.
+      this.mutating = false
+      this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
+      this.items = []
+      this.cursor = null
+      this.listTarget.replaceChildren()
+      this.moreTarget.hidden = true
+      this.statusTarget.textContent = this.copyValue.saveError
+    } finally {
+      if (serial === this.serial && this.opened) {
+        this.busy = false
+        this.syncControls()
+      }
+    }
+  }
+}

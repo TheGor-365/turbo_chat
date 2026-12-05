@@ -1,4 +1,57 @@
 # TURBO CHAT — SIGNAL DECK 2 / QUIET DEPTH
+
+**Действующая редакция:** V2.1, 04.12.2026. Раздел 0A ниже обязателен и имеет приоритет над историческими указаниями V2; исходный аудит сохранён без подмены фактов. 
+
+## 0A. ОБЯЗАТЕЛЬНЫЙ ИНЖЕНЕРНЫЙ СТАНДАРТ V2.1 — 04.12.2026
+Утверждено владельцем. Применять к каждому новому и изменённому компоненту, странице, модалке, partial, CSS и Stimulus. Не новая тема и не отдельный UI проект. Все нормы V2 ниже сохраняются, если прямо не обновлены здесь. Исторический аудит и D0–D7 не являются указанием повторить выполненное. Актуальная очередь — [CURRENT](../release_control/CURRENT.md), продукт — [COMMERCIAL_MVP](../release_control/COMMERCIAL_MVP.md), gate — [EXECUTION](../release_control/EXECUTION.md).
+
+### A. Обязательный preflight до генерации кода
+1. Определи точный компонент/route, owner-approved аналог, existing partial/helper/Stimulus, CSS import order и computed styles, I18n keys и tests. Найди существующие sd_icon, SD primitives, ui_select, modal/Preview/disclosure, theme and focus/scroll mechanisms; не дублируй. Зафиксируй конкретные пути в evidence. Если нет подходящего примитива — расширь существующий API, не устанавливай случайный pack/новый framework.
+2. Проверь последние owner acceptance в LIVE_STATUS и actual screenshots/QA if available; не изменяй принятый цвет, размер, градиент, форму или анимацию без наблюдаемой проблемы/нового требования. Дизайн-токены из старого reference snippet не должны перезаписывать более позднюю принятую реализацию. Сохраняй semantic roles and current aliases. Пример SCSS ниже — не команда массовой миграции.
+3. До изменения сформулируй main action, placement, state lifecycle, mobile behavior, existing pattern reuse, access/consent/cost/Send boundaries. Один vertical slice. No new page if inline/modal/panel can solve it; keep existing deep links and no-JS fallback.
+
+### B. Пространство, геометрия, типографика
+- Quiet Depth: отделять блоки прежде всего gap/padding, relative surface tone, subtle elevation; no decorative lines/dividers/borders under every row, no card-in-card outline maze, no excessive section labels. Borders only if functional field/focus/semantic state or needed accessibility; do not remove necessary contrast. One accent and semantic colors from existing tokens. 
+- Room canvas: единый непрерывный gradient/surface through rounded outer canvas, header/content/composer relationship consistent; no rectangular inner seam or square corners bleeding through (desktop/mobile both themes). Reuse accepted gradient tokens and radius, avoid mismatched nested backgrounds, clipping popups or focus rings. Check actual computed background and corner clipping at all sizes.
+- Compact settings: use accepted compact three-select layout for manual editor; no huge empty tiles, permanent instructions or excessive vertical gap. Use responsive wrapping rather than cramped labels. Keep stable composer width/height when action label changes. Main message area maximized.
+- Existing 4pt scale, typography, touch targets, max widths, scrollbar rules in §§3,5,8 remain. No arbitrary pixel/hex/box-shadow values except central tokens and documented necessary exception. Check dark/light/system, high contrast, zoom, long RU/EN/HY/ES and user-generated text/URLs. Color is not sole status signal.
+   
+### C. Иконография и состояния
+- All functional icons from existing registered sd_icon allowlist; one geometry, 24-grid, round stroke, consistent weight, sizes and meaningful two-tone detail. Search helper before adding icon; if missing, register SVG in same helper, test render/aria and four locales. No raw emoji as action icons or new unrelated pack. Flags are existing locale indicators: RU/EN/HY/ES must map correctly, not substitutes for localized names; Spanish flag required where locale flags appear. Avatar/fallback for people, icon for action, distinguish AI origin.
+- All states specified and verified: initial, hover, focus-visible, pressed/selected, disabled with reason, loading/skeleton, empty, success, error, retry, stale/expired, offline/reconnect, permission revoked where applicable. Switches/statuses truthfully display on/off/pending/unavailable, no simulated success. Do not use huge disabled card. One primary action per context, secondary quiet actions, no duplicated CTA or repeated explanatory copy.
+   
+### D. Движение — обязательное везде, где оно функционально уместно
+- Motion is a system, not decoration. Every dynamic appearance/change (sheet/popover, disclosure, menu/select, preview result, card state, hover/press, chip selection, status update, action swap, new message, notification, error reveal) must have predictable short transition when possible, using shared duration/ease tokens §4. Default 120–300ms, instant for security/critical state and input, reduced motion honored. No unexplained abrupt panel opening or closing. Preserve accepted Preview entrance pattern; apply it to new generated result surfaces. Animate exit as well as enter, with focus/inert/hidden correctly synchronized; no delay of actual action or request.
+- Prefer opacity/transform for movement, controlled size only when needed; no global transition:all, no layout thrashing or full chat list height animation. Preserve scroll anchor, caret, selection, composer draft, attachments, stable CTA width, keyboard and mobile safe area. Turbo cache/connect/disconnect: cleanup listeners/timers/animation, avoid duplicate handlers or resurrected panels. Never trigger provider/spend/send from animation, hover, focus or connect. 
+- Dynamic feedback should reflect actual pending/loading/network/AI operation; no fake progress/continuous pulse on idle, no parallax, no ornamental movement in every row. Respect prefers-reduced-motion and provide instant equivalent; motion cannot hide controls or delay error/kill-switch. Browser verify rapid open/close/reopen, stale response, focus return, touch, no layout jump. If motion intentionally inappropriate (critical state, typing, scroll anchoring etc), record reason; not excuse to omit entire motion audit.
+
+### E. Навигация, AI, документы, бизнес
+- Room first. Reuse existing canonical Context Studio/Plan/Instructions and settings entrypoints, no duplicate editor or second selection registry. No unnecessary page transitions; sheet/popover/inline expand, stable Back/Close/Esc/focus restore, preserve unsent state. Existing durable routes/no-JS remain, no needless modals inside modals. Mobile one scroll region, safe-area/keyboard, no hover-only, no new permanent toolbar clutter.
+- Updated modes: contextual Beautify, Answer, Dialogue/Auto Reply, Finalizer/Finalizer Auto, ordinary manual send. Same effective settings/context/knowledge kernel; clear mode-specific task and scopes. Old own-draft-only semantics superseded, not permission bypass. Show actual selected/used context, scope and cost on demand, no hidden limits or spend. Readiness is factual configuration completeness, red/amber/green with text/missing items and hard blockers, no fictional AI quality. Autonomous status, immediate pause/takeover, per-send notification, source provenance, no misleading status. 
+- Business setup, knowledge, presets, integration, billing, documents use same typography/cards/buttons/select/avatar/feedback and one main CTA; business terminology only within relevant task. For multi-step workflow progressive disclosure, progress from actual completed steps, back without data loss, review before irreversible actions. No new standalone visual subsystem. 
+   
+### F. Mandatory UI gate (each changed component, all items reviewed, evidence not checkbox theater)
+Record in slice checkpoint: affected paths and reused analogue; exact SHA; screenshots or actual browser observations; tests and exceptions. Mark PASS/FAIL/NOT_RUN/N/A with specific reason; cannot claim overall UI PASS while required relevant item untested. Old accepted surfaces need regression check where affected, not wholesale redesign.
+| Gate | Required evidence |
+|---|---|
+| UI01 reuse | inspected existing helper/partial/controller/CSS/test; no duplicate API, tokens or theme |
+| UI02 visual | dark/light/system, colors/contrast/typography/radius/gap/elevation; no gratuitous line/border; seamless rounded canvas when affected |
+| UI03 icons/identity | registered icons, consistent geometry/semantic color, localized accessible name, correct locale flags, avatar fallback |
+| UI04 motion | enter+exit/hover/press/reveal/preview/state, stable layout/scroll, reduced motion, no stale callbacks/spend |
+| UI05 navigation | room-first, no needless page/extra CTA, Back/Esc/focus return/draft/attachments/scroll, deep-link/no-JS fallback where applicable |
+| UI06 responsive | 320/360/390/430/600/768/1024/1440/1920 and zoom 200% as applicable; browser matrix and safe area/keyboard; no clipping/overflow/hover-only |
+| UI07 localization | RU/EN/HY/ES including tooltips/aria/errors/empty, long labels, language changes preserve state |
+| UI08 accessibility | keyboard, focus-visible, labels, semantic states, touch targets, contrast, forced colors/reduced motion, no hidden tabbables |
+| UI09 behavioral | loading/error/retry/disabled/empty/selected/success; actual network state; preserve existing permissions/Send/realtime/data |
+| UI10 AI/business | explicit mode/scope, grounded readiness, consent/cost/provenance, no unintended generation/spend/Send; automation stop/notify where affected |
+| UI11 evidence | exact CI + changed-flow browser local and deployed smoke before release; owner checks only remaining relevant decisions |
+Implement maintainable automated guard in existing test/CI structure during next UI functional slice: registered icon/locale completeness, token drift/new raw colors and unrelated icon packs (allowlisted legitimate exceptions), shared motion/reduced motion, modal/picker contract and mobile regressions, screenshot baselines for accepted core states. Do not introduce unstable pixel-perfect tests or block release on unrelated historical debt. New/changed code may not add violations. Automated guard is planned, not yet implemented; until then mandatory documented preflight and browser gate. 
+A deviation requires explicit rationale and durable approval, not silent N/A. Fix observed failure within affected slice. If impossible now, mark BLOCKED/NOT_RUN and do not represent as accepted. 
+   
+### G. Stop cosmetic loops
+Once visual and behavioral gates accepted, freeze component appearance until actual regression, feature need, a11y issue or owner request. Group related fixes, avoid a chain of one-pixel changes. No restart D0–D7, no global CSS rewrite to satisfy a local feature. Every new chat follows this standard before generating code; AGENTS and CURRENT point here. Existing screenshots and tests are the reference, not assumptions about what looks good.
+
+---
 ## Продуктовая дизайн-система, UI/UX-спецификация и план безопасного внедрения
 
 **Версия:** 2.0 — нормативный проект, 17 ноября 2026 года  

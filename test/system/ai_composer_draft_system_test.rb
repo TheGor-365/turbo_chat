@@ -137,6 +137,35 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_equal count, room.messages.count
   end
 
+  test "composer quick Undo restores draft reply and attachment without display mode" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    message = room.messages.create!(user: eric, body: "Please respond")
+    login_user(jack)
+    visit room_path(room)
+    within "#message_#{message.id}" do
+      click_button "Message actions"
+      click_button "Reply"
+    end
+    fill_in "chat-text", with: "How you deals"
+    attach_file "message_attachments", Rails.root.join("test/fixtures/files/upload_note.txt"), make_visible: true
+    count = room.messages.count
+    reservations = AiUsageReservation.count
+    assert_no_selector "body[data-chat-ui-mode]", visible: :all
+    open_message_settings_from_launcher
+    fill_in "Editable working copy", with: "How are you doing?"
+    click_button "Apply to message"
+    click_button "Close draft review"
+    assert_selector "button[data-ai-draft-target='quickUndo']", visible: true
+    find("button[data-ai-draft-target='quickUndo']").click
+    assert_field "chat-text", with: "How you deals"
+    assert_selector ".composer-preview", text: "upload_note.txt"
+    assert_equal message.id.to_s, find('input[name="message[reply_to_id]"]', visible: :all).value
+    assert_no_selector "button[data-ai-draft-target='quickUndo']", visible: true
+    assert_equal count, room.messages.count
+    assert_equal reservations, AiUsageReservation.count
+  end
+
   test "a stale working copy cannot overwrite a newer message draft" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)
@@ -166,12 +195,10 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-g1-workspace-launch", visible: true
     assert_no_selector ".message-composer > .sd-composer-inspectors--unified", visible: true
 
-    # The two compact inspectors replace the removed status strip. Detailed
-    # mode remains a browser preference, not a permission gate.
+    # Canonical inspectors do not depend on a legacy display preference.
     open_message_settings_from_launcher
     click_button "Room settings"
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    find("input[data-simple-chat-target='detailToggle']").check
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
     click_button "Close writing settings"
 
     open_message_settings_from_launcher
@@ -323,8 +350,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     visit room_path(room)
     open_message_settings_from_launcher
     click_button "Room settings"
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    find("input[data-simple-chat-target='detailToggle']").check
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
     click_button "Close writing settings"
     # The close action must complete synchronously, including focus restoration.
     # No waiting for a CSS transition: typing immediately is a real user flow.

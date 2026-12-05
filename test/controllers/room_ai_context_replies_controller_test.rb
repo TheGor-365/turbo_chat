@@ -15,6 +15,16 @@ class RoomAiContextRepliesControllerTest < ActionDispatch::IntegrationTest
     { reply: { consent: "1", request_id: SecureRandom.uuid, hint: "" } }
   end
 
+  def signed_params
+    params = params_for
+    review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(
+      actor: @alice, room: @room, request_id: params[:reply][:request_id], hint: "",
+      personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision,
+      access: AiWorkspace::RoomContextAccess::Independent.new)
+    params[:reply][:prepared_review_token] = review.token
+    params
+  end
+
   test "contextual inference is independently disabled and cannot post messages" do
     sign_in @alice
     before = Message.count
@@ -60,11 +70,12 @@ class RoomAiContextRepliesControllerTest < ActionDispatch::IntegrationTest
     before = Message.count
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextReplyGeneration.stub(:new, ->(**_opts) { fake }) do
-        post generate_room_ai_context_reply_path(@room), params: params_for
+        signed = signed_params
+        post generate_room_ai_context_reply_path(@room), params: signed
         assert_response :success
         assert_equal [incoming.id], JSON.parse(response.body).fetch("source_message_ids")
         grant.revoke!
-        post generate_room_ai_context_reply_path(@room), params: params_for
+        post generate_room_ai_context_reply_path(@room), params: signed
         assert_response :unprocessable_entity
         assert_not_includes response.body, output.text
       end
@@ -72,4 +83,20 @@ class RoomAiContextRepliesControllerTest < ActionDispatch::IntegrationTest
     assert_equal before, Message.count
   end
 
+  test "missing or malformed signed review is rejected before service creation" do
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    sign_in @alice
+    AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+      AiWorkspace::ContextReplyGeneration.stub(:new, ->(**_opts) { flunk "Service must not be constructed" }) do
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          [nil, "x" * 4097].each do |token|
+            post generate_room_ai_context_reply_path(@room), params: {
+              reply: { consent: "1", request_id: SecureRandom.uuid, prepared_review_token: token }
+            }, as: :json
+            assert_response :unprocessable_entity
+          end
+        end
+      end
+    end
+  end
 end

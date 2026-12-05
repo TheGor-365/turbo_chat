@@ -1,5 +1,8 @@
+import { MAX_CONTEXT_SOURCES, MAX_CONTEXT_CHARS } from "../lib/context_source_limits"
 import { Controller } from "@hotwired/stimulus"
+import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { prependLanguageFlag } from "../lib/language_flag"
+import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { renderDeliverablePreview, safeSourceLink } from "../lib/ai_deliverable_preview"
 import { briefSessionKey, storeBrief, readBrief, discardBrief } from "../lib/ai_brief_session_cache"
 import { localTemplateKey, validAuthorNote, normalizedTemplate, readLocalTemplates,
@@ -16,7 +19,7 @@ const GENERATE_LABELS = Object.freeze({
   technical_summary: "Summarize with Grok"
 })
 const TRANSLATION_ID = "translate_preserving_tone"
-const SUPPORTED_LANGUAGES = Object.freeze(["en", "ru", "hy"])
+const SUPPORTED_LANGUAGES = Object.freeze(["en", "ru", "hy", "es"])
 const MAX_CHARS = 5000
 const MAX_BYTES = 20000
 const CONTROL = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/
@@ -32,10 +35,14 @@ export default class extends Controller {
     "roomSummaryProfile", "roomSummaryLanguage", "roomSummaryStyle",
     "spellToggle", "spellState", "autoIndicator", "aiIndicator", "spellIndicator", "spellIndicatorLabel",
     "generateButton", "generateLabel", "comparison", "originalText",
+    "manualOptions", "manualPreset", "manualLanguage", "manualTone", "manualReset",
+    "manualPreviewButton", "manualPreviewStatus", "manualPreview", "manualPreviewDraft", "manualPreviewFacts", "manualPreviewRules",
+    "translationPreviewButton", "translationPreviewStatus", "translationPreview", "translationPreviewDraft", "translationPreviewFacts", "translationPreviewRules",
     "editorLabel", "styleLabel", "styleDetails", "quickUndo", "backdrop", "providerCost",
     "translationControls", "targetLocale", "translateButton", "profileCurrent", "profileDisclosure", "profileContent",
     "smartReplyToggle", "smartReplyState", "smartReplyStatus",
     "replyButton", "replyLabel", "contextSources",
+    "legacyReview", "legacyReviewFacts", "legacyReviewSources", "legacyReviewRequest", "legacyReviewDetails",
     "taskControls", "taskSelect", "taskButton", "taskLabel", "contextAvailability",
     "briefSpendConsentRow", "briefSpendConsent",
     "taskPicker", "taskOption", "taskSummaryLabel",
@@ -74,8 +81,17 @@ export default class extends Controller {
     this.restoreRoomPreferences()
     this.restoreServerRoomPreferences()
     this.customWriting = this.readCustomWriting()
-    if (this.selectedProfileId === null &&
+    this.customRevision = 0
+    this.customSyncBlocked = false
+    try {
+      const saved = JSON.parse(this.element.dataset.aiDraftCustomPreference || "null")
+      if (!this.acceptServerCustom(saved, true)) this.customSyncBlocked = true
+    } catch (_) { this.customSyncBlocked = true }
+    if (this.customRevision === 0 && this.selectedProfileId === null &&
         (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
+    this.manualEpoch = 0
+    this.manualPreviewEpoch = 0
+    this.manualPreviewSnapshot = null
     this.sourceText = null
     this.editorTouched = false
     this.internalUpdate = false
@@ -95,6 +111,8 @@ export default class extends Controller {
     this.briefRecoveryKey = briefSessionKey(
       this.element.dataset.aiDraftUserId, this.element.dataset.aiDraftRoomId
     )
+    this.legacyReviewEpoch = 0
+    this.legacyReviewSnapshot = null
     this.sourceReviewEpoch = 0
     this.reviewingSources = false
     this.sourceSelectionToken = null
@@ -140,9 +158,12 @@ export default class extends Controller {
   }
 
   disconnect() {
+    ++this.manualEpoch
+    ++this.manualPreviewEpoch
     this.profileAnimation?.cancel()
     this.element.removeEventListener("shared-writing-defaults:confirmed", this.boundSharedDefaults)
     this.sharedPreferenceRead?.abort()
+    this.clearLegacyReview()
     this.sourceReviewEpoch += 1
     document.removeEventListener("keydown", this.boundSheetKeydown)
     window.removeEventListener("resize", this.boundPositionSheet)
@@ -382,6 +403,31 @@ export default class extends Controller {
     return null
   }
 
+  // The independent server slot wins over stale browser-local history.
+  // A missing server slot leaves a legacy local snapshot available for
+  // explicit selection only; opening the page never sends a write.
+  acceptServerCustom(slot, applySnapshot) {
+    if (!slot || !Number.isSafeInteger(slot.revision) || slot.revision < 0) return false
+    if (slot.configured === true) {
+      const saved = slot.preference
+      if (slot.revision < 1 || !saved || saved.profile_id !== null ||
+          !this.presetTargets.some(item => item.dataset.presetId === saved.writing_style) ||
+          !["auto", "ru", "en", "hy", "es"].includes(saved.language) ||
+          !["neutral", "professional", "warm", "technical"].includes(saved.tone)) return false
+      if (applySnapshot) {
+        this.customWriting = {style: saved.writing_style, language: saved.language, tone: saved.tone}
+        try {
+          if (this.customWritingKey) window.localStorage.setItem(this.customWritingKey, JSON.stringify(this.customWriting))
+        } catch (_) {}
+      }
+    } else if (slot.configured !== false || slot.revision !== 0 || slot.preference !== null) {
+      return false
+    }
+    this.customRevision = slot.revision
+    this.element.dataset.aiDraftCustomPreference = JSON.stringify(slot)
+    return true
+  }
+
   rememberCustomWriting() {
     this.customWriting = { style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone }
     try {
@@ -554,16 +600,22 @@ export default class extends Controller {
       this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.syncing
     }
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
+      if (this.customSyncBlocked) throw new Error("HTTP 409")
       const csrf = document.querySelector("meta[name='csrf-token']")?.content
       if (!csrf) throw new Error("Missing CSRF protection")
       const response = await fetch(url, {
         method: "PATCH", credentials: "same-origin",
         headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ preference: snapshot })
+        body: JSON.stringify({ preference: snapshot, custom_revision: this.customRevision })
       })
-      if (!response.ok) throw new Error("HTTP " + response.status)
+      if (response.status === 409) this.customSyncBlocked = true
+      if (!response.ok || response.redirected) throw new Error("HTTP " + response.status)
       return response.json()
     }).then(data => {
+      if (!this.acceptServerCustom(data.custom, serial === this.preferenceSaveSerial && this.element.isConnected)) {
+        this.customSyncBlocked = true
+        throw new Error("HTTP 409")
+      }
       if (serial === this.preferenceSaveSerial && this.element.isConnected &&
           data.configured === true) {
         if (this.hasRoomSyncStatusTarget) {
@@ -583,7 +635,8 @@ export default class extends Controller {
         const status = /^HTTP [1-5][0-9]{2}$/.test(error?.message || "") ?
           " (" + error.message + ")" : ""
         this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
-        this.roomSyncStatusTarget.textContent = this.roomPreferenceCopyValue.localOnly + status
+        this.roomSyncStatusTarget.textContent = this.customSyncBlocked ?
+          this.roomPreferenceCopyValue.conflict : this.roomPreferenceCopyValue.localOnly + status
       }
       return false
     })
@@ -628,15 +681,22 @@ export default class extends Controller {
     // Serialize after any pending preference PATCH, so no delayed write can
     // recreate the very room override that the user explicitly removed.
     this.preferenceSaveQueue = this.preferenceSaveQueue.catch(() => {}).then(async () => {
+      if (this.customSyncBlocked) throw new Error("HTTP 409")
       const csrf = document.querySelector("meta[name='csrf-token']")?.content
       if (!csrf) throw new Error("Missing CSRF protection")
       const response = await fetch(url, {
         method: "DELETE", credentials: "same-origin",
-        headers: { "Accept": "application/json", "X-CSRF-Token": csrf }
+        headers: { "Accept": "application/json", "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({custom_revision: this.customRevision})
       })
-      if (!response.ok) throw new Error("HTTP " + response.status)
+      if (response.status === 409) this.customSyncBlocked = true
+      if (!response.ok || response.redirected) throw new Error("HTTP " + response.status)
       return response.json()
     }).then(data => {
+      if (!this.acceptServerCustom(data.custom, serial === this.preferenceSaveSerial && this.element.isConnected)) {
+        this.customSyncBlocked = true
+        throw new Error("HTTP 409")
+      }
       if (serial !== this.preferenceSaveSerial || !this.element.isConnected) return
       // The DELETE response resolves the latest inherited layer server-side.
       // Never substitute a stale account snapshot for shared room defaults.
@@ -669,7 +729,8 @@ export default class extends Controller {
       if (this.hasRoomSyncStatusTarget) {
         this.roomSyncStatusTarget.classList.remove("sd-visually-hidden")
         this.roomSyncStatusTarget.textContent =
-          this.roomPreferenceCopyValue.localOnly + " (" + (error?.message || "error") + ")"
+          this.customSyncBlocked ? this.roomPreferenceCopyValue.conflict :
+            this.roomPreferenceCopyValue.localOnly + " (" + (error?.message || "error") + ")"
       }
     })
   }
@@ -723,8 +784,7 @@ export default class extends Controller {
     const style = button.dataset.profileStyle
     if (!this.profileTargets.includes(button) || !profile) return
     if (profile !== "custom" && !this.presetTargets.some(item => item.dataset.presetId === style)) return
-    if (this.selectedProfileId === null &&
-        (this.element.dataset.aiDraftPreferenceSource === "room" || !this.customWriting)) this.rememberCustomWriting()
+    if (!this.customWriting && this.selectedProfileId === null) this.rememberCustomWriting()
     if (profile === "custom") {
       const custom = this.customWriting || {style: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
       this.selectedProfileId = null
@@ -1147,8 +1207,7 @@ export default class extends Controller {
       prependLanguageFlag(this.roomSummaryLanguageTarget, this.selectedLanguage)
     }
     if (this.hasGenerateLabelTarget && !this.generating) {
-      this.generateLabelTarget.textContent =
-        this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",translate_preserving_tone:"gen_translate",technical_summary:"gen_summary"}[this.selectedPresetId] || "gen_polish")
+      this.renderManualOptions()
     }
   }
 
@@ -1179,6 +1238,7 @@ export default class extends Controller {
 
   refresh() {
     if (this.panelTarget.hidden) return
+    this.clearManualOverrides()
     this.clearEvidenceReview()
     this.clearSourceReview()
     const source = this.bodyTarget.value
@@ -1203,6 +1263,8 @@ export default class extends Controller {
   }
 
   editWorking() {
+    ++this.manualEpoch
+    this.invalidateManualPreview()
     if (this.previewKind === "client_brief" && this.contextReady && this.briefRecoveryKey) {
       const stored = readBrief(window.sessionStorage, this.briefRecoveryKey)
       if (stored) {
@@ -1259,6 +1321,20 @@ export default class extends Controller {
   }
 
   updateButtons() {
+    const review = this.legacyReviewSnapshot
+    if (review && (!this.contextReady || this.panelTarget.hidden ||
+        this.element.dataset.personalAiEnabled !== "true" ||
+        review.key !== this.legacyReviewKey(review.kind) || Date.now() >= review.expiresAt)) {
+      this.clearLegacyReview()
+    }
+    if (!this.generating) {
+      const armed = this.legacyReviewSnapshot
+      if (this.hasReplyLabelTarget) this.replyLabelTarget.textContent = this.aiText(
+        armed && armed.kind === null ? "context_confirm_spend" : "context_suggest_label")
+      if (this.hasTaskLabelTarget) this.taskLabelTarget.textContent = this.aiText(
+        armed && armed.kind !== null ? "context_confirm_spend" : "context_generate_label")
+    }
+    this.renderManualOptions()
     const validCopy = this.valid(this.editorTarget.value)
     if (this.hasPreviewDraftButtonTarget) {
       this.previewDraftButtonTarget.disabled = this.panelTarget.hidden || !validCopy
@@ -1347,8 +1423,196 @@ export default class extends Controller {
     }
   }
 
+  // Request-local controls live only inside this working-copy session.
+  // They never call saveRoomPreferences or modify the Custom slot.
+  manualEffectiveOptions() {
+    return {
+      preset: this.hasManualPresetTarget && this.manualPresetTarget.value || this.selectedPresetId,
+      language: this.hasManualLanguageTarget && this.manualLanguageTarget.value || this.selectedLanguage,
+      tone: this.hasManualToneTarget && this.manualToneTarget.value || this.selectedTone
+    }
+  }
+
+  manualPreferenceKey() {
+    return JSON.stringify([this.selectedPresetId, this.selectedLanguage, this.selectedTone,
+      this.manualEffectiveOptions()])
+  }
+
+  manualPreviewKey(translation = false) {
+    return JSON.stringify([this.bodyTarget.value, this.editorTarget.value,
+      this.sourceText, translation ? ["translation", this.targetLocaleTarget.value] :
+        ["manual", this.manualPreferenceKey()], this.element.dataset.personalAiEnabled])
+  }
+
+  ownDraftPreviewTargets(translation) {
+    const prefix = translation ? "translationPreview" : "manualPreview"
+    return {
+      panel: this[`${prefix}Target`],
+      status: this[`${prefix}StatusTarget`],
+      draft: this[`${prefix}DraftTarget`],
+      facts: this[`${prefix}FactsTarget`],
+      rules: this[`${prefix}RulesTarget`]
+    }
+  }
+
+  invalidateManualPreview() {
+    ++this.manualPreviewEpoch
+    this.manualPreviewSnapshot = null
+    for (const translation of [false, true]) {
+      if (translation ? !this.hasTranslationPreviewTarget : !this.hasManualPreviewTarget) continue
+      const view = this.ownDraftPreviewTargets(translation)
+      this.cancelPreviewEntrance(view.panel)
+      view.panel.hidden = true
+      view.status.textContent = ""
+      view.draft.textContent = ""
+      view.facts.textContent = ""
+      view.rules.replaceChildren()
+    }
+  }
+
+  manualRequestOptions() {
+    const options = this.manualEffectiveOptions()
+    return {preset_id: options.preset, writing_language: options.language, writing_tone: options.tone}
+  }
+
+  canPreviewManual(translation = false) {
+    const available = translation ?
+      this.hasTranslationPreviewButtonTarget && this.hasTargetLocaleTarget &&
+        this.hasGenerateButtonTarget && SUPPORTED_LANGUAGES.includes(this.targetLocaleTarget.value) :
+      this.hasManualPreviewButtonTarget
+    return available &&
+      this.element.dataset.personalAiEnabled === "true" && !this.generating &&
+      !this.panelTarget.hidden && this.sourceText !== null &&
+      this.bodyTarget.value === this.sourceText && this.valid(this.editorTarget.value)
+  }
+
+  inspectManualRequest() { return this.inspectOwnDraftRequest(false) }
+
+  inspectTranslationRequest() { return this.inspectOwnDraftRequest(true) }
+
+  async inspectOwnDraftRequest(translation) {
+    if (!this.canPreviewManual(translation)) return
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+    const url = this.element.dataset.aiDraftWorkingPreviewUrl
+    if (!csrf || !url) return
+    this.invalidateManualPreview()
+    const epoch = this.manualPreviewEpoch
+    const key = this.manualPreviewKey(translation)
+    const startedAt = Date.now()
+    this.manualPreviewSnapshot = {key, translation, pending: true}
+    const draft = this.editorTarget.value
+    const options = translation ?
+      {preset_id: TRANSLATION_ID, target_locale: this.targetLocaleTarget.value} :
+      this.manualRequestOptions()
+    const view = this.ownDraftPreviewTargets(translation)
+    // Stimulus value attributes include the -value suffix in dataset.
+    const copy = JSON.parse(this.element.dataset.quickBeautifyCopyValue || "{}")
+    view.status.textContent = copy.manualPreviewChecking
+    try {
+      const response = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf},
+        body: JSON.stringify({preview: {mode: "beautify", working_copy: true, draft_text: draft, ...options}})
+      })
+      const data = await response.json()
+      if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
+          !this.canPreviewManual(translation) || key !== this.manualPreviewKey(translation)) return
+      const plan = data.effective_plan
+      const actual = plan?.one_shot_options
+      if (!response.ok || data.mode !== "beautify" || plan?.schema_version !== 1 ||
+          data.provider_called !== false || data.budget_reserved !== false ||
+          data.message_sent !== false || data.automatic_send_active !== false ||
+          plan.context?.policy !== "own_draft_only" || plan.context.included !== 0 ||
+          !Array.isArray(data.source_ids) || data.source_ids.length ||
+          !Array.isArray(data.sources) || data.sources.length ||
+          typeof data.draft_preview !== "string" ||
+          !Object.entries(options).every(([field, value]) => actual?.[field] === value) ||
+          (translation && (actual.writing_language !== null || actual.writing_tone !== null)) ||
+          !plan.provider_request?.request_metadata) throw new Error("invalid preview")
+      const review = readPreparedSpendReview(data)
+      const provider = plan.provider_request
+      view.draft.textContent = data.draft_preview
+      const labels = translation ?
+        [this.targetLocaleTarget.selectedOptions[0]?.textContent.trim() || options.target_locale] :
+        [options.writing_language, options.writing_tone]
+      view.facts.textContent = [
+        provider.model, options.preset_id, ...labels, provider.request_metadata.reasoning_effort
+      ].join(" · ")
+      renderPromptTree(view.rules, provider.request_metadata, copy)
+      view.panel.hidden = false
+      view.status.textContent = copy.manualPreviewReady
+      this.manualPreviewSnapshot = {key, translation, review, expiresAt: startedAt + 540000}
+      this.animatePreviewEntrance(view.panel)
+    } catch (_) {
+      if (epoch !== this.manualPreviewEpoch || !this.element.isConnected ||
+          !this.canPreviewManual(translation) || key !== this.manualPreviewKey(translation)) return
+      this.manualPreviewSnapshot = null
+      view.status.textContent = copy.manualPreviewFailed
+    }
+  }
+
+  renderManualOptions() {
+    const snapshot = this.manualPreviewSnapshot
+    if (snapshot !== null &&
+        (!this.canPreviewManual(snapshot.translation) || snapshot.key !== this.manualPreviewKey(snapshot.translation))) {
+      this.invalidateManualPreview()
+    }
+    if (this.hasManualPreviewButtonTarget) this.manualPreviewButtonTarget.disabled = !this.canPreviewManual()
+    if (this.hasTranslationPreviewButtonTarget) this.translationPreviewButtonTarget.disabled = !this.canPreviewManual(true)
+    const options = this.manualEffectiveOptions()
+    if (this.hasGenerateLabelTarget && !this.generating) {
+      this.generateLabelTarget.textContent =
+        this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",technical_summary:"gen_summary"}[options.preset] || "gen_polish")
+    }
+    if (!this.hasManualOptionsTarget) return
+    const enabled = this.element.dataset.personalAiEnabled === "true" && !this.generating
+    for (const input of [this.manualPresetTarget, this.manualLanguageTarget, this.manualToneTarget]) {
+      input.disabled = !enabled
+    }
+    if (this.hasManualResetTarget) this.manualResetTarget.disabled = !enabled
+    const saved = {preset: this.selectedPresetId, language: this.selectedLanguage, tone: this.selectedTone}
+    const selects = {preset: this.manualPresetTarget, language: this.manualLanguageTarget, tone: this.manualToneTarget}
+    for (const [key, input] of Object.entries(selects)) {
+      const option = [...input.options].find(item => item.value === saved[key])
+      // Display the inherited value inside the trigger without changing the
+      // empty native value (which continues to mean no request-local override).
+      const label = option?.textContent.trim() || saved[key] || ""
+      const inheritedValue = saved[key] || ""
+      if (input.dataset.inheritedLabel !== label || input.dataset.inheritedValue !== inheritedValue) {
+        input.dataset.inheritedLabel = label
+        input.dataset.inheritedValue = inheritedValue
+        input.dispatchEvent(new Event("ui-select:sync"))
+      }
+    }
+  }
+
+  changeManualOptions() {
+    ++this.manualEpoch
+    this.invalidateManualPreview()
+    this.renderManualOptions()
+  }
+
+  clearManualOverrides() {
+    ++this.manualEpoch
+    this.invalidateManualPreview()
+    if (!this.hasManualOptionsTarget) return
+    for (const input of [this.manualPresetTarget, this.manualLanguageTarget, this.manualToneTarget]) {
+      input.value = ""
+      input.dispatchEvent(new Event("ui-select:sync"))
+    }
+    this.manualOptionsTarget.open = false
+    this.renderManualOptions()
+  }
+
+  resetManualOptions() {
+    if (this.generating) return
+    const expanded = this.hasManualOptionsTarget && this.manualOptionsTarget.open
+    this.clearManualOverrides()
+    if (expanded) this.manualOptionsTarget.open = true
+  }
+
   generate() {
-    return this.generateOwnDraft(this.selectedPresetId, this.hasGenerateButtonTarget ? this.generateButtonTarget : null)
+    return this.generateOwnDraft(this.manualEffectiveOptions().preset, this.hasGenerateButtonTarget ? this.generateButtonTarget : null)
   }
 
   translate() {
@@ -1368,6 +1632,8 @@ export default class extends Controller {
     const draft = this.editorTarget.value
     const priorBody = this.bodyTarget.value
     const priorStyle = this.selectedPresetId
+    const options = this.manualRequestOptions()
+    const preferenceKey = this.manualPreferenceKey()
     const selectedLocale = selectedPreset === TRANSLATION_ID ? this.targetLocaleTarget.value : null
     if (!Object.hasOwn(GENERATE_LABELS, selectedPreset)) return
     if (selectedPreset === TRANSLATION_ID && !SUPPORTED_LANGUAGES.includes(selectedLocale)) return
@@ -1375,12 +1641,32 @@ export default class extends Controller {
       !this.element.dataset.aiDraftGenerateUrl) return
 
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (!csrf || !globalThis.crypto?.randomUUID) {
+    if (!csrf) {
       this.setStatus(this.aiText("draft_secure_missing"))
       return
     }
+    const translation = selectedPreset === TRANSLATION_ID
+    const key = this.manualPreviewKey(translation)
+    const snapshot = this.manualPreviewSnapshot
+    if (!snapshot?.review || snapshot.key !== key || snapshot.translation !== translation ||
+        Date.now() >= snapshot.expiresAt) {
+      // The first click with no current review is FREE. The same explicit
+      // action on a visible, current preview is the paid confirmation.
+      if (!translation && this.hasManualOptionsTarget) this.manualOptionsTarget.open = true
+      if (!(snapshot?.pending && snapshot.key === key && snapshot.translation === translation)) {
+        await this.inspectOwnDraftRequest(translation)
+      }
+      if (this.element.isConnected && this.manualPreviewSnapshot?.key === key &&
+          this.manualPreviewSnapshot?.review && this.canPreviewManual(translation)) {
+        this.ownDraftPreviewTargets(translation).panel.scrollIntoView({block: "nearest"})
+      }
+      return
+    }
 
+    const review = snapshot.review
+    const epoch = ++this.manualEpoch
     this.generating = true
+    this.invalidateManualPreview()
     if (this.hasProviderCostTarget) {
       this.providerCostTarget.hidden = true
       this.providerCostTarget.textContent = ""
@@ -1391,9 +1677,14 @@ export default class extends Controller {
     try {
       const payload = {
         text: draft, preset_id: selectedPreset, consent: "1",
-        request_id: globalThis.crypto.randomUUID()
+        request_id: review.requestId, prepared_review_token: review.token
       }
-      if (selectedPreset === TRANSLATION_ID) payload.target_locale = selectedLocale
+      if (selectedPreset === TRANSLATION_ID) {
+        payload.target_locale = selectedLocale
+      } else {
+        payload.writing_language = options.writing_language
+        payload.writing_tone = options.writing_tone
+      }
       const response = await fetch(this.element.dataset.aiDraftGenerateUrl, {
         method: "POST",
         credentials: "same-origin",
@@ -1405,15 +1696,19 @@ export default class extends Controller {
       if (typeof result.text !== "string" || !this.valid(result.text)) {
         throw new Error("Invalid provider result")
       }
-      // Human typing or changing room/preset wins over a late response.
+      // Closing/reopening, working-copy edits, or preference changes
+      // invalidate the old response even if the visible text returns to its prior value.
+      if (epoch !== this.manualEpoch || !this.element.isConnected) return
       if (this.panelTarget.hidden || this.bodyTarget.value !== priorBody ||
         this.editorTarget.value !== draft ||
         this.selectedPresetId !== priorStyle ||
+        (selectedPreset !== TRANSLATION_ID && this.manualPreferenceKey() !== preferenceKey) ||
         (selectedPreset === TRANSLATION_ID && this.targetLocaleTarget.value !== selectedLocale)) {
         this.setStatus(this.aiText("manual_late"))
         return
       }
       if (selectedPreset === TRANSLATION_ID) this.clearTranslationTarget()
+      else this.clearManualOverrides()
       const reportedCost = String(result.cost_usd ?? "unknown")
       if (this.hasProviderCostTarget) {
         this.providerCostTarget.textContent = this.aiText("reported_cost") + reportedCost
@@ -1434,14 +1729,10 @@ export default class extends Controller {
       this.preparePreview("manual", {})
       this.setStatus(this.aiText("manual_suggested"))
     } catch (_) {
-      this.setStatus(this.aiText("manual_failed"))
+      if (epoch === this.manualEpoch && this.element.isConnected) this.setStatus(this.aiText("manual_failed"))
     } finally {
       this.generating = false
-      if (this.hasGenerateLabelTarget) {
-        this.generateLabelTarget.textContent =
-          this.aiText({polish_clarity:"gen_polish",professional_client_reply:"gen_client",friendly:"gen_friendly",concise:"gen_concise",translate_preserving_tone:"gen_translate",technical_summary:"gen_summary"}[this.selectedPresetId] || "gen_polish")
-      }
-      this.updateButtons()
+      if (this.element.isConnected) this.updateButtons()
     }
   }
 
@@ -1457,6 +1748,7 @@ export default class extends Controller {
   }
 
   changeContextTask() {
+    this.clearLegacyReview()
     if (this.hasBriefSpendConsentRowTarget && this.hasTaskSelectTarget) {
       const isBrief = this.taskSelectTarget.value === "client_brief"
       this.briefSpendConsentRowTarget.hidden = !isBrief
@@ -1490,6 +1782,7 @@ export default class extends Controller {
   }
 
   clearSourceReview() {
+    this.clearLegacyReview()
     this.sourceReviewEpoch += 1
     this.roomInstructionReview = null
     if (this.hasRoomInstructionPreviewTarget) {
@@ -1514,6 +1807,7 @@ export default class extends Controller {
 
   changeSourceSelection() {
     if (!this.sourceSelectionToken || this.generating) return
+    this.clearLegacyReview()
     const ids = Array.from(this.sourceReviewListTarget.querySelectorAll("input[type=checkbox]:checked"))
       .map(input => Number(input.dataset.sourceId))
     this.sourceSelectionIds = ids
@@ -1556,7 +1850,7 @@ export default class extends Controller {
         plan.requires_human_review !== true ||
         allowed[plan.preset_key] !== plan.kind ||
         !Number.isSafeInteger(plan.source_count) ||
-        plan.source_count < 1 || plan.source_count > 9 ||
+        plan.source_count < 1 || plan.source_count > MAX_CONTEXT_SOURCES ||
         !Array.isArray(plan.review_checks) || plan.review_checks.length > 5 ||
         !plan.review_checks.every(key => checks.includes(key))) return
 
@@ -1588,6 +1882,7 @@ export default class extends Controller {
       return
     }
     if (!csrf || !url) return
+    this.clearLegacyReview()
     const epoch = ++this.sourceReviewEpoch
     const bodyBefore = this.bodyTarget.value, copyBefore = this.editorTarget.value
     this.reviewingSources = true
@@ -1618,7 +1913,9 @@ export default class extends Controller {
           (this.hasCustomHintTarget && this.customHintTarget.value.trim() !== note) ||
            (this.hasRoomInstructionToggleTarget &&
              this.roomInstructionToggleTarget.checked !== includeRoomInstructions)) return
-      if (!Array.isArray(data.sources) || !data.sources.length || data.sources.length > 9 ||
+      if (!Array.isArray(data.sources) || !data.sources.length || data.sources.length > MAX_CONTEXT_SOURCES ||
+          !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > MAX_CONTEXT_CHARS ||
           typeof data.source_token !== "string" || data.source_token.length < 1 ||
           data.source_token.length > 4096)
         throw new Error("Invalid source preview response.")
@@ -1648,7 +1945,7 @@ export default class extends Controller {
       const nodes = document.createDocumentFragment()
       for (const source of data.sources) {
         if (!Number.isSafeInteger(source.id) || source.id < 1 || typeof source.text !== "string" ||
-            source.text.length > 420 || !Object.prototype.hasOwnProperty.call(labels, source.reason))
+            Array.from(source.text).length > MAX_CONTEXT_CHARS || !Object.prototype.hasOwnProperty.call(labels, source.reason))
           throw new Error("Invalid source preview response.")
         if (source.speaker !== "you" &&
             !(typeof source.speaker === "string" && /^participant_[1-9]\d*$/.test(source.speaker)))
@@ -1786,6 +2083,102 @@ export default class extends Controller {
     await this.requestContextResult({ kind, label: this.aiText("context_selected_task") })
   }
 
+  legacyReviewKey(kind) {
+    return JSON.stringify([kind, this.bodyTarget.value, this.editorTarget.value, this.sourceText,
+      this.hasCustomHintTarget ? this.customHintTarget.value : "",
+      this.sourceReviewEpoch, this.sourceSelectionToken, this.sourceSelectionIds,
+      this.hasRoomInstructionToggleTarget && this.roomInstructionToggleTarget.checked,
+      this.roomInstructionReview, this.hasTaskSelectTarget ? this.taskSelectTarget.value : null,
+      this.element.dataset.personalAiEnabled, this.contextReady])
+  }
+
+  clearLegacyReview() {
+    ++this.legacyReviewEpoch
+    this.legacyReviewSnapshot = null
+    if (!this.hasLegacyReviewTarget) return
+    this.cancelPreviewEntrance(this.legacyReviewTarget)
+    this.legacyReviewTarget.hidden = true
+    this.legacyReviewFactsTarget.textContent = ""
+    this.legacyReviewSourcesTarget.textContent = ""
+    this.legacyReviewRequestTarget.textContent = ""
+    this.legacyReviewDetailsTarget.open = false
+    if (!this.generating) {
+      if (this.hasReplyLabelTarget) this.replyLabelTarget.textContent = this.aiText("context_suggest_label")
+      if (this.hasTaskLabelTarget) this.taskLabelTarget.textContent = this.aiText("context_generate_label")
+    }
+  }
+
+  async prepareLegacyReview(kind, selection, csrf) {
+    const url = this.element.dataset.aiDraftContextPreviewUrl
+    if (!url || !this.hasLegacyReviewTarget) {
+      this.setStatus(this.aiText("context_secure_missing"))
+      return
+    }
+    this.clearLegacyReview()
+    const epoch = this.legacyReviewEpoch
+    const key = this.legacyReviewKey(kind)
+    const startedAt = Date.now()
+    const current = () => this.element.isConnected && !this.panelTarget.hidden &&
+      this.contextReady && this.element.dataset.personalAiEnabled === "true" &&
+      epoch === this.legacyReviewEpoch && key === this.legacyReviewKey(kind)
+    this.generating = true
+    this.updateButtons()
+    this.setStatus(this.aiText("source_reviewing"))
+    try {
+      const response = await fetch(url, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRF-Token": csrf},
+        body: JSON.stringify({preview: {operation: kind ? "task" : "reply", ...selection}})
+      })
+      if (!current()) return
+      if (!response.ok) throw new Error("invalid preview")
+      const data = await response.json()
+      if (!current()) return
+      const review = readPreparedSpendReview(data)
+      const request = data.provider_request
+      const ids = data.sources?.map(row => row.id)
+      if (data.operation !== (kind ? "task" : "reply") || data.kind !== kind ||
+          data.purpose !== (kind ? "conversation_outcome" : "reply_proposal") ||
+          data.reserved_ticks !== 1000000000 || data.expires_in_seconds !== 600 ||
+          typeof data.model !== "string" || request?.model !== data.model ||
+          request.store !== false || !Array.isArray(request.tools) || request.tools.length ||
+          !Array.isArray(request.input) || request.input.length !== 2 ||
+          request.input[0]?.role !== "system" || request.input[1]?.role !== "user" ||
+          !request.input.every(item => typeof item.content === "string") ||
+          !Array.isArray(ids) || !ids.length || ids.length > MAX_CONTEXT_SOURCES ||
+          new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0) ||
+          !data.sources.every(row => row && typeof row.text === "string" && row.text.length > 0) ||
+          data.sources.reduce((sum, row) => sum + Array.from(row.text).length, 0) > MAX_CONTEXT_CHARS ||
+          !data.sources.some(row => row.speaker !== "you") ||
+          (selection.source_ids && (ids.length !== selection.source_ids.length ||
+            !ids.every(id => selection.source_ids.includes(id)))) ||
+          (selection.include_room_instructions === "1" ?
+            data.room_instruction?.revision_number !== this.roomInstructionReview?.revision_number ||
+              data.room_instruction?.text !== this.roomInstructionReview?.text :
+            data.room_instruction !== null)) throw new Error("invalid preview")
+      const taskLabel = kind ? this.taskSelectTarget.selectedOptions[0]?.textContent.trim() :
+        this.aiText("context_suggest_label")
+      this.legacyReviewFactsTarget.textContent =
+        taskLabel + " · " + data.model + " · " + this.aiText("context_review_cap", {amount: "0.10"})
+      this.legacyReviewSourcesTarget.textContent = data.sources.map(row =>
+        "M" + row.id + ": " + row.text).join("\n\n")
+      this.legacyReviewRequestTarget.textContent = JSON.stringify(request, null, 2)
+      this.legacyReviewSnapshot = {kind, key, review, expiresAt: startedAt + 540000}
+      this.legacyReviewTarget.hidden = false
+      this.animatePreviewEntrance(this.legacyReviewTarget)
+      this.setStatus(this.aiText("context_review_ready"))
+      this.legacyReviewTarget.scrollIntoView({block: "nearest"})
+    } catch (_) {
+      if (current()) {
+        this.clearLegacyReview()
+        this.setStatus(this.aiText("context_review_failed"))
+      }
+    } finally {
+      this.generating = false
+      if (this.element.isConnected) this.updateButtons()
+    }
+  }
+
   async requestContextResult({ kind, label }) {
     // One real user click permits one billable request. Never publish chat
     // messages or retry automatically. The server checks each member's grant.
@@ -1796,7 +2189,7 @@ export default class extends Controller {
     const url = kind ? this.element.dataset.aiDraftContextTaskUrl :
       this.element.dataset.aiDraftContextReplyUrl
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (!url || !csrf || !globalThis.crypto?.randomUUID) {
+    if (!url || !csrf) {
       this.setStatus(this.aiText("context_secure_missing"))
       return
     }
@@ -1828,13 +2221,23 @@ export default class extends Controller {
         return
       }
     }
-    const payload = { hint, consent: "1", request_id: globalThis.crypto.randomUUID() }
+    const selection = {hint}
     if (selectionToken) {
-      payload.source_token = selectionToken
-      payload.source_ids = selectionIds
+      selection.source_token = selectionToken
+      selection.source_ids = selectionIds
     }
-    if (includeRoomInstructions) payload.include_room_instructions = "1"
-    if (kind) payload.kind = kind
+    if (includeRoomInstructions) selection.include_room_instructions = "1"
+    if (kind) selection.kind = kind
+    const snapshot = this.legacyReviewSnapshot
+    if (!snapshot || snapshot.kind !== kind || snapshot.key !== this.legacyReviewKey(kind) ||
+        Date.now() >= snapshot.expiresAt) {
+      await this.prepareLegacyReview(kind, selection, csrf)
+      return
+    }
+    const payload = {...selection, consent: "1", request_id: snapshot.review.requestId,
+      prepared_review_token: snapshot.review.token}
+    // Consume on the second explicit click only. No auto retry or reuse.
+    this.clearLegacyReview()
     // Each Client Brief authorization is strictly single-use, even if the
     // request fails, the room grant changes, or the editor is reopened.
     if (kind === "client_brief" && this.hasBriefSpendConsentTarget) {
@@ -1978,14 +2381,39 @@ export default class extends Controller {
     this.evidenceReviewTarget.hidden = false
   }
 
+  // Entrance is purely visual: no delayed visibility or focus changes, so
+  // a stale animation can never reopen an invalidated preview.
+  cancelPreviewEntrance(panel) {
+    panel.getAnimations?.().filter(animation => animation.id === "sd-preview-entrance")
+      .forEach(animation => animation.cancel())
+  }
+
+  animatePreviewEntrance(panel, fromHeight = 0) {
+    this.cancelPreviewEntrance(panel)
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+        typeof panel.animate !== "function") return
+    const height = panel.getBoundingClientRect().height
+    if (height <= fromHeight + 0.5) return
+    const animation = panel.animate([
+      {height: fromHeight + "px", minHeight: "0px", boxSizing: "border-box",
+        overflow: "hidden", opacity: fromHeight ? 1 : 0, transform: "translateY(5px)"},
+      {height: height + "px", minHeight: "0px", boxSizing: "border-box",
+        overflow: "hidden", opacity: 1, transform: "translateY(0px)"}
+    ], {duration: 240, easing: "cubic-bezier(.2,.75,.2,1)"})
+    animation.id = "sd-preview-entrance"
+  }
+
   previewLocalDraft() {
     if (this.panelTarget.hidden || !this.valid(this.editorTarget.value)) return
+    const entering = this.previewTarget.hidden || !this.previewTarget.open
+    const fromHeight = this.previewTarget.hidden ? 0 : this.previewTarget.getBoundingClientRect().height
     if (this.previewKind) {
       this.previewTarget.open = true
       this.renderPreview()
     } else {
       this.preparePreview("draft", {})
     }
+    if (entering) this.animatePreviewEntrance(this.previewTarget, fromHeight)
     this.setStatus("Local formatted preview · Not sent. Apply and Send are separate.")
   }
 
@@ -2070,6 +2498,7 @@ export default class extends Controller {
       this.structuredReviewTarget.replaceChildren()
     }
     if (!this.hasPreviewTarget) return
+    this.cancelPreviewEntrance(this.previewTarget)
     this.previewTarget.hidden = true
     this.previewTarget.open = false
     this.previewBodyTarget.replaceChildren()
@@ -2258,6 +2687,7 @@ export default class extends Controller {
       this.sourceText === null || this.bodyTarget.value !== this.sourceText ||
       proposed === this.bodyTarget.value) return
 
+    this.clearManualOverrides()
     const original = this.bodyTarget.value
     const fromGrok = this.hasComparisonTarget && !this.comparisonTarget.hidden
     this.undoRecord = { before: original, after: proposed }
@@ -2280,6 +2710,7 @@ export default class extends Controller {
   undo() {
     const record = this.undoRecord
     if (!record || this.bodyTarget.value !== record.after) return
+    this.clearManualOverrides()
     this.undoRecord = null
     this.generatedApplied = false
     this.replaceMessageText(record.before)
@@ -2314,6 +2745,7 @@ export default class extends Controller {
   }
 
   finishClose() {
+    this.clearManualOverrides()
     this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()
@@ -2341,6 +2773,7 @@ export default class extends Controller {
 
   submitEnd(event) {
     if (!event.detail.success) return
+    this.clearManualOverrides()
     this.clearTranslationTarget()
     this.restoredBriefVisible = false
     this.forgetSavedBrief()

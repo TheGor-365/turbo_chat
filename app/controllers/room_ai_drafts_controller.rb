@@ -20,7 +20,24 @@ class RoomAiDraftsController < ApplicationController
         (!envelope[:context_token].is_a?(String) || envelope[:context_token].blank?)
       raise AiWorkspace::Errors::InvalidSelection, "Invalid context preview token."
     end
-    draft = envelope.permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token)
+    if envelope.key?(:instruction_revision)
+      raise AiWorkspace::Errors::InvalidSelection unless envelope.key?(:context_token) &&
+        envelope[:instruction_revision].instance_of?(Integer) && envelope[:instruction_revision].between?(1, 1_000_000_000)
+    end
+    if envelope.key?(:selected_ids)
+      raise AiWorkspace::Errors::InvalidSelection unless envelope.key?(:context_token) &&
+        AiWorkspace::KnowledgeAssets.valid_ids?(envelope[:selected_ids])
+    end
+    if envelope.key?(:knowledge_ids)
+      raise AiWorkspace::Errors::InvalidSelection unless envelope.key?(:context_token) &&
+        AiWorkspace::KnowledgeAssets.valid_ids?(envelope[:knowledge_ids])
+    end
+    unless envelope[:prepared_review_token].is_a?(String) &&
+        envelope[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES) &&
+        envelope[:prepared_review_token].present?
+      raise AiWorkspace::Errors::InvalidSelection, "Invalid prepared review token."
+    end
+    draft = envelope.permit(:text, :preset_id, :consent, :request_id, :target_locale, :writing_language, :writing_tone, :context_token, :prepared_review_token)
     context_snapshot = nil
     if draft.key?(:context_token)
       raise AiWorkspace::Errors::ProviderUnavailable unless AiWorkspace::ManualDraftGeneration.contextual_enabled?
@@ -30,14 +47,17 @@ class RoomAiDraftsController < ApplicationController
         writing_language: draft[:writing_language], writing_tone: draft[:writing_tone],
         approved_preview: true)
       context_snapshot = AiWorkspace::ContextualDraftPreflight.new.verify_token!(
-        token: draft[:context_token], actor: current_user, room: room, prepared: prepared)
+        token: draft[:context_token], actor: current_user, room: room, prepared: prepared,
+        knowledge_ids: envelope[:knowledge_ids], selected_ids: envelope[:selected_ids],
+        instruction_revision: envelope[:instruction_revision])
     end
     result = AiWorkspace::ManualDraftGeneration.new.call(
       actor: current_user, room: room, draft_text: draft[:text],
       preset_id: draft[:preset_id], request_id: draft[:request_id],
       confirmed: draft[:consent], target_locale: draft[:target_locale],
       writing_language: draft[:writing_language], writing_tone: draft[:writing_tone],
-      context_snapshot: context_snapshot
+      context_snapshot: context_snapshot,
+      prepared_review_token: draft[:prepared_review_token]
     )
     unchanged = result.text == draft[:text]
     receipt = result.context_receipt

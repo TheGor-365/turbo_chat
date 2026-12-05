@@ -51,6 +51,13 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector "#sd-ai-context-studio[open]", wait: 10
   end
 
+  def prepare_answer_from_entry
+    find(".composer-controls .sd-ai-answer-entry").click
+    assert_selector ".sd-ai-effective-plan:not([hidden])", wait: 10
+    assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+    assert_no_selector ".sd-ai-answer-result[data-mode='candidate']"
+  end
+
   def grant_all
     [@alice, @bob].each do |person|
       AiRoomContextConsent.find_or_initialize_by(room: @room, user: person).grant!
@@ -143,9 +150,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     # its cancellable entrance is still running. Interact with the settled
     # canonical panel, not a summary from an intermediate animation frame.
     assert_selector ".sd-ai-effective-plan[data-motion='open']", wait: 10
-    assert_selector ".sd-ai-plan-task-details:not([open])", wait: 10
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot):not([open])", wait: 10
     find(".sd-ai-plan-task-details summary", text: "What this model task means").click
-    assert_selector ".sd-ai-plan-task-details[open]",
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot)[open]",
       text: "suggest_reply_for_human_review", wait: 10
     # Source excerpts are no longer duplicated inside AI Plan: the one
     # read/write source surface is Context Studio, while Plan stays a dry-run.
@@ -164,9 +171,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-effective-plan__body",
       text: "Polish your unsent draft"
     assert_selector ".sd-ai-effective-plan[data-motion='open']", wait: 10
-    assert_selector ".sd-ai-plan-task-details:not([open])", wait: 10
-    find(".sd-ai-plan-task-details summary").click
-    assert_selector ".sd-ai-plan-task-details[open]",
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot):not([open])", wait: 10
+    find(".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot) > summary", text: "What this model task means").click
+    assert_selector ".sd-ai-plan-task-details:not(.sd-ai-plan-one-shot)[open]",
       text: "beautify_own_unsent_draft", wait: 10
     assert_selector ".sd-ai-effective-plan__body",
       text: "Please fix Rails copy."
@@ -627,7 +634,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     fake = Object.new
     # A fake result exercises the full browser submission without network/fees.
     source_id = @room.messages.first.id
+    paid_requests = []
     fake.define_singleton_method(:call) do |**opts|
+      paid_requests << opts.slice(:request_id, :prepared_review_token)
       request = AiWorkspace::GenerationOrchestrator::Request.new(
         mode: "answer", actor: opts.fetch(:actor), room: opts.fetch(:room),
         draft_text: "", request_id: opts.fetch(:request_id),
@@ -635,6 +644,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         goal_source: "room_instructions")
       plan = AiWorkspace::GenerationOrchestrator.new.prepare(request: request)
       input = AiWorkspace::GenerationInputContract.build!(plan: plan, request: request)
+      AiWorkspace::PreparedSpendReview.verify_answer!(token: opts.fetch(:prepared_review_token),
+        actor: opts.fetch(:actor), room: opts.fetch(:room), compiled: input,
+        request_id: request.request_id,
+        personal_revision: AiWorkspace::PersonalEnablement.authorize!(actor: opts.fetch(:actor)).revision)
       AiWorkspace::AnswerGeneration::Result.new(
         text: "Please share the Rails validation log and expected form behavior.",
         model: "grok-4.3", cost_ticks: 20_000_000,
@@ -647,11 +660,35 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         assert_selector ".sd-ai-answer-status", text: "ready for a one-shot generation", visible: :all
         before = @room.messages.count
+        page.execute_script(<<~JS)
+          window.__answerReviews = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = async (url, options) => {
+            const response = await nativeFetch(url, options)
+            if (String(url).includes(form.dataset.aiAnswerEntryPreviewUrlValue)) {
+              window.__answerReviews.push(await response.clone().json())
+            }
+            return response
+          }
+        JS
+        prepare_answer_from_entry
+        assert_empty paid_requests
+        assert_equal before, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
+        first_review = page.evaluate_script("window.__answerReviews[0]")
+        dismiss_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_empty paid_requests
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
         accept_confirm do
           find(".composer-controls .sd-ai-answer-entry").click
         end
         assert_field "AI draft (editable before sending)",
           with: "Please share the Rails validation log and expected form behavior.", wait: 10
+        assert_equal [{request_id: first_review.fetch("prepared_request_id"),
+          prepared_review_token: first_review.fetch("prepared_review_token")}], paid_requests
+        assert_equal 1, page.evaluate_script("window.__answerReviews.length")
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.002000']"
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate'] pre", visible: true
         assert_selector ".sd-ai-answer-composer:not([hidden]) .sd-ai-answer-send", visible: true
@@ -679,6 +716,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_room
         assert_selector ".sd-ai-answer-status", text: "SYNTHETIC demo", visible: :all, wait: 10
         before = @room.messages.count
+        prepare_answer_from_entry
+        assert_equal before, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
         accept_confirm do
           find(".composer-controls .sd-ai-answer-entry").click
         end
@@ -740,12 +780,87 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "temporary Answer choices use free preview and synthetic receipt without persisting or leaking to Beautify" do
+    save_instruction
+    grant_all
+    active = AiRoomWritingPreference.create!(user: @alice, room: @room,
+      profile_id: "business", writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: @alice, room: @room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [active.attributes, custom.attributes]
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        find(".sd-ai-plan-one-shot[data-request-mode='answer'] > summary").click
+        {"writing_style" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+          find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+          find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+        end
+        click_button "Apply temporary choices"
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        within ".sd-ai-effective-plan__body" do
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Concise"
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Russian"
+          assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Warm"
+        end
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 1, @room.messages.count
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
+        find(".sd-ai-answer-settings").click
+        assert_selector "[data-answer-generation-field=writing_language]", text: /Russian|ru/
+        assert_button "Send test answer", disabled: false
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        fill_in "chat-text", with: "A separate human draft."
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional Client Reply"
+        assert_no_selector ".sd-ai-plan-one-shot[data-request-mode='answer']", visible: :all
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        find(".sd-ai-answer-discard").click
+        fill_in "chat-text", with: ""
+        open_plan_via_workspace
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "English"
+        assert_selector ".sd-ai-plan-one-shot[data-request-mode='answer']:not([open])"
+        assert_equal before, [active.reload.attributes, custom.reload.attributes]
+        assert_equal 1, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+      end
+    end
+  end
+
+  test "Answer review is invalidated by a settings change even after closing the Plan" do
+    save_instruction
+    grant_all
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        prepare_answer_from_entry
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        page.execute_script(<<~JS)
+          document.querySelector(".msg-form").dispatchEvent(
+            new CustomEvent("ai-draft:preferences-saved", {bubbles:true}))
+        JS
+        prepare_answer_from_entry
+        assert_equal 1, @room.messages.count
+        assert_equal 0, AiUsageReservation.count
+        assert_field "chat-text", with: ""
+      end
+    end
+  end
+
   test "completed Answer inspector stays read-only and stale settings require discard" do
     save_instruction
     grant_all
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
         open_room
+        prepare_answer_from_entry
         accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
         assert_no_selector ".sd-ai-answer-regenerate", visible: :all
@@ -770,6 +885,355 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         find(".sd-ai-answer-discard").click
         assert_selector "#answer-generation-inspector[hidden]", visible: :all
         assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+      end
+    end
+  end
+
+  test "Context Studio history blocks are free paginated review and clear on permission change and close" do
+    save_instruction
+    grant_all
+    8.times do |i|
+      @room.messages.create!(user: @bob, body: "Checkout milestone #{i}: no confirmed deadline.")
+    end
+    newest = @room.messages.order(:id).last
+    open_room
+    open_context_via_workspace
+    assert_selector ".sd-ai-context-message__switch", count: 9, wait: 10
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article"
+    within "#sd-ai-context-studio" do
+      click_button "History blocks"
+      within ".sd-ai-context-summary" do
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+        assert_selector "article", count: 8
+        assert_selector "a[href='#{room_path(@room, focus: @room.messages.order(:id).first.id)}'][target='_blank']"
+        click_button "Next block"
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/2", wait: 10
+        assert_selector "article", count: 1
+        assert_text newest.body
+        click_button "Previous block"
+        assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+      end
+      assert_selector "[data-ai-context-studio-target='list'] .sd-ai-context-message__switch", count: 9
+    end
+    assert_equal 0, AiUsageReservation.count
+    assert_equal 9, @room.messages.count
+    @room.messages.order(:id).last.update_columns(body: "Checkout scope changed; no deadline.")
+    within ".sd-ai-context-summary" do
+      click_button "Next block"
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Review unavailable or expired", wait: 10
+      assert_no_selector "article"
+      click_button "Reload review"
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+    end
+    AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+    page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+    assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+    click_button "History blocks"
+    within ".sd-ai-context-summary" do
+      assert_text "No eligible messages.", wait: 10
+      assert_no_selector "article"
+    end
+    find(".sd-ai-context-studio__close").click
+    assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+    assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+    assert_equal 0, AiUsageReservation.count
+    assert_equal 9, @room.messages.count
+  end
+  test "History blocks select exact older sources across pages and require canonical review before synthetic Answer" do
+    save_instruction
+    grant_all
+    older = @room.messages.first
+    16.times do |i|
+      @room.messages.create!(user: @bob, body: "Weather forecast discussion checkpoint #{i}.")
+    end
+    recent = @room.messages.create!(user: @bob, body: "Checkout scope requires confirmed validation evidence.")
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        open_context_via_workspace
+        assert_selector "[data-ai-context-studio-target='list'] .sd-ai-context-message__switch", minimum: 1, wait: 10
+        click_button "History blocks"
+        within ".sd-ai-context-summary" do
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/3", wait: 10
+          find(".sd-ai-context-message__solo[data-id='#{older.id}']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{older.id}'][aria-checked='true']"
+          click_button "Next block"
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/3", wait: 10
+          click_button "Next block"
+          assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 3/3", wait: 10
+          find(".sd-ai-context-message__switch[data-id='#{recent.id}']").click
+          assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}'][aria-checked='true']"
+        end
+        click_button "Apply selection"
+        assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to AI Answer", wait: 10
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 18, @room.messages.count
+        find(".sd-ai-context-studio__close").click
+        prepare_answer_from_entry
+        within "[data-plan-reviewed-sources]" do
+          assert_selector ".sd-ai-plan-source", count: 2, visible: :all
+          assert_selector ".sd-ai-plan-source[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact",
+            text: older.body, exact_text: true
+          assert_selector ".sd-ai-plan-source[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact",
+            text: recent.body, exact_text: true
+          assert_selector ".sd-ai-plan-source--target[data-source-ref='M#{recent.id}']"
+          assert_no_text "Weather forecast discussion checkpoint"
+          assert_no_selector "input, select", visible: :all
+        end
+        assert_equal 0, AiUsageReservation.count
+        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+        assert_equal 0, AiUsageReservation.count
+        assert_equal 18, @room.messages.count
+        assert_field "chat-text", with: ""
+        assert_no_selector "[data-plan-reviewed-sources]", visible: :all
+      end
+    end
+  end
+
+  test "Context Studio knowledge management stays explicit local and clears revoked peer text" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    peer = service.create!(room: @room, actor: @bob,
+      text: "Peer reference: staging logs only; production scope not agreed.")
+    peer = service.share!(room: @room, actor: @bob, id: peer.id,
+      expected_revision: peer.lock_version, confirmed: true)
+    hidden = service.create!(room: @room, actor: @bob, text: "Private peer draft not shared.")
+    original = "Checkout scope: validate quantity on staging only. Price and deadline not approved."
+    edited = "Checkout scope: validate quantity and coupon on staging. Production remains excluded."
+    open_room
+    open_context_via_workspace
+    assert_selector ".sd-ai-knowledge[data-open='false']", visible: true
+    assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
+        assert_no_text hidden.body
+        click_button "New knowledge"
+        fill_in "Knowledge text", with: original
+        click_button "Knowledge"
+        assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+        click_button "Knowledge"
+        assert_field "Knowledge text", with: original, wait: 10
+        assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
+        click_button "Save knowledge"
+        assert_selector ".sd-ai-knowledge__entry", text: original, wait: 10
+        own = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: original)
+        within "[data-knowledge-id='#{own.id}']" do
+          assert_text "Private"
+          accept_confirm { click_button "Share knowledge" }
+          assert_text "Shared for selection", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          click_button "Edit knowledge"
+        end
+        fill_in "Edit knowledge text", with: edited
+        click_button "Save knowledge"
+        within "[data-knowledge-id='#{own.id}']" do
+          assert_text edited, wait: 10
+          assert_text "Private"
+          accept_confirm { click_button "Share knowledge" }
+          assert_text "Shared for selection", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          click_button "Revoke sharing"
+          assert_text "Private", wait: 10
+        end
+        within "[data-knowledge-id='#{own.id}']" do
+          accept_confirm { click_button "Delete knowledge" }
+        end
+        assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
+        assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
+        assert_not AiKnowledgeAsset.exists?(own.id)
+      end
+      AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+      page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+      assert_selector ".sd-ai-knowledge[data-open='false']", visible: :all
+      assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_text "No visible knowledge yet.", wait: 10
+        assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+      end
+      find(".sd-ai-context-studio__close").click
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+    end
+  end
+
+  test "selected knowledge versions reach exact free Answer plan and synthetic result only after explicit review" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    first = service.create!(room: @room, actor: @bob,
+      text: "Checkout catalogue: two validation cases; price and production deployment not approved.")
+    first = service.share!(room: @room, actor: @bob, id: first.id,
+      expected_revision: first.lock_version, confirmed: true)
+    second = service.create!(room: @room, actor: @alice,
+      text: "Scope: staging only. Ask for written acceptance before scheduling.")
+    second = service.share!(room: @room, actor: @alice, id: second.id,
+      expected_revision: second.lock_version, confirmed: true)
+    excluded = service.create!(room: @room, actor: @bob,
+      text: "Unselected reference: investigate stock later.")
+    excluded = service.share!(room: @room, actor: @bob, id: excluded.id,
+      expected_revision: excluded.lock_version, confirmed: true)
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{first.id}']", wait: 10
+            find("[data-select-knowledge='#{first.id}']").click
+            find("[data-select-knowledge='#{second.id}']").click
+            assert_selector "[data-select-knowledge='#{first.id}'][aria-pressed='true']"
+            assert_selector "[data-select-knowledge='#{excluded.id}'][aria-pressed='false']"
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+            assert_text "2 chosen, 2 applied."
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          within "[data-plan-reviewed-knowledge]" do
+            assert_selector ".sd-ai-plan-source", count: 2
+            assert_selector "[data-source-ref='K#{first.id}'][open] .sd-ai-plan-source__exact",
+              text: first.body, exact_text: true
+            assert_selector "[data-source-ref='K#{second.id}'][open] .sd-ai-plan-source__exact",
+              text: second.body, exact_text: true
+            assert_no_text excluded.body
+            assert_no_selector "input, select", visible: :all
+          end
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
+          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_field "chat-text", with: ""
+          find(".sd-ai-answer-discard").click
+
+          # A re-shared newer revision must not replace the chosen version.
+          first = service.edit!(room: @room, actor: @bob, id: first.id,
+            expected_revision: first.lock_version,
+            text: "Revised catalogue: three validation cases. Still no approved price.")
+          service.share!(room: @room, actor: @bob, id: first.id,
+            expected_revision: first.lock_version, confirmed: true)
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          find(".composer-controls .sd-ai-answer-entry").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed", wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{first.id}']", wait: 10
+            click_button "Clear Answer knowledge"
+            assert_text "Answer knowledge cleared."
+            assert_text "0 chosen, 0 applied."
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+        end
+      end
+    end
+  end
+
+  test "shared knowledge withdrawal propagates through real account cable to peer Plan and candidate" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    knowledge = service.create!(room: @room, actor: @bob,
+      text: "Signup scope: two staging validation cases. Neither price nor production release is approved.")
+    knowledge = service.share!(room: @room, actor: @bob, id: knowledge.id,
+      expected_revision: knowledge.lock_version, confirmed: true)
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        assert_selector "[data-inbox-sync-connected='true']", wait: 15
+        page.execute_script(<<~JS)
+          window.__knowledgeInvalidations = 0
+          document.addEventListener("ai-room-context:updated", event => {
+            if (event.detail?.origin === "realtime" && !event.detail.recovery)
+              window.__knowledgeInvalidations++
+          })
+        JS
+        Capybara.using_session(:knowledge_author) do
+          visit new_user_session_path
+          fill_in "Email", with: @bob.email
+          fill_in "Password", with: "test-password-123"
+          click_button "Log in"
+          assert_current_path root_path, ignore_query: true, wait: 10
+          visit room_path(@room, ui_locale: :en)
+          assert_selector "[data-inbox-sync-connected='true']", wait: 15
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 10
+          end
+        end
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 10
+            find("[data-select-knowledge='#{knowledge.id}']").click
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          assert_selector "[data-plan-reviewed-knowledge]", text: knowledge.body, wait: 10
+          before = page.evaluate_script("window.__knowledgeInvalidations")
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              click_button "Revoke sharing"
+              assert_text "Private", wait: 15
+            end
+          end
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all, wait: 15
+          assert_operator page.evaluate_script("window.__knowledgeInvalidations"), :>, before
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed", wait: 10
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          assert_field "chat-text", with: ""
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              accept_confirm { click_button "Share knowledge" }
+              assert_text "Shared for selection", wait: 15
+            end
+          end
+          # Revalidate the new version through the same explicit picker, not
+          # an automatically re-armed review or a locally synthesized event.
+          open_context_via_workspace
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge" unless has_css?(".sd-ai-knowledge__entry", wait: 0)
+            assert_selector "[data-knowledge-id='#{knowledge.id}']", wait: 15
+            click_button "Clear Answer knowledge"
+            find("[data-select-knowledge='#{knowledge.id}']").click
+            click_button "Apply Answer knowledge"
+            assert_text "Applied to AI Answer.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          prepare_answer_from_entry
+          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
+          assert_selector "[data-ai-answer-entry-target='sendAi']:not([disabled])"
+          before = page.evaluate_script("window.__knowledgeInvalidations")
+          Capybara.using_session(:knowledge_author) do
+            within "[data-knowledge-id='#{knowledge.id}']" do
+              click_button "Revoke sharing"
+              assert_text "Private", wait: 15
+            end
+          end
+          assert_selector "[data-ai-answer-entry-target='sendAi'][disabled]", wait: 15
+          assert_operator page.evaluate_script("window.__knowledgeInvalidations"), :>, before
+          assert_field "chat-text", with: ""
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+        end
       end
     end
   end

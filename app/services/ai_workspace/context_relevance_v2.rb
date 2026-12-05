@@ -36,8 +36,15 @@ module AiWorkspace
 
     def self.score(text, terms:)
       return 0 if terms.empty?
-      words = text.to_s.downcase.scan(WORD).first(180).to_set
-      (terms & words.to_a).size
+      # Inputs from retrieval have already passed the 5k-character DLP
+      # preprocessor. Search the whole text; keep only requested terms.
+      requested = terms.to_set
+      matched = Set.new
+      text.to_s.downcase.scan(WORD) do |word|
+        matched.add(word) if requested.include?(word)
+        break if matched.size == requested.size
+      end
+      matched.size
     end
   end
 end

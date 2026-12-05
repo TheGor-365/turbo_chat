@@ -27,7 +27,7 @@ module AiWorkspace
     end
 
     def call(actor:, room:, draft_text:, preset_id:, request_id:, confirmed:, target_locale: nil,
-      writing_language: nil, writing_tone: nil, context_snapshot: nil)
+      writing_language: nil, writing_tone: nil, context_snapshot: nil, prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "AI generation is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
@@ -43,15 +43,35 @@ module AiWorkspace
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
         raise Errors::InvalidSelection, "No relevant authorized context." unless context_snapshot.input
         context_receipt = ContextualDraftReceipt.capture!(actor: actor, room: room,
-          source_ids: context_snapshot.bundle.source_ids)
+          source_ids: context_snapshot.bundle.source_ids, knowledge_receipt: context_snapshot.knowledge&.receipt,
+          instruction_revision: context_snapshot.room_instruction&.revision_number)
         @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
       end
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      # Every explicit draft operation must present the server-issued review.
+      # Keep the gate here as well as at HTTP ingress: internal callers may
+      # not bypass it. Consent, context selection and budget remain separate.
+      verify_review = lambda do
+        if context_snapshot
+          PreparedSpendReview.verify_contextual_draft!(token: prepared_review_token,
+            actor: actor, room: room, prepared: prepared, snapshot: context_snapshot,
+            request_id: request_id, personal_revision: personal_revision)
+        else
+          PreparedSpendReview.verify_own_draft!(token: prepared_review_token,
+            actor: actor, room: room, prepared: prepared, request_id: request_id,
+            personal_revision: personal_revision)
+        end
+      end
+      verify_review.call
       # Keyed fingerprint: never persist the draft or an unkeyed text hash.
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256", Rails.application.secret_key_base,
         JSON.generate(["own_draft", room.id, prepared.rows.first.text, prepared.preset_snapshot,
           prepared.target_locale, prepared.writing_language, prepared.writing_tone,
-          context_snapshot&.input, context_snapshot&.grant_fingerprint]))
+          context_snapshot&.input, context_snapshot&.grant_fingerprint,
+          context_snapshot&.selected_ids] +
+          (context_snapshot&.knowledge ? [context_snapshot.knowledge.receipt] : []) +
+          (context_snapshot&.room_instruction ? [[context_snapshot.room_instruction.revision_number,
+            context_snapshot.room_instruction.sha256]] : [])))
       durable = @ledger.is_a?(PostgresUsageLedger)
       reservation = if durable
         @ledger.reserve!(actor: actor, room: room, request_id: request_id,
@@ -66,6 +86,7 @@ module AiWorkspace
         room.reload
         raise Errors::Unauthorized, "Conversation unavailable." unless room.accessible_to?(actor)
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        verify_review.call
         if context_snapshot
           @contextual_preflight.revalidate!(snapshot: context_snapshot, actor: actor, room: room, prepared: prepared)
           raise Errors::InvalidSelection, "Context sources changed." unless ContextualDraftReceipt.valid?(
@@ -81,7 +102,9 @@ module AiWorkspace
       provider_started = true
       output = if context_snapshot
         provider.generate_contextual_draft!(prepared, bundle: context_snapshot.bundle,
-          room_id: room.id, actor_id: actor.id)
+          room_id: room.id, actor_id: actor.id,
+          **(context_snapshot.knowledge ? { knowledge: context_snapshot.knowledge } : {}),
+          **(context_snapshot.room_instruction ? { room_instruction: context_snapshot.room_instruction } : {}))
       else
         provider.generate!(prepared)
       end
@@ -112,7 +135,11 @@ module AiWorkspace
           source_count: context_snapshot ? context_snapshot.bundle.source_ids.size : 0,
           source_refs: (context_snapshot ? context_snapshot.bundle.source_ids.map { |id| "M#{id}".freeze } : []).freeze,
           request_metadata: output.request_metadata
-        }.freeze).freeze
+        }.merge(context_snapshot&.knowledge ? {
+          knowledge_refs: context_snapshot.knowledge.rows.map(&:ref).freeze
+        } : {}).merge(context_snapshot&.room_instruction ? {
+          instruction_revision: context_snapshot.room_instruction.revision_number
+        } : {}).freeze).freeze
     rescue Providers::XaiResponses::ProviderUnavailable => error
       if Rails.env.development? && reservation
         reasons = %w[http_error response_size invalid_json connect_timeout read_timeout tls_error

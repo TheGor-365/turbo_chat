@@ -150,6 +150,24 @@
     grid-column:3 / 5!important;grid-row:2!important;
     min-width:0!important;width:100%!important;
   }
+  /* C0 / V2.1: reclaim the height of a long unsent draft while any
+     canonical AI task sheet is visible. Keep the textarea and its inline
+     auto/manual height intact; the existing dock ResizeObserver follows
+     its actual geometry, and closing the sheet restores that height. */
+  .sd-app .sd-composer-dock .composer-controls #chat-text {
+    transition: max-height var(--sd-duration-base) var(--sd-ease-standard),
+      box-shadow var(--sd-duration-base) var(--sd-ease-standard);
+  }
+  .sd-app .sd-composer-dock:has(
+    dialog:is(#sd-mobile-workspace,#ai-draft-panel,#ai-room-settings,#sd-ai-context-studio)[open]:not([hidden]),
+    #sd-ai-effective-plan:not([hidden])
+  ) .composer-controls #chat-text {
+    min-height:43px!important;
+    max-height:43px!important;
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .sd-app .sd-composer-dock .composer-controls #chat-text {transition:none!important;}
+  }
   .sd-app .sd-composer-dock .composer-controls > .composer-send {
     grid-column:5 / 7!important;grid-row:2!important;
     min-width:44px;width:44px;

@@ -1,0 +1,40 @@
+require "test_helper"
+
+# A review tripwire, not a runtime sandbox or a proof against dynamic Ruby.
+# Scan checked-out runtime/operational source at the exact CI SHA, including
+# non-HTTP callers, instead of relying on default-branch GitHub search.
+class AiWorkspaceProviderCallsiteInventoryTest < ActiveSupport::TestCase
+  test "known direct xAI construction transport and dispatch remain in reviewed boundaries" do
+    services = %w[
+      app/services/ai_workspace/manual_draft_generation.rb
+      app/services/ai_workspace/answer_generation.rb
+      app/services/ai_workspace/context_reply_generation.rb
+      app/services/ai_workspace/context_task_generation.rb
+    ]
+    adapter = "app/services/ai_workspace/providers/xai_responses.rb"
+    patterns = {
+      construction: [/\bXaiResponses\s*\.\s*new\b/, services],
+      dispatch: [/\.\s*generate_(?:reply|context_task|contextual_draft|compiled)!\s*\(|\.\s*generate!\s*\(prepared\)/, services],
+      endpoint: [/api\.x\.ai/i, [adapter]]
+    }
+    seen = Hash.new { |hash, key| hash[key] = [] }
+    paths = Dir.glob(Rails.root.join("{app,lib,config,script,bin}/**/*").to_s).sort
+    paths.each do |absolute|
+      next unless File.file?(absolute)
+      relative = Pathname.new(absolute).relative_path_from(Rails.root).to_s
+      next unless %w[.rb .rake .sh .js .erb .yml .yaml].include?(File.extname(relative)) ||
+        (relative.start_with?("bin/") && File.extname(relative).empty?)
+      source = File.read(absolute, encoding: "UTF-8")
+      patterns.each do |kind, (pattern, allowed)|
+        next unless source.match?(pattern)
+        assert_includes allowed, relative, "Unreviewed #{kind} in #{relative}"
+        seen[kind] << relative
+      end
+    end
+    assert_equal services.sort, seen.fetch(:construction).sort
+    assert_equal services.sort, seen.fetch(:dispatch).sort
+    assert_equal [adapter], seen.fetch(:endpoint)
+    assert_equal false, AiWorkspace::Gateway.configured?
+    assert_raises(AiWorkspace::Gateway::ProviderUnavailable) { AiWorkspace::Gateway.generate! }
+  end
+end

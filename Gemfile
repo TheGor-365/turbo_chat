@@ -5,7 +5,7 @@ ruby "3.4.13"
 
 gem "rails", "~> 8.1.0", ">= 8.1.4.1"
 # GHSA-pf93-24xc-xgxc: keep Action Cable above the vulnerable driver series.
-gem "websocket-driver", ">= 0.9.0", "< 1.0", require: false
+gem "websocket-driver", ">= 0.9.1", "< 1.0", require: false
 gem "sprockets-rails"
 gem "pg", "~> 1.1"
 gem "puma", "~> 8.0", ">= 8.0.4"
@@ -18,7 +18,9 @@ gem "redis", "~> 4.0"
 gem "tzinfo-data", platforms: %i[ mingw mswin x64_mingw jruby ]
 gem "bootsnap", require: false
 gem "devise", "~> 5.0", ">= 5.0.4"
-gem "image_processing", "~> 1.2"
+gem "image_processing", "~> 2.0", ">= 2.0.3"
+# ImageProcessing 2.x needs an explicit backend; load native Vips only for media.
+gem "ruby-vips", "~> 2.0", require: false
 gem "mini_magick"
 gem "pagy", "~> 6.0"
 # Keep Minitest 5 during the incremental Rails upgrade; re-evaluate on Rails 8.
@@ -44,3 +46,5 @@ group :test do
   gem "selenium-webdriver"
   # Selenium 4.11+ includes official Selenium Manager; obsolete webdrivers blocks security updates.
 end
+
+gem "rack", "~> 3.2.0", ">= 3.2.9"

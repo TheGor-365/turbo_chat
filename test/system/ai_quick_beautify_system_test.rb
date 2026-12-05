@@ -18,14 +18,22 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       "private_#{[users(:one).id, users(:two).id].sort.join('_')}")
   end
 
-  def mock_beautify(source_text)
+  def mock_beautify(source_text, target_room: room)
     proof = AiWorkspace::DraftProvenance.issue(
-      actor: users(:one), room: room, source_text: source_text)
+      actor: users(:one), room: target_room, source_text: source_text)
     page.execute_script(<<~JS)
       window.__grokCalls = 0
       window.__nativeChatFetch = window.fetch.bind(window)
       window.__aiEndpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+      window.__quickReviews = []
+      const previewEndpoint = document.querySelector(".msg-form").dataset.aiDraftWorkingPreviewUrl
       window.fetch = (url, options) => {
+        if (String(url).includes(previewEndpoint)) {
+          return window.__nativeChatFetch(url, options).then(async response => {
+            window.__quickReviews.push(await response.clone().json())
+            return response
+          })
+        }
         if (String(url).includes(window.__aiEndpoint)) {
           window.__grokCalls++
           window.__lastGrokRequest = JSON.parse(options.body)
@@ -44,11 +52,109 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     JS
   end
 
-  def beautify
+  def beautify(confirm_own: true)
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
+    if confirm_own
+      assert_button "Generate own draft", disabled: false, wait: 10
+      click_button "Generate own draft"
+    end
+  end
+
+  test "temporary Beautify options affect free plan and request but never saved Custom or active profile" do
+    actor = users(:one)
+    saved = AiRoomWritingPreference.create!(user: actor, room: room, profile_id: "business",
+      writing_style: "professional_client_reply", language: "en", tone: "professional")
+    custom = AiRoomCustomWritingPreference.create!(user: actor, room: room,
+      writing_style: "technical_summary", language: "hy", tone: "technical")
+    before = [saved.attributes, custom.attributes]
+    reservations = AiUsageReservation.count
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, false) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: "Review the order before agreeing."
+        mock_beautify("Review the order first.")
+        find(".sd-next-generation-options").click
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        find(".sd-ai-plan-one-shot > summary").click
+        {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
+          find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__trigger").click
+          find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
+        end
+        click_button "Apply temporary choices"
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Concise"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Russian"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Warm"
+        assert_equal 0, page.evaluate_script("window.__grokCalls")
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+        beautify(confirm_own: false)
+        assert_selector "#quick-ai-text", visible: true
+        assert_equal 1, page.evaluate_script("window.__grokCalls")
+        payload = page.evaluate_script("window.__lastGrokRequest.draft")
+        assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        find(".sd-quick-beautify-close").click
+        assert_selector ".sd-next-generation-label", text: "Next Beautify", exact_text: true
+        assert_equal before, [saved.reload.attributes, custom.reload.attributes]
+        assert_field "chat-text", with: "Review the order before agreeing."
+        assert_equal 0, room.messages.count
+        assert_equal reservations, AiUsageReservation.count
+      end
+    end
+  end
+
+  test "public Quick Beautify displays own draft review and sends only its signed identity after confirmation" do
+    actor = users(:one)
+    public_room = Room.create!(name: "Public QA order diagnostics")
+    public_room.joinables.create!(user: actor)
+    public_room.joinables.create!(user: users(:two))
+    public_room.messages.create!(user: users(:two), body: "Unrelated private-to-fixture history sentinel.")
+    original = "Eric, verify quantity 2 and missing, zero and negative quantities before implementation. The proposed USD 1,200 budget remains unapproved."
+    improved = "Eric, verify positive and invalid quantities before implementation. The proposed USD 1,200 budget is not approved."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in(actor)
+      visit room_path(public_room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      mock_beautify(improved, target_room: public_room)
+      beautify(confirm_own: false)
+      assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Own draft only/
+      assert_button "Generate own draft", disabled: false
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, AiUsageReservation.count
+      assert_equal 1, public_room.messages.count
+      find("[data-quick-own-plan] > summary").click
+      assert_selector "[data-quick-own-plan-summary]", text: /grok-4\.3.*0\.100000/
+      assert_selector "[data-quick-own-plan-tree] [data-prompt-section=scope]"
+      review = page.evaluate_script("window.__quickReviews[0]")
+      assert_equal [], review.fetch("sources")
+      assert_equal [], review.fetch("source_ids")
+      assert_equal original, review.fetch("draft_preview")
+      assert_not_includes review.to_json, "Unrelated private-to-fixture history sentinel."
+      fill_in "chat-text", with: original + " Reporting date is not approved."
+      assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+      assert_equal 0, page.evaluate_script("window.__grokCalls")
+      beautify
+      assert_selector "#quick-ai-text", visible: true
+      assert_equal 1, page.evaluate_script("window.__grokCalls")
+      fresh = page.evaluate_script("window.__quickReviews[1]")
+      paid = page.evaluate_script("window.__lastGrokRequest.draft")
+      assert_equal fresh.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+      assert_equal fresh.fetch("prepared_request_id"), paid.fetch("request_id")
+      refute_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+      refute paid.key?("context_token")
+      assert_equal 1, public_room.messages.count
+      assert_equal 0, AiUsageReservation.count
+    end
   end
 
   test "contextual Beautify previews for free and requires a separate paid confirmation" do
+    [users(:one), users(:two)].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: users(:two),
+      body: "Orders quantity validation needs review in staging. The USD 1,200 estimate is not approved.")
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
         sign_in(users(:one))
@@ -62,39 +168,44 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           window.fetch = (url, options) => {
             if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
               window.__previewCalls++
-              return Promise.resolve({ok:true,json:async()=>({
-                context_status:"ready", context_token:"synthetic-preview-token",
-                source_ids:[123]
-              })})
+              return nativeFetch(url, options).then(async response => {
+                window.__latestReview = await response.clone().json()
+                return response
+              })
             }
             if (String(url) === form.dataset.quickBeautifyUrl) {
               window.__paidCalls++
               window.__paidPayload = JSON.parse(options.body)
               return Promise.resolve({ok:true,json:async()=>({
                 text:"The orders quantity needs review.", outcome:"changed",
-                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only"
+                cost_usd:"0.000050", provenance_token:"synthetic-browser-proof-only",
+                source_ids:[#{source.id}],
+                generation_details:{mode:"contextual_draft",source_refs:["M#{source.id}"]}
               })})
             }
             return nativeFetch(url, options)
           }
         JS
-        beautify
+        beautify(confirm_own: false)
         assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", text: /Permitted sources: 1/
         assert_equal 1, page.evaluate_script("window.__previewCalls")
         assert_equal 0, page.evaluate_script("window.__paidCalls")
         fill_in "chat-text", with: "Orders quantity needs further review."
         assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
         assert_equal 0, page.evaluate_script("window.__paidCalls")
-        beautify
+        beautify(confirm_own: false)
         assert_button "Generate with context", disabled: false
         click_button "Generate with context"
         assert_selector "#quick-ai-text", visible: true
         assert_equal 2, page.evaluate_script("window.__previewCalls")
         assert_equal 1, page.evaluate_script("window.__paidCalls")
-        assert_equal "synthetic-preview-token", page.evaluate_script("window.__paidPayload.draft.context_token")
+        review = page.evaluate_script("window.__latestReview")
+        assert_equal review.fetch("context_token"), page.evaluate_script("window.__paidPayload.draft.context_token")
+        assert_equal review.fetch("prepared_review_token"), page.evaluate_script("window.__paidPayload.draft.prepared_review_token")
+        assert_equal review.fetch("prepared_request_id"), page.evaluate_script("window.__paidPayload.draft.request_id")
         assert_equal "Orders quantity needs further review.", page.evaluate_script("window.__paidPayload.draft.text")
         assert_field "chat-text", with: "Orders quantity needs further review."
-        assert_equal 0, room.messages.count
+        assert_equal 1, room.messages.count
         assert_equal 0, AiUsageReservation.count
       end
     end
@@ -144,6 +255,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_no_selector ".sd-quick-beautify-status:not([hidden])", visible: :all
       assert_equal 1, page.evaluate_script("window.__grokCalls")
       assert_equal "polish_clarity", page.evaluate_script("window.__lastGrokRequest.draft.preset_id")
+      review = page.evaluate_script("window.__quickReviews[window.__quickReviews.length - 1]")
+      paid = page.evaluate_script("window.__lastGrokRequest.draft")
+      assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+      assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
       assert_equal 0, room.messages.count
       find("#quick-ai-text").set(improved + " I will send an update.")
       click_button "Send AI version"
@@ -193,11 +308,13 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       visit room_path(room, ui_locale: :en)
       fill_in "chat-text", with: original
       page.execute_script(<<~JS)
-        window.fetch = async () => ({
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = async (url, options) => String(url).includes(endpoint) ? ({
           ok: true, json: async () => ({
             text: #{improved.to_json}, cost_usd: "0.000366"
           })
-        })
+        }) : nativeFetch(url, options)
       JS
       beautify
       assert_equal improved, find("#quick-ai-text").value
@@ -215,7 +332,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: "Original draft for quick review."
       page.execute_script(<<~JS)
         window.__grokCalls = 0
-        window.fetch = async () => {
+        const nativeFetch = window.fetch.bind(window)
+        const endpoint = document.querySelector(".msg-form").dataset.quickBeautifyUrl
+        window.fetch = async (url, options) => {
+          if (!String(url).includes(endpoint)) return nativeFetch(url, options)
           window.__grokCalls++
           return await new Promise(resolve => {window.__resolveGrok = resolve})
         }
@@ -387,6 +507,413 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_selector '.sd-quick-beautify-identity [data-quick-beautify-target="settingsToggle"]', count: 1, visible: :all
       assert_no_selector '[data-quick-beautify-target="regenerate"]', visible: :all
       assert_equal 0, room.messages.count
+    end
+  end
+
+  test "Context Studio Beautify knowledge uses exact free review and separate signed dispatch" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    service = AiWorkspace::KnowledgeAssets.new
+    selected = service.create!(room: room, actor: peer,
+      text: "Catalogue: validate two checkout cases in staging. Price and deployment date remain unapproved.")
+    selected = service.share!(room: room, actor: peer, id: selected.id,
+      expected_revision: selected.lock_version, confirmed: true)
+    excluded = service.create!(room: room, actor: peer,
+      text: "Unselected reference: investigate stock after scope confirmation.")
+    excluded = service.share!(room: room, actor: peer, id: excluded.id,
+      expected_revision: excluded.lock_version, confirmed: true)
+    original = "Please confirm the checkout catalogue validation scope. No delivery commitment."
+    improved = "Please confirm the two staging checkout validation cases. No delivery commitment is approved."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          window.__knowledgeReviews = []
+          window.__knowledgePaid = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          const preview = form.dataset.quickBeautifyContextPreviewUrl
+          const paid = form.dataset.quickBeautifyUrl
+          window.fetch = (url, options) => {
+            if (String(url) === preview) {
+              return nativeFetch(url, options).then(async response => {
+                window.__knowledgeReviews.push(await response.clone().json())
+                return response
+              })
+            }
+            if (String(url) === paid) {
+              window.__knowledgePaid.push(JSON.parse(options.body).draft)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
+                provenance_token:"synthetic-browser-proof-only",
+                source_ids:[], generation_details:{mode:"contextual_draft",source_refs:[],knowledge_refs:[#{("K" + selected.id.to_s).to_json}]}
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          within ".sd-ai-knowledge" do
+            click_button "Knowledge"
+            assert_selector "[data-knowledge-id='#{selected.id}']", wait: 10
+            assert_text "Beautify knowledge"
+            find("[data-select-knowledge='#{selected.id}']").click
+            assert_selector "[data-select-knowledge='#{excluded.id}'][aria-pressed='false']"
+            click_button "Apply Beautify knowledge"
+            assert_text "Applied to Beautify.", wait: 10
+            assert_text "1 chosen, 1 applied."
+          end
+          assert_equal 0, page.evaluate_script("window.__knowledgePaid.length")
+          find(".sd-ai-context-studio__close").click
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          within "#sd-ai-effective-plan [data-plan-reviewed-knowledge]" do
+            assert_selector "[data-source-ref='K#{selected.id}'][open] .sd-ai-plan-source__exact",
+              text: selected.body, exact_text: true
+            assert_no_text excluded.body
+          end
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          assert_selector "[data-quick-beautify-target='contextReview']:not([hidden])", wait: 10
+          within "[data-quick-reviewed-knowledge]" do
+            assert_selector "[data-source-ref='K#{selected.id}'][open] .sd-ai-plan-source__exact",
+              text: selected.body, exact_text: true
+            assert_no_text excluded.body
+          end
+          assert_button "Generate with context", disabled: false
+          assert_equal 0, page.evaluate_script("window.__knowledgePaid.length")
+          review = page.evaluate_script("window.__knowledgeReviews.at(-1)")
+          assert_equal [], review.fetch("source_ids")
+          assert_equal [selected.id], review.fetch("knowledge_ids")
+          click_button "Generate with context"
+          assert_selector "#quick-ai-text", visible: true
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
+          assert_equal 1, page.evaluate_script("window.__knowledgePaid.length")
+          paid = page.evaluate_script("window.__knowledgePaid[0]")
+          assert_equal [selected.id], paid.fetch("knowledge_ids")
+          assert_equal review.fetch("context_token"), paid.fetch("context_token")
+          assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-knowledge]", visible: :all
+          assert_selector "[data-quick-beautify-target='sendAi']:not([disabled])"
+          service.revoke!(room: room, actor: peer, id: selected.id, expected_revision: selected.lock_version)
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]"
+          assert_field "chat-text", with: original
+          assert_equal 1, page.evaluate_script("window.__knowledgePaid.length")
+        end
+      end
+    end
+  end
+
+  test "Beautify History blocks select exact older own and peer messages and bind signed review" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    older = room.messages.create!(user: actor, body: "Staging only. No production deployment approved.", created_at: 3.days.ago)
+    16.times do |i|
+      room.messages.create!(user: peer, body: "Unselected invoice discussion checkpoint #{i}.")
+    end
+    recent = room.messages.create!(user: peer, body: "Two checkout validation cases; price remains unconfirmed.")
+    original = "Please confirm the proposed scope. No delivery commitment."
+    improved = "Please confirm the two staging validation cases. No delivery commitment."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          window.__historyReviews = []
+          window.__historyPaid = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
+              return nativeFetch(url, options).then(async response => {
+                window.__historyReviews.push(await response.clone().json())
+                return response
+              })
+            }
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__historyPaid.push(JSON.parse(options.body).draft)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
+                provenance_token:"synthetic-browser-proof-only", source_ids:[#{older.id},#{recent.id}],
+                generation_details:{mode:"contextual_draft",source_refs:["M#{older.id}","M#{recent.id}"]}
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          find("[data-scope='beautify']").click
+          click_button "History blocks"
+          within ".sd-ai-context-summary" do
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/3", wait: 10
+            find(".sd-ai-context-message__solo[data-id='#{older.id}']").click
+            click_button "Next block"
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/3", wait: 10
+            click_button "Next block"
+            assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 3/3", wait: 10
+            find(".sd-ai-context-message__switch[data-id='#{recent.id}']").click
+          end
+          click_button "Apply selection"
+          assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
+          assert_equal 0, page.evaluate_script("window.__historyPaid.length")
+          find(".sd-ai-context-studio__close").click
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          within "#sd-ai-effective-plan [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact", text: older.body, exact_text: true
+            assert_selector "[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact", text: recent.body, exact_text: true
+            assert_no_text "Unselected invoice discussion"
+            assert_no_selector ".sd-ai-plan-source--target"
+          end
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          within "[data-quick-reviewed-knowledge] [data-plan-reviewed-sources]" do
+            assert_selector "[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact", text: older.body, exact_text: true
+            assert_selector "[data-source-ref='M#{recent.id}'][open] .sd-ai-plan-source__exact", text: recent.body, exact_text: true
+            assert_no_text "Unselected invoice discussion"
+          end
+          assert_equal 0, page.evaluate_script("window.__historyPaid.length")
+          review = page.evaluate_script("window.__historyReviews.at(-1)")
+          assert_equal [older.id, recent.id], review.fetch("selected_ids")
+          click_button "Generate with context"
+          assert_selector "#quick-ai-text", visible: true, wait: 10
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
+          paid = page.evaluate_script("window.__historyPaid[0]")
+          assert_equal [older.id, recent.id], paid.fetch("selected_ids")
+          assert_equal review.fetch("context_token"), paid.fetch("context_token")
+          assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-sources]", visible: :all
+          assert_selector "[data-quick-beautify-target='sendAi']:not([disabled])"
+          AiRoomContextConsent.find_by!(room: room, user: peer).revoke!
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]"
+          assert_field "chat-text", with: original
+        end
+      end
+    end
+  end
+
+  test "Beautify explicitly selects a room instruction revision and invalidates its signed result" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    instruction = room.ai_instruction_revisions.create!(editor: actor, revision_number: 1,
+      content: "Purpose: clarify staging validation. Do not promise production delivery or quote a fee.")
+    original = "Could you confirm the two staging validation cases before any delivery commitment?"
+    improved = "Please confirm both staging validation cases before we discuss delivery."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          window.__instructionReviews = []
+          window.__instructionPaid = []
+          const nativeFetch = window.fetch.bind(window)
+          const form = document.querySelector(".msg-form")
+          window.fetch = (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl) {
+              return nativeFetch(url, options).then(async response => {
+                window.__instructionReviews.push(await response.clone().json())
+                return response
+              })
+            }
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__instructionPaid.push(JSON.parse(options.body).draft)
+              return Promise.resolve({ok:true,json:async()=>({
+                text:#{improved.to_json}, outcome:"changed", cost_usd:"0.000050",
+                provenance_token:"synthetic-browser-proof-only", source_ids:[],
+                generation_details:{mode:"contextual_draft",source_refs:[],instruction_revision:1}
+              })})
+            }
+            return nativeFetch(url, options)
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_no_selector "[data-plan-reviewed-instruction]", visible: :all
+          click_button "Include this revision in Beautify"
+          assert_selector "[data-plan-reviewed-instruction]", text: instruction.content, wait: 10
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally"
+          assert_selector ".sd-ai-effective-plan__body", text: "grok-4.3"
+          assert_equal 0, page.evaluate_script("window.__instructionPaid.length")
+          click_button "Remove instructions from Beautify"
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_no_selector "[data-plan-reviewed-instruction]", visible: :all
+          click_button "Include this revision in Beautify"
+          assert_selector "[data-plan-reviewed-instruction]", text: instruction.content, wait: 10
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          assert_no_selector "#sd-ai-effective-plan [data-plan-reviewed-instruction]", visible: :all
+          beautify(confirm_own: false)
+          assert_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-instruction]",
+            text: instruction.content, wait: 10
+          assert_equal 0, page.evaluate_script("window.__instructionPaid.length")
+          review = page.evaluate_script("window.__instructionReviews.at(-1)")
+          assert_equal 1, review.dig("room_instruction", "revision_number")
+          click_button "Generate with context"
+          assert_selector "#quick-ai-text", visible: true, wait: 10
+          assert_equal improved, find("#quick-ai-text").value
+          paid = page.evaluate_script("window.__instructionPaid[0]")
+          assert_equal 1, paid.fetch("instruction_revision")
+          assert_equal review.fetch("context_token"), paid.fetch("context_token")
+          assert_equal review.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal review.fetch("prepared_request_id"), paid.fetch("request_id")
+          assert_selector "[data-quick-beautify-target='sendAi']:not([disabled])"
+          room.ai_instruction_revisions.create!(editor: peer, revision_number: 2,
+            content: "Purpose: clarify quantities only. Staging is not yet approved.")
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]"
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-instruction]", visible: :all
+          assert_field "chat-text", with: original
+          assert_equal 1, page.evaluate_script("window.__instructionPaid.length")
+        end
+      end
+    end
+  end
+
+  test "Context Studio hands off the saved Beautify instruction revision without spend and rejects stale selection" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    first = room.ai_instruction_revisions.create!(editor: actor, revision_number: 1,
+      content: "Clarify the two checkout validation cases in staging. Do not approve USD 1,200 or production deployment.")
+    original = "Please confirm both checkout cases before agreeing to a delivery date."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        mock_beautify("Please confirm both checkout cases before we agree to delivery.")
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          assert_selector "#sd-ai-context-studio[open]", wait: 10
+          find("[data-scope='beautify']").click
+          # The My Sets shortcut hides only its own collapsed library.
+          # Every other collapsed disclosure must retain a visible header.
+          within "#sd-ai-context-studio" do
+            assert_selector ".sd-ai-context-summary [data-ai-context-studio-target='summaryToggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-knowledge [data-ai-knowledge-manager-target='toggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-context-instructions [data-ai-context-studio-target='instructionToggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-context-studio__library[data-open='false']", visible: :hidden
+          end
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_selector "[data-ai-context-studio-target='instructionText']", text: first.content, exact_text: true, wait: 10
+            click_button "Include this revision in Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+            assert_button "Remove instructions from Beautify", disabled: false
+          end
+          find(".sd-ai-context-studio__close").click
+          assert_selector "[data-ai-context-studio-target='instructionText'][hidden]", visible: :all
+          assert_equal "", page.evaluate_script("document.querySelector('[data-ai-context-studio-target=instructionText]').textContent")
+          find(".sd-next-generation-options").click
+          assert_selector "[data-plan-reviewed-instruction]", text: first.content, wait: 10
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          find(".sd-g1-workspace-launch", visible: true).click
+          find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+            click_button "Remove instructions from Beautify"
+            assert_text "Not selected."
+            assert_button "Include this revision in Beautify", disabled: false
+          end
+          second = room.ai_instruction_revisions.create!(editor: peer, revision_number: 2,
+            content: "Confirm quantities only; the staging checklist remains unapproved.")
+          page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+          assert_selector "[data-ai-context-studio-target='instructionSection'][data-open='false']", visible: :all
+          within ".sd-ai-context-instructions" do
+            click_button "Room instructions for Beautify"
+            assert_selector "[data-ai-context-studio-target='instructionText']", text: second.content, exact_text: true, wait: 10
+            assert_no_text first.content
+            click_button "Include this revision in Beautify"
+            assert_text "Selected for Beautify.", wait: 10
+          end
+          find(".sd-ai-context-studio__close").click
+          beautify(confirm_own: false)
+          assert_selector "[data-quick-reviewed-knowledge] [data-plan-reviewed-instruction]",
+            text: second.content, wait: 10
+          within "[data-quick-reviewed-knowledge]" do
+            assert_no_text first.content
+          end
+          assert_button "Generate with context", disabled: false
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          assert_field "chat-text", with: original
+        end
+      end
+    end
+  end
+
+  test "Beautify Plan uses automatic permitted context and explicit quick scope without implicit spend" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: peer,
+      body: "Checkout quantity validation in staging requires two cases. Production deployment and USD 1,200 are not approved.")
+    original = "Please confirm checkout quantity validation in staging before agreeing to production deployment."
+    improved = "Please confirm the checkout quantity validation in staging before we agree to production deployment."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        mock_beautify(improved)
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          find(".sd-next-generation-options").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{source.id}'] .sd-ai-plan-source__exact",
+            text: source.body, exact_text: true
+          assert_selector ".sd-ai-effective-plan__body", text: "Polish with permitted conversation context"
+          assert_selector ".sd-prompt-tree [data-prompt-section='scope']"
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          click_button "Use only my draft"
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_selector ".sd-ai-effective-plan__body", text: "Quick edit: only your draft."
+          assert_no_selector "[data-plan-reviewed-sources]", visible: :all
+          own = page.evaluate_script("window.__quickReviews.at(-1)")
+          assert_equal "own_draft_only", own.dig("effective_plan", "context", "policy")
+          assert_equal [], own.fetch("source_ids")
+          click_button "Use permitted context"
+          assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{source.id}']", wait: 10
+          assert_equal 0, page.evaluate_script("window.__grokCalls")
+          click_button "Use only my draft"
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          own = page.evaluate_script("window.__quickReviews.at(-1)")
+          find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
+          beautify(confirm_own: false)
+          assert_selector "#quick-ai-text", visible: true, wait: 10
+          paid = page.evaluate_script("window.__lastGrokRequest.draft")
+          assert_equal own.fetch("prepared_review_token"), paid.fetch("prepared_review_token")
+          assert_equal own.fetch("prepared_request_id"), paid.fetch("request_id")
+          %w[context_token selected_ids knowledge_ids instruction_revision].each { |key| refute paid.key?(key) }
+          assert_equal 1, page.evaluate_script("window.__grokCalls")
+          assert_field "chat-text", with: original
+          assert_equal improved, find("#quick-ai-text").value
+        end
+      end
     end
   end
 

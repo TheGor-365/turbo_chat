@@ -25,8 +25,10 @@ module AiWorkspace
     Reservation = Struct.new(:id, :request_key_hash, :reserved_ticks,
       :state, keyword_init: true)
 
-    def initialize(clock: -> { Time.current.utc })
+    def initialize(clock: -> { Time.current.utc },
+      legacy_path: Rails.root.join("storage", "ai_h3_local_budget.json"))
       @clock = clock
+      @legacy_path = legacy_path
     end
 
     def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
@@ -39,6 +41,8 @@ module AiWorkspace
       result = nil
 
       locked_transaction do
+        # Never give historical development spending a fresh budget.
+        LegacyBudgetCutover.assert_clear!(path: @legacy_path) if Rails.env.development? || Rails.env.test?
         # No request ID may be reused, even after settlement. A collision
         # across room/purpose is never an authorization to repeat a call.
         deny! if AiUsageReservation.exists?(request_key_hash: key)
