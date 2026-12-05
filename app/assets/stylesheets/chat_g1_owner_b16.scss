@@ -80,9 +80,9 @@
   min-height:52px;padding:7px 12px;flex:none;
   background:var(--sd-surface-2);
 }
-/* A duplicate collapsed Saved section creates the blank oval at the bottom.
-   Its board shortcut still opens the real saved library and form. */
-.sd-app #sd-ai-context-studio .sd-ai-context-studio__saved[data-open="false"]:not(.sd-ai-context-summary):not(.sd-ai-knowledge),
+/* Only the collapsed My Sets library is reached via its board shortcut.
+   Other disclosures reuse __saved for presentation, not visibility. */
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__library[data-open="false"],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__more[hidden],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__reply-target:empty {
   display:none!important;

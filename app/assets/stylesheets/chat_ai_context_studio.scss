@@ -617,7 +617,7 @@
 }
 
 /* S5: one disclosure inside the current Context Studio scroll region. */
-.sd-app #sd-ai-context-studio .sd-ai-knowledge {flex:0 0 auto;min-width:0;}
+.sd-app #sd-ai-context-studio :is(.sd-ai-knowledge,.sd-ai-context-instructions) {flex:0 0 auto;min-width:0;}
 .sd-app .sd-ai-knowledge__items,
 .sd-app .sd-ai-knowledge__editor {display:grid;gap:12px;min-width:0;}
 .sd-app .sd-ai-knowledge__entry {

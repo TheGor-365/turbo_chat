@@ -810,6 +810,14 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           find("#sd-mobile-workspace [data-workspace-tab='context']").click
           assert_selector "#sd-ai-context-studio[open]", wait: 10
           find("[data-scope='beautify']").click
+          # The My Sets shortcut hides only its own collapsed library.
+          # Every other collapsed disclosure must retain a visible header.
+          within "#sd-ai-context-studio" do
+            assert_selector ".sd-ai-context-summary [data-ai-context-studio-target='summaryToggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-knowledge [data-ai-knowledge-manager-target='toggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-context-instructions [data-ai-context-studio-target='instructionToggle'][aria-expanded='false']", visible: true
+            assert_selector ".sd-ai-context-studio__library[data-open='false']", visible: :hidden
+          end
           within ".sd-ai-context-instructions" do
             click_button "Room instructions for Beautify"
             assert_selector "[data-ai-context-studio-target='instructionText']", text: first.content, exact_text: true, wait: 10
