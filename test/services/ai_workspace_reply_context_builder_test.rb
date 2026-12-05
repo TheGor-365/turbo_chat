@@ -403,6 +403,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     withheld = @room.messages.create!(user: @alice, body: "Internal estimate not shared.")
     flagged = @room.messages.create!(user: @bob, body: "Contact unsafe@example.test")
     other = Room.create!(name: "Isolated source")
+    other.joinables.create!(user: @bob)
     foreign = other.messages.create!(user: @bob, body: "Unrelated authorized-looking evidence.")
     builder = AiWorkspace::ReplyContextBuilder.new(access: AiWorkspace::RoomContextAccess::Independent.new)
     assert_equal [incoming.id], builder.build_selected(room: @room, actor: @alice,
