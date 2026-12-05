@@ -105,10 +105,10 @@ jobs:
           REDIS_URL: redis://localhost:6379/4
         run: |
           google-chrome --version
-          # Keep a hard timeout, but permit the expanded 135+ Chrome suite to
-          # finish on variable-speed hosted runners. A true failing assertion
-          # still fails; code 124 no longer masks a slow, otherwise green run.
-          timeout 360s bin/rails test:system --verbose
+          # The 225-test suite reached the previous 360s wall-clock cap
+          # on 577e7ada before reporting a result (exit 124). Keep a bounded
+          # 480s cap within the 18-minute job; no assertion/retry changes.
+          timeout 480s bin/rails test:system --verbose
 
   # P3.1c runs independently of the full Rails/Chrome suite, against a
   # newly created CI-only database. It never accesses owner/production data.
