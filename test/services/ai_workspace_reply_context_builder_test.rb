@@ -108,7 +108,7 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     bundle = @builder.build(room: @room, actor: @alice)
     assert_includes bundle.source_ids, latest.id
     assert_includes bundle.source_ids, old.id
-    assert_equal 6, bundle.retrieval_version
+    assert_equal 7, bundle.retrieval_version
     assert_equal "latest_incoming", bundle.selection_reasons.fetch(latest.id)
     assert_equal "keyword_match", bundle.selection_reasons.fetch(old.id)
     assert_operator bundle.scanned_messages, :>, 24
@@ -340,5 +340,31 @@ class AiWorkspaceReplyContextBuilderTest < ActiveSupport::TestCase
     assert_equal 9, bundle.rows.size
     assert_equal 8, bundle.omitted
     assert_operator bundle.characters, :<=, 2_400
+  end
+  test "answer note and own draft retrieve an exact middle fact under unchanged budget without admitting DLP sources" do
+    grant(@alice)
+    grant(@bob)
+    fact = "PostgreSQL migration is NOT approved."
+    long = "Checkout investigation. " + ("Record test evidence; " * 90) +
+      fact + (" Record test evidence;" * 90) + " Production is NOT authorized."
+    source = @room.messages.create!(user: @bob, body: long)
+    blocked = @room.messages.create!(user: @bob,
+      body: long + " Contact unsafe@example.test.")
+    @room.messages.create!(user: @bob, body: "Please clarify the checkout investigation.")
+    query = "PostgreSQL migration"
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      result = @builder.build(room: @room, actor: @alice, hint: query)
+      row = result.rows.find { |candidate| candidate.message_id == source.id }
+      assert_includes row.text, fact
+      assert_includes row.text, "Production is NOT authorized."
+      assert_equal 3, row.source_spans.size
+      assert_not_includes result.source_ids, blocked.id
+      assert_operator result.characters, :<=, 2_400
+      draft = @builder.build(room: @room, actor: @alice, draft_text: query)
+      assert_equal [source.id], draft.source_ids
+      assert_includes draft.rows.sole.text, fact
+      assert_equal 3, draft.rows.sole.source_spans.size
+      assert_equal result, @builder.build(room: @room, actor: @alice, hint: query)
+    end
   end
 end

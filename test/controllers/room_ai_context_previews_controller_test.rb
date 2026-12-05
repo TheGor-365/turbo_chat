@@ -31,7 +31,7 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
     assert_not payload.key?("prepared_review_token")
     assert_not payload.key?("prepared_request_id")
     assert_operator payload.fetch("source_token").length, :<, 4096
-    assert_equal 6, payload.fetch("retrieval_version")
+    assert_equal 7, payload.fetch("retrieval_version")
     assert_not payload.key?("request_envelope")
     # The latest consent-approved text and hint explicitly mention client proposal.
     assert_equal({ "version" => 1, "kind" => "client_proposal",
@@ -304,6 +304,41 @@ class RoomAiContextPreviewsControllerTest < ActionDispatch::IntegrationTest
         refute excerpt.key?("source_version")
         assert_equal false, payload.fetch("provider_called")
         assert_equal false, payload.fetch("budget_reserved")
+      end
+    end
+  end
+  test "signed Reply transports the targeted internal source span exactly and rejects changed query" do
+    grant(@bob)
+    fact = "PostgreSQL migration is NOT approved."
+    detail = ("Checkout evidence is pending. " * 65) + fact +
+      (" Checkout evidence is pending." * 65) + " Production is NOT authorized."
+    @incoming.update!(body: detail)
+    hint = "PostgreSQL migration"
+    sign_in @alice
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+        post preview_room_ai_context_path(@room), params: {preview: {hint: hint}}, as: :json
+        assert_response :success
+        discovery = JSON.parse(response.body)
+        post preview_room_ai_context_path(@room), params: {preview: {
+          operation: "reply", hint: hint, source_token: discovery.fetch("source_token"),
+          source_ids: [@incoming.id]}}, as: :json
+        assert_response :success
+        prepared = JSON.parse(response.body)
+        row = prepared.fetch("sources").sole
+        assert_equal 3, row.fetch("source_spans").size
+        assert_includes row.fetch("text"), fact
+        assert_equal row.fetch("source_spans").map { |first,last| detail[first...last] }
+          .join(AiWorkspace::ContextTextPacking::GAP), row.fetch("text")
+        excerpt = JSON.parse(prepared.fetch("provider_request").fetch("input").last.fetch("content"))
+          .fetch("excerpts").sole
+        assert_equal row.fetch("source_spans"), excerpt.fetch("source_spans")
+        assert_equal row.fetch("text"), excerpt.fetch("text")
+        assert_equal false, prepared.fetch("budget_reserved")
+        post preview_room_ai_context_path(@room), params: {preview: {
+          operation: "reply", hint: "Payment integration", source_token: discovery.fetch("source_token"),
+          source_ids: [@incoming.id]}}, as: :json
+        assert_response :unprocessable_entity
       end
     end
   end

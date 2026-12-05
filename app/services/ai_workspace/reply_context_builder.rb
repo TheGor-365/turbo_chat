@@ -9,7 +9,7 @@ module AiWorkspace
   # factual verification, or a claim of complete semantic coverage.
   class ReplyContextBuilder
     VERSION = 1 # Provider input contract unchanged.
-    RETRIEVAL_VERSION = 6
+    RETRIEVAL_VERSION = 7
     CANDIDATE_BATCH_SIZE = 240
     RECENT_ANCHORS = 3
     HISTORICAL_HITS = 3
@@ -124,7 +124,7 @@ module AiWorkspace
       # complete text before creating explicit, source-backed gaps.
       row_limit = complete_set ? MAX_MESSAGES : OVERFLOW_MESSAGES
       packed = ContextTextPacking.pack(priority: priority, max_rows: row_limit,
-        max_chars: MAX_CONTEXT_CHARS, initial_chars: INITIAL_EXCERPT_CHARS)
+        max_chars: MAX_CONTEXT_CHARS, initial_chars: INITIAL_EXCERPT_CHARS, terms: terms)
       selection_reasons = {}
       rows = packed.map do |item, reason, excerpt|
         speaker = item[:user_id] == actor.id ? "you" :
