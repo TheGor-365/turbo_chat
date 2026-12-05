@@ -328,4 +328,93 @@ class AiWorkspaceContextTaskGenerationTest < ActiveSupport::TestCase
       travel_back
     end
   end
+  test "default durable ledger shares UUIDs across AI purposes and settles measured cost" do
+    provider = FakeProvider.new
+    service = AiWorkspace::ContextTaskGeneration.new(provider_factory: ->(_key) { provider })
+    args = {actor: @alice, room: @room, confirmed: "1", request_id: SecureRandom.uuid, kind: "client_brief"}
+    before = Message.count
+    AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+      ENV.stub(:fetch, "xai-test-no-network") do
+        signed_call(service, **args)
+        row = AiUsageReservation.where(user: @alice, room: @room).sole
+        assert_equal "conversation_outcome", row.purpose
+        assert_equal "settled", row.state
+        assert_equal 500_000, row.actual_ticks
+        assert_equal 500_000, row.allocated_ticks
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { signed_call(service, **args) }
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+          AiWorkspace::PostgresUsageLedger.new.reserve!(actor: @alice, room: @room,
+            request_id: args.fetch(:request_id), purpose: "beautify")
+        end
+        assert_equal 1, provider.calls
+      end
+    end
+    assert_equal 1, AiUsageReservation.count
+    assert_equal before, Message.count
+  end
+
+  test "default durable ledger retains unknown cost and releases provably unsent transport" do
+    before = Message.count
+    [false, true].each do |not_sent|
+      provider = Object.new
+      provider.define_singleton_method(:generate_context_task!) do |*_, **_options|
+        raise AiWorkspace::Providers::XaiResponses::ProviderUnavailable.new(request_not_sent: not_sent)
+      end
+      service = AiWorkspace::ContextTaskGeneration.new(provider_factory: ->(_key) { provider })
+      args = {actor: @alice, room: @room, confirmed: "1", request_id: SecureRandom.uuid, kind: "client_brief"}
+      AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+        ENV.stub(:fetch, "xai-test-no-network") do
+          assert_raises(AiWorkspace::Errors::ProviderUnavailable) { signed_call(service, **args) }
+          row = AiUsageReservation.find_by!(request_key_hash:
+            Digest::SHA256.hexdigest("#{@alice.id}:#{args.fetch(:request_id)}"))
+          assert_equal "conversation_outcome", row.purpose
+          assert_equal(not_sent ? "settled" : "uncertain", row.state)
+          assert_equal(not_sent ? 0 : 1_000_000_000, row.allocated_ticks)
+          if not_sent
+            assert_equal 0, row.actual_ticks
+          else
+            assert_nil row.actual_ticks
+          end
+          assert_raises(AiWorkspace::Errors::BudgetExceeded) { signed_call(service, **args) }
+        end
+      end
+    end
+    assert_equal before, Message.count
+    assert_equal 2, AiUsageReservation.count
+  end
+
+  test "default durable ledger settles zero when signed review expires after reservation" do
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    service = AiWorkspace::ContextTaskGeneration.new(ledger: ledger,
+      provider_factory: ->(_key) { flunk "Provider must not be constructed" })
+    args = { actor: @alice, room: @room, request_id: SecureRandom.uuid, confirmed: "1", kind: "client_brief" }
+    original = ledger.method(:reserve!)
+    test_case = self
+    ledger.define_singleton_method(:reserve!) do |**options|
+      reservation = original.call(**options)
+      test_case.travel 11.minutes
+      reservation
+    end
+    AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { signed_call(service, **args) }
+    end
+    row = AiUsageReservation.sole
+    assert_equal "settled", row.state
+    assert_equal 0, row.actual_ticks
+    assert_equal 0, row.allocated_ticks
+  ensure
+    travel_back
+  end
+
+  test "legacy provider remains blocked in production even with enabled flag" do
+    service = AiWorkspace::ContextTaskGeneration.new(provider_factory: ->(_key) { flunk "Provider must not be constructed" })
+    AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
+          service.call(actor: @alice, room: @room, request_id: SecureRandom.uuid, confirmed: "1", kind: "client_brief")
+        end
+      end
+    end
+    assert_equal 0, AiUsageReservation.count
+  end
 end

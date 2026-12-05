@@ -8,11 +8,14 @@ module AiWorkspace
     Result = Struct.new(:text, :model, :cost_ticks, :source_ids, :omitted, :room_instruction_revision, :evidence_review, keyword_init: true)
 
     def self.enabled?
-      ManualDraftGeneration.enabled? && ENV["XAI_CONTEXT_REPLIES_ENABLED"] == "1" &&
-        RoomContextAccess.available?
+      Rails.env.development? && ManualDraftGeneration.enabled? &&
+        ENV["XAI_CONTEXT_REPLIES_ENABLED"] == "1" && RoomContextAccess.available? &&
+        AiUsageReservation.table_exists?
+    rescue ActiveRecord::StatementInvalid, ActiveRecord::NoDatabaseError
+      false
     end
 
-    def initialize(builder: nil, access: RoomContextAccess.new, ledger: LocalBudgetLedger.new,
+    def initialize(builder: nil, access: RoomContextAccess.new, ledger: PostgresUsageLedger.new,
       provider_factory: ->(key) { Providers::XaiResponses.new(api_key: key) })
       @access = access
       @builder = builder || ReplyContextBuilder.new(access: access)
@@ -37,6 +40,10 @@ module AiWorkspace
       source_token: nil, selected_ids: nil, include_room_instructions: nil,
       prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "Contextual AI is disabled." unless self.class.enabled?
+      # Legacy paid actions remain development-only, unlike Draft/Answer pilot.
+      raise Errors::ProviderUnavailable unless Rails.env.development? || Rails.env.test?
+      durable = @ledger.is_a?(PostgresUsageLedger)
+      raise Errors::BudgetExceeded, "Durable budget required." unless durable || Rails.env.test?
       raise Errors::ConsentRequired, "Confirm this one external request." unless confirmed == "1"
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
       note = ContextReplyPromptV1.validate_hint!(hint)
@@ -51,8 +58,7 @@ module AiWorkspace
         room_instruction: instruction, access: @access) # no charge if stale
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
       # Require the exact signed transport, not just a source-selection proof.
-      # This also covers non-HTTP callers. Keep the old ledger until its
-      # historical reservations have an explicit cutover policy.
+      # This also covers non-HTTP callers. Production remains disabled.
       verify_review = lambda do
         PreparedSpendReview.verify_legacy_context!(token: prepared_review_token,
           actor: actor, room: room, request_id: request_id, personal_revision: personal_revision,
@@ -64,7 +70,14 @@ module AiWorkspace
           reviewed.grant_fingerprint == initial_revision
         raise Errors::InvalidSelection, "Prepared context changed."
       end
-      reservation = @ledger.reserve!(actor_id: actor.id, request_id: request_id)
+      reservation = if durable
+        @ledger.reserve!(actor: actor, room: room, request_id: request_id,
+          purpose: "reply_proposal")
+      else
+        # Historical file-ledger fixtures remain available only in tests.
+        @ledger.reserve!(actor_id: actor.id, request_id: request_id)
+      end
+      provider_started = false
 
       # Re-read membership and grants immediately before external dispatch.
       begin
@@ -92,7 +105,9 @@ module AiWorkspace
         @ledger.settle!(reservation: reservation, cost_ticks: 0)
         raise
       end
-      output = @provider_factory.call(ENV.fetch("XAI_API_KEY")).generate_reply!(bundle, **options)
+      provider = @provider_factory.call(ENV.fetch("XAI_API_KEY"))
+      provider_started = true
+      output = provider.generate_reply!(bundle, **options)
       # Account for completed inference even when access changes mid-flight.
       @ledger.settle!(reservation: reservation, cost_ticks: output.cost_in_usd_ticks)
       room.reload
@@ -125,9 +140,21 @@ module AiWorkspace
         source_ids: bundle.source_ids, omitted: bundle.omitted,
         room_instruction_revision: fresh_instruction&.revision_number,
         evidence_review: evidence_review).freeze
-    rescue Providers::XaiResponses::ProviderUnavailable
-      # Provider billing may have happened, so the $0.10 reservation remains.
+    rescue Providers::XaiResponses::ProviderUnavailable => error
+      # Only explicit transport proof that no request was sent permits zero.
+      if durable && reservation && error.request_not_sent? &&
+          AiUsageReservation.where(id: reservation.id).pick(:state) == "reserved"
+        @ledger.settle!(reservation: reservation, cost_ticks: 0)
+      end
       raise Errors::ProviderUnavailable, "AI generation unavailable."
+    ensure
+      if durable && reservation && AiUsageReservation.where(id: reservation.id).pick(:state) == "reserved"
+        if provider_started
+          @ledger.mark_uncertain!(reservation: reservation)
+        else
+          @ledger.settle!(reservation: reservation, cost_ticks: 0)
+        end
+      end
     end
   end
 end
