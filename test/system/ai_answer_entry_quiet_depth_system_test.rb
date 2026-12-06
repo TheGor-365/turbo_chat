@@ -487,6 +487,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector "[data-ai-context-studio-target='conversationToggle'][aria-expanded='false']"
     assert_no_selector ".sd-ai-context-message__switch"
     assert_selector "#sd-ai-context-conversation-panel[inert]", visible: :all
+    assert_equal "0", page.evaluate_script(<<~JS)
+      getComputedStyle(document.querySelector(".sd-ai-context-studio__conversation")).flexShrink
+    JS
     open_message_selection
     assert_selector ".sd-ai-context-studio__stats .sd-ai-context-stat",
       count: 4, wait: 10
