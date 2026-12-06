@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 
 // Management and explicit mode-specific selection. Only the canonical free Preview
 // can validate selected IDs/versions; never generate or Send from here.
@@ -70,6 +71,7 @@ export default class extends Controller {
   }
 
   reset(preserve) {
+    this.confirmAbort?.abort()
     if (preserve) this.remember()
     else this.pending = null
     ++this.serial
@@ -154,9 +156,24 @@ export default class extends Controller {
     node.style.height = next + "px"
   }
 
-  cancel() {
+  async confirmAction(title, message, danger = false) {
+    if (!this.opened || this.busy || this.confirmAbort) return false
+    const serial = this.serial
+    const abort = new AbortController()
+    this.confirmAbort = abort
+    try {
+      const accepted = await requestConfirmation({title, message, action: title, danger, signal: abort.signal})
+      return accepted && this.opened && !this.busy && this.serial === serial && !abort.signal.aborted
+    } finally {
+      if (this.confirmAbort === abort) this.confirmAbort = null
+    }
+  }
+
+  async cancel() {
     if (this.busy) return
-    if (this.pending?.text.trim() && !window.confirm(this.copyValue.confirmDiscard)) return
+    const pending = this.pending
+    if (pending?.text.trim() && !await this.confirmAction(this.copyValue.cancel, this.copyValue.confirmDiscard)) return
+    if (this.pending !== pending || !this.opened) return
     this.pending = null
     this.showEditor()
     this.addTarget.focus()
@@ -351,8 +368,9 @@ export default class extends Controller {
           actions.append(this.action(this.copyValue.revoke, () => this.mutate("POST", row.id + "/revoke",
             { expected_revision: row.revision })))
         } else {
-          const share = this.action(this.copyValue.share, () => {
-            if (window.confirm(this.copyValue.confirmShare)) {
+          const share = this.action(this.copyValue.share, async () => {
+            if (await this.confirmAction(this.copyValue.share, this.copyValue.confirmShare) &&
+                this.items.includes(row)) {
               void this.mutate("POST", row.id + "/share", { expected_revision: row.revision, confirmed: true })
             }
           })
@@ -365,8 +383,9 @@ export default class extends Controller {
           }
           actions.append(share)
         }
-        const remove = this.action(this.copyValue.remove, () => {
-          if (window.confirm(this.copyValue.confirmDelete)) {
+        const remove = this.action(this.copyValue.remove, async () => {
+          if (await this.confirmAction(this.copyValue.remove, this.copyValue.confirmDelete, true) &&
+              this.items.includes(row)) {
             void this.mutate("DELETE", String(row.id), { expected_revision: row.revision })
           }
         })

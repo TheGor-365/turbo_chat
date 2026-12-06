@@ -69,6 +69,15 @@ class SignalDeckC1ContractTest < ActiveSupport::TestCase
     assert_equal ["%{count}", "{id}"], placeholders("M{id} · %{count}")
   end
 
+  test "Knowledge uses the shared application confirmation instead of browser popups" do
+    source = File.read(ROOT.join("app/javascript/controllers/ai_knowledge_manager_controller.js"))
+    assert_no_match(/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/, source)
+    assert_match(/requestConfirmation/, source)
+    partial = File.read(ROOT.join("app/views/layouts/_confirmation_dialog.html.erb"))
+    assert_match(/aria-labelledby/, partial)
+    assert_match(/aria-describedby/, partial)
+  end
+
   private
 
   def placeholders(value)

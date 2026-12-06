@@ -117,3 +117,25 @@
 @media (prefers-reduced-motion: reduce) {
   .sd-ui-error-dialog::backdrop { backdrop-filter: none; }
 }
+
+/* Shared confirmation: reuse the existing Signal Deck dialog/card primitive. */
+.sd-app .sd-confirm-dialog {border-radius:var(--sd-radius-modal);}
+.sd-app .sd-confirm-dialog::backdrop {background:var(--sd-scrim);}
+.sd-app .sd-confirm-dialog .sd-ui-error-card {
+  padding:var(--sd-space-6);border:0;border-radius:var(--sd-radius-modal);
+}
+.sd-app .sd-confirm-dialog .sd-ui-error-card__symbol {margin-bottom:var(--sd-space-3);}
+.sd-app .sd-confirm-dialog h2 {font-size:20px;line-height:1.3;margin-bottom:var(--sd-space-2);}
+.sd-app .sd-confirm-dialog p {white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:var(--sd-space-4);}
+.sd-app .sd-confirm-dialog .sd-ui-error-card__actions {justify-content:flex-end;gap:var(--sd-space-2);}
+.sd-app .sd-confirm-dialog [data-confirm-danger="true"] {color:var(--sd-danger);background:var(--sd-surface-3);}
+.sd-app .sd-confirm-dialog[open] {
+  animation:sd-confirm-in var(--sd-duration-base) var(--sd-ease-standard);
+}
+@keyframes sd-confirm-in {
+  from {opacity:0;transform:translateY(8px);}
+  to {opacity:1;transform:none;}
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app .sd-confirm-dialog[open] {animation:none;}
+}

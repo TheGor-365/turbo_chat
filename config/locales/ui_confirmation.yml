@@ -1,0 +1,16 @@
+en:
+  ui:
+    confirmation:
+      cancel: "Cancel"
+ru:
+  ui:
+    confirmation:
+      cancel: "Отмена"
+hy:
+  ui:
+    confirmation:
+      cancel: "Չեղարկել"
+es:
+  ui:
+    confirmation:
+      cancel: "Cancelar"

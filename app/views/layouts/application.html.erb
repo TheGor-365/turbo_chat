@@ -58,6 +58,8 @@
       </div>
     </dialog>
 
+    <%= render 'layouts/confirmation_dialog' %>
+
     <%# JS-enhanced, same-origin TaskSheet. Existing links remain normal GET fallbacks.
         Never embed in an iframe: the app intentionally sets frame-ancestors 'none'.
         The controller reads rendered HTML and submits existing Rails forms without

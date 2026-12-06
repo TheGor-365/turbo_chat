@@ -1135,7 +1135,12 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         within "[data-knowledge-id='#{own.id}']" do
           assert_selector ".sd-ai-knowledge__state[data-state=private]", text: "Private"
           assert_no_selector "[data-select-knowledge]"
-          accept_confirm { click_button "Share knowledge" }
+          click_button "Share knowledge"
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+          assert_text "Private"
+          assert_no_selector "[data-select-knowledge]"
+          click_button "Share knowledge"
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
           assert_text "Shared for selection", wait: 10
         end
         within "[data-knowledge-id='#{own.id}']" do
@@ -1146,7 +1151,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         within "[data-knowledge-id='#{own.id}']" do
           assert_text edited, wait: 10
           assert_text "Private"
-          accept_confirm { click_button "Share knowledge" }
+          click_button "Share knowledge"
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
           assert_text "Shared for selection", wait: 10
         end
         within "[data-knowledge-id='#{own.id}']" do
@@ -1154,7 +1160,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           assert_text "Private", wait: 10
         end
         within "[data-knowledge-id='#{own.id}']" do
-          accept_confirm { click_button "Delete knowledge" }
+          click_button "Delete knowledge"
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         end
         assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
         assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
@@ -1313,7 +1320,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
 
           Capybara.using_session(:knowledge_author) do
             within "[data-knowledge-id='#{knowledge.id}']" do
-              accept_confirm { click_button "Share knowledge" }
+              click_button "Share knowledge"
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
               assert_text "Shared for selection", wait: 15
             end
           end
