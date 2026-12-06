@@ -1132,37 +1132,29 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         click_button "Save knowledge"
         assert_selector ".sd-ai-knowledge__entry", text: original, wait: 10
         own = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: original)
-        within "[data-knowledge-id='#{own.id}']" do
-          assert_selector ".sd-ai-knowledge__state[data-state=private]", text: "Private"
-          assert_no_selector "[data-select-knowledge]"
-          click_button "Share knowledge"
-          page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
-          assert_text "Private"
-          assert_no_selector "[data-select-knowledge]"
-          click_button "Share knowledge"
-          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
-          assert_text "Shared for selection", wait: 10
-        end
-        within "[data-knowledge-id='#{own.id}']" do
-          click_button "Edit knowledge"
-        end
+        row = "[data-knowledge-id='#{own.id}']"
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
+        assert_no_selector "#{row} [data-select-knowledge]"
+        find(row).click_button "Share knowledge"
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
+        assert_no_selector "#{row} [data-select-knowledge]"
+        assert_nil own.reload.shared_membership_id
+        find(row).click_button "Share knowledge"
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 10
+        find(row).click_button "Edit knowledge"
         fill_in "Edit knowledge text", with: edited
         click_button "Save knowledge"
-        within "[data-knowledge-id='#{own.id}']" do
-          assert_text edited, wait: 10
-          assert_text "Private"
-          click_button "Share knowledge"
-          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
-          assert_text "Shared for selection", wait: 10
-        end
-        within "[data-knowledge-id='#{own.id}']" do
-          click_button "Revoke sharing"
-          assert_text "Private", wait: 10
-        end
-        within "[data-knowledge-id='#{own.id}']" do
-          click_button "Delete knowledge"
-          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
-        end
+        assert_selector row, text: edited, wait: 10
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
+        find(row).click_button "Share knowledge"
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 10
+        find(row).click_button "Revoke sharing"
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private", wait: 10
+        find(row).click_button "Delete knowledge"
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
         assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
         assert_not AiKnowledgeAsset.exists?(own.id)
@@ -1319,11 +1311,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
 
           Capybara.using_session(:knowledge_author) do
-            within "[data-knowledge-id='#{knowledge.id}']" do
-              click_button "Share knowledge"
-          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
-              assert_text "Shared for selection", wait: 15
-            end
+            row = "[data-knowledge-id='#{knowledge.id}']"
+            find(row).click_button "Share knowledge"
+            page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+            assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 15
           end
           # Revalidate the new version through the same explicit picker, not
           # an automatically re-armed review or a locally synthesized event.

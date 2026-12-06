@@ -87,7 +87,7 @@
   color: var(--sd-muted);
   font-size: 11px;
 }
-.sd-ui-error-dialog {
+:is(.sd-ui-error-dialog,.sd-confirm-dialog) {
   position: fixed;
   inset: 0;
   margin: auto;
@@ -102,11 +102,11 @@
   box-shadow: none;
   color: var(--sd-text);
 }
-.sd-ui-error-dialog::backdrop {
+:is(.sd-ui-error-dialog,.sd-confirm-dialog)::backdrop {
   background: rgb(4 10 21 / .70);
   backdrop-filter: blur(5px);
 }
-.sd-app .sd-ui-error-dialog .sd-ui-error-card {
+.sd-app :is(.sd-ui-error-dialog,.sd-confirm-dialog) .sd-ui-error-card {
   width: 100%;
   box-shadow: none;
 }
@@ -115,7 +115,7 @@
   .sd-app .sd-ui-error-card__actions > * { width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .sd-ui-error-dialog::backdrop { backdrop-filter: none; }
+  :is(.sd-ui-error-dialog,.sd-confirm-dialog)::backdrop { backdrop-filter: none; }
 }
 
 /* Shared confirmation: reuse the existing Signal Deck dialog/card primitive. */
