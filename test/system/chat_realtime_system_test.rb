@@ -1035,8 +1035,22 @@ class ChatRealtimeSystemTest < ApplicationSystemTestCase
 
     within "#message_#{message.id}" do
       click_button "Message actions"
-      accept_confirm { click_button "Delete" }
+      click_button "Delete"
     end
+    page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+    assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+    assert_selector "#message_#{message.id}", text: edited
+    assert Message.exists?(message.id)
+    Capybara.using_session(:bob) do
+      assert_selector "#message_#{message.id}", text: edited
+    end
+    # The tray can close while the shared top-layer dialog is active.
+    # Reopen only if required, then explicitly confirm the same deletion.
+    within "#message_#{message.id}" do
+      click_button "Message actions" unless has_button?("Delete", wait: 0)
+      click_button "Delete"
+    end
+    page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
     assert_no_selector "#message_#{message.id}", wait: 15
     Capybara.using_session(:bob) do
       assert_no_selector "#message_#{message.id}", wait: 15
