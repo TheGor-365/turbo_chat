@@ -183,3 +183,75 @@ Close authenticated local tabs before updating. Guard clean exact old detached Q
 
 **Partial owner execution — do not rerun completed steps:** Owner terminal 2026-12-06: preflight and fetch PASS; pre-update clone snapshot messages=51, settled 12 allocated=actual 185715000 ticks, uncertain 2 allocated 2000000000 actual NULL, K1 id=1 lock_version=5 shared=true (1|5|t). Exact detached checkout eb4a0886 PASS; JS build 0.17s and CSS build 2.51s PASS. Output reaches RESTART QA WEB, then Bash syntax error near fi (copied curl condition ends in escaped semicolon up\; then). Restart completion not independently evidenced; final health, source cleanliness, container identities and post-update aggregate comparison NOT_RUN. Do not repeat fetch/checkout/build, migration or blind restart. Prior before/legacy shell variables lost when subshell exited; compare current read-only DB aggregates and K1 with printed baseline, verify current legacy readiness summary against last verified aggregate; exact pre/post legacy hash equality cannot be reconstructed from printed evidence. No paid/provider/Send/production action.
 **Recovery verification CLOSED:** see owner evidence above. Open fresh authenticated room 5 on verified local eb4a0886; hard reload, open AI context → AI Answer scope. Verify Conversation collapsed by default, expand and collapse with manual selection preserved; inspect lower edge after Knowledge (no blank card). Next explicit existing K1 Version 5 Select for Answer → Apply Answer knowledge → free Plan exact M43/M52, reply target M52, K1 Version 5, Prepared locally/no provider/cost/Send. Renew retained Answer receipt only if expired; if selection missing inspect before broadening. Do not recreate/re-share/edit K1 just to prove persistence. Peer withdrawal, same-session stale applied regression, autosize/cancel and A4–A6 remain pending; contextual flag off and paid gate BLOCKED.
+
+
+## 2026-12-06 — ACTIVE combined bounded QA delta (owner-run; historical full activation CLOSED)
+ACTIVE A3/A4 combined bounded activation: exact green runtime 0bc9c9ef00ded32527bfc96eacb5133c28a6773b (6/6); original clean detached eb4a0886e1aadad0613f8bc08d99a8ab522e3ae1, existing QA web/DB/Redis, K1 V6 Private. Use the new combined-delta section of C1_LOCAL_ACTIVATION.md, not historical full activation. Verify allowlisted diff, build JS/CSS with provider disabled in build process, restart same QA web only, compare read-only aggregates and legacy checksum, /up and clean exact HEAD. Owner terminal result pending. Then changed-flow UI acceptance (profile/Apply, History, safe visibility recovery, Knowledge mutation), capacity UX, autosize/cancel, A4–A6. No migrations, container recreation, flags, provider, Send or production. Paid gate remains BLOCKED.
+Exact diff 17 commits / 19 paths; CI evidence in CURRENT/LIVE_STATUS. Close local QA tabs before running. This block is not yet executed; requires owner terminal evidence. Snapshot is aggregate plus K1 metadata, not a full database identity proof. Build flags are process-scoped only; no persistent settings change. On any failure report output; do not repeat partially completed stages or auto-rollback. Run once:
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP: activation guard/build failed at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=eb4a0886e1aadad0613f8bc08d99a8ab522e3ae1
+candidate=0bc9c9ef00ded32527bfc96eacb5133c28a6773b
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+if git symbolic-ref -q HEAD >/dev/null; then echo 'STOP: expected detached QA'; exit 1; fi
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+while IFS= read -r path; do
+  case "$path" in app/assets/stylesheets/*|app/javascript/*|app/views/*|test/*|docs/*) ;; *) echo "STOP: unexpected delta $path"; exit 1;; esac
+done < <(git diff --name-only "$old" "$candidate")
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 51 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f')
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+test "${#legacy_before}" -eq 64
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build && yarn build:css'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+for i in $(seq 1 30); do
+  if curl -fsS --max-time 3 -o /dev/null http://127.0.0.1:3001/up; then break; fi
+  sleep 2
+done
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+test "$after" = "$before"
+test "$(legacy_hash)" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+printf '%s\n' "$after"
+echo QA_LEGACY_CHECKSUM_UNCHANGED
+echo COMBINED_QA_ACTIVATION_PASS
+BASH
+```
+
+Expected marker COMBINED_QA_ACTIVATION_PASS. No new migrations or full activation; changed-flow browser acceptance remains open.
