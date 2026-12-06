@@ -580,6 +580,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       body: "Second authorized request with a different target")
     open_room
     open_context_via_workspace
+    assert_selector "#sd-ai-context-saved-library[hidden]", visible: :hidden
+    assert_selector ".sd-ai-context-studio__library-shortcut[aria-expanded='false']"
     refs = all(".sd-ai-context-message__ref", minimum: 2, wait: 10).map(&:text)
     # These two messages share one author; participant order is stable
     # per room but need not equal a fixed fixture ID.
@@ -630,6 +632,12 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     find(".sd-ai-context-studio__library-shortcut").click
     assert_selector ".sd-ai-context-studio__saved[data-open='true']"
     # Contents are expanded but may be below the modal scroll viewport.
+    assert_selector ".sd-ai-context-saved__entry", count: 2, visible: :all
+    find("#sd-ai-context-saved-library [data-ai-context-studio-target='savedToggle']").click
+    assert_selector "#sd-ai-context-saved-library[hidden]", visible: :hidden
+    assert_selector ".sd-ai-context-studio__library-shortcut[data-count='2'][aria-expanded='false']"
+    find(".sd-ai-context-studio__library-shortcut").click
+    assert_selector "#sd-ai-context-saved-library:not([hidden])[data-open='true']"
     assert_selector ".sd-ai-context-saved__entry", count: 2, visible: :all
     assert_equal 0, AiUsageReservation.count
     assert_equal 2, @room.messages.count

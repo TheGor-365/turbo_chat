@@ -1709,6 +1709,7 @@
               <strong class="sd-ai-context-studio__eyebrow"><%= sd_icon("shield-check", size: 16) %> <%= t("ui.ai_context_studio.effectiveBoard") %></strong>
               <button type="button" class="sd-ai-context-studio__library-shortcut"
                       data-ai-context-studio-target="libraryShortcut"
+                      aria-controls="sd-ai-context-saved-library" aria-expanded="false"
                       data-action="click->ai-context-studio#showSaved">
                 <%= sd_icon("file-text", size: 15) %> <%= t("ui.ai_context_studio.saved") %>
               </button>
@@ -1858,16 +1859,16 @@
 
           <%= render "layouts/ai_knowledge_manager", room: @single_room %>
 
-          <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-studio__library" data-open="false">
+          <section id="sd-ai-context-saved-library" class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-studio__library" data-open="false" hidden>
             <button type="button" class="sd-ai-context-studio__accordion-toggle"
-                    aria-expanded="false" data-ai-context-studio-target="savedToggle"
+                    aria-expanded="false" aria-controls="sd-ai-context-saved-panel" data-ai-context-studio-target="savedToggle"
                     data-action="click->ai-context-studio#toggleSaved">
               <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_context_studio.saved") %>
                 <strong data-ai-context-studio-target="savedCount" class="sd-ai-context-studio__saved-count">0</strong>
               </span>
               <%= sd_icon("chevron-down", size: 16) %>
             </button>
-            <div class="sd-ai-context-studio__reveal" data-ai-context-studio-target="savedPanel">
+            <div id="sd-ai-context-saved-panel" class="sd-ai-context-studio__reveal" data-ai-context-studio-target="savedPanel" inert>
               <div class="sd-ai-context-studio__reveal-inner">
                 <div data-ai-context-studio-target="saved" class="sd-ai-context-saved__items"></div>
                 <div class="sd-ai-context-studio__save-row">

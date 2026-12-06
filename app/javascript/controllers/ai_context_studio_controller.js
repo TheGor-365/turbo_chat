@@ -210,6 +210,7 @@ export default class extends Controller {
   }
 
   closed() {
+    this.setSavedOpen(false)
     this.resetInstruction()
     this.resetSummary()
     ++this.serial
@@ -867,8 +868,8 @@ export default class extends Controller {
   toggleSaved() {
     const section = this.savedToggleTarget.closest(".sd-ai-context-studio__saved")
     const opening = section.dataset.open !== "true"
-    section.dataset.open = String(opening)
-    this.savedToggleTarget.setAttribute("aria-expanded", String(opening))
+    this.setSavedOpen(opening)
+    if (!opening) this.libraryShortcutTarget.focus({preventScroll: true})
   }
 
   automaticName(scope, cfg) {
@@ -1031,9 +1032,16 @@ export default class extends Controller {
   }
 
   openSaved() {
+    this.setSavedOpen(true)
+  }
+
+  setSavedOpen(open) {
     const section = this.savedToggleTarget.closest(".sd-ai-context-studio__saved")
-    section.dataset.open = "true"
-    this.savedToggleTarget.setAttribute("aria-expanded", "true")
+    section.hidden = !open
+    section.dataset.open = String(open)
+    this.savedPanelTarget.inert = !open
+    this.savedToggleTarget.setAttribute("aria-expanded", String(open))
+    this.libraryShortcutTarget.setAttribute("aria-expanded", String(open))
   }
 
   loadSet(row) {

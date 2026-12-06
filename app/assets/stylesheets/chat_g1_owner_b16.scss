@@ -82,6 +82,7 @@
 }
 /* Only the collapsed My Sets library is reached via its board shortcut.
    Other disclosures reuse __saved for presentation, not visibility. */
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__library[hidden],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__library[data-open="false"],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__more[hidden],
 .sd-app #sd-ai-context-studio .sd-ai-context-studio__reply-target:empty {

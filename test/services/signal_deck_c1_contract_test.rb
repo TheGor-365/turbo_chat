@@ -78,6 +78,22 @@ class SignalDeckC1ContractTest < ActiveSupport::TestCase
     assert_match(/aria-describedby/, partial)
   end
 
+  test "application source cannot call native browser popup APIs or use legacy confirmation attributes" do
+    js = Dir.glob(ROOT.join("app/javascript/**/*.js").to_s)
+    templates = Dir.glob(ROOT.join("app/views/**/*.{erb,html,haml,slim}").to_s)
+    violations = (js + templates).flat_map do |path|
+      File.readlines(path).each_with_index.filter_map do |line, index|
+        direct = line.match?(/\b(?:alert|confirm|prompt)\s*\(/) ||
+          line.match?(/\b(?:window|globalThis|self)\s*\[\s*["'](?:alert|confirm|prompt)["']\s*\]/)
+        legacy = line.match?(/\bdata-confirm\s*=/)
+        "#{path.delete_prefix(ROOT.to_s + '/')}:#{index + 1}" if direct || legacy
+      end
+    end
+    assert_empty violations, "Use the shared Signal Deck confirmation or existing error surface"
+    entry = File.read(ROOT.join("app/javascript/application.js"))
+    assert_match(/Turbo\.config\.forms\.confirm\s*=\s*message\s*=>\s*requestConfirmation/, entry)
+  end
+
   private
 
   def placeholders(value)
