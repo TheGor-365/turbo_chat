@@ -794,3 +794,19 @@
 @media(prefers-reduced-motion:reduce) {
   .sd-app :is(.sd-ai-context-studio__apply,.sd-ai-knowledge__apply)[data-apply-feedback="success"] {transition:none;}
 }
+
+/* Local-only save acknowledgement: not the server-confirmed Apply state. */
+.sd-app .sd-ai-context-local-save {
+  display:inline-flex;align-items:center;gap:var(--sd-space-2);
+  max-width:100%;color:var(--sd-text-secondary);
+  font-weight:600;overflow-wrap:anywhere;
+  animation:sd-context-local-save-in var(--sd-duration-base) var(--sd-ease-standard) both;
+}
+.sd-app .sd-ai-context-local-save .sd-icon {flex:none;color:var(--sd-success);}
+@keyframes sd-context-local-save-in {
+  from {opacity:0;transform:translateY(4px);}
+  to {opacity:1;transform:translateY(0);}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-context-local-save {animation:none;}
+}

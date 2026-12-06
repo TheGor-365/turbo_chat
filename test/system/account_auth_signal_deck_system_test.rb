@@ -82,7 +82,10 @@ class AccountAuthSignalDeckSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-account-ai-actions button.sd-account-secondary[type=submit] .sd-icon"
     assert_no_selector "#user_email[autofocus]", visible: :all
     assert_operator page.evaluate_script("parseFloat(getComputedStyle(document.querySelector('.sd-account-form > .sd-settings-section')).paddingTop)"), :>=, 16
-    assert_equal "flex-end", page.evaluate_script("getComputedStyle(document.querySelector('.sd-account-save')).justifyContent")
+    assert_operator page.evaluate_script(<<~JS), :<=, 2
+      Math.abs(document.querySelector(".sd-account-save").getBoundingClientRect().right -
+        document.querySelector(".sd-account-save button[type=submit]").getBoundingClientRect().right)
+    JS
     assert_operator page.evaluate_script("parseFloat(getComputedStyle(document.querySelector('.sd-account-save')).paddingBottom)"), :>=, 24
     assert_selector "input#user_current_password[autocomplete='current-password']"
     assert_selector "label[for=user_avatar]", text: "Choose photo"

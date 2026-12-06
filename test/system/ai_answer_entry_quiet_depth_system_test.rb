@@ -647,8 +647,11 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     find(".sd-ai-context-studio__scope[data-scope='shared']").click
     find(".sd-ai-context-message__solo[data-id='#{newer.id}']").click
     click_button "Apply selection"
-    assert_selector "[data-ai-context-studio-target='notice']",
-      text: "Autosaved in this browser", wait: 10
+    assert_selector "[data-ai-context-studio-target='notice'] .sd-ai-context-local-save",
+      text: "Saved locally · not applied", wait: 10
+    assert_selector ".sd-ai-context-local-save .sd-icon"
+    assert_no_selector ".sd-ai-context-studio__apply[data-apply-feedback='success']", visible: :all
+    assert_selector ".sd-ai-context-board__row[data-mode='answer'] .sd-ai-context-board__state", text: "Applied"
     assert_selector ".sd-ai-context-studio__library-shortcut[data-count='2']"
     assert_equal "2", page.evaluate_script(
       "document.querySelector('.sd-ai-context-studio__saved-count').textContent")

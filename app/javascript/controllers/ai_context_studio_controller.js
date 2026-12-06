@@ -60,6 +60,7 @@ export default class extends Controller {
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
     this.onContextChanged = event => {
+      this.clearLocalSaveNotice()
       clearApplyFeedback(this.applyTarget)
       this.appliedAnswer = null
       this.appliedBeautify = null
@@ -81,6 +82,7 @@ export default class extends Controller {
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
     this.onSummaryCache = () => {
+      this.clearLocalSaveNotice()
       this.setConversationOpen(false)
       this.setSavedOpen(false)
       this.resetSummary()
@@ -94,6 +96,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    this.clearLocalSaveNotice()
     if (this.hasApplyTarget) clearApplyFeedback(this.applyTarget)
     document.removeEventListener("pointerdown", this.onOutsidePointer)
     document.removeEventListener("keydown", this.onEscape)
@@ -220,6 +223,7 @@ export default class extends Controller {
   }
 
   closed() {
+    this.clearLocalSaveNotice()
     clearApplyFeedback(this.applyTarget)
     this.setConversationOpen(false)
     this.setSavedOpen(false)
@@ -936,6 +940,7 @@ export default class extends Controller {
   }
 
   render() {
+    this.clearLocalSaveNotice()
     clearApplyFeedback(this.applyTarget)
     if (!this.hasDialogTarget) return
     const cfg = this.current()
@@ -1051,13 +1056,27 @@ export default class extends Controller {
         {dateStyle: "short", timeStyle: "short"})
   }
 
+  clearLocalSaveNotice() {
+    if (this.hasNoticeTarget && this.noticeTarget.querySelector(".sd-ai-context-local-save")) {
+      this.noticeTarget.textContent = ""
+    }
+  }
+
+  showLocalSaveNotice(label) {
+    const chip = this.el("span", "sd-ai-context-local-save")
+    const icon = this.applyTarget.querySelector(".sd-icon")?.cloneNode(true)
+    if (icon) chip.append(icon)
+    chip.append(document.createTextNode(label))
+    this.noticeTarget.replaceChildren(chip)
+  }
+
   saveSet() {
     if (!this.captureSet({automatic: false, applied: false})) {
       this.noticeTarget.textContent = this.copyValue.storageFailed
       return
     }
     this.nameTarget.value = ""
-    this.noticeTarget.textContent = this.copyValue.localSaved
+    this.showLocalSaveNotice(this.copyValue.localSaved)
   }
 
   openSaved() {
@@ -1257,6 +1276,7 @@ export default class extends Controller {
 
   async apply() {
     if (this.applying || this.loading || !this.snapshot) return
+    this.clearLocalSaveNotice()
     clearApplyFeedback(this.applyTarget)
     const cfg = JSON.parse(JSON.stringify(this.current()))
     const scope = this.activeScope
@@ -1280,9 +1300,9 @@ export default class extends Controller {
     if (target !== "answer") {
       const stored = this.captureSet({automatic: true, applied: false})
       this.openSaved()
-      this.noticeTarget.textContent = stored ?
-        this.copyValue.savedButNotWired : this.copyValue.storageFailed
       this.render()
+      if (stored) this.showLocalSaveNotice(this.copyValue.savedButNotWired)
+      else this.noticeTarget.textContent = this.copyValue.storageFailed
       return
     }
     const answer = this.answer()
