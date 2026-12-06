@@ -23,6 +23,7 @@ en:
       custom: "Manual selection"
       presets: "Quick presets"
       filters: "Find messages"
+      conversationTitle: "Message selection"
       searchHint: "Search and date controls filter the view; they do not change selection automatically."
       scopeLabel: "Apply to"
       modeAnswer: "AI Answer"

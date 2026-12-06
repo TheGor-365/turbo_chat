@@ -734,3 +734,15 @@
 .sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"]:not(:disabled):hover {
   background:color-mix(in srgb,var(--sd-ai) 24%,var(--sd-surface));
 }
+
+/* V2.2: reuse the existing disclosure motion and keep the selection summary
+   readable at narrow widths. No second message list or scroll region. */
+.sd-app .sd-ai-context-studio__conversation .sd-ai-context-studio__conversation-heading {
+  flex-wrap:wrap;min-width:0;gap:var(--sd-space-2);
+}
+.sd-app .sd-ai-context-studio__conversation-count {
+  color:var(--sd-text-secondary);font-weight:500;font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.sd-app .sd-ai-context-studio__conversation-count strong {color:var(--sd-text);}
+.sd-app .sd-ai-context-studio__conversation .sd-ai-context-studio__accordion-toggle > .sd-icon {flex:none;}

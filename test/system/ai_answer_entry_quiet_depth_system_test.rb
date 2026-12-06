@@ -51,6 +51,11 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector "#sd-ai-context-studio[open]", wait: 10
   end
 
+  def open_message_selection
+    find("[data-ai-context-studio-target='conversationToggle']").click
+    assert_selector "#sd-ai-context-conversation-panel:not([inert])"
+  end
+
   def prepare_answer_from_entry
     find(".composer-controls .sd-ai-answer-entry").click
     assert_selector ".sd-ai-effective-plan:not([hidden])", wait: 10
@@ -293,6 +298,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
 
       fill_in "chat-text", with: original
       open_context_via_workspace
+      open_message_selection
       assert_selector ".sd-ai-context-message__switch", wait: 10
       assert_selector "[data-ai-context-studio-target='instructionPanel'][inert]", visible: :all
       geometry = page.evaluate_script(<<~JS)
@@ -322,6 +328,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         "document.querySelector('#sd-ai-context-studio').contains(document.activeElement)")
       assert_field "chat-text", with: original
       open_context_via_workspace
+      open_message_selection
       assert_selector ".sd-ai-context-message__switch", wait: 10
       find(".sd-ai-context-studio__close").click
       assert_no_selector "#sd-ai-context-studio[open]", visible: :all
@@ -477,6 +484,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     JS
     assert_equal 5, columns.length
     assert_operator columns.max - columns.min, :<=, 1, columns.inspect
+    assert_selector "[data-ai-context-studio-target='conversationToggle'][aria-expanded='false']"
+    assert_no_selector ".sd-ai-context-message__switch"
+    assert_selector "#sd-ai-context-conversation-panel[inert]", visible: :all
+    open_message_selection
     assert_selector ".sd-ai-context-studio__stats .sd-ai-context-stat",
       count: 4, wait: 10
     assert_equal 0, AiUsageReservation.count
@@ -503,11 +514,19 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
 
     open_context_via_workspace
     assert_selector "#sd-ai-context-studio[open]", wait: 10
+    assert_selector "[data-ai-context-studio-target='conversationToggle'][aria-expanded='false']"
+    open_message_selection
     assert_selector ".sd-ai-context-message__switch[data-id='#{newer.id}']", wait: 10
     assert_selector ".sd-ai-context-message__switch[data-id='#{older.id}']"
     assert_selector ".sd-ai-context-studio__scope[data-scope='shared'][aria-pressed='true']"
     find(".sd-ai-context-message__switch[data-id='#{newer.id}']").click
     assert_selector ".sd-ai-context-message--excluded"
+    find("[data-ai-context-studio-target='conversationToggle']").click
+    assert_selector "#sd-ai-context-conversation-panel[inert]", visible: :all
+    assert_selector "[data-ai-context-studio-target='conversationCount']", text: "1"
+    open_message_selection
+    assert_selector ".sd-ai-context-message__switch[data-id='#{newer.id}'][aria-checked='false']"
+    find("[data-ai-context-studio-target='conversationToggle']").click
     click_button "Apply selection"
     assert_selector "[data-ai-context-studio-target='notice']",
       text: "Applied to AI Answer", wait: 10
@@ -525,6 +544,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     own = @room.messages.create!(user: @alice, body: "We need a clear scope.")
     open_room
     open_context_via_workspace
+    open_message_selection
     assert_selector ".sd-ai-context-message__switch[data-id='#{older.id}']", wait: 10
     assert_selector ".sd-ai-context-message__switch[data-id='#{own.id}']"
     find(".sd-ai-context-message__switch[data-id='#{older.id}']").click
@@ -553,6 +573,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     open_room
     assert_no_difference ["Message.count", "AiUsageReservation.count"] do
       open_context_via_workspace
+      open_message_selection
       assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}']", wait: 10
       assert_no_selector ".sd-ai-context-message__switch[data-id='#{older.id}']"
       find(".sd-ai-context-studio__scope[data-scope='answer']").click
@@ -581,7 +602,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     open_room
     open_context_via_workspace
     assert_selector "#sd-ai-context-saved-library[hidden]", visible: :hidden
+    assert_equal 0, page.evaluate_script("document.getElementById('sd-ai-context-saved-library').getClientRects().length")
+    assert page.evaluate_script("document.querySelector('#sd-ai-context-studio .sd-ai-context-studio__body').lastElementChild.classList.contains('sd-ai-knowledge')")
     assert_selector ".sd-ai-context-studio__library-shortcut[aria-expanded='false']"
+    open_message_selection
     refs = all(".sd-ai-context-message__ref", minimum: 2, wait: 10).map(&:text)
     # These two messages share one author; participant order is stable
     # per room but need not equal a fixed fixture ID.
@@ -635,6 +659,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-context-saved__entry", count: 2, visible: :all
     find("#sd-ai-context-saved-library [data-ai-context-studio-target='savedToggle']").click
     assert_selector "#sd-ai-context-saved-library[hidden]", visible: :hidden
+    assert_equal 0, page.evaluate_script("document.getElementById('sd-ai-context-saved-library').getClientRects().length")
     assert_selector ".sd-ai-context-studio__library-shortcut[data-count='2'][aria-expanded='false']"
     find(".sd-ai-context-studio__library-shortcut").click
     assert_selector "#sd-ai-context-saved-library:not([hidden])[data-open='true']"
@@ -642,7 +667,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
     assert_equal 2, @room.messages.count
 
-    # The saved library is at the bottom of a scrollable modal. Escape is
+    # The saved library is reached from the board in a scrollable modal. Escape is
     # a user-facing close path that works even when the header is out of view.
     page.send_keys(:escape)
     assert_no_selector "#sd-ai-context-studio[open]", visible: :all
@@ -1001,6 +1026,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     newest = @room.messages.order(:id).last
     open_room
     open_context_via_workspace
+    open_message_selection
     assert_selector ".sd-ai-context-message__switch", count: 9, wait: 10
     assert_no_selector "[data-ai-context-studio-target='summaryList'] article"
     within "#sd-ai-context-studio" do
@@ -1055,6 +1081,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
         open_room
         open_context_via_workspace
+        open_message_selection
         assert_selector "[data-ai-context-studio-target='list'] .sd-ai-context-message__switch", minimum: 1, wait: 10
         click_button "History blocks"
         within ".sd-ai-context-summary" do

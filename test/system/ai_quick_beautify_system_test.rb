@@ -809,6 +809,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_no_difference ["Message.count", "AiUsageReservation.count"] do
           find(".sd-g1-workspace-launch", visible: true).click
           find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          find("[data-ai-context-studio-target='conversationToggle']").click
           assert_selector ".sd-ai-context-message__switch[data-id='#{excluded.id}']", wait: 10
           find("[data-scope='beautify']").click
           find(".sd-ai-context-message__switch[data-id='#{excluded.id}']").click
@@ -825,6 +826,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
           find(".sd-g1-workspace-launch", visible: true).click
           find("#sd-mobile-workspace [data-workspace-tab='context']").click
+          find("[data-ai-context-studio-target='conversationToggle']").click
           assert_selector ".sd-ai-context-message__switch[data-id='#{recent.id}']", wait: 10
           find(".sd-ai-context-studio__preset[data-preset='author']").click
           click_button "Apply selection"

@@ -23,6 +23,7 @@ ru:
       custom: "Ручной выбор"
       presets: "Быстрый выбор"
       filters: "Показать сообщения"
+      conversationTitle: "Выбор сообщений"
       searchHint: "Поиск и даты пока фильтруют просмотр, не меняют выбор автоматически."
       scopeLabel: "Куда применяем"
       modeAnswer: "AI Answer"

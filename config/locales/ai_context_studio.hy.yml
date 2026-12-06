@@ -23,6 +23,7 @@ hy:
       custom: "Ձեռքով ընտրել"
       presets: "Արագ ընտրություն"
       filters: "Գտնել հաղորդագրությունները"
+      conversationTitle: "Հաղորդագրությունների ընտրություն"
       searchHint: "Որոնումը և ամսաթվերը միայն զտում են ցուցադրումը։"
       scopeLabel: "Կիրառել"
       modeAnswer: "AI Answer"

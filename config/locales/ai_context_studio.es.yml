@@ -23,6 +23,7 @@ es:
       custom: "Selección manual"
       presets: "Opciones rápidas"
       filters: "Buscar mensajes"
+      conversationTitle: "Selección de mensajes"
       searchHint: "La búsqueda y las fechas filtran la vista, no cambian la selección."
       scopeLabel: "Aplicar a"
       modeAnswer: "AI Answer"

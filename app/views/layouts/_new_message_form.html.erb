@@ -1719,6 +1719,34 @@
             <div class="sd-ai-context-studio__limit"><%= sd_icon("shield-check", size: 15) %><%= t("ui.ai_context_studio.usedCap") %></div>
           </section>
 
+          <div id="sd-ai-context-saved-library" data-open="false" hidden>
+            <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-studio__library" data-open="false">
+            <button type="button" class="sd-ai-context-studio__accordion-toggle"
+                    aria-expanded="false" aria-controls="sd-ai-context-saved-panel" data-ai-context-studio-target="savedToggle"
+                    data-action="click->ai-context-studio#toggleSaved">
+              <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_context_studio.saved") %>
+                <strong data-ai-context-studio-target="savedCount" class="sd-ai-context-studio__saved-count">0</strong>
+              </span>
+              <%= sd_icon("chevron-down", size: 16) %>
+            </button>
+            <div id="sd-ai-context-saved-panel" class="sd-ai-context-studio__reveal" data-ai-context-studio-target="savedPanel" inert>
+              <div class="sd-ai-context-studio__reveal-inner">
+                <div data-ai-context-studio-target="saved" class="sd-ai-context-saved__items"></div>
+                <div class="sd-ai-context-studio__save-row">
+                  <label class="sd-visually-hidden" for="sd-ai-context-set-name"><%= t("ui.ai_context_studio.saveName") %></label>
+                  <input id="sd-ai-context-set-name" type="text" maxlength="80"
+                         data-ai-context-studio-target="name"
+                         placeholder="<%= t("ui.ai_context_studio.saveName") %>">
+                  <button type="button" data-action="click->ai-context-studio#saveSet">
+                    <%= sd_icon("plus", size: 16) %> <%= t("ui.ai_context_studio.saveSet") %>
+                  </button>
+                </div>
+                <p class="sd-ai-context-studio__hint"><%= t("ui.ai_context_studio.localNote") %></p>
+              </div>
+            </div>
+            </section>
+          </div>
+
           <section class="sd-ai-context-studio__section sd-ai-context-studio__card">
             <strong class="sd-ai-context-studio__eyebrow"><%= sd_icon("filter", size: 15) %> <%= t("ui.ai_context_studio.presets") %></strong>
             <div class="sd-ai-context-studio__presets">
@@ -1781,7 +1809,22 @@
 
           </section>
 
-          <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__conversation" aria-label="<%= t("ui.ai_context_studio.filters") %>">
+          <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-studio__conversation"
+                   data-ai-context-studio-target="conversationSection" data-open="false">
+            <button type="button" class="sd-ai-context-studio__accordion-toggle"
+                    aria-expanded="false" aria-controls="sd-ai-context-conversation-panel"
+                    data-ai-context-studio-target="conversationToggle"
+                    data-action="click->ai-context-studio#toggleConversation">
+              <span class="sd-ai-context-studio__conversation-heading">
+                <%= sd_icon("messages", size: 17) %>
+                <span><%= t("ui.ai_context_studio.conversationTitle") %></span>
+                <small class="sd-ai-context-studio__conversation-count"><%= t("ui.ai_context_studio.metricSelected") %>: <strong data-ai-context-studio-target="conversationCount">—</strong></small>
+              </span>
+              <%= sd_icon("chevron-down", size: 16) %>
+            </button>
+            <div id="sd-ai-context-conversation-panel" class="sd-ai-context-studio__reveal"
+                 data-ai-context-studio-target="conversationPanel" inert>
+              <div class="sd-ai-context-studio__reveal-inner">
             <div class="sd-ai-context-studio__stats" data-ai-context-studio-target="metrics" aria-live="polite">
               <% [["messages","eligible","metricEligible"],["search","found","metricFound"],["eye","shown","metricShown"],["check","selected","metricSelected"]].each do |glyph,key,label| %>
                 <div class="sd-ai-context-stat" title="<%= t("ui.ai_context_studio.#{label}") %>">
@@ -1799,6 +1842,8 @@
                     data-action="click->ai-context-studio#loadMore" hidden>
               <%= sd_icon("chevron-down", size: 16) %> <%= t("ui.ai_context_studio.more") %>
             </button>
+              </div>
+            </div>
           </section>
 
           <section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-summary"
@@ -1859,31 +1904,7 @@
 
           <%= render "layouts/ai_knowledge_manager", room: @single_room %>
 
-          <section id="sd-ai-context-saved-library" class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-context-studio__library" data-open="false" hidden>
-            <button type="button" class="sd-ai-context-studio__accordion-toggle"
-                    aria-expanded="false" aria-controls="sd-ai-context-saved-panel" data-ai-context-studio-target="savedToggle"
-                    data-action="click->ai-context-studio#toggleSaved">
-              <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_context_studio.saved") %>
-                <strong data-ai-context-studio-target="savedCount" class="sd-ai-context-studio__saved-count">0</strong>
-              </span>
-              <%= sd_icon("chevron-down", size: 16) %>
-            </button>
-            <div id="sd-ai-context-saved-panel" class="sd-ai-context-studio__reveal" data-ai-context-studio-target="savedPanel" inert>
-              <div class="sd-ai-context-studio__reveal-inner">
-                <div data-ai-context-studio-target="saved" class="sd-ai-context-saved__items"></div>
-                <div class="sd-ai-context-studio__save-row">
-                  <label class="sd-visually-hidden" for="sd-ai-context-set-name"><%= t("ui.ai_context_studio.saveName") %></label>
-                  <input id="sd-ai-context-set-name" type="text" maxlength="80"
-                         data-ai-context-studio-target="name"
-                         placeholder="<%= t("ui.ai_context_studio.saveName") %>">
-                  <button type="button" data-action="click->ai-context-studio#saveSet">
-                    <%= sd_icon("plus", size: 16) %> <%= t("ui.ai_context_studio.saveSet") %>
-                  </button>
-                </div>
-                <p class="sd-ai-context-studio__hint"><%= t("ui.ai_context_studio.localNote") %></p>
-              </div>
-            </div>
-          </section>
+
           
         </div>
 

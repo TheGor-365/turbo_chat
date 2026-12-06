@@ -11,6 +11,7 @@ export default class extends Controller {
     "preset", "notice", "effective", "replyTarget", "board",
     "savedToggle", "savedPanel", "savedCount", "participantLegend",
     "libraryShortcut", "presetAuthor", "presetAuthorWrap",
+    "conversationSection", "conversationToggle", "conversationPanel", "conversationCount",
     "summarySection", "summaryToggle", "summaryPanel", "summaryList",
     "summaryStatus", "summaryPrevious", "summaryNext", "summaryRetry",
     "instructionSection", "instructionToggle", "instructionPanel", "instructionStatus",
@@ -77,7 +78,12 @@ export default class extends Controller {
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
-    this.onSummaryCache = () => { this.resetSummary(); this.resetInstruction() }
+    this.onSummaryCache = () => {
+      this.setConversationOpen(false)
+      this.setSavedOpen(false)
+      this.resetSummary()
+      this.resetInstruction()
+    }
     this.onInstructionSaved = () => this.resetInstruction()
     this.onInstructionVisibility = () => { if (document.hidden) this.resetInstruction() }
     this.element.addEventListener("room-ai-instructions:saved", this.onInstructionSaved)
@@ -187,6 +193,7 @@ export default class extends Controller {
       } catch (_) { /* motion was replaced or canceled */ }
     }
     if (!this.element.isConnected || this.dialogTarget.open) return
+    this.setConversationOpen(false)
     this.positionPanel()
     this.dialogTarget.show()
     this.render()
@@ -210,6 +217,7 @@ export default class extends Controller {
   }
 
   closed() {
+    this.setConversationOpen(false)
     this.setSavedOpen(false)
     this.resetInstruction()
     this.resetSummary()
@@ -497,6 +505,21 @@ export default class extends Controller {
     this.renderInstruction()
     if (!this.instructionApplyTarget.disabled) this.instructionApplyTarget.focus()
     else this.instructionToggleTarget.focus()
+  }
+
+  toggleConversation() {
+    this.setConversationOpen(this.conversationSectionTarget.dataset.open !== "true")
+  }
+
+  setConversationOpen(open) {
+    if (!this.hasConversationSectionTarget) return
+    if (!open && this.dialogTarget.open &&
+        this.conversationPanelTarget.contains(document.activeElement)) {
+      this.conversationToggleTarget.focus({preventScroll: true})
+    }
+    this.conversationSectionTarget.dataset.open = String(open)
+    this.conversationToggleTarget.setAttribute("aria-expanded", String(open))
+    this.conversationPanelTarget.inert = !open
   }
 
   resetSummary() {
@@ -1009,6 +1032,7 @@ export default class extends Controller {
       const target = this.metricsTarget.querySelector('[data-metric="' + name + '"]')
       if (target) target.textContent = String(value)
     }
+    this.conversationCountTarget.textContent = String(values.selected)
     this.renderParticipantLegend()
     this.moreTarget.hidden = !this.snapshot?.has_more
     this.applyTarget.disabled = !this.snapshot || this.loading || this.applying
@@ -1037,7 +1061,9 @@ export default class extends Controller {
 
   setSavedOpen(open) {
     const section = this.savedToggleTarget.closest(".sd-ai-context-studio__saved")
-    section.hidden = !open
+    const wrapper = section.closest("#sd-ai-context-saved-library")
+    wrapper.hidden = !open
+    wrapper.dataset.open = String(open)
     section.dataset.open = String(open)
     this.savedPanelTarget.inert = !open
     this.savedToggleTarget.setAttribute("aria-expanded", String(open))
