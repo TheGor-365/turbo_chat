@@ -44,7 +44,7 @@
           </div>
           <div class="sd-account-field">
             <%= f.label :email, t("ui.auth.email") %>
-            <%= f.email_field :email, autofocus: true, autocomplete: "email",
+            <%= f.email_field :email, autocomplete: "email",
               class: "sd-account-input" %>
             <% if devise_mapping.confirmable? && resource.pending_reconfirmation? %>
               <p class="sd-account-hint"><%= t("ui.profile.awaiting_confirmation", email: resource.unconfirmed_email) %></p>
@@ -79,8 +79,9 @@
         </div>
       </section>
       <div class="sd-account-save">
-        <%= f.submit t("ui.profile.save"), class: "sd-account-primary" %>
-        <span><%= sd_icon("shield-check", size: 15) %> <%= t("ui.profile.save_hint") %></span>
+        <%= f.button type: "submit", class: "sd-account-primary" do %>
+          <%= sd_icon("check", size: 16) %><span><%= t("ui.profile.save") %></span>
+        <% end %>
       </div>
     <% end %>
 
@@ -96,7 +97,6 @@
         <span class="sd-account-section-icon"><%= sd_icon("sparkles", size: 19) %></span>
         <div>
           <h3 id="account-ai-defaults-title"><%= t("ui.account_ai_defaults.title") %></h3>
-          <p><%= t("ui.account_ai_defaults.description") %></p>
         </div>
       </div>
       <%= form_with url: account_ai_writing_preference_path, method: :patch, scope: :preference,
@@ -141,12 +141,11 @@
                 account_writing_preferences_target: "tone" } } %>
           </label>
         </div>
-        <p class="sd-account-hint"><%= t("ui.account_ai_defaults.scope") %></p>
         <div class="sd-account-ai-actions">
-          <%= ai.button class: "sd-account-primary", type: "submit" do %>
-            <%= sd_icon("check", size: 16) %><%= t("ui.account_ai_defaults.save") %>
-          <% end %>
           <span class="sd-account-ai-origin"><%= t(saved_ai_defaults ? "ui.account_ai_defaults.saved" : "ui.account_ai_defaults.not_saved") %></span>
+          <%= ai.button class: "sd-account-secondary", type: "submit" do %>
+            <%= sd_icon("check", size: 16) %><span><%= t("ui.account_ai_defaults.save") %></span>
+          <% end %>
         </div>
       <% end %>
       <% if saved_ai_defaults %>

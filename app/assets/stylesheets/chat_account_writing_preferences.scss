@@ -10,7 +10,15 @@
 .sd-app .sd-account-ai-grid label {display:flex;min-width:0;flex-direction:column;gap:9px;}
 .sd-app .sd-account-ai-grid .sd-ai-select-caption {font-size:12px;}
 .sd-app .sd-account-ai-grid .sd-ui-select__trigger {min-height:46px;}
-.sd-app .sd-account-ai-actions {display:flex;gap:14px;align-items:center;flex-wrap:wrap;}
+.sd-app .sd-account-ai-actions {display:flex;gap:var(--sd-space-3);align-items:center;flex-wrap:wrap;}
+.sd-app .sd-account-ai-actions .sd-account-secondary {
+  margin-inline-start:auto;
+  background:color-mix(in srgb,var(--sd-ai) 16%,var(--sd-surface-3));color:var(--sd-text);
+}
+.sd-app .sd-account-ai-actions .sd-account-secondary:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--sd-ai) 25%,var(--sd-surface-3));color:var(--sd-text);
+}
+.sd-app .sd-account-ai-actions .sd-account-secondary .sd-icon {color:var(--sd-ai);}
 .sd-app .sd-account-ai-origin {font-size:11px;color:var(--sd-muted);}
 .sd-app .sd-account-ai-reset,.sd-app .sd-ai-room-preference-reset {
   display:inline-flex;align-items:center;gap:8px;justify-content:center;

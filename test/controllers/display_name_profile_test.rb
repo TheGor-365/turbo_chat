@@ -21,7 +21,7 @@ class DisplayNameProfileTest < ActionDispatch::IntegrationTest
     assert_select ".sd-account-settings .sd-settings-avatar-picker", count: 1
     assert_select ".sd-mobile-bottom-nav a[href=?]", rooms_path, count: 1
     assert_select 'input[name="user[current_password]"]', count: 1
-    assert_select 'input[type="submit"][value="Save changes"]', count: 1
+    assert_select 'button[type="submit"].sd-account-primary', text: "Save changes", count: 1
   end
 
   test "Signal Deck profile keeps editable Devise fields and presence/delete routes" do
@@ -43,7 +43,10 @@ class DisplayNameProfileTest < ActionDispatch::IntegrationTest
       assert_select "button.sd-settings-delete-link[type=submit]", text: "Delete account", count: 1
       assert_select "button.sd-settings-delete-link .sd-icon", count: 1
     end
-    assert_select ".sd-account-settings .sd-account-save input[type=submit][value='Save changes']"
+    assert_select ".sd-account-settings .sd-account-save button[type=submit]", text: "Save changes" do
+      assert_select ".sd-icon", count: 1
+    end
+    assert_select ".sd-account-save > span", count: 0
     assert_select ".card.border-secondary", count: 0
   end
 

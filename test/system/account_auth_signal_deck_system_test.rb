@@ -74,6 +74,16 @@ class AccountAuthSignalDeckSystemTest < ApplicationSystemTestCase
     assert_no_text "Control whether other participants see when you are active."
     assert_no_text "Notification preferences are configured per conversation."
     assert_no_text "Permanently removes this account. This cannot be undone."
+    assert_no_text "Changes require your current password."
+    assert_no_text "Personal defaults for new rooms; existing room overrides remain unchanged."
+    assert_no_text "These settings affect only your writing preferences."
+    assert_selector ".sd-account-save button[type=submit] .sd-icon"
+    assert_selector "#account-personal-ai button.sd-account-secondary[data-account-ai-enablement-target=refreshButton] .sd-icon"
+    assert_selector ".sd-account-ai-actions button.sd-account-secondary[type=submit] .sd-icon"
+    assert_no_selector "#user_email[autofocus]", visible: :all
+    assert_operator page.evaluate_script("parseFloat(getComputedStyle(document.querySelector('.sd-account-form > .sd-settings-section')).paddingTop)"), :>=, 16
+    assert_equal "flex-end", page.evaluate_script("getComputedStyle(document.querySelector('.sd-account-save')).justifyContent")
+    assert_operator page.evaluate_script("parseFloat(getComputedStyle(document.querySelector('.sd-account-save')).paddingBottom)"), :>=, 24
     assert_selector "input#user_current_password[autocomplete='current-password']"
     assert_selector "label[for=user_avatar]", text: "Choose photo"
     assert_no_selector ".sd-account-settings .card.border-secondary", visible: :all
