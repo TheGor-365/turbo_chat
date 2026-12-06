@@ -16,33 +16,35 @@
       <p class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.description") %></p>
       <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="status" role="status" aria-live="polite"></p>
       <div class="sd-ai-context-saved__actions">
-        <button type="button" data-ai-knowledge-manager-target="add"
-                data-action="click->ai-knowledge-manager#newAsset"><%= t("ui.ai_knowledge.add") %></button>
-        <button type="button" data-ai-knowledge-manager-target="refresh"
-                data-action="click->ai-knowledge-manager#refresh"><%= t("ui.ai_knowledge.refresh") %></button>
+        <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="add"
+                data-action="click->ai-knowledge-manager#newAsset"><%= sd_icon("plus", size: 16) %> <%= t("ui.ai_knowledge.add") %></button>
+        <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="refresh"
+                data-action="click->ai-knowledge-manager#refresh"><%= sd_icon("refresh-cw", size: 16) %> <%= t("ui.ai_knowledge.refresh") %></button>
       </div>
       <div class="sd-ai-knowledge__editor" data-ai-knowledge-manager-target="editor" hidden>
         <label for="sd-ai-knowledge-text" data-ai-knowledge-manager-target="editorLabel"><%= t("ui.ai_knowledge.text") %></label>
-        <textarea id="sd-ai-knowledge-text" class="sd-textarea" rows="4" maxlength="2400"
+        <textarea id="sd-ai-knowledge-text" class="sd-textarea" rows="1" maxlength="2400" aria-describedby="sd-ai-knowledge-editor-hint"
                   data-ai-knowledge-manager-target="text"
-                  data-action="input->ai-knowledge-manager#remember"></textarea>
-        <p class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
+                  data-action="input->ai-knowledge-manager#remember input->ai-knowledge-manager#resizeEditor"></textarea>
+        <p id="sd-ai-knowledge-editor-hint" class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
         <div class="sd-ai-context-saved__actions">
-          <button type="button" data-ai-knowledge-manager-target="save"
-                  data-action="click->ai-knowledge-manager#save"><%= t("ui.ai_knowledge.save") %></button>
-          <button type="button" data-ai-knowledge-manager-target="cancel"
+          <button type="button" class="sd-ai-knowledge__save" data-ai-knowledge-manager-target="save"
+                  data-action="click->ai-knowledge-manager#save"><%= sd_icon("check", size: 16) %> <%= t("ui.ai_knowledge.save") %></button>
+          <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="cancel"
                   data-action="click->ai-knowledge-manager#cancel"><%= t("ui.ai_knowledge.cancel") %></button>
         </div>
       </div>
-      <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="selectionStatus"
-         role="status" aria-live="polite"></p>
-      <div class="sd-ai-context-saved__actions">
-        <button type="button" data-ai-knowledge-manager-target="apply"
-                data-action="click->ai-knowledge-manager#applySelection" disabled><%= t("ui.ai_knowledge.applySelection") %></button>
-        <button type="button" data-ai-knowledge-manager-target="clear"
-                data-action="click->ai-knowledge-manager#clearSelection" disabled><%= t("ui.ai_knowledge.clearSelection") %></button>
-      </div>
       <div class="sd-ai-context-saved__items sd-ai-knowledge__items" data-ai-knowledge-manager-target="list"></div>
+      <div class="sd-ai-knowledge__selection">
+        <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="selectionStatus"
+           role="status" aria-live="polite"></p>
+        <div class="sd-ai-context-saved__actions">
+          <button type="button" class="sd-ai-knowledge__apply" data-ai-knowledge-manager-target="apply"
+                  data-action="click->ai-knowledge-manager#applySelection" disabled><%= t("ui.ai_knowledge.applySelection") %></button>
+          <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="clear"
+                  data-action="click->ai-knowledge-manager#clearSelection" disabled><%= t("ui.ai_knowledge.clearSelection") %></button>
+        </div>
+      </div>
       <button type="button" class="sd-ai-context-studio__more" hidden
               data-ai-knowledge-manager-target="more"
               data-action="click->ai-knowledge-manager#more"><%= t("ui.ai_knowledge.more") %></button>

@@ -618,21 +618,59 @@
 
 /* S5: one disclosure inside the current Context Studio scroll region. */
 .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge,.sd-ai-context-instructions) {flex:0 0 auto;min-width:0;}
+.sd-app .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  gap:var(--sd-space-2);padding-inline:var(--sd-space-2);
+}
+.sd-app .sd-ai-knowledge[data-open="true"] > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  padding-bottom:var(--sd-space-2);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-studio__hint {font-size:13px;max-width:72ch;}
 .sd-app .sd-ai-knowledge__items,
-.sd-app .sd-ai-knowledge__editor {display:grid;gap:12px;min-width:0;}
+.sd-app .sd-ai-knowledge__editor {display:grid;gap:var(--sd-space-2);min-width:0;}
+.sd-app .sd-ai-knowledge__items:empty,
+.sd-app .sd-ai-knowledge [role="status"]:empty {display:none;}
 .sd-app .sd-ai-knowledge__entry {
-  display:grid;gap:8px;min-width:0;padding:12px;
+  display:grid;gap:var(--sd-space-2);min-width:0;padding:var(--sd-space-3);
   background:var(--sd-surface);border-radius:var(--sd-radius-card);
+  transition:background-color var(--sd-duration-fast) ease;
 }
-.sd-app .sd-ai-knowledge__entry p {margin:0;white-space:pre-wrap;overflow-wrap:anywhere;}
-.sd-app .sd-ai-knowledge__entry small {color:var(--sd-muted);}
+.sd-app .sd-ai-knowledge__entry[data-chosen="true"] {
+  background:color-mix(in srgb,var(--sd-ai) 8%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__heading {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--sd-space-2);flex-wrap:wrap;
+}
+.sd-app .sd-ai-knowledge__heading strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;}
+.sd-app .sd-ai-knowledge__entry p {
+  margin:0;font-size:14px;line-height:1.5;max-width:72ch;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.sd-app .sd-ai-knowledge__entry small {color:var(--sd-muted);font-size:13px;}
+.sd-app .sd-ai-knowledge__state {
+  display:inline-flex;align-items:center;padding:var(--sd-space-1) var(--sd-space-2);
+  background:var(--sd-surface-raised);border-radius:999px;font-weight:600;
+}
+.sd-app .sd-ai-knowledge__state[data-state="shared"] {
+  color:var(--sd-success);background:color-mix(in srgb,var(--sd-success) 10%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__state[data-state="withheld"] {
+  color:var(--sd-warning);background:color-mix(in srgb,var(--sd-warning) 10%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__editor label {font-size:14px;font-weight:500;color:var(--sd-text-secondary);}
 .sd-app .sd-ai-knowledge textarea {
-  width:100%;min-width:0;min-height:96px;resize:vertical;padding:12px;
-  font-size:16px;color:var(--sd-text);background:var(--sd-field,var(--sd-surface));
-  border:1px solid var(--sd-control-boundary);border-radius:var(--sd-radius-input);
+  box-sizing:border-box;display:block;width:100%;min-width:0;min-height:var(--sd-hit);
+  max-height:12rem;resize:vertical;padding:var(--sd-space-2) var(--sd-space-3);
+  overflow-y:auto;font-size:16px;line-height:1.5;color:var(--sd-text);background:var(--sd-field);
+  border:1px solid var(--sd-control-boundary);border-radius:var(--sd-radius-input);box-shadow:none;
+  transition:height var(--sd-duration-base) var(--sd-ease-standard),
+    background-color var(--sd-duration-fast) ease,border-color var(--sd-duration-fast) ease;
 }
+.sd-app .sd-ai-knowledge textarea:focus {box-shadow:none;border-color:var(--sd-control-boundary);}
 .sd-app .sd-ai-knowledge textarea:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
-.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;gap:var(--sd-space-2);}
+.sd-app .sd-ai-knowledge__selection {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sd-space-2);
+}
 .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button,
 .sd-app .sd-ai-knowledge .sd-ai-context-studio__more {
   min-height:44px;min-width:44px;white-space:normal;overflow-wrap:anywhere;
@@ -644,9 +682,37 @@
 .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button:disabled {opacity:.5;cursor:default;}
 .sd-app .sd-ai-context-instructions button[hidden] {display:none;}
 .sd-app .sd-ai-context-instructions button:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
-.sd-app .sd-ai-knowledge__delete {color:var(--sd-danger,var(--sd-text));}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button {
+  gap:var(--sd-space-2);font-size:14px;font-weight:500;border-radius:var(--sd-radius-control);
+  background:var(--sd-surface-raised);color:var(--sd-text);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__quiet {
+  background:transparent;color:var(--sd-text-secondary);
+}
+.sd-app .sd-ai-knowledge[data-editing="false"][data-has-selection="false"] .sd-ai-knowledge__new:not(:disabled),
+.sd-app .sd-ai-knowledge .sd-ai-knowledge__save:not(:disabled),
+.sd-app .sd-ai-knowledge[data-editing="false"] .sd-ai-knowledge__apply:not(:disabled) {
+  background:var(--sd-accent-strong);color:var(--sd-on-accent);
+}
+.sd-app .sd-ai-knowledge[data-editing="false"][data-has-selection="false"] .sd-ai-knowledge__new:not(:disabled):hover,
+.sd-app .sd-ai-knowledge .sd-ai-knowledge__save:not(:disabled):hover,
+.sd-app .sd-ai-knowledge[data-editing="false"] .sd-ai-knowledge__apply:not(:disabled):hover {
+  background:var(--sd-accent-strong);filter:brightness(1.08);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__delete {
+  color:var(--sd-danger);background:transparent;
+}
+@media(max-width:599px) {
+  .sd-app .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+    padding-inline:var(--sd-space-1);
+  }
+  .sd-app .sd-ai-knowledge__selection {align-items:flex-start;}
+  .sd-app .sd-ai-knowledge__selection > .sd-ai-context-saved__actions {width:100%;}
+}
 @media(prefers-reduced-motion:reduce) {
-  .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button {transition:none;}
+  .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button,
+  .sd-app .sd-ai-knowledge textarea,
+  .sd-app .sd-ai-knowledge__entry {transition:none;}
 }
 
 .sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"] {

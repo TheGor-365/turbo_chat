@@ -44,9 +44,20 @@ export default class extends Controller {
     document.addEventListener("ai-room-context:updated", this.onContext)
     document.addEventListener("visibilitychange", this.onVisibility)
     this.reset(false)
+    // Width changes require a new wrap measurement; animated height does not.
+    this.editorWidth = 0
+    this.editorObserver = new ResizeObserver(() => {
+      const width = this.textTarget.getBoundingClientRect().width
+      if (width && width !== this.editorWidth) {
+        this.editorWidth = width
+        this.resizeEditor()
+      }
+    })
+    this.editorObserver.observe(this.textTarget)
   }
 
   disconnect() {
+    this.editorObserver?.disconnect()
     this.dialog?.removeEventListener("close", this.onClose)
     document.removeEventListener("turbo:before-cache", this.onCache)
     document.removeEventListener("ai-room-context:updated", this.onContext)
@@ -75,6 +86,7 @@ export default class extends Controller {
     this.listTarget.replaceChildren()
     this.statusTarget.textContent = ""
     this.textTarget.value = ""
+    this.textTarget.style.removeProperty("height")
     this.editorTarget.hidden = true
     this.moreTarget.hidden = true
     this.syncControls()
@@ -115,7 +127,31 @@ export default class extends Controller {
     this.editorLabelTarget.textContent = this.pending?.id ?
       this.copyValue.editText : this.copyValue.text
     this.syncControls()
+    this.resizeEditor()
     if (focus) this.textTarget.focus()
+  }
+
+  // Reuse the working-copy scrollHeight technique; no mirrored private text.
+  resizeEditor() {
+    const node = this.textTarget
+    if (this.editorTarget.hidden || !this.opened || !node.getClientRects().length) return
+    const start = node.getBoundingClientRect().height
+    if (!start) return
+    const style = getComputedStyle(node)
+    const min = parseFloat(style.minHeight) || 0
+    const max = parseFloat(style.maxHeight) || Infinity
+    const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+    const transition = node.style.transition
+    const overflow = node.style.overflowY
+    node.style.transition = "none"
+    node.style.overflowY = "hidden"
+    node.style.height = "auto"
+    const next = Math.min(max, Math.max(min, node.scrollHeight + border))
+    node.style.height = start + "px"
+    node.style.overflowY = overflow
+    void node.offsetHeight
+    node.style.transition = transition
+    node.style.height = next + "px"
   }
 
   cancel() {
@@ -189,6 +225,8 @@ export default class extends Controller {
   }
 
   syncControls() {
+    this.element.dataset.editing = String(Boolean(this.pending))
+    this.element.dataset.hasSelection = String(this.selected.size > 0)
     this.addTarget.disabled = this.busy || Boolean(this.pending)
     this.refreshTarget.disabled = this.busy
     this.textTarget.disabled = this.busy
@@ -212,6 +250,7 @@ export default class extends Controller {
         const id = Number(button.dataset.selectKnowledge), revision = Number(button.dataset.revision)
         const chosen = this.selected.get(id) === revision
         button.setAttribute("aria-pressed", String(chosen))
+        button.closest(".sd-ai-knowledge__entry").dataset.chosen = String(chosen)
         button.textContent = this.selectionLabel(chosen ? "deselect" : "select")
         button.setAttribute("aria-label", button.textContent + " K" + id)
         button.disabled = this.busy || !canChoose || (!chosen &&
@@ -281,28 +320,30 @@ export default class extends Controller {
       const entry = document.createElement("article")
       entry.className = "sd-ai-knowledge__entry"
       entry.dataset.knowledgeId = String(row.id)
+      const header = document.createElement("header")
+      header.className = "sd-ai-knowledge__heading"
       const title = document.createElement("strong")
       title.textContent = row.ref + " · " + (row.own ? this.copyValue.own : this.copyValue.peer)
       const state = document.createElement("small")
+      state.className = "sd-ai-knowledge__state"
+      state.dataset.state = row.shared ? "shared" : row.share_configured ? "withheld" : "private"
       state.textContent = row.shared ? this.copyValue.shared :
         row.share_configured ? this.copyValue.withheld : this.copyValue.private
       const content = document.createElement("p")
       content.textContent = row.text
-      entry.append(title, state, content)
+      header.append(title, state)
+      entry.append(header, content)
+      const actions = document.createElement("div")
+      actions.className = "sd-ai-context-saved__actions sd-ai-knowledge__row-actions"
       if (row.selectable || this.selected.has(row.id)) {
-        const selection = document.createElement("div")
-        selection.className = "sd-ai-context-saved__actions"
         const button = this.action(this.copyValue.select, () => this.toggleSelection(row))
         button.dataset.selectKnowledge = String(row.id)
         button.dataset.revision = String(row.revision)
         button.dataset.selectable = String(row.selectable)
         button.setAttribute("aria-label", this.copyValue.select + " " + row.ref)
-        selection.append(button)
-        entry.append(selection)
+        actions.append(button)
       }
       if (row.own) {
-        const actions = document.createElement("div")
-        actions.className = "sd-ai-context-saved__actions"
         const edit = this.action(this.copyValue.edit, () => this.edit(row))
         edit.dataset.edit = "true"
         actions.append(edit)
@@ -331,8 +372,8 @@ export default class extends Controller {
         })
         remove.className = "sd-ai-knowledge__delete"
         actions.append(remove)
-        entry.append(actions)
       }
+      if (actions.childElementCount) entry.append(actions)
       this.listTarget.append(entry)
     }
     this.syncControls()

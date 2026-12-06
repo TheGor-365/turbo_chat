@@ -1107,6 +1107,22 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
         assert_no_text hidden.body
         click_button "New knowledge"
+        assert_selector "#sd-ai-knowledge-text[rows='1']"
+        height = -> { page.evaluate_script("document.querySelector('#sd-ai-knowledge-text').getBoundingClientRect().height") }
+        assert_selector "#sd-ai-knowledge-text", wait: 5 do
+          height.call.between?(43, 45)
+        end
+        long_text = Array.new(9, "Staging quantity validation only; production and budget unapproved.").join("\n")
+        fill_in "Knowledge text", with: long_text
+        assert_selector "#sd-ai-knowledge-text", wait: 5 do
+          height.call > 90
+        end
+        assert_operator height.call, :<=, 193
+        assert_equal long_text, find_field("Knowledge text").value
+        fill_in "Knowledge text", with: "QA only."
+        assert_selector "#sd-ai-knowledge-text", wait: 5 do
+          height.call.between?(43, 45)
+        end
         fill_in "Knowledge text", with: original
         click_button "Knowledge"
         assert_no_selector ".sd-ai-knowledge__entry", visible: :all
@@ -1117,7 +1133,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector ".sd-ai-knowledge__entry", text: original, wait: 10
         own = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: original)
         within "[data-knowledge-id='#{own.id}']" do
-          assert_text "Private"
+          assert_selector ".sd-ai-knowledge__state[data-state=private]", text: "Private"
+          assert_no_selector "[data-select-knowledge]"
           accept_confirm { click_button "Share knowledge" }
           assert_text "Shared for selection", wait: 10
         end
