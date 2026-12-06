@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { clearApplyFeedback, flashApplyFeedback } from "../lib/confirmed_apply_feedback"
 
 // S8/D5 first vertical slice: one browser-side Context Studio for the room.
 // Every source is fetched through the consent/DLP inventory, never from the
@@ -59,6 +60,7 @@ export default class extends Controller {
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
     this.onContextChanged = event => {
+      clearApplyFeedback(this.applyTarget)
       this.appliedAnswer = null
       this.appliedBeautify = null
       this.resetInstruction()
@@ -92,6 +94,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    if (this.hasApplyTarget) clearApplyFeedback(this.applyTarget)
     document.removeEventListener("pointerdown", this.onOutsidePointer)
     document.removeEventListener("keydown", this.onEscape)
     document.removeEventListener("ai-room-context:updated", this.onContextChanged)
@@ -217,6 +220,7 @@ export default class extends Controller {
   }
 
   closed() {
+    clearApplyFeedback(this.applyTarget)
     this.setConversationOpen(false)
     this.setSavedOpen(false)
     this.resetInstruction()
@@ -932,6 +936,7 @@ export default class extends Controller {
   }
 
   render() {
+    clearApplyFeedback(this.applyTarget)
     if (!this.hasDialogTarget) return
     const cfg = this.current()
     for (const button of this.scopeTargets) {
@@ -1241,6 +1246,7 @@ export default class extends Controller {
       this.noticeTarget.textContent = (cfg.kind === "all" && !cfg.excluded.length ?
         this.copyValue.beautifyAutomatic : this.copyValue.appliedBeautifyBounded) +
         (stored ? "" : " " + this.copyValue.storageFailed)
+      flashApplyFeedback(this.applyTarget)
     } catch (error) {
       if (accept()) this.noticeTarget.textContent = this.selectionFailure(error)
     } finally {
@@ -1251,6 +1257,7 @@ export default class extends Controller {
 
   async apply() {
     if (this.applying || this.loading || !this.snapshot) return
+    clearApplyFeedback(this.applyTarget)
     const cfg = JSON.parse(JSON.stringify(this.current()))
     const scope = this.activeScope
     const snapshot = this.snapshot
@@ -1307,6 +1314,7 @@ export default class extends Controller {
       this.render()
       this.noticeTarget.textContent = this.copyValue.appliedBounded +
         (stored ? "" : " " + this.copyValue.storageFailed)
+      flashApplyFeedback(this.applyTarget)
     } catch (error) {
       if (!accept()) return
       this.noticeTarget.textContent = this.selectionFailure(error)

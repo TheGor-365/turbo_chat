@@ -205,3 +205,52 @@
     padding-top:8px;padding-bottom:calc(100px + env(safe-area-inset-bottom,0px));
   }
 }
+
+/* Owner D6 account polish: existing switch track, confirmed state, quiet removal. */
+.sd-app #account-personal-ai .sd-account-section-icon {
+  transition:color var(--sd-duration-fast) ease;
+}
+.sd-app #account-personal-ai[data-state="on"] .sd-account-section-icon,
+.sd-app #account-personal-ai[data-state="on"] .sd-account-ai-switch strong {color:var(--sd-success);}
+.sd-app #account-personal-ai[data-state="off"] .sd-account-section-icon,
+.sd-app #account-personal-ai[data-state="off"] .sd-account-ai-switch strong {color:var(--sd-danger);}
+.sd-app #account-personal-ai[data-state="unknown"] .sd-account-section-icon {color:var(--sd-muted);}
+.sd-app #account-personal-ai .sd-account-ai-switch {
+  display:inline-flex;align-items:center;gap:var(--sd-space-3);
+  min-height:var(--sd-hit);padding:var(--sd-space-2);
+  border:0;border-radius:var(--sd-radius-control);background:transparent;
+  color:var(--sd-text);cursor:pointer;font:inherit;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch .sd-ai-room-switch-track {
+  display:inline-flex;align-items:center;box-sizing:border-box;
+  padding:3px;border-radius:999px;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch .sd-ai-room-switch-track > span {
+  display:block;flex:none;border-radius:50%;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch:not(:disabled):hover {background:var(--sd-soft-hover);}
+.sd-app #account-personal-ai .sd-account-ai-switch:disabled {opacity:.6;cursor:default;}
+.sd-app #account-personal-ai .sd-account-ai-switch:focus-visible,
+.sd-app .sd-account-removal .sd-settings-delete-link:focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app #account-personal-ai [data-state="success"] {color:var(--sd-success);}
+.sd-app #account-personal-ai [data-state="warning"] {color:var(--sd-warning);}
+.sd-app #account-personal-ai [data-state="error"] {color:var(--sd-danger);}
+.sd-app #account-personal-ai [role="status"]:empty {display:none;}
+.sd-app .sd-account-removal {margin:0;padding:0;}
+.sd-app .sd-account-removal .sd-settings-delete-link {
+  display:inline-flex;align-items:center;gap:var(--sd-space-2);
+  min-height:var(--sd-hit);padding:var(--sd-space-2);
+  border:0;border-radius:var(--sd-radius-control);background:transparent;
+  color:var(--sd-danger);font-size:12px;font-weight:600;cursor:pointer;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-account-removal .sd-settings-delete-link:hover {
+  background:color-mix(in srgb,var(--sd-danger) 10%,transparent);
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app #account-personal-ai :is(.sd-account-section-icon,.sd-account-ai-switch),
+  .sd-app .sd-account-removal .sd-settings-delete-link {transition:none;}
+}

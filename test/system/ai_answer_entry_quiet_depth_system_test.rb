@@ -1100,6 +1100,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         end
         click_button "Apply selection"
         assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to AI Answer", wait: 10
+        assert_selector "[data-ai-context-studio-target=apply][data-apply-feedback=success]", wait: 2
         assert_equal 0, AiUsageReservation.count
         assert_equal 18, @room.messages.count
         find(".sd-ai-context-studio__close").click
@@ -1256,6 +1257,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             click_button "Apply Answer knowledge"
             assert_text "Applied to AI Answer.", wait: 10
             assert_text "2 chosen, 2 applied."
+            assert_selector "[data-ai-knowledge-manager-target=apply][data-apply-feedback=success]", wait: 2
           end
           find(".sd-ai-context-studio__close").click
           prepare_answer_from_entry

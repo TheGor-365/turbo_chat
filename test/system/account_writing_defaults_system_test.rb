@@ -125,8 +125,10 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI ON"
-      click_button "Disable AI"
+      assert_selector "[role=switch][aria-checked=true]"
+      find("[role=switch][aria-checked=true]").click
       assert_text "AI OFF"
+      assert_selector "[role=switch][aria-checked=false]"
       assert_text "Saved"
     end
     assert_equal false, AiPersonalEnablement.find_by!(user: alice).enabled
@@ -135,24 +137,29 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI OFF"
-      assert_button "Enable AI", disabled: false
+      assert_selector "[role=switch][aria-checked=false]"
+      assert_selector "[role=switch][aria-checked=false]:not([disabled])"
     end
     AiWorkspace::PersonalEnablement.write(actor: alice, enabled: true, expected_revision: 1)
     AiWorkspace::PersonalEnablement.write(actor: alice, enabled: false, expected_revision: 2)
     within "#account-personal-ai" do
-      click_button "Enable AI"
+      find("[role=switch][aria-checked=false]").click
       assert_text "Setting changed in another session. Latest value loaded."
       assert_text "AI OFF"
-      click_button "Enable AI"
+      assert_selector "[role=switch][aria-checked=false]"
+      find("[role=switch][aria-checked=false]").click
       assert_text "AI ON"
+      assert_selector "[role=switch][aria-checked=true]"
     end
     assert_equal 4, AiPersonalEnablement.find_by!(user: alice).revision
     login bob
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI ON"
-      click_button "Disable AI"
+      assert_selector "[role=switch][aria-checked=true]"
+      find("[role=switch][aria-checked=true]").click
       assert_text "AI OFF"
+      assert_selector "[role=switch][aria-checked=false]"
     end
     assert AiPersonalEnablement.find_by!(user: alice).enabled
     refute AiPersonalEnablement.find_by!(user: bob).enabled

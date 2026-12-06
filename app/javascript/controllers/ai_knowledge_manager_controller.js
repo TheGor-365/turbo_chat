@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { clearApplyFeedback, flashApplyFeedback } from "../lib/confirmed_apply_feedback"
 import { requestConfirmation } from "../lib/confirmation_dialog"
 
 // Management and explicit mode-specific selection. Only the canonical free Preview
@@ -71,6 +72,7 @@ export default class extends Controller {
   }
 
   reset(preserve) {
+    clearApplyFeedback(this.applyTarget)
     this.confirmAbort?.abort()
     if (preserve) this.remember()
     else this.pending = null
@@ -205,6 +207,7 @@ export default class extends Controller {
 
   toggleSelection(row) {
     if (this.busy || !this.selectionController()?.canSelectKnowledge()) return
+    clearApplyFeedback(this.applyTarget)
     if (this.selected.get(row.id) === row.revision) this.selected.delete(row.id)
     else {
       if (!row.selectable || (!this.selected.has(row.id) && this.selected.size >= 16)) return
@@ -215,6 +218,7 @@ export default class extends Controller {
 
   clearSelection() {
     if (this.busy || !this.selectionController()?.clearKnowledgeSelection()) return
+    clearApplyFeedback(this.applyTarget)
     this.selected.clear()
     this.statusTarget.textContent = this.selectionLabel("selectionCleared")
     this.syncControls()
@@ -223,6 +227,7 @@ export default class extends Controller {
   async applySelection() {
     const controller = this.selectionController()
     if (this.busy || !controller?.canSelectKnowledge() || !this.selected.size) return
+    clearApplyFeedback(this.applyTarget)
     const serial = ++this.serial
     const rows = this.selectionRows()
     const accept = () => this.opened && this.serial === serial && this.element.isConnected &&
@@ -232,7 +237,10 @@ export default class extends Controller {
     this.syncControls()
     try {
       const ok = await controller.applyKnowledgeSelection(rows, accept)
-      if (accept()) this.statusTarget.textContent = ok ? this.selectionLabel("selectionApplied") : this.copyValue.selectionFailed
+      if (accept()) {
+        this.statusTarget.textContent = ok ? this.selectionLabel("selectionApplied") : this.copyValue.selectionFailed
+        if (ok) flashApplyFeedback(this.applyTarget)
+      }
     } finally {
       if (accept()) {
         this.busy = false
@@ -294,6 +302,7 @@ export default class extends Controller {
 
   async load(cursor = null) {
     if (!this.opened || this.busy) return
+    clearApplyFeedback(this.applyTarget)
     const serial = ++this.serial
     this.abort?.abort()
     this.abort = new AbortController()
@@ -422,6 +431,7 @@ export default class extends Controller {
 
   async mutate(method, suffix, knowledge, saving = false) {
     if (!this.opened || this.busy) return
+    clearApplyFeedback(this.applyTarget)
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
     if (!csrf) { this.statusTarget.textContent = this.copyValue.unavailable; return }
     const serial = ++this.serial

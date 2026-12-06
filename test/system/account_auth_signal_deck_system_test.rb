@@ -66,7 +66,14 @@ class AccountAuthSignalDeckSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-account-settings #security-settings-title", text: "Security"
     assert_selector ".sd-account-settings #presence-privacy-title", text: "Presence"
     assert_selector ".sd-account-settings #notification-settings-title", text: "Notifications"
-    assert_selector ".sd-account-settings #account-removal-title", text: "Account removal"
+    assert_no_selector ".sd-account-settings .sd-settings-danger", visible: :all
+    assert_selector "form.sd-account-removal .sd-settings-delete-link .sd-icon"
+    assert_no_text "Shown instead of your login email."
+    assert_no_text "Leave new password blank to keep the current one."
+    assert_no_text "Required by Devise to save profile or password changes."
+    assert_no_text "Control whether other participants see when you are active."
+    assert_no_text "Notification preferences are configured per conversation."
+    assert_no_text "Permanently removes this account. This cannot be undone."
     assert_selector "input#user_current_password[autocomplete='current-password']"
     assert_selector "label[for=user_avatar]", text: "Choose photo"
     assert_no_selector ".sd-account-settings .card.border-secondary", visible: :all
@@ -88,6 +95,11 @@ class AccountAuthSignalDeckSystemTest < ApplicationSystemTestCase
     assert_field "Current password"
     assert_selector "#presence-visibility-toggle"
     assert_selector ".sd-settings-delete-link", text: "Delete account"
+    find(".sd-settings-delete-link").click
+    assert_selector "#sd-confirm-dialog[open]", wait: 10
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+    assert User.exists?(users(:one).id)
   ensure
     page.current_window.resize_to(1400, 1000)
   end

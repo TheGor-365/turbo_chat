@@ -23,7 +23,10 @@ class LocalizedProfileTest < ActionDispatch::IntegrationTest
       assert_select "#security-settings-title", text: I18n.t("ui.profile.security", locale: locale)
       assert_select "#presence-privacy-title", text: I18n.t("ui.profile.presence", locale: locale)
       assert_select "#notification-settings-title", text: I18n.t("ui.profile.notifications", locale: locale)
-      assert_select "#account-removal-title", text: I18n.t("ui.profile.removal", locale: locale)
+      assert_select ".sd-settings-danger", count: 0
+      assert_select "form.sd-account-removal[data-turbo-confirm]", count: 1
+      assert_select "#account-personal-ai [role=switch][aria-labelledby=account-personal-ai-title]", count: 1
+      assert_select "#account-personal-ai .sd-account-section-heading p", count: 0
       assert_select "label[for=user_current_password]",
         text: I18n.t("ui.profile.current_password", locale: locale)
       assert_select "#presence-visibility-toggle[value=?]",

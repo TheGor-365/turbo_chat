@@ -746,3 +746,18 @@
 }
 .sd-app .sd-ai-context-studio__conversation-count strong {color:var(--sd-text);}
 .sd-app .sd-ai-context-studio__conversation .sd-ai-context-studio__accordion-toggle > .sd-icon {flex:none;}
+
+/* Apply acknowledgement: transient, server-confirmed, never a durable grant. */
+.sd-app .sd-ai-context-studio button.sd-ai-context-studio__apply[data-apply-feedback="success"],
+.sd-app .sd-ai-knowledge[data-editing] .sd-ai-context-saved__actions button.sd-ai-knowledge__apply[data-apply-feedback="success"] {
+  color:var(--sd-success);
+  background:color-mix(in srgb,var(--sd-success) 16%,var(--sd-surface-raised));
+  box-shadow:inset 0 0 0 1px var(--sd-success);
+  transition:background-color var(--sd-duration-fast) ease,color var(--sd-duration-fast) ease;
+}
+.sd-app :is(.sd-ai-context-studio__apply,.sd-ai-knowledge__apply)[data-apply-feedback="success"] .sd-icon {
+  color:var(--sd-success);
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app :is(.sd-ai-context-studio__apply,.sd-ai-knowledge__apply)[data-apply-feedback="success"] {transition:none;}
+}
