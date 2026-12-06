@@ -159,7 +159,9 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
         max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
         reply_to_ref: payload.fetch("reply_to_ref"),
-        full_history_covered: false }
+        full_history_covered: false,
+        capacity: AiWorkspace::KnowledgeInputV1.capacity(history: bundle,
+          knowledge_rows: payload.fetch("knowledge_sources", [])) }
     else
       { policy: "own_draft_only", scanned: 0, included: 0,
         omitted_within_scan: 0, truncated: 0, full_history_covered: false }
@@ -309,7 +311,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
         scanned: bundle.scanned_messages, included: bundle.rows.size,
         max_messages: AiWorkspace::ReplyContextBuilder::MAX_MESSAGES,
         max_context_chars: AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS,
-        full_history_covered: false }, request_envelope: transport&.fetch(:request_envelope),
+        full_history_covered: false,
+        capacity: (AiWorkspace::KnowledgeInputV1.capacity(history: bundle,
+          knowledge_rows: JSON.parse(snapshot.input.fetch(:user_content)).fetch("knowledge_sources", [])) if transport) },
+        request_envelope: transport&.fetch(:request_envelope),
         provider_called: false, budget_reserved: false,
         on_paid_request_reservation_usd: "0.100000", separate_manual_send_required: true },
       provider_called: false, budget_reserved: false, message_sent: false,

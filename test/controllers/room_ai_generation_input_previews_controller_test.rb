@@ -377,5 +377,47 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
       assert_response :unprocessable_entity
     end
   end
+  test "free compiled M and K capacity reports exact packed counts without spend or widening" do
+    sign_in @alice
+    grant_context
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Clarify the staging scope before confirming a deadline.")
+    service = AiWorkspace::KnowledgeAssets.new
+    short = service.create!(room: @room, actor: @bob,
+      text: "Staging only. Production deployment remains unapproved.")
+    short = service.share!(room: @room, actor: @bob, id: short.id,
+      expected_revision: short.lock_version, confirmed: true)
+    long = service.create!(room: @room, actor: @bob,
+      text: ("Staging validation. " * 119).strip)
+    long = service.share!(room: @room, actor: @bob, id: long.id,
+      expected_revision: long.lock_version, confirmed: true)
+    base = { mode: "answer", draft_text: "", expected_goal_revision: 1,
+      goal_source: "room_instructions", selected_ids: [@incoming.id] }
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      post @url, params: {preview: base.merge(knowledge_ids: [short.id])}, as: :json
+      assert_response :success
+      data = response.parsed_body
+      capacity = data.dig("effective_plan", "context", "capacity")
+      m = data.fetch("sources").sum { |row| row.fetch("text").length }
+      k = data.fetch("knowledge_sources").sum { |row| row.fetch("text").length }
+      assert_equal({"policy" => "bounded_m_k_v1", "message_sources" => 1,
+        "knowledge_sources" => 1, "message_characters" => m,
+        "knowledge_characters" => k, "used_sources" => 2, "used_characters" => m + k,
+        "max_sources" => 16, "max_characters" => 2400, "remaining_sources" => 14,
+        "remaining_characters" => 2400 - m - k}, capacity)
+      assert_equal false, data.fetch("provider_called")
+      assert_equal false, data.fetch("budget_reserved")
+      post @url, params: {preview: base.merge(knowledge_ids: [long.id])}, as: :json
+      assert_response :unprocessable_entity
+      assert_nil response.parsed_body["effective_plan"]
+      assert_nil response.parsed_body["prepared_review_token"]
+      service.revoke!(room: @room, actor: @bob, id: short.id,
+        expected_revision: short.lock_version)
+      post @url, params: {preview: base.merge(knowledge_ids: [short.id])}, as: :json
+      assert_response :unprocessable_entity
+      assert_nil response.parsed_body["effective_plan"]
+      assert_nil response.parsed_body["prepared_review_token"]
+    end
+  end
 
 end
