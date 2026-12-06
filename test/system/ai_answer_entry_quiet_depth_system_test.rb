@@ -1259,6 +1259,21 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             click_button "Clear Answer knowledge"
             assert_text "Answer knowledge cleared."
             assert_text "0 chosen, 0 applied."
+            # Owner editing an applied source must immediately withdraw the
+            # selected K set in the UI, without applying the revised text.
+            find("[data-select-knowledge='#{second.id}']", disabled: false).click
+            click_button "Apply Answer knowledge"
+            assert_text "1 chosen, 1 applied.", wait: 10
+            own_row = "[data-knowledge-id='#{second.id}']"
+            find(own_row).click_button "Edit knowledge"
+            revised = "Revised staging scope: quantity validation only; no approved schedule."
+            fill_in "Edit knowledge text", with: revised
+            click_button "Save knowledge"
+            assert_selector own_row, text: revised, wait: 10
+            assert_selector "#{own_row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
+            assert_text "0 chosen, 0 applied.", wait: 10
+            assert_no_selector "#{own_row} [data-select-knowledge]"
+            assert_nil second.reload.shared_membership_id
           end
           find(".sd-ai-context-studio__close").click
           prepare_answer_from_entry

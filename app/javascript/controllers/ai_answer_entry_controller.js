@@ -51,7 +51,14 @@ export default class extends Controller {
     ]) {
       if (element) this.sizeObserver?.observe(element)
     }
-    this.boundContextUpdated = () => {
+    this.boundContextUpdated = event => {
+      // Local acknowledged Knowledge mutation: withdraw the applied K set
+      // immediately. Other context changes retain the explicit stale-review
+      // rejection path; history selection remains independent.
+      const changedKnowledgeId = event?.detail?.changedKnowledgeId
+      if (this.answerKnowledge.some(row => row.id === changedKnowledgeId)) {
+        this.answerKnowledge = Object.freeze([])
+      }
       this.planNotice = null
       this.planFullSources = null
       this.planSourceToken = null

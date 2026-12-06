@@ -43,8 +43,11 @@ export default class extends Controller {
     window.addEventListener("resize", this.boundResize)
     this.alignmentObserver = window.ResizeObserver ? new ResizeObserver(() => this.alignEditors()) : null
     this.alignmentObserver?.observe(this.bodyTarget)
-    this.boundKnowledgeContext = () => {
-      if ((this.usesContext() && (this.pending || this.beautifyKnowledge.length || this.beautifyHistory || this.beautifyInstructionRevision)) || this.contextApproval?.contextual ||
+    this.boundKnowledgeContext = event => {
+      const changedKnowledgeId = event?.detail?.changedKnowledgeId
+      const invalidatedKnowledge = this.beautifyKnowledge.some(row => row.id === changedKnowledgeId)
+      if (invalidatedKnowledge) this.beautifyKnowledge = Object.freeze([])
+      if (invalidatedKnowledge || (this.usesContext() && (this.pending || this.beautifyKnowledge.length || this.beautifyHistory || this.beautifyInstructionRevision)) || this.contextApproval?.contextual ||
           this.generationDetails?.mode === "contextual_draft" || this.generationDetails?.knowledge_refs?.length) {
         ++this.epoch
         this.clearContextApproval()

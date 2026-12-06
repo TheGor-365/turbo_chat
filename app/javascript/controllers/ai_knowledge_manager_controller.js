@@ -434,9 +434,14 @@ export default class extends Controller {
       if (serial !== this.serial || !this.opened) return
       if (!res.ok) throw new Error("stale")
       if (saving) { this.pending = null; this.showEditor() }
-      // A version change must never silently apply a different source.
+      // An acknowledged mutation of an applied asset invalidates the whole
+      // reviewed K set, not just one row. Never silently apply a subset or
+      // replace a reviewed revision. Controllers clear before counters sync.
+      const changedKnowledgeId = Number(suffix.split("/")[0])
+      const detail = Number.isSafeInteger(changedKnowledgeId) && changedKnowledgeId > 0
+        ? {changedKnowledgeId} : {}
+      this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true, detail }))
       this.selected = new Map(this.appliedKnowledge().map(row => [row.id, row.revision]))
-      this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", { bubbles: true }))
       this.mutating = false
       this.busy = false
       await this.load()
