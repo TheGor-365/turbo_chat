@@ -1137,8 +1137,14 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_no_selector "#{row} [data-select-knowledge]"
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+        assert_no_selector "#sd-confirm-dialog[open]", visible: :all
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_no_selector "#{row} [data-select-knowledge]"
+        assert_nil own.reload.shared_membership_id
+        find(row).click_button "Share knowledge"
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").send_keys(:escape)
+        assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_nil own.reload.shared_membership_id
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click

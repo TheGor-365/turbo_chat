@@ -26,6 +26,8 @@ export function requestConfirmation({title, message, action, danger = false, sig
       active = false
       accept.removeEventListener("click", approved)
       cancel.removeEventListener("click", rejected)
+      dialog.removeEventListener("pointerdown", containPointer)
+      dialog.removeEventListener("keydown", containEscape)
       dialog.removeEventListener("cancel", escape)
       dialog.removeEventListener("close", rejected)
       document.removeEventListener("turbo:before-cache", rejected)
@@ -41,9 +43,19 @@ export function requestConfirmation({title, message, action, danger = false, sig
     const approved = () => finish(true)
     const rejected = () => finish(false)
     const escape = event => { event.preventDefault(); rejected() }
+    // The underlying non-modal workspace listens for outside pointers and
+    // Escape on document. Top-layer interaction must not close that workspace.
+    const containPointer = event => event.stopPropagation()
+    const containEscape = event => {
+      if (event.key !== "Escape") return
+      event.stopPropagation()
+      escape(event)
+    }
     const visibility = () => { if (document.hidden) rejected() }
     accept.addEventListener("click", approved)
     cancel.addEventListener("click", rejected)
+    dialog.addEventListener("pointerdown", containPointer)
+    dialog.addEventListener("keydown", containEscape)
     dialog.addEventListener("cancel", escape)
     dialog.addEventListener("close", rejected)
     document.addEventListener("turbo:before-cache", rejected)
