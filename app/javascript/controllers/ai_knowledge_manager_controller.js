@@ -31,6 +31,7 @@ export default class extends Controller {
       // committed write may beat its HTTP response; don't cancel that write
       // or silently retry it. Reload only after its authoritative response.
       if (this.mutating) {
+        this.reserveListGeometry()
         this.items = []
         this.cursor = null
         this.listTarget.replaceChildren()
@@ -88,6 +89,7 @@ export default class extends Controller {
     this.toggleTarget.setAttribute("aria-expanded", "false")
     this.panelTarget.inert = true
     this.listTarget.replaceChildren()
+    this.listTarget.style.removeProperty("min-height")
     this.statusTarget.textContent = ""
     this.textTarget.value = ""
     this.textTarget.style.removeProperty("height")
@@ -252,6 +254,7 @@ export default class extends Controller {
   syncControls() {
     this.element.dataset.editing = String(Boolean(this.pending))
     this.element.dataset.hasSelection = String(this.selected.size > 0)
+    this.listTarget.setAttribute("aria-busy", String(this.busy))
     this.addTarget.disabled = this.busy || Boolean(this.pending)
     this.refreshTarget.disabled = this.busy
     this.textTarget.disabled = this.busy
@@ -300,6 +303,11 @@ export default class extends Controller {
         ["own", "shared", "share_configured", "selectable", "can_share"].every(k => typeof row[k] === "boolean"))
   }
 
+  reserveListGeometry() {
+    const height = Math.ceil(this.listTarget.getBoundingClientRect().height)
+    if (height > 0) this.listTarget.style.minHeight = `${height}px`
+  }
+
   async load(cursor = null) {
     if (!this.opened || this.busy) return
     clearApplyFeedback(this.applyTarget)
@@ -307,6 +315,9 @@ export default class extends Controller {
     this.abort?.abort()
     this.abort = new AbortController()
     this.busy = true
+    const scroll = this.listTarget.closest(".sd-ai-context-studio__body")
+    const scrollTop = scroll?.scrollTop
+    this.reserveListGeometry()
     this.statusTarget.textContent = this.copyValue.loading
     this.syncControls()
     try {
@@ -326,6 +337,7 @@ export default class extends Controller {
       this.cursor = data.next_cursor
       this.renderRows()
       this.statusTarget.textContent = this.items.length ? "" : this.copyValue.empty
+      return true
     } catch (_) {
       if (serial !== this.serial || !this.opened) return
       this.items = []
@@ -336,13 +348,15 @@ export default class extends Controller {
       if (serial === this.serial && this.opened) {
         this.busy = false
         this.moreTarget.hidden = !this.cursor
+        this.listTarget.style.removeProperty("min-height")
         this.syncControls()
+        if (scroll && scrollTop != null) scroll.scrollTop = scrollTop
       }
     }
   }
 
   renderRows() {
-    this.listTarget.replaceChildren()
+    const fragment = document.createDocumentFragment()
     for (const row of this.items) {
       const entry = document.createElement("article")
       entry.className = "sd-ai-knowledge__entry"
@@ -356,6 +370,14 @@ export default class extends Controller {
       state.dataset.state = row.shared ? "shared" : row.share_configured ? "withheld" : "private"
       state.textContent = row.shared ? this.copyValue.shared :
         row.share_configured ? this.copyValue.withheld : this.copyValue.private
+      const check = this.element.querySelector('template[data-knowledge-icon="select"]')
+        ?.content.cloneNode(true)
+      if (check) {
+        const ack = document.createElement("span")
+        ack.className = "sd-ai-knowledge__ack"
+        ack.append(check)
+        state.prepend(ack)
+      }
       const content = document.createElement("p")
       content.textContent = row.text
       header.append(title, state)
@@ -403,8 +425,9 @@ export default class extends Controller {
         actions.append(remove)
       }
       if (actions.childElementCount) entry.append(actions)
-      this.listTarget.append(entry)
+      fragment.append(entry)
     }
+    this.listTarget.replaceChildren(fragment)
     this.syncControls()
   }
 
@@ -460,7 +483,16 @@ export default class extends Controller {
       this.selected = new Map(this.appliedKnowledge().map(row => [row.id, row.revision]))
       this.mutating = false
       this.busy = false
-      await this.load()
+      const loaded = await this.load()
+      if (loaded && this.opened) {
+        const operation = suffix.split("/")[1]
+        const row = this.items.find(item => item.id === changedKnowledgeId && item.own &&
+          item.revision === knowledge.expected_revision + 1)
+        const confirmed = row && (operation === "revoke" ? !row.share_configured :
+          operation === "share" ? row.shared : method === "PATCH" && !row.share_configured)
+        if (confirmed) flashApplyFeedback(this.listTarget.querySelector(
+          `[data-knowledge-id="${changedKnowledgeId}"] .sd-ai-knowledge__state`))
+      }
       if (this.opened && !this.pending) this.addTarget.focus({preventScroll: true})
     } catch (_) {
       if (serial !== this.serial || !this.opened) return
@@ -471,6 +503,7 @@ export default class extends Controller {
       this.cursor = null
       this.listTarget.replaceChildren()
       this.moreTarget.hidden = true
+      this.listTarget.style.removeProperty("min-height")
       this.statusTarget.textContent = this.copyValue.saveError
     } finally {
       if (serial === this.serial && this.opened) {

@@ -26,6 +26,8 @@ export default class extends Controller {
     this.answerKnowledge = Object.freeze([])
     this.answerOverrides = Object.freeze({})
     this.answerReview = null
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
     this.openingAnswer = false
     this.pending = false
     this.goal = null
@@ -52,6 +54,8 @@ export default class extends Controller {
       if (element) this.sizeObserver?.observe(element)
     }
     this.boundContextUpdated = event => {
+      this.visibleAnswerPlan = null
+      this.visibilityRestore = null
       // Local acknowledged Knowledge mutation: withdraw the applied K set
       // immediately. Other context changes retain the explicit stale-review
       // rejection path; history selection remains independent.
@@ -77,11 +81,25 @@ export default class extends Controller {
     }
     document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
     this.boundKnowledgeVisibility = () => {
-      if (document.hidden && (this.answerKnowledge.length ||
-          this.generated?.details?.knowledge_refs?.length)) this.boundContextUpdated()
+      if (!document.hidden) {
+        void this.restoreVisibleAnswerPlan()
+        return
+      }
+      if (!this.answerKnowledge.length && !this.generated?.details?.knowledge_refs?.length) return
+      const previous = this.visibleAnswerPlan || this.visibilityRestore
+      const resume = this.planOpen && this.planKind === "prepared" &&
+        !this.pending && !this.generated && !this.editor().value.trim() && previous
+        ? {...previous, scrollTop: this.visibleAnswerPlan ? this.planBodyTarget.scrollTop : previous.scrollTop}
+        : null
+      // Clear disclosed text and invalidate spend review synchronously.
+      // Only the exact, in-memory selection metadata may survive this event.
+      this.boundContextUpdated()
+      this.visibilityRestore = resume
     }
     document.addEventListener("visibilitychange", this.boundKnowledgeVisibility)
     this.boundPlanCache = () => {
+      this.visibleAnswerPlan = null
+      this.visibilityRestore = null
       this.clearPlanSourceReview()
       this.planFullSources = null
       this.planSourceToken = null
@@ -95,6 +113,8 @@ export default class extends Controller {
   }
 
   disconnect() {
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
     this.confirmAbort?.abort()
     this.epoch += 1
     this.planEpoch += 1
@@ -451,6 +471,8 @@ export default class extends Controller {
   }
 
   hidePlan() {
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
     if (!this.planOpen) return
     this.planOpen = false
     this.planEpoch += 1
@@ -1173,11 +1195,39 @@ export default class extends Controller {
     await this.reloadPlan()
   }
 
+  async restoreVisibleAnswerPlan() {
+    const resume = this.visibilityRestore
+    if (!resume || document.hidden || !this.planOpen || this.planKind !== "prepared" ||
+        this.pending || this.planSaving || this.generated || this.editor().value.trim()) return
+    const epoch = this.planEpoch
+    const current = () => this.visibilityRestore === resume && !document.hidden &&
+      this.element.isConnected && this.planOpen && this.planKind === "prepared" &&
+      !this.pending && !this.generated && !this.editor().value.trim() &&
+      this.answerSelection === resume.selection && this.answerKnowledge === resume.knowledge &&
+      this.answerOverrides === resume.overrides
+    this.planStatusTarget.textContent = this.planCopyValue.checking
+    await this.refresh({preserveReview: true})
+    if (!current() || epoch !== this.planEpoch || !this.access?.ready ||
+        this.goal?.current_revision !== resume.goalRevision) {
+      if (this.visibilityRestore === resume && !document.hidden) {
+        this.visibilityRestore = null
+        if (this.planOpen) this.planStatusTarget.textContent = this.planCopyValue.invalid
+      }
+      return
+    }
+    const ok = await this.reloadPlan(null, {expectedPlan: resume, accept: current})
+    if (this.visibilityRestore !== resume) return
+    this.visibilityRestore = null
+    if (ok && this.planOpen) this.planBodyTarget.scrollTop = resume.scrollTop
+  }
+
   async reloadPlan(proposedSelection = null, {allowClosed = false, defaultContext = false,
-    resetSelection = false, proposedKnowledge = null, accept = () => true} = {}) {
+    resetSelection = false, proposedKnowledge = null, expectedPlan = null, accept = () => true} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
     this.answerReview = null
+    this.visibleAnswerPlan = null
+    if (!expectedPlan) this.visibilityRestore = null
     const nonce = ++this.planEpoch
     const startedAt = Date.now()
     const draft = this.editor().value
@@ -1247,7 +1297,8 @@ export default class extends Controller {
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
           this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) ||
-          (quick && quick.knowledgeKey() !== quickKnowledgeKey) || !accept()) return false
+          (quick && quick.knowledgeKey() !== quickKnowledgeKey) ||
+          (mode === "answer" && knowledge.length && document.hidden) || !accept()) return false
       if (!response.ok) throw new Error(data.error === "context_consent_required" ?
         "consentMissing" : data.error === "invalid_or_stale_input" ?
           "invalid" : "unavailable")
@@ -1274,6 +1325,12 @@ export default class extends Controller {
         if (data.goal_revision !== preview.expected_goal_revision ||
             !this.validPlanSources(data) || !this.validKnowledgeReview(data, knowledge) ||
             typeof data.source_token !== "string" || !data.source_token || !review) {
+          throw new Error("invalid")
+        }
+        if (expectedPlan && (data.goal_revision !== expectedPlan.goalRevision ||
+            data.effective_plan.context?.reply_to_ref !== expectedPlan.target ||
+            data.source_ids.length !== expectedPlan.ids.length ||
+            data.source_ids.some((id, index) => id !== expectedPlan.ids[index]))) {
           throw new Error("invalid")
         }
         // A new exact selection gets its own server receipt. Keep the
@@ -1308,6 +1365,11 @@ export default class extends Controller {
       }
       if (this.planOpen) {
         this.renderPlanCards(data, quickOptions, savedInstruction)
+        if (mode === "answer" && knowledge.length && !defaultContext) {
+          this.visibleAnswerPlan = {ids: [...data.source_ids], target: plan.context.reply_to_ref,
+            goalRevision: data.goal_revision, selection: this.answerSelection,
+            knowledge: this.answerKnowledge, overrides: this.answerOverrides}
+        }
         if (mode === "beautify" && !contextualBeautify) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
         // A background Context Studio validation is not a displayed spend
         // review. Only the canonical Plan can arm the explicit next click.

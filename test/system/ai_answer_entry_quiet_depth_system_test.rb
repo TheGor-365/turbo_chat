@@ -1211,6 +1211,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 10
         find(row).click_button "Revoke sharing"
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private", wait: 10
+        assert_selector "#{row} .sd-ai-knowledge__state[data-apply-feedback=success] .sd-ai-knowledge__ack svg", wait: 2
         find(row).click_button "Delete knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
@@ -1277,6 +1278,21 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             assert_no_selector "input, select", visible: :all
           end
           assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
+          original_refs = all("[data-plan-reviewed-sources] [data-source-ref]").map { |node| node["data-source-ref"] }
+          page.execute_script(<<~JS)
+            Object.defineProperty(document, "hidden", {configurable: true, value: true})
+            document.dispatchEvent(new Event("visibilitychange"))
+          JS
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          page.execute_script(<<~JS)
+            delete document.hidden
+            document.dispatchEvent(new Event("visibilitychange"))
+          JS
+          assert_selector "[data-plan-reviewed-knowledge] [data-source-ref='K#{first.id}']", wait: 10
+          assert_selector "[data-plan-reviewed-knowledge] [data-source-ref='K#{second.id}']"
+          assert_equal original_refs, all("[data-plan-reviewed-sources] [data-source-ref]").map { |node| node["data-source-ref"] }
+          assert_no_text excluded.body
+          assert_field "chat-text", with: ""
           find(".composer-controls .sd-ai-answer-entry").click
           page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
           assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
