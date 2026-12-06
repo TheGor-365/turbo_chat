@@ -772,12 +772,12 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_equal 0, AiUsageReservation.count
         assert_equal 1, page.evaluate_script("window.__answerReviews.length")
         first_review = page.evaluate_script("window.__answerReviews[0]")
-        dismiss_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
         assert_empty paid_requests
         assert_equal 1, page.evaluate_script("window.__answerReviews.length")
-        accept_confirm do
-          find(".composer-controls .sd-ai-answer-entry").click
-        end
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_field "AI draft (editable before sending)",
           with: "Please share the Rails validation log and expected form behavior.", wait: 10
         assert_equal [{request_id: first_review.fetch("prepared_request_id"),
@@ -813,9 +813,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         prepare_answer_from_entry
         assert_equal before, @room.messages.count
         assert_equal 0, AiUsageReservation.count
-        accept_confirm do
-          find(".composer-controls .sd-ai-answer-entry").click
-        end
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_field "Test draft (not an AI model answer; editable)",
           with: /СИНТЕТИЧЕСКИЙ ТЕСТ/, wait: 10
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
@@ -903,7 +902,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_equal 0, AiUsageReservation.count
         assert_equal 1, @room.messages.count
         find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
-        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_selector ".sd-ai-answer-result[data-mode='candidate'][data-cost-usd='0.000000']", wait: 10
         find(".sd-ai-answer-settings").click
         assert_selector "[data-answer-generation-field=writing_language]", text: /Russian|ru/
@@ -955,7 +955,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
         open_room
         prepare_answer_from_entry
-        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
         assert_no_selector ".sd-ai-answer-regenerate", visible: :all
         find(".sd-ai-answer-settings").click
@@ -1076,7 +1077,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           assert_no_selector "input, select", visible: :all
         end
         assert_equal 0, AiUsageReservation.count
-        accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+        find(".composer-controls .sd-ai-answer-entry").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
         assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
         assert_equal 0, AiUsageReservation.count
         assert_equal 18, @room.messages.count
@@ -1224,7 +1226,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             assert_no_selector "input, select", visible: :all
           end
           assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
-          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          find(".composer-controls .sd-ai-answer-entry").click
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
           assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
           assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
           assert_field "chat-text", with: ""
@@ -1335,7 +1338,8 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           end
           find(".sd-ai-context-studio__close").click
           prepare_answer_from_entry
-          accept_confirm { find(".composer-controls .sd-ai-answer-entry").click }
+          find(".composer-controls .sd-ai-answer-entry").click
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
           assert_selector ".sd-ai-answer-result[data-mode='candidate']", wait: 10
           assert_selector "[data-ai-answer-entry-target='sendAi']:not([disabled])"
           before = page.evaluate_script("window.__knowledgeInvalidations")

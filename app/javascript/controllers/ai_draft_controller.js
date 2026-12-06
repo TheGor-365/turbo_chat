@@ -1,5 +1,6 @@
 import { MAX_CONTEXT_SOURCES, MAX_CONTEXT_CHARS } from "../lib/context_source_limits"
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { prependLanguageFlag } from "../lib/language_flag"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
@@ -363,9 +364,15 @@ export default class extends Controller {
     this.templateFeedbackTarget.textContent = this.aiText("saved")
   }
 
-  deleteLocalTemplate(index) {
+  async deleteLocalTemplate(index) {
     const entry = this.localTemplates[index]
-    if (!entry || this.generating || !window.confirm(this.aiText("confirm_template", {name: entry.name}))) return
+    if (!entry || this.generating) return
+    const storageKey = this.templateStorageKey
+    const accepted = await requestConfirmation({
+      message: this.aiText("confirm_template", {name: entry.name}), kind: "delete", danger: true
+    })
+    if (!accepted || !this.element.isConnected || this.generating ||
+        this.templateStorageKey !== storageKey || this.localTemplates[index] !== entry) return
     const next = this.localTemplates.filter((_, i) => i !== index)
     if (!writeLocalTemplates(this.templateStorageKey, next)) {
       this.templateFeedbackTarget.textContent = this.aiText("template_delete_failed")

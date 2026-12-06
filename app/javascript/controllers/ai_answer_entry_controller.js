@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { prependLanguageFlag } from "../lib/language_flag"
@@ -87,6 +88,7 @@ export default class extends Controller {
   }
 
   disconnect() {
+    this.confirmAbort?.abort()
     this.epoch += 1
     this.planEpoch += 1
     this.answerReview = null
@@ -328,8 +330,17 @@ export default class extends Controller {
     const temporary = this.answerOverrideSummary()
     const confirmation = this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend") +
       (temporary ? "\n\n" + temporary : "")
-    if (!window.confirm(confirmation)) return
-    await this.generate()
+    const review = this.currentAnswerReview()
+    const abort = new AbortController()
+    this.confirmAbort = abort
+    try {
+      const accepted = await requestConfirmation({message: confirmation, kind: "generate", signal: abort.signal})
+      if (!accepted || abort.signal.aborted || !this.element.isConnected ||
+          this.currentAnswerReview() !== review) return
+      await this.generate()
+    } finally {
+      if (this.confirmAbort === abort) this.confirmAbort = null
+    }
   }
 
   async toggleConsent() {
@@ -589,6 +600,7 @@ export default class extends Controller {
   }
 
   invalidateAnswerReview() {
+    this.confirmAbort?.abort()
     this.answerReview = null
     ++this.planEpoch
   }

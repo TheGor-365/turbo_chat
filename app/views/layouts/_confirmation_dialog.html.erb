@@ -1,4 +1,9 @@
 <dialog id="sd-confirm-dialog" class="sd-confirm-dialog"
+        data-confirm-title="<%= t("ui.confirmation.title") %>"
+        data-confirm-label="<%= t("ui.confirmation.confirm") %>"
+        data-generate-label="<%= t("ui.confirmation.generate") %>"
+        data-delete-label="<%= t("ui.confirmation.delete") %>"
+        data-replace-label="<%= t("ui.confirmation.replace") %>"
         aria-labelledby="sd-confirm-title" aria-describedby="sd-confirm-message">
   <div class="sd-ui-error-card sd-ui-error-card--dialog">
     <div class="sd-ui-error-card__symbol"><%= sd_icon("shield-check", size: 24) %></div>

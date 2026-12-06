@@ -703,9 +703,8 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       find("#ai-draft-panel .sd-ai-custom-instructions > summary").click
       assert_selector "#ai-draft-panel .sd-ai-local-template", count: 1
       find("#ai-draft-panel .sd-ai-local-template__summary").click
-      accept_confirm do
-        find("#ai-draft-panel .sd-ai-local-template__delete").click
-      end
+      find("#ai-draft-panel .sd-ai-local-template__delete").click
+      page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
       assert_no_selector "#ai-draft-panel .sd-ai-local-template"
     end
   end

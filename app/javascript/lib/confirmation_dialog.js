@@ -2,8 +2,11 @@
 // The caller must still revalidate its own state, permissions and revision.
 let active = false
 
-export function requestConfirmation({title, message, action, danger = false, signal} = {}) {
+export function requestConfirmation({title, message, action, kind = "general", danger = false, signal} = {}) {
   const dialog = document.getElementById("sd-confirm-dialog")
+  const label = {general: "confirm", generate: "generate", delete: "delete", replace: "replace"}[kind]
+  title ||= dialog?.dataset.confirmTitle
+  action ||= label && dialog?.dataset[label + "Label"]
   if (active || signal?.aborted || document.hidden || !dialog?.isConnected ||
       dialog.open || typeof dialog.showModal !== "function" ||
       ![title, message, action].every(value => typeof value === "string" && value.trim())) return Promise.resolve(false)

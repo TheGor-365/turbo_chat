@@ -1,4 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 
 // Human-saved room text only. Nothing here authorizes provider access,
 // attaches chat history, runs xAI, or submits the surrounding message form.
@@ -311,11 +312,21 @@ export default class extends Controller {
     if (imported) this.persistTemplates()
   }
 
-  applyTemplate(template) {
+  async applyTemplate(template) {
     if (!this.canEditValue || this.pending || !template) return false
-    if (this.dirty() && this.editorTarget.value !== template.content &&
-        !window.confirm(this.copyValue.template_confirm_discard)) return false
-    this.editorTarget.value = template.content
+    const original = this.editorTarget.value
+    const revision = this.revisionValue
+    const content = template.content
+    const name = template.name
+    if (this.dirty() && original !== content) {
+      const accepted = await requestConfirmation({
+        message: this.copyValue.template_confirm_discard, kind: "replace"
+      })
+      if (!accepted || !this.element.isConnected || !this.canEditValue || this.pending ||
+          this.revisionValue !== revision || this.editorTarget.value !== original ||
+          template.content !== content || template.name !== name) return false
+    }
+    this.editorTarget.value = content
     this.composingFresh = false
     this.draftName = template.name
     this.renderDraftName()
@@ -326,8 +337,8 @@ export default class extends Controller {
 
   // An explicit 'Apply to room' click saves a NEW version immediately.
   // Existing 'Load into draft' remains non-destructive.
-  activateTemplate(template) {
-    if (!this.applyTemplate(template)) return
+  async activateTemplate(template) {
+    if (!await this.applyTemplate(template)) return
     if (this.dirty()) void this.save()
   }
 
