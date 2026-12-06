@@ -1208,7 +1208,20 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         row = "[data-knowledge-id='#{own.id}']"
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_no_selector "#{row} [data-select-knowledge]"
-        assert_selector "#{row} .sd-ai-knowledge__row-actions button .sd-icon", count: 3
+        assert_selector "#{row} > .sd-ai-knowledge__surface", text: original
+        assert_selector "#{row} > footer.sd-ai-knowledge__row-actions button .sd-icon", count: 3
+        assert_no_selector "#{row} .sd-ai-knowledge__surface button"
+        assert_button "Apply Answer knowledge", disabled: true
+        assert page.evaluate_script(<<~JS)
+          (() => {
+            const panel = document.querySelector("#sd-ai-knowledge-panel")
+            const toolbar = panel.querySelector(".sd-ai-knowledge__toolbar")
+            const selection = panel.querySelector(".sd-ai-knowledge__selection")
+            const list = panel.querySelector(".sd-ai-knowledge__items")
+            return toolbar.getBoundingClientRect().bottom < selection.getBoundingClientRect().top &&
+              selection.getBoundingClientRect().bottom < list.getBoundingClientRect().top
+          })()
+        JS
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
         assert_no_selector "#sd-confirm-dialog[open]", visible: :all

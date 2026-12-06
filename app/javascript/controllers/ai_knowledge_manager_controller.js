@@ -381,8 +381,11 @@ export default class extends Controller {
       const content = document.createElement("p")
       content.textContent = row.text
       header.append(title, state)
-      entry.append(header, content)
-      const actions = document.createElement("div")
+      const surface = document.createElement("div")
+      surface.className = "sd-ai-knowledge__surface"
+      surface.append(header, content)
+      entry.append(surface)
+      const actions = document.createElement("footer")
       actions.className = "sd-ai-context-saved__actions sd-ai-knowledge__row-actions"
       if (row.selectable || this.selected.has(row.id)) {
         const button = this.action(this.copyValue.select, () => this.toggleSelection(row), "select")
