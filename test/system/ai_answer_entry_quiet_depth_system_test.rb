@@ -1155,6 +1155,41 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "multiple long Knowledge cards disclose exact text without changing selection or data" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    original = Array.new(6, "Staging diagnostic only; production and budget remain unapproved.").join("\n")
+    first = service.create!(room: @room, actor: @alice, text: original)
+    second = service.create!(room: @room, actor: @alice, text: "Separate reference:\n" + original)
+    open_room
+    open_context_via_workspace
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiKnowledgeAsset.count"] do
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_selector ".sd-ai-knowledge__disclosure[aria-expanded='false']", count: 2, wait: 10
+        assert_selector ".sd-ai-knowledge__excerpt", count: 2
+        row = "[data-knowledge-id='#{first.id}']"
+        other = "[data-knowledge-id='#{second.id}']"
+        assert_selector "#{row} .sd-ai-context-studio__reveal[inert][aria-hidden='true']", visible: :all
+        assert_selector "#{row} > footer button", count: 3
+        assert_no_selector "#{row} [data-select-knowledge]"
+        assert_button "Apply Answer knowledge", disabled: true
+        find("#{row} .sd-ai-knowledge__disclosure").click
+        assert_selector "#{row} .sd-ai-knowledge__disclosure[aria-expanded='true']"
+        assert_selector "#{row} .sd-ai-context-studio__reveal[aria-hidden='false']:not([inert])"
+        assert_equal original, page.evaluate_script("document.querySelector(#{("#{row} .sd-ai-context-studio__reveal-inner p").to_json}).textContent")
+        assert_selector "#{other} .sd-ai-knowledge__disclosure[aria-expanded='false']"
+        find("#{row} .sd-ai-knowledge__disclosure").send_keys(:space)
+        assert_selector "#{row} .sd-ai-knowledge__disclosure[aria-expanded='false']"
+        assert_selector "#{row} .sd-ai-context-studio__reveal[inert]", visible: :all
+      end
+    end
+    assert_equal original, first.reload.body
+    assert_nil first.shared_membership_id
+    assert_nil second.reload.shared_membership_id
+  end
+
   test "Context Studio knowledge management stays explicit local and clears revoked peer text" do
     save_instruction
     grant_all

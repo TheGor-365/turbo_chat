@@ -15,7 +15,7 @@
        data-ai-knowledge-manager-target="panel" inert>
     <div class="sd-ai-context-studio__reveal-inner">
       <span id="sd-ai-knowledge-policy" class="visually-hidden"><%= t("ui.ai_knowledge.description") %></span>
-      <% { "select" => "check", "edit" => "pencil", "share" => "lock-open", "revoke" => "lock", "delete" => "trash" }.each do |action, icon| %>
+      <% { "select" => "check", "edit" => "pencil", "share" => "lock-open", "revoke" => "lock", "delete" => "trash", "disclose" => "chevron-down" }.each do |action, icon| %>
         <template data-knowledge-icon="<%= action %>"><%= sd_icon(icon, size: 16) %></template>
       <% end %>
       <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="status" role="status" aria-live="polite"></p>

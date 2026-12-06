@@ -361,7 +361,8 @@ export default class extends Controller {
       const entry = document.createElement("article")
       entry.className = "sd-ai-knowledge__entry"
       entry.dataset.knowledgeId = String(row.id)
-      const header = document.createElement("header")
+      const compact = this.items.length > 1 && (Array.from(row.text).length > 160 || row.text.includes("\n"))
+      const header = document.createElement(compact ? "button" : "header")
       header.className = "sd-ai-knowledge__heading"
       const title = document.createElement("strong")
       title.textContent = row.ref + " · " + (row.own ? this.copyValue.own : this.copyValue.peer)
@@ -383,7 +384,38 @@ export default class extends Controller {
       header.append(title, state)
       const surface = document.createElement("div")
       surface.className = "sd-ai-knowledge__surface"
-      surface.append(header, content)
+      surface.append(header)
+      if (compact) {
+        surface.classList.add("sd-ai-knowledge__surface--compact")
+        header.type = "button"
+        header.classList.add("sd-ai-knowledge__disclosure")
+        const chevron = this.element.querySelector('template[data-knowledge-icon="disclose"]')?.content.cloneNode(true)
+        if (chevron) header.append(chevron)
+        const preview = document.createElement("p")
+        preview.className = "sd-ai-knowledge__excerpt"
+        const snippet = Array.from(row.text.replace(/\s+/g, " ").trim())
+        preview.textContent = snippet.slice(0, 100).join("") + (snippet.length > 100 ? "…" : "")
+        const reveal = document.createElement("div")
+        reveal.className = "sd-ai-context-studio__reveal"
+        reveal.id = "sd-ai-knowledge-body-" + row.id
+        const inner = document.createElement("div")
+        inner.className = "sd-ai-context-studio__reveal-inner"
+        inner.append(content)
+        reveal.append(inner)
+        header.setAttribute("aria-controls", reveal.id)
+        const setOpen = open => {
+          surface.dataset.open = String(open)
+          header.setAttribute("aria-expanded", String(open))
+          reveal.inert = !open
+          reveal.setAttribute("aria-hidden", String(!open))
+          preview.hidden = open
+        }
+        setOpen(false)
+        header.addEventListener("click", () => setOpen(surface.dataset.open !== "true"))
+        surface.append(preview, reveal)
+      } else {
+        surface.append(content)
+      }
       entry.append(surface)
       const actions = document.createElement("footer")
       actions.className = "sd-ai-context-saved__actions sd-ai-knowledge__row-actions"

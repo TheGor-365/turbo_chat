@@ -465,7 +465,8 @@
   transform:translateY(-5px);
 }
 .sd-app .sd-ai-context-studio__saved[data-open="true"] > .sd-ai-context-studio__reveal,
-.sd-app .sd-ai-context-saved__entry[data-open="true"] > .sd-ai-context-studio__reveal {
+.sd-app .sd-ai-context-saved__entry[data-open="true"] > .sd-ai-context-studio__reveal,
+.sd-app .sd-ai-knowledge__surface[data-open="true"] > .sd-ai-context-studio__reveal {
   grid-template-rows:1fr;opacity:1;transform:none;
 }
 .sd-app .sd-ai-context-studio__reveal-inner {
@@ -665,6 +666,27 @@
   display:flex;align-items:center;justify-content:space-between;gap:var(--sd-space-2);flex-wrap:wrap;
 }
 .sd-app .sd-ai-knowledge__heading strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;}
+.sd-app .sd-ai-knowledge__surface--compact {gap:0;}
+.sd-app .sd-ai-knowledge__disclosure {
+  width:100%;min-height:44px;border:0;border-radius:var(--sd-radius-control);
+  padding:var(--sd-space-1);background:transparent;color:var(--sd-text);text-align:start;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge__disclosure strong {flex:1;min-width:0;}
+.sd-app .sd-ai-knowledge__disclosure:not(:disabled):hover {background:var(--sd-surface-hover);}
+.sd-app .sd-ai-knowledge__disclosure:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge__disclosure > .sd-icon {flex:none;color:var(--sd-ai);transition:transform var(--sd-duration-base) var(--sd-ease-standard);}
+.sd-app .sd-ai-knowledge__disclosure[aria-expanded="true"] > .sd-icon {transform:rotate(180deg);}
+.sd-app .sd-ai-knowledge__surface .sd-ai-knowledge__excerpt {
+  padding:0 var(--sd-space-1);color:var(--sd-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.sd-app .sd-ai-knowledge__excerpt[hidden] {display:none;}
+.sd-app .sd-ai-knowledge__surface--compact > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  padding:0 var(--sd-space-1);gap:0;
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-knowledge__disclosure > .sd-icon {transition:none;}
+}
 .sd-app .sd-ai-knowledge__entry p {
   margin:0;font-size:14px;line-height:1.6;max-width:72ch;
   white-space:pre-wrap;overflow-wrap:anywhere;
