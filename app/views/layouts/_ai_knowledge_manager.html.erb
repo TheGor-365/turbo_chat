@@ -5,6 +5,7 @@
          data-open="false">
   <button type="button" class="sd-ai-context-studio__accordion-toggle"
           aria-expanded="false" aria-controls="sd-ai-knowledge-panel"
+          aria-describedby="sd-ai-knowledge-policy" title="<%= t("ui.ai_knowledge.description") %>"
           data-ai-knowledge-manager-target="toggle"
           data-action="click->ai-knowledge-manager#toggle">
     <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_knowledge.title") %></span>
@@ -13,7 +14,10 @@
   <div id="sd-ai-knowledge-panel" class="sd-ai-context-studio__reveal"
        data-ai-knowledge-manager-target="panel" inert>
     <div class="sd-ai-context-studio__reveal-inner">
-      <p class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.description") %></p>
+      <span id="sd-ai-knowledge-policy" class="visually-hidden"><%= t("ui.ai_knowledge.description") %></span>
+      <% { "select" => "check", "edit" => "pencil", "share" => "lock-open", "revoke" => "lock", "delete" => "trash" }.each do |action, icon| %>
+        <template data-knowledge-icon="<%= action %>"><%= sd_icon(icon, size: 16) %></template>
+      <% end %>
       <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="status" role="status" aria-live="polite"></p>
       <div class="sd-ai-context-saved__actions">
         <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="add"
@@ -31,7 +35,7 @@
           <button type="button" class="sd-ai-knowledge__save" data-ai-knowledge-manager-target="save"
                   data-action="click->ai-knowledge-manager#save"><%= sd_icon("check", size: 16) %> <%= t("ui.ai_knowledge.save") %></button>
           <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="cancel"
-                  data-action="click->ai-knowledge-manager#cancel"><%= t("ui.ai_knowledge.cancel") %></button>
+                  data-action="click->ai-knowledge-manager#cancel"><%= sd_icon("x", size: 16) %> <%= t("ui.ai_knowledge.cancel") %></button>
         </div>
       </div>
       <div class="sd-ai-context-saved__items sd-ai-knowledge__items" data-ai-knowledge-manager-target="list"></div>
@@ -40,14 +44,14 @@
            role="status" aria-live="polite"></p>
         <div class="sd-ai-context-saved__actions">
           <button type="button" class="sd-ai-knowledge__apply" data-ai-knowledge-manager-target="apply"
-                  data-action="click->ai-knowledge-manager#applySelection" disabled><%= t("ui.ai_knowledge.applySelection") %></button>
+                  data-action="click->ai-knowledge-manager#applySelection" disabled><%= sd_icon("check-check", size: 16) %> <span data-knowledge-label><%= t("ui.ai_knowledge.applySelection") %></span></button>
           <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="clear"
-                  data-action="click->ai-knowledge-manager#clearSelection" disabled><%= t("ui.ai_knowledge.clearSelection") %></button>
+                  data-action="click->ai-knowledge-manager#clearSelection" disabled><%= sd_icon("x", size: 16) %> <span data-knowledge-label><%= t("ui.ai_knowledge.clearSelection") %></span></button>
         </div>
       </div>
       <button type="button" class="sd-ai-context-studio__more" hidden
               data-ai-knowledge-manager-target="more"
-              data-action="click->ai-knowledge-manager#more"><%= t("ui.ai_knowledge.more") %></button>
+              data-action="click->ai-knowledge-manager#more"><%= sd_icon("chevron-down", size: 16) %> <%= t("ui.ai_knowledge.more") %></button>
     </div>
   </div>
 </section>

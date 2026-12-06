@@ -1116,6 +1116,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         click_button "Knowledge"
         assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
         assert_no_text hidden.body
+        assert_no_text "Knowledge loaded."
+        assert_no_text "Manage room reference texts. Nothing is added to AI automatically."
+        assert_selector ".sd-ai-knowledge__new .sd-icon"
+        assert_selector "[data-select-knowledge] .sd-icon"
         click_button "New knowledge"
         assert_selector "#sd-ai-knowledge-text[rows='1']"
         height = -> { page.evaluate_script("document.querySelector('#sd-ai-knowledge-text').getBoundingClientRect().height") }
@@ -1145,6 +1149,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         row = "[data-knowledge-id='#{own.id}']"
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_no_selector "#{row} [data-select-knowledge]"
+        assert_selector "#{row} .sd-ai-knowledge__row-actions button .sd-icon", count: 3
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
         assert_no_selector "#sd-confirm-dialog[open]", visible: :all
@@ -1261,7 +1266,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             assert_text "0 chosen, 0 applied."
             # Owner editing an applied source must immediately withdraw the
             # selected K set in the UI, without applying the revised text.
-            find("[data-select-knowledge='#{second.id}']", disabled: false).click
+            find("[data-select-knowledge='#{second.id}']:not([disabled])").click
             click_button "Apply Answer knowledge"
             assert_text "1 chosen, 1 applied.", wait: 10
             own_row = "[data-knowledge-id='#{second.id}']"

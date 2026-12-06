@@ -94,6 +94,21 @@ class SignalDeckC1ContractTest < ActiveSupport::TestCase
     assert_match(/Turbo\.config\.forms\.confirm\s*=\s*message\s*=>\s*requestConfirmation/, entry)
   end
 
+  test "V2.2 visual reference catalog and mandatory preflight stay available" do
+    root = ROOT.join("docs/design/references/v2.2")
+    names = %w[01-context-scope.png 02-plan-cards.png 03-instruction-editor.png 04-message-settings.png 05-room-settings.png 06-plan-safety.png]
+    index = File.read(root.join("README.md"))
+    names.each do |name|
+      assert_includes index, name
+      assert_equal "\x89PNG\r\n\x1a\n".b, File.binread(root.join(name), 8)
+    end
+    assert_includes File.read(ROOT.join("AGENTS.md")), "UI00"
+    assert_includes File.read(ROOT.join("docs/release_control/EXECUTION.md")), "UI00"
+    partial = File.read(ROOT.join("app/views/layouts/_ai_knowledge_manager.html.erb"))
+    assert_includes partial, "data-knowledge-icon"
+    assert_includes partial, "sd_icon(icon"
+  end
+
   private
 
   def placeholders(value)

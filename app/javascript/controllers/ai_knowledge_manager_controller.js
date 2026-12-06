@@ -253,8 +253,8 @@ export default class extends Controller {
     const controller = this.selectionController()
     const canChoose = Boolean(controller?.canSelectKnowledge())
     const applied = this.appliedKnowledge()
-    this.applyTarget.textContent = this.selectionLabel("applySelection")
-    this.clearTarget.textContent = this.selectionLabel("clearSelection")
+    this.applyTarget.querySelector("[data-knowledge-label]").textContent = this.selectionLabel("applySelection")
+    this.clearTarget.querySelector("[data-knowledge-label]").textContent = this.selectionLabel("clearSelection")
     this.applyTarget.disabled = this.busy || !canChoose || !this.selected.size
     this.clearTarget.disabled = this.busy || (!this.selected.size && !applied.length)
     this.selectionStatusTarget.textContent = this.selectionLabel("selectionCount")
@@ -268,8 +268,9 @@ export default class extends Controller {
         const chosen = this.selected.get(id) === revision
         button.setAttribute("aria-pressed", String(chosen))
         button.closest(".sd-ai-knowledge__entry").dataset.chosen = String(chosen)
-        button.textContent = this.selectionLabel(chosen ? "deselect" : "select")
-        button.setAttribute("aria-label", button.textContent + " K" + id)
+        const label = this.selectionLabel(chosen ? "deselect" : "select")
+        button.querySelector("[data-knowledge-label]").textContent = label
+        button.setAttribute("aria-label", label + " K" + id)
         button.disabled = this.busy || !canChoose || (!chosen &&
           (button.dataset.selectable !== "true" || (!this.selected.has(id) && this.selected.size >= 16)))
       }
@@ -315,7 +316,7 @@ export default class extends Controller {
       this.items = data.items
       this.cursor = data.next_cursor
       this.renderRows()
-      this.statusTarget.textContent = this.items.length ? this.copyValue.ready : this.copyValue.empty
+      this.statusTarget.textContent = this.items.length ? "" : this.copyValue.empty
     } catch (_) {
       if (serial !== this.serial || !this.opened) return
       this.items = []
@@ -353,7 +354,7 @@ export default class extends Controller {
       const actions = document.createElement("div")
       actions.className = "sd-ai-context-saved__actions sd-ai-knowledge__row-actions"
       if (row.selectable || this.selected.has(row.id)) {
-        const button = this.action(this.copyValue.select, () => this.toggleSelection(row))
+        const button = this.action(this.copyValue.select, () => this.toggleSelection(row), "select")
         button.dataset.selectKnowledge = String(row.id)
         button.dataset.revision = String(row.revision)
         button.dataset.selectable = String(row.selectable)
@@ -361,19 +362,19 @@ export default class extends Controller {
         actions.append(button)
       }
       if (row.own) {
-        const edit = this.action(this.copyValue.edit, () => this.edit(row))
+        const edit = this.action(this.copyValue.edit, () => this.edit(row), "edit")
         edit.dataset.edit = "true"
         actions.append(edit)
         if (row.share_configured) {
           actions.append(this.action(this.copyValue.revoke, () => this.mutate("POST", row.id + "/revoke",
-            { expected_revision: row.revision })))
+            { expected_revision: row.revision }), "revoke"))
         } else {
           const share = this.action(this.copyValue.share, async () => {
             if (await this.confirmAction(this.copyValue.share, this.copyValue.confirmShare) &&
                 this.items.includes(row)) {
               void this.mutate("POST", row.id + "/share", { expected_revision: row.revision, confirmed: true })
             }
-          })
+          }, "share")
           if (!row.can_share) {
             share.dataset.unavailable = "true"
             share.title = this.copyValue.grantRequired
@@ -388,7 +389,7 @@ export default class extends Controller {
               this.items.includes(row)) {
             void this.mutate("DELETE", String(row.id), { expected_revision: row.revision })
           }
-        })
+        }, "delete")
         remove.className = "sd-ai-knowledge__delete"
         actions.append(remove)
       }
@@ -398,10 +399,15 @@ export default class extends Controller {
     this.syncControls()
   }
 
-  action(label, callback) {
+  action(label, callback, icon) {
     const button = document.createElement("button")
     button.type = "button"
-    button.textContent = label
+    const template = this.element.querySelector(`template[data-knowledge-icon="${icon}"]`)
+    if (template) button.append(template.content.cloneNode(true))
+    const caption = document.createElement("span")
+    caption.dataset.knowledgeLabel = ""
+    caption.textContent = label
+    button.append(caption)
     button.addEventListener("click", callback)
     return button
   }
