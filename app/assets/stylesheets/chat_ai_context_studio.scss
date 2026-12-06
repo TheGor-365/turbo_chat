@@ -323,7 +323,8 @@
 .sd-app .sd-ai-context-studio__scope[aria-pressed="true"] {
   border-color:color-mix(in srgb,var(--sd-accent) 36%,transparent);
 }
-.sd-app .sd-ai-context-studio__scope[data-custom="true"] {
+/* Owner: uniform decorative edge; custom/inherited state is conveyed by labels. */
+.sd-app .sd-ai-context-studio__scope {
   box-shadow:inset 0 -2px 0 color-mix(in srgb,var(--sd-ai) 58%,transparent);
 }
 .sd-app .sd-ai-context-studio__scope small {

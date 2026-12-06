@@ -659,6 +659,15 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       text: "All except 1"
     assert_selector ".sd-ai-context-board__row[data-mode='shared']",
       text: "Messages: 1"
+    edges = page.evaluate_script(<<~JS)
+      Array.from(document.querySelectorAll(".sd-ai-context-studio__scope"),
+        card => getComputedStyle(card).boxShadow)
+    JS
+    assert_equal 5, edges.length
+    assert_equal 1, edges.uniq.length
+    refute_equal "none", edges.first
+    assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][data-custom='true']"
+    assert_selector ".sd-ai-context-studio__scope[data-scope='shared'][aria-pressed='true']"
     find(".sd-ai-context-studio__library-shortcut").click
     assert_selector ".sd-ai-context-studio__saved[data-open='true']"
     # Contents are expanded but may be below the modal scroll viewport.
