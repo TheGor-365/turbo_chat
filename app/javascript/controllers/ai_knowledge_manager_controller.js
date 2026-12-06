@@ -238,9 +238,11 @@ export default class extends Controller {
     this.statusTarget.textContent = this.copyValue.selectionChecking
     this.syncControls()
     try {
-      const ok = await controller.applyKnowledgeSelection(rows, accept)
+      let capacityExceeded = false
+      const ok = await controller.applyKnowledgeSelection(rows, accept, () => { capacityExceeded = true })
       if (accept()) {
-        this.statusTarget.textContent = ok ? this.selectionLabel("selectionApplied") : this.copyValue.selectionFailed
+        this.statusTarget.textContent = ok ? this.selectionLabel("selectionApplied") :
+          capacityExceeded ? this.answer().planCopyValue.capacityExceeded : this.copyValue.selectionFailed
         if (ok) flashApplyFeedback(this.applyTarget)
       }
     } finally {

@@ -1,6 +1,13 @@
 ru:
   ui:
     ai_generation_preview:
+      capacityTitle: "Локальная ёмкость контекста"
+      capacitySources: "Использовано источников"
+      capacityCharacters: "Использовано символов"
+      capacityMessages: "Сообщения (источники · символы)"
+      capacityKnowledge: "Знания (источники · символы)"
+      capacityRemaining: "Доступно (источники · символы)"
+      capacityExceeded: "Превышена ёмкость контекста. Сократите выбор сообщений или знаний и примените снова."
       title: 'Проверка AI-запроса'
       subtitle: 'Локальный dry-run · без модели'
       disclaimer: 'Проверяем будущие входные данные AI. Без вызова модели, списаний и автоматической отправки.'

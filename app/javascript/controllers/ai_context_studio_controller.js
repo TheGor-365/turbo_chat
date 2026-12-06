@@ -1228,7 +1228,8 @@ export default class extends Controller {
   }
 
   selectionFailure(error) {
-    return error.message === "notBounded" ? this.copyValue.boundedLimit :
+    return error.message === "capacityExceeded" ? this.answer().planCopyValue.capacityExceeded :
+      error.message === "notBounded" ? this.copyValue.boundedLimit :
       error.message === "selectionEmpty" ? this.copyValue.selectionEmpty :
       error.message === "noIncoming" ? this.copyValue.noIncoming : this.copyValue.unavailable
   }
@@ -1243,7 +1244,8 @@ export default class extends Controller {
     this.applyTarget.disabled = true
     this.noticeTarget.textContent = this.copyValue.applying
     try {
-      let ok
+      let ok, capacityExceeded = false
+      const onCapacityExceeded = () => { capacityExceeded = true }
       if (cfg.kind === "all" && !cfg.excluded.length) ok = quick.clearHistorySelection(accept)
       else {
         const key = quick.knowledgeKey(), options = quick.optionsKey()
@@ -1253,10 +1255,10 @@ export default class extends Controller {
           this.answer().editor().value === draft
         const {ids} = await this.resolveExactSelection(cfg, snapshot, current)
         if (!current()) return
-        ok = await quick.applyHistorySelection(ids, current)
+        ok = await quick.applyHistorySelection(ids, current, onCapacityExceeded)
       }
       if (!accept()) return
-      if (!ok) throw new Error("stale")
+      if (!ok) throw new Error(capacityExceeded ? "capacityExceeded" : "stale")
       this.appliedBeautify = JSON.stringify(cfg)
       this.appliedBeautifyScope = this.activeScope
       const stored = this.captureSet({automatic: true, applied: true})
@@ -1314,8 +1316,10 @@ export default class extends Controller {
     this.applyTarget.disabled = true
     this.noticeTarget.textContent = this.copyValue.applying
     try {
+      let capacityExceeded = false
+      const onCapacityExceeded = () => { capacityExceeded = true }
       if (cfg.kind === "all" && cfg.excluded.length === 0) {
-        if (!await answer.clearContextSelection(accept)) throw new Error("stale")
+        if (!await answer.clearContextSelection(accept, onCapacityExceeded)) throw new Error(capacityExceeded ? "capacityExceeded" : "stale")
       } else {
         const goalRevision = answer.goal.current_revision
         const current = () => accept() && answer.goal?.current_revision === goalRevision && answer.access?.ready
@@ -1324,7 +1328,7 @@ export default class extends Controller {
         if (hasIncoming === false) throw new Error("noIncoming")
         // Server independently resolves the incoming target across the exact
         // IDs and returns a fresh signed preview. No automatic subset token.
-        if (!await answer.applyContextSelection({ids, goalRevision}, current)) throw new Error("stale")
+        if (!await answer.applyContextSelection({ids, goalRevision}, current, onCapacityExceeded)) throw new Error(capacityExceeded ? "capacityExceeded" : "stale")
       }
       if (!accept()) return
       this.appliedAnswer = JSON.stringify(cfg)

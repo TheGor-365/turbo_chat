@@ -1,6 +1,13 @@
 en:
   ui:
     ai_generation_preview:
+      capacityTitle: "Local context capacity"
+      capacitySources: "Sources used"
+      capacityCharacters: "Characters used"
+      capacityMessages: "Messages (sources · characters)"
+      capacityKnowledge: "Knowledge (sources · characters)"
+      capacityRemaining: "Available (sources · characters)"
+      capacityExceeded: "Context capacity exceeded. Reduce the message or knowledge selection and apply again."
       title: 'AI input preview'
       subtitle: 'Dry-run · no model call'
       disclaimer: 'This checks what could be sent to a provider later. No AI generation, cost, or automatic Send.'

@@ -1348,12 +1348,19 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             assert_no_selector "input, select", visible: :all
           end
           assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
+          within "[data-plan-capacity]" do
+            assert_text "Local context capacity"
+            assert_text "Characters used"
+            assert_text "Knowledge (sources · characters)"
+            assert_text "2 · #{first.body.length + second.body.length}"
+          end
           original_refs = all("[data-plan-reviewed-sources] [data-source-ref]").map { |node| node["data-source-ref"] }
           page.execute_script(<<~JS)
             Object.defineProperty(document, "hidden", {configurable: true, value: true})
             document.dispatchEvent(new Event("visibilitychange"))
           JS
           assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_no_selector "[data-plan-capacity]", visible: :all
           page.execute_script(<<~JS)
             delete document.hidden
             document.dispatchEvent(new Event("visibilitychange"))
@@ -1507,6 +1514,38 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
         end
       end
+    end
+  end
+
+
+  test "Knowledge Apply explains capacity refusal without replacing accepted selection" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    short = service.create!(room: @room, actor: @bob, text: "Staging only; no approved price.")
+    short = service.share!(room: @room, actor: @bob, id: short.id,
+      expected_revision: short.lock_version, confirmed: true)
+    long = service.create!(room: @room, actor: @bob, text: ("Staging validation. " * 120).strip)
+    long = service.share!(room: @room, actor: @bob, id: long.id,
+      expected_revision: long.lock_version, confirmed: true)
+    open_room
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      open_context_via_workspace
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+        assert_selector "[data-knowledge-id='#{short.id}']", wait: 10
+        find("[data-select-knowledge='#{short.id}']").click
+        click_button "Apply Answer knowledge"
+        assert_text "1 chosen, 1 applied.", wait: 10
+        find("[data-select-knowledge='#{long.id}']").click
+        click_button "Apply Answer knowledge"
+        assert_text "Context capacity exceeded.", wait: 10
+        assert_text "2 chosen, 1 applied."
+        assert_selector "[data-select-knowledge='#{long.id}'][aria-pressed='true']"
+        assert_no_selector "[data-ai-knowledge-manager-target=apply][data-apply-feedback=success]"
+      end
+      assert_field "chat-text", with: ""
+      assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
     end
   end
 

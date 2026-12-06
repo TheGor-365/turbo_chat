@@ -1,6 +1,13 @@
 es:
   ui:
     ai_generation_preview:
+      capacityTitle: "Capacidad local del contexto"
+      capacitySources: "Fuentes utilizadas"
+      capacityCharacters: "Caracteres utilizados"
+      capacityMessages: "Mensajes (fuentes · caracteres)"
+      capacityKnowledge: "Conocimiento (fuentes · caracteres)"
+      capacityRemaining: "Disponible (fuentes · caracteres)"
+      capacityExceeded: "Capacidad del contexto superada. Reduce la selección de mensajes o conocimiento y vuelve a aplicarla."
       title: 'Vista previa de entrada de IA'
       subtitle: 'Prueba local · sin modelo'
       disclaimer: 'Comprueba los datos permitidos; no llama al modelo, no cobra ni envía mensajes.'

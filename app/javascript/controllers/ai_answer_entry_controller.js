@@ -661,13 +661,13 @@ export default class extends Controller {
     return true
   }
 
-  async applyKnowledgeSelection(rows, accept = () => true) {
+  async applyKnowledgeSelection(rows, accept = () => true, onCapacityExceeded = () => {}) {
     if (!this.canSelectKnowledge() || !Array.isArray(rows) || rows.length < 1 ||
         rows.length > 16 || new Set(rows.map(row => row?.id)).size !== rows.length ||
         !rows.every(row => row && Number.isSafeInteger(row.id) && row.id > 0 &&
           Number.isSafeInteger(row.revision) && row.revision >= 0)) return false
     const knowledge = Object.freeze(rows.map(row => Object.freeze({id: row.id, revision: row.revision})))
-    return await this.reloadPlan(null, {allowClosed: true, proposedKnowledge: knowledge, accept})
+    return await this.reloadPlan(null, {allowClosed: true, proposedKnowledge: knowledge, accept, onCapacityExceeded})
   }
 
   validKnowledgeReview(data, expected) {
@@ -840,7 +840,7 @@ export default class extends Controller {
 
   clearPlanSourceReview() {
     if (!this.hasPlanBodyTarget) return
-    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge], [data-plan-reviewed-instruction], [data-plan-instruction-choice]").forEach(node => node.remove())
+    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge], [data-plan-reviewed-instruction], [data-plan-instruction-choice], [data-plan-capacity]").forEach(node => node.remove())
   }
 
   // Only the actual free server response is rendered here. This is a
@@ -1004,6 +1004,33 @@ export default class extends Controller {
     parent.append(action)
   }
 
+  // Display only exact server projection consistent with the reviewed excerpts.
+  // No cached estimate, extra request, or authorization decision here.
+  planCapacity(parent, data, copy) {
+    const capacity = data.effective_plan?.context?.capacity
+    const messages = data.sources, knowledge = data.knowledge_sources || []
+    if (capacity?.policy !== "bounded_m_k_v1" || !Array.isArray(messages) ||
+        !Array.isArray(knowledge) ||
+        ![...messages, ...knowledge].every(row => typeof row?.text === "string")) return
+    const m = messages.reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    const k = knowledge.reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    const used = messages.length + knowledge.length
+    const expected = {message_sources: messages.length, knowledge_sources: knowledge.length,
+      message_characters: m, knowledge_characters: k, used_sources: used, used_characters: m + k,
+      max_sources: 16, max_characters: 2400, remaining_sources: 16 - used,
+      remaining_characters: 2400 - m - k}
+    if (!Object.entries(expected).every(([key, value]) => value >= 0 && capacity[key] === value)) return
+    const section = this.planElement("div", "")
+    section.dataset.planCapacity = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.capacityTitle))
+    this.planPair(section, copy.capacitySources, capacity.used_sources + " / " + capacity.max_sources)
+    this.planPair(section, copy.capacityCharacters, capacity.used_characters + " / " + capacity.max_characters)
+    this.planPair(section, copy.capacityMessages, capacity.message_sources + " · " + capacity.message_characters)
+    this.planPair(section, copy.capacityKnowledge, capacity.knowledge_sources + " · " + capacity.knowledge_characters)
+    this.planPair(section, copy.capacityRemaining, capacity.remaining_sources + " · " + capacity.remaining_characters)
+    parent.append(section)
+  }
+
   renderPlanCards(data, quickOptions = null, savedInstruction = null) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
@@ -1044,6 +1071,7 @@ export default class extends Controller {
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
       this.planReviewedSources(coverage, data, copy)
+      this.planCapacity(coverage, data, copy)
       this.planReviewedKnowledge(coverage, data, copy)
 
     } else {
@@ -1071,7 +1099,8 @@ export default class extends Controller {
         coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
         if (emptyContext) coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.scopeEmpty))
         if (data.sources.length) this.planReviewedSources(coverage, data, copy)
-        this.planReviewedKnowledge(coverage, data, copy)
+        this.planCapacity(coverage, data, copy)
+      this.planReviewedKnowledge(coverage, data, copy)
       }
       const provider = plan.provider_request
       if (provider?.request_metadata) {
@@ -1222,7 +1251,8 @@ export default class extends Controller {
   }
 
   async reloadPlan(proposedSelection = null, {allowClosed = false, defaultContext = false,
-    resetSelection = false, proposedKnowledge = null, expectedPlan = null, accept = () => true} = {}) {
+    resetSelection = false, proposedKnowledge = null, expectedPlan = null, accept = () => true,
+    onCapacityExceeded = () => {}} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
     this.answerReview = null
@@ -1299,9 +1329,14 @@ export default class extends Controller {
           this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) ||
           (quick && quick.knowledgeKey() !== quickKnowledgeKey) ||
           (mode === "answer" && knowledge.length && document.hidden) || !accept()) return false
-      if (!response.ok) throw new Error(data.error === "context_consent_required" ?
-        "consentMissing" : data.error === "invalid_or_stale_input" ?
-          "invalid" : "unavailable")
+      if (!response.ok) {
+        if (response.status === 422 && data.error === "context_capacity_exceeded") {
+          onCapacityExceeded()
+          throw new Error("capacityExceeded")
+        }
+        throw new Error(data.error === "context_consent_required" ?
+          "consentMissing" : data.error === "invalid_or_stale_input" ? "invalid" : "unavailable")
+      }
       const plan = data.effective_plan
       if (data.mode !== mode || !plan || plan.schema_version !== 1 ||
           plan.provider_called !== false || plan.budget_reserved !== false ||
@@ -1383,10 +1418,10 @@ export default class extends Controller {
       return true
     } catch (error) {
       if (nonce !== this.planEpoch || !this.element.isConnected) return false
-      const key = ["goalMissing", "consentMissing", "invalid"].includes(error.message) ?
+      const key = ["goalMissing", "consentMissing", "invalid", "capacityExceeded"].includes(error.message) ?
         error.message : "unavailable"
-      this.planStatusTarget.textContent = proposedSelection ?
-        copy.sourceApplyFailed : copy[key]
+      this.planStatusTarget.textContent = key === "capacityExceeded" ? copy.capacityExceeded :
+        proposedSelection ? copy.sourceApplyFailed : copy[key]
       // On failure preserve the old selection, the existing checkboxes and
       // the exact user choices; the server has not accepted any new contract.
       this.planNotice = previousNotice
@@ -1405,15 +1440,15 @@ export default class extends Controller {
 
   // Context Studio is the ONLY source-selection editor. This controller
   // remains the single owner of the signed, revalidated Answer contract.
-  async clearContextSelection(accept = () => true) {
+  async clearContextSelection(accept = () => true, onCapacityExceeded = () => {}) {
     if (this.pending || this.editor().value.trim()) return false
     return await this.reloadPlan(null, {allowClosed: true, defaultContext: true,
-      resetSelection: true, accept})
+      resetSelection: true, accept, onCapacityExceeded})
   }
 
-  async applyContextSelection(selection, accept = () => true) {
+  async applyContextSelection(selection, accept = () => true, onCapacityExceeded = () => {}) {
     if (!selection || this.pending || this.editor().value.trim()) return false
-    return await this.reloadPlan(selection, {allowClosed: true, accept})
+    return await this.reloadPlan(selection, {allowClosed: true, accept, onCapacityExceeded})
   }
 
   // Same top-edge drag direction as both independent message editor grips.

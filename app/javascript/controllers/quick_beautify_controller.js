@@ -510,7 +510,7 @@ export default class extends Controller {
       ids.length === expected.length && ids.every(id => expected.includes(id))
   }
 
-  async applyHistorySelection(ids, accept = () => true) {
+  async applyHistorySelection(ids, accept = () => true, onCapacityExceeded = () => {}) {
     if (!this.canSelectKnowledge() || !Array.isArray(ids) || !ids.length || ids.length > 16 ||
         new Set(ids).size !== ids.length || !ids.every(id => Number.isSafeInteger(id) && id > 0)) return false
     const draft = this.bodyTarget.value, options = this.currentOptions(), key = this.optionsKey(options)
@@ -528,9 +528,13 @@ export default class extends Controller {
           ...this.knowledgePayload(), ...this.historyPayload(ids), ...this.instructionPayload()}})
       })
       const data = await response.json()
-      if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
-          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous ||
-          !this.validKnowledgePreview(data, draft, this.beautifyKnowledge, ids)) return false
+      if (epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
+          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous) return false
+      if (response.status === 422 && data.error === "context_capacity_exceeded") {
+        onCapacityExceeded()
+        return false
+      }
+      if (!response.ok || !this.validKnowledgePreview(data, draft, this.beautifyKnowledge, ids)) return false
       readPreparedSpendReview(data)
       this.beautifyHistory = Object.freeze([...data.selected_ids])
       this.knowledgePlan()?.clearPlanSourceReview()
@@ -609,7 +613,7 @@ export default class extends Controller {
       Boolean(this.knowledgePlan()?.validKnowledgeReview(data, expected))
   }
 
-  async applyKnowledgeSelection(rows, accept = () => true) {
+  async applyKnowledgeSelection(rows, accept = () => true, onCapacityExceeded = () => {}) {
     if (!this.canSelectKnowledge() || !Array.isArray(rows) || rows.length < 1 ||
         rows.length > 16 || new Set(rows.map(row => row?.id)).size !== rows.length ||
         !rows.every(row => row && Number.isSafeInteger(row.id) && row.id > 0 &&
@@ -630,9 +634,13 @@ export default class extends Controller {
           ...this.knowledgePayload(knowledge), ...this.historyPayload(), ...this.instructionPayload()}})
       })
       const data = await response.json()
-      if (!response.ok || epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
-          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous ||
-          !this.validKnowledgePreview(data, draft, knowledge)) return false
+      if (epoch !== this.epoch || !accept() || !this.canSelectKnowledge() ||
+          this.bodyTarget.value !== draft || this.optionsKey() !== key || this.knowledgeKey() !== previous) return false
+      if (response.status === 422 && data.error === "context_capacity_exceeded") {
+        onCapacityExceeded()
+        return false
+      }
+      if (!response.ok || !this.validKnowledgePreview(data, draft, knowledge)) return false
       readPreparedSpendReview(data)
       // Background validation is not a displayed or spend-authorizing review.
       this.beautifyKnowledge = knowledge
@@ -647,6 +655,7 @@ export default class extends Controller {
     const plan = this.knowledgePlan()
     if (!parent || !plan) throw new Error("invalid_preview")
     parent.replaceChildren()
+    plan.planCapacity(parent, data, plan.planCopyValue)
     if (data.sources.length) plan.planReviewedSources(parent, data, plan.planCopyValue)
     plan.planReviewedKnowledge(parent, data, plan.planCopyValue)
     if (data.room_instruction) plan.planReviewedInstruction(parent, data.room_instruction, plan.planCopyValue)
@@ -822,8 +831,9 @@ export default class extends Controller {
             ...(contextual ? {...this.knowledgePayload(knowledge), ...this.historyPayload(history),
               ...this.instructionPayload(instructionRevision)} : {})}})
         })
-        if (!response.ok) throw new Error("preview_failed")
         const plan = await response.json()
+        if (!response.ok) throw new Error(contextual && response.status === 422 &&
+          plan.error === "context_capacity_exceeded" ? "capacityExceeded" : "preview_failed")
         if (epoch !== this.epoch || !this.element.isConnected || this.bodyTarget.value !== original ||
             this.optionsKey() !== this.optionsKey(options) || this.knowledgeKey() !== knowledgeKey ||
             this.element.dataset.personalAiEnabled !== "true") return
@@ -919,11 +929,13 @@ export default class extends Controller {
       this.aiCustomHeight = false
       this.resizeEditors()
       this.panelTarget.scrollTop = 0
-    } catch (_) {
+    } catch (error) {
       if (epoch === this.epoch) {
         this.clearContextApproval()
         this.statusTarget.hidden = false
-        this.statusTarget.textContent = approval ? this.copyValue.failed : this.copyValue.ownReviewFailed
+        this.statusTarget.textContent = error.message === "capacityExceeded" ?
+          this.knowledgePlan().planCopyValue.capacityExceeded :
+          approval ? this.copyValue.failed : this.copyValue.ownReviewFailed
       }
     } finally {
       this.pending = false
