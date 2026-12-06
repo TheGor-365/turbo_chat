@@ -277,3 +277,72 @@ Historical preparation below, no longer active.
 Exact 90dcb8166ee1f44132ca149885f936f96930e32f CI 6/6 SUCCESS: Locale YAML integrity 47683459942; Security audit 47683459922; Local Docker Compose smoke 47683459915; Production image build (no deploy) 47683459885; AI Answer / Quiet Depth focused Chrome CI 47683459889; Baseline Rails CI 47683459920. Diff 0bc9c9ef..90dcb816 9 commits/21 paths (JS/CSS/ERB, four ai_context_studio locale YAML, tests/docs), no dependencies/migrations/container config. Documentation-only dcdaa075 compared to candidate; no runtime drift.
 ACTIVE A3/D5/D6 bounded combined visual activation: exact green 90dcb8166ee1f44132ca149885f936f96930e32f from local clean detached 0bc9c9ef00ded32527bfc96eacb5133c28a6773b. Existing QA web 545cbb26aa89, db 0ecd089cde5c, redis 79ae9cedf1b2; exact source/ancestor/mount/container/allowlisted diff guard, read-only clone aggregate and K1 V6 Private, print pre/post legacy SHA256 (previous verified 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5), build assets in existing web with process-only AI disabled, restart same web, /up 200 and clean HEAD, compare pre/post. Use curl retry without if/fi; command inline in chat, no migrations/dependency install/recreate/production/provider/Send. Owner terminal result pending. Then targeted visual acceptance of Profile/Refresh, local save, uniform scope edge and Knowledge layout; clarify Shared target, capacity UX/autosize/cancel/A4–A6. Prior accepted OFF/ON, Plan visibility, Share/Revoke, K1 inventory, M Apply functional gates not repeated. Paid gate BLOCKED.
 Previous activation commands are historical; do not rerun. Snapshot is aggregate plus K1 metadata, not full database identity. Pre-hash must be printed before checkout so shell interruption cannot lose evidence. On failure report exact output and stop; no blind restart/rollback. Command is supplied inline in conversation.
+
+
+## 2026-12-06 — ACTIVE compact Knowledge bounded QA delta
+ACTIVE A3/D5 bounded compact Knowledge local activation — exact green 06545d559bb1c874b24f616f9e318d0a16e1c8a1 from local clean detached 90dcb816; compare 8 commits/8 paths CSS/JS/ERB/test/docs only. Use existing web/db/redis and two-row baseline K1 1|6|f K2 2|0|f, 51 messages, settled 12/185715000/185715000, uncertain 2/2000000000/NULL, capture pre/post legacy hash. No migrations, dependency install, recreate, provider, Send, production or persistent flag change. Inline guarded command and C1_LOCAL_ACTIVATION.md. Owner terminal pending. Then compact Knowledge visual acceptance and remaining mutation feedback/capacity/A4/A5/A6. Paid gate BLOCKED.
+Close local QA browser tabs before running. Previous command blocks are historical. Exact green candidate 06545d55, same runtime as e938ee35; intermittent full Chrome failures retained in CURRENT. Stop on any guard failure and report stage. Aggregate snapshot is not full database identity; hash is legacy ledger byte comparison. No automatic rollback. Expected marker COMPACT_KNOWLEDGE_QA_ACTIVATION_PASS.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=90dcb8166ee1f44132ca149885f936f96930e32f
+candidate=06545d559bb1c874b24f616f9e318d0a16e1c8a1
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test -z "$(git symbolic-ref -q HEAD || true)"
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+while IFS= read -r path; do
+  case "$path" in app/assets/stylesheets/chat_ai_context_studio.scss|app/javascript/controllers/ai_knowledge_manager_controller.js|app/views/layouts/_ai_knowledge_manager.html.erb|test/system/ai_answer_entry_quiet_depth_system_test.rb|docs/*) ;; *) echo "STOP: unexpected delta $path"; exit 1;; esac
+done < <(git diff --name-only "$old" "$candidate")
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 51 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f' '2|0|f')
+printf 'DB_BEFORE\n%s\n' "$before"
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+printf 'LEGACY_BEFORE=%s\n' "$legacy_before"
+test "$legacy_before" = 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build && yarn build:css'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 4 -o /dev/null http://127.0.0.1:3001/up
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+legacy_after=$(legacy_hash)
+printf 'DB_AFTER\n%s\nLEGACY_AFTER=%s\n' "$after" "$legacy_after"
+test "$after" = "$before"
+test "$legacy_after" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+echo COMPACT_KNOWLEDGE_QA_ACTIVATION_PASS
+BASH
+```
