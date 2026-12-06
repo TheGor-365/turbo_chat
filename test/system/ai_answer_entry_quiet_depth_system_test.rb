@@ -1028,6 +1028,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
     newest = @room.messages.order(:id).last
     open_room
+    assert_selector "[data-inbox-sync-connected='true']", wait: 15
     open_context_via_workspace
     open_message_selection
     assert_selector ".sd-ai-context-message__switch", count: 9, wait: 10
@@ -1063,8 +1064,17 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       click_button "Reload review"
       assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
     end
+    # Consent revoke already broadcasts a real account-scoped invalidation.
+    # Do not inject a duplicate event that can race with reopening the fold.
+    page.execute_script(<<~JS)
+      document.documentElement.removeAttribute("data-qa-history-revoked")
+      document.addEventListener("ai-room-context:updated", event => {
+        if (event.detail?.origin === "realtime" && !event.detail.recovery)
+          document.documentElement.dataset.qaHistoryRevoked = "true"
+      })
+    JS
     AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
-    page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+    assert_selector "html[data-qa-history-revoked='true']", visible: :all, wait: 15
     assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
     assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
     click_button "History blocks"
