@@ -420,4 +420,95 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
     end
   end
 
+
+  test "contextual Beautify capacity counts Unicode characters at exact combined boundary" do
+    sign_in @alice
+    grant_context
+    service = AiWorkspace::KnowledgeAssets.new
+    remaining = AiWorkspace::ReplyContextBuilder::MAX_CONTEXT_CHARS - @incoming.body.length
+    phrase = "Проверка только на стенде. "
+    exact_text = (phrase * (remaining / phrase.length + 2))[0, remaining - 1] + "."
+    assert_equal remaining, exact_text.length
+    assert_operator exact_text.bytesize, :>, exact_text.length
+    exact = service.create!(room: @room, actor: @bob, text: exact_text)
+    exact = service.share!(room: @room, actor: @bob, id: exact.id,
+      expected_revision: exact.lock_version, confirmed: true)
+    over = service.create!(room: @room, actor: @bob, text: exact_text + "x")
+    over = service.share!(room: @room, actor: @bob, id: over.id,
+      expected_revision: over.lock_version, confirmed: true)
+    base = {mode: "beautify", contextual: true,
+      draft_text: "Review the Rails signup form on staging; production is unapproved.",
+      preset_id: "concise", writing_language: "en", writing_tone: "professional",
+      selected_ids: [@incoming.id]}
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          post @url, params: {preview: base.merge(knowledge_ids: [exact.id])}, as: :json
+          assert_response :success
+          data = response.parsed_body
+          assert_equal "ready", data.fetch("context_status")
+          assert_equal [@incoming.id], data.fetch("source_ids")
+          assert_equal exact_text, data.fetch("knowledge_sources").sole.fetch("text")
+          capacity = data.dig("effective_plan", "context", "capacity")
+          assert_equal({"policy" => "bounded_m_k_v1", "message_sources" => 1,
+            "knowledge_sources" => 1, "message_characters" => @incoming.body.length,
+            "knowledge_characters" => remaining, "used_sources" => 2, "used_characters" => 2400,
+            "max_sources" => 16, "max_characters" => 2400, "remaining_sources" => 14,
+            "remaining_characters" => 0}, capacity)
+          %w[provider_called budget_reserved message_sent automatic_send_active].each do |key|
+            assert_equal false, data.fetch(key)
+          end
+          post @url, params: {preview: base.merge(knowledge_ids: [over.id])}, as: :json
+          assert_response :unprocessable_entity
+          %w[effective_plan context_token prepared_review_token prepared_request_id knowledge_sources sources].each do |key|
+            assert_not response.parsed_body.key?(key)
+          end
+          service.revoke!(room: @room, actor: @bob, id: exact.id,
+            expected_revision: exact.lock_version)
+          post @url, params: {preview: base.merge(knowledge_ids: [exact.id])}, as: :json
+          assert_response :unprocessable_entity
+          assert_not response.parsed_body.key?("effective_plan")
+          assert_not response.parsed_body.key?("context_token")
+          post @url, params: {preview: base.except(:contextual, :selected_ids)}, as: :json
+          assert_response :success
+          assert_not response.parsed_body.fetch("effective_plan").fetch("context").key?("capacity")
+        end
+      end
+    end
+  end
+
+  test "free Answer permits exactly sixteen combined sources and refuses a seventeenth" do
+    sign_in @alice
+    grant_context
+    RoomAiInstructionRevision.create!(room: @room, editor: @alice,
+      revision_number: 1, content: "Confirm staging evidence before approving implementation.")
+    additional = Array.new(15) do |i|
+      @room.messages.create!(user: @bob, body: "Staging validation checkpoint #{i + 1}.")
+    end
+    ids = [@incoming.id] + additional.map(&:id)
+    service = AiWorkspace::KnowledgeAssets.new
+    knowledge = service.create!(room: @room, actor: @bob, text: "Production not approved.")
+    knowledge = service.share!(room: @room, actor: @bob, id: knowledge.id,
+      expected_revision: knowledge.lock_version, confirmed: true)
+    base = {mode: "answer", draft_text: "", expected_goal_revision: 1,
+      goal_source: "room_instructions", knowledge_ids: [knowledge.id]}
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      post @url, params: {preview: base.merge(selected_ids: ids.first(15))}, as: :json
+      assert_response :success
+      data = response.parsed_body
+      assert_equal ids.first(15), data.fetch("source_ids")
+      capacity = data.dig("effective_plan", "context", "capacity")
+      assert_equal 15, capacity.fetch("message_sources")
+      assert_equal 1, capacity.fetch("knowledge_sources")
+      assert_equal 16, capacity.fetch("used_sources")
+      assert_equal 0, capacity.fetch("remaining_sources")
+      assert_operator capacity.fetch("remaining_characters"), :>, 0
+      post @url, params: {preview: base.merge(selected_ids: ids)}, as: :json
+      assert_response :unprocessable_entity
+      %w[effective_plan source_token prepared_review_token prepared_request_id sources knowledge_sources].each do |key|
+        assert_not response.parsed_body.key?(key)
+      end
+    end
+  end
+
 end
