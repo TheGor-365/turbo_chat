@@ -56,7 +56,7 @@ module AiWorkspace
       usage = capacity(history: history, knowledge_rows: rows)
       if usage.fetch(:used_sources) > usage.fetch(:max_sources) ||
           usage.fetch(:used_characters) > usage.fetch(:max_characters)
-        raise Errors::InvalidSelection, "Combined history and knowledge exceed current capacity."
+        raise Errors::ContextCapacityExceeded, "Combined history and knowledge exceed current capacity."
       end
       rows
     end

@@ -263,6 +263,10 @@ class RoomAiGenerationInputPreviewsController < ApplicationController
     head :forbidden
   rescue AiWorkspace::Errors::ConsentRequired
     render json: { error: "context_consent_required" }, status: :unprocessable_entity
+  rescue AiWorkspace::Errors::ContextCapacityExceeded
+    # A bounded, preview-only reason; never return rejected source data,
+    # counts, revisions or a review receipt from this path.
+    render json: { error: "context_capacity_exceeded" }, status: :unprocessable_entity
   rescue AiWorkspace::Errors::InvalidSelection,
     AiWorkspace::Errors::InvalidPreset,
     AiWorkspace::Providers::XaiResponses::ProviderUnavailable

@@ -409,14 +409,17 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
       assert_equal false, data.fetch("budget_reserved")
       post @url, params: {preview: base.merge(knowledge_ids: [long.id])}, as: :json
       assert_response :unprocessable_entity
-      assert_nil response.parsed_body["effective_plan"]
-      assert_nil response.parsed_body["prepared_review_token"]
+      assert_equal({"error" => "context_capacity_exceeded"}, response.parsed_body)
+      # K-only overflow is classified only after the shared inventory is
+      # authorized and stable; no rejected-source counts or text are exposed.
+      post @url, params: {preview: base.merge(knowledge_ids: [short.id, long.id])}, as: :json
+      assert_response :unprocessable_entity
+      assert_equal({"error" => "context_capacity_exceeded"}, response.parsed_body)
       service.revoke!(room: @room, actor: @bob, id: short.id,
         expected_revision: short.lock_version)
-      post @url, params: {preview: base.merge(knowledge_ids: [short.id])}, as: :json
+      post @url, params: {preview: base.merge(knowledge_ids: [short.id, long.id])}, as: :json
       assert_response :unprocessable_entity
-      assert_nil response.parsed_body["effective_plan"]
-      assert_nil response.parsed_body["prepared_review_token"]
+      assert_equal({"error" => "invalid_or_stale_input"}, response.parsed_body)
     end
   end
 
@@ -460,15 +463,12 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
           end
           post @url, params: {preview: base.merge(knowledge_ids: [over.id])}, as: :json
           assert_response :unprocessable_entity
-          %w[effective_plan context_token prepared_review_token prepared_request_id knowledge_sources sources].each do |key|
-            assert_not response.parsed_body.key?(key)
-          end
+          assert_equal({"error" => "context_capacity_exceeded"}, response.parsed_body)
           service.revoke!(room: @room, actor: @bob, id: exact.id,
             expected_revision: exact.lock_version)
           post @url, params: {preview: base.merge(knowledge_ids: [exact.id])}, as: :json
           assert_response :unprocessable_entity
-          assert_not response.parsed_body.key?("effective_plan")
-          assert_not response.parsed_body.key?("context_token")
+          assert_equal({"error" => "invalid_or_stale_input"}, response.parsed_body)
           post @url, params: {preview: base.except(:contextual, :selected_ids)}, as: :json
           assert_response :success
           assert_not response.parsed_body.fetch("effective_plan").fetch("context").key?("capacity")
@@ -505,9 +505,7 @@ class RoomAiGenerationInputPreviewsControllerTest < ActionDispatch::IntegrationT
       assert_operator capacity.fetch("remaining_characters"), :>, 0
       post @url, params: {preview: base.merge(selected_ids: ids)}, as: :json
       assert_response :unprocessable_entity
-      %w[effective_plan source_token prepared_review_token prepared_request_id sources knowledge_sources].each do |key|
-        assert_not response.parsed_body.key?(key)
-      end
+      assert_equal({"error" => "context_capacity_exceeded"}, response.parsed_body)
     end
   end
 

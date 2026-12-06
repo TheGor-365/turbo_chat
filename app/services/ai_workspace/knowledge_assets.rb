@@ -65,6 +65,9 @@ module AiWorkspace
         first = snapshot!(room, actor, ids)
         second = snapshot!(room, actor, ids)
         raise Errors::InvalidSelection, "Knowledge changed." unless first == second
+        # Only classify the overflow after both authorized snapshots agree.
+        raise Errors::ContextCapacityExceeded, "Knowledge selection exceeds local text capacity." if
+          second.rows.sum { |row| row.text.length } > AiKnowledgeAsset::MAX_CHARS
         second
       end
     end
@@ -144,8 +147,6 @@ module AiWorkspace
         Row.new(ref: "K#{asset.id}".freeze, id: asset.id,
           revision: asset.lock_version, text: text.freeze).freeze
       end.freeze
-      raise Errors::InvalidSelection, "Knowledge selection exceeds local text capacity." if
-        rows.sum { |row| row.text.length } > AiKnowledgeAsset::MAX_CHARS
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256",
         Rails.application.key_generator.generate_key("ai-knowledge-receipt-v1", 32),
         JSON.generate([room.id, actor.id, revision, grants,
