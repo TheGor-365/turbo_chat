@@ -598,6 +598,25 @@
 .sd-app .sd-ai-context-summary__link {
   min-height:44px;transition:background-color var(--sd-duration-fast) ease;
 }
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation {
+  gap:var(--sd-space-2);margin-block-start:var(--sd-space-3);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button {
+  gap:var(--sd-space-2);min-height:var(--sd-hit);
+  max-width:100%;padding-inline:var(--sd-space-3);
+  border-radius:var(--sd-radius-input);
+  background:var(--sd-surface-raised);color:var(--sd-text);
+  font-weight:600;white-space:normal;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button .sd-icon {
+  flex:none;color:var(--sd-accent);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation [data-ai-context-studio-target="summaryNext"] .sd-icon {
+  transform:rotate(180deg);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button:not(:disabled):focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
 .sd-app .sd-ai-context-summary__link {
   display:inline-flex;align-items:center;padding:0 8px;
   color:var(--sd-accent);overflow-wrap:anywhere;border-radius:var(--sd-radius-input);

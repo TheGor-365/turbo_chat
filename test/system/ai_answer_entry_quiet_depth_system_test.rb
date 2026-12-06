@@ -1038,10 +1038,16 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
         assert_selector "article", count: 8
         assert_selector "a[href='#{room_path(@room, focus: @room.messages.order(:id).first.id)}'][target='_blank']"
+        assert_selector "#sd-ai-context-summary-policy.visually-hidden", visible: :all
+        assert_no_selector "p.sd-ai-context-studio__hint", text: I18n.t("ui.ai_context_studio.summaryScope")
+        assert_button "Previous block", disabled: true
+        assert_selector "button[data-ai-context-studio-target='summaryPrevious'] svg.sd-icon[aria-hidden='true']"
+        assert_selector "button[data-ai-context-studio-target='summaryNext'] svg.sd-icon[aria-hidden='true']"
         click_button "Next block"
         assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/2", wait: 10
         assert_selector "article", count: 1
         assert_text newest.body
+        assert_button "Next block", disabled: true
         click_button "Previous block"
         assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
       end

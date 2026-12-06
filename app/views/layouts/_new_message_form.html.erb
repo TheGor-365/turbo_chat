@@ -1850,6 +1850,7 @@
                    data-ai-context-studio-target="summarySection" data-open="false">
             <button type="button" class="sd-ai-context-studio__accordion-toggle"
                     aria-expanded="false" aria-controls="sd-ai-context-summary-panel"
+                    aria-describedby="sd-ai-context-summary-policy"
                     data-ai-context-studio-target="summaryToggle"
                     data-action="click->ai-context-studio#toggleSummary">
               <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_context_studio.summaryTitle") %></span>
@@ -1858,17 +1859,17 @@
             <div id="sd-ai-context-summary-panel" class="sd-ai-context-studio__reveal"
                  data-ai-context-studio-target="summaryPanel" inert>
               <div class="sd-ai-context-studio__reveal-inner">
-                <p class="sd-ai-context-studio__hint"><%= t("ui.ai_context_studio.summaryScope") %></p>
+                <span id="sd-ai-context-summary-policy" class="visually-hidden"><%= t("ui.ai_context_studio.summaryScope") %></span>
                 <p class="sd-ai-context-studio__hint" data-ai-context-studio-target="summaryStatus"
                    role="status" aria-live="polite"></p>
                 <div class="sd-ai-context-studio__messages" data-ai-context-studio-target="summaryList"></div>
-                <div class="sd-ai-context-saved__actions">
+                <div class="sd-ai-context-saved__actions sd-ai-context-summary__navigation">
                   <button type="button" data-ai-context-studio-target="summaryPrevious"
-                          data-action="click->ai-context-studio#summaryPrevious" disabled><%= t("ui.ai_context_studio.summaryPrevious") %></button>
+                          data-action="click->ai-context-studio#summaryPrevious" disabled><%= sd_icon("arrow-left", size: 16) %><span><%= t("ui.ai_context_studio.summaryPrevious") %></span></button>
                   <button type="button" data-ai-context-studio-target="summaryNext"
-                          data-action="click->ai-context-studio#summaryNext" disabled><%= t("ui.ai_context_studio.summaryNext") %></button>
+                          data-action="click->ai-context-studio#summaryNext" disabled><span><%= t("ui.ai_context_studio.summaryNext") %></span><%= sd_icon("arrow-left", size: 16) %></button>
                   <button type="button" data-ai-context-studio-target="summaryRetry"
-                          data-action="click->ai-context-studio#summaryRetry" hidden><%= t("ui.ai_context_studio.summaryRetry") %></button>
+                          data-action="click->ai-context-studio#summaryRetry" hidden><%= sd_icon("refresh-cw", size: 16) %><span><%= t("ui.ai_context_studio.summaryRetry") %></span></button>
                 </div>
               </div>
             </div>
