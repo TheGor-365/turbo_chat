@@ -5,7 +5,7 @@ import { requestConfirmation } from "../lib/confirmation_dialog"
 // attaches chat history, runs xAI, or submits the surrounding message form.
 export default class extends Controller {
   static targets = [
-    "editor", "counter", "revision", "save", "status", "history",
+    "editor", "counter", "revision", "save", "cancelDraft", "status", "history",
     "historyToggle", "historyShell", "conflict", "conflictSummary",
     "currentPreview", "currentText", "currentVersion",
     "templateName", "templateTitle", "templateEdit", "templateConfirm", "inlineName",
@@ -189,6 +189,7 @@ export default class extends Controller {
     if (this.hasTemplateNameTarget) this.templateNameTarget.hidden = true
     if (this.hasTemplateEditTarget) this.templateEditTarget.hidden = false
     if (this.hasTemplateConfirmTarget) this.templateConfirmTarget.hidden = true
+    this.refreshSave()
   }
 
   inlineNameFocus() {
@@ -199,8 +200,13 @@ export default class extends Controller {
     this.inlineNameTarget.select()
   }
 
-  inlineNameCommit() {
+  inlineNameCommit(event) {
     if (!this.canEditValue || !this.hasInlineNameTarget) return
+    // Clicking Cancel editing must not commit the name on the preceding blur.
+    if (this.hasCancelDraftTarget && event?.relatedTarget === this.cancelDraftTarget) {
+      this.editingInlineName = false
+      return
+    }
     // Blur is the single commit boundary; preserve what was typed even if
     // other Stimulus renders ran during the edit.
     const typedName = this.inlineNameTarget.value
@@ -425,9 +431,50 @@ export default class extends Controller {
       if (this.element.isConnected) editor.style.height = next + "px"
     })
   }
+  unsavedDraftName() {
+    const fallback = this.defaultName(this.revisionValue + 1)
+    const expected = this.draftName === fallback ? "" : (this.draftName || "")
+    const typed = this.hasInlineNameTarget ? this.inlineNameTarget.value : expected
+    return typed !== expected || (this.composingFresh && expected.length > 0)
+  }
+
+  hasCancelableDraft() {
+    return !this.composingFresh || this.editorTarget.value.length > 0 || this.unsavedDraftName()
+  }
+
   refreshSave() {
     if (this.hasSaveTarget) this.saveTarget.disabled =
       !this.canEditValue || this.pending || !this.dirty()
+    if (this.hasCancelDraftTarget) this.cancelDraftTarget.disabled =
+      !this.canEditValue || this.pending || !this.hasCancelableDraft()
+  }
+
+  async cancelDraft() {
+    if (!this.canEditValue || this.pending || !this.hasCancelableDraft()) return
+    const snapshot = () => JSON.stringify([
+      this.editorTarget.value, this.draftName, this.composingFresh,
+      this.revisionValue, this.lastSaved,
+      this.hasInlineNameTarget ? this.inlineNameTarget.value : null
+    ])
+    const original = snapshot()
+    const conflict = this.serverConflict
+    if (this.dirty() || this.unsavedDraftName()) {
+      const accepted = await requestConfirmation({
+        message: this.copyValue.discard_draft_confirm,
+        action: this.copyValue.discard_draft_action, danger: true
+      })
+      if (!accepted || !this.element.isConnected || !this.canEditValue || this.pending ||
+          !this.element.closest("dialog")?.open || snapshot() !== original ||
+          this.serverConflict !== conflict) return
+    }
+    // Only the working copy is discarded. Never save or change the active revision.
+    this.editorTarget.value = ""
+    this.composingFresh = true
+    this.draftName = this.defaultName(this.revisionValue + 1)
+    this.editingInlineName = false
+    this.renderDraftName()
+    this.changed()
+    this.editorTarget.focus()
   }
 
   async save() {

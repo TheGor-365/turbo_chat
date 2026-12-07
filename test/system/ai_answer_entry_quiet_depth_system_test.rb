@@ -757,7 +757,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-room-ai-instructions__history-entry summary small", text: "Version 1", wait: 10
       find(".sd-room-ai-instructions__history-entry summary small", text: /\AVersion 1\z/).find(:xpath, "../..").find("summary").click
       assert_selector ".sd-room-ai-instructions__history-entry[open] .sd-room-ai-instructions__history-rail", wait: 10
-      expected = [%w[save history], %w[copy_version apply_template_now rename_template]].map do |keys|
+      expected = [%w[save cancel_draft history], %w[copy_version apply_template_now rename_template]].map do |keys|
         keys.map { |key| I18n.t("ui.room_ai_instructions.#{key}", locale: :en) }
       end
       [320, 360, 390, 400, 430, 600].each do |width|
@@ -819,6 +819,55 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       end
       assert_selector "#ai-room-settings[open][data-view='instructions']"
       assert_selector ".sd-room-ai-instructions__history-entry[open]"
+      assert_equal before_storage, page.evaluate_script("localStorage.getItem(arguments[0])", storage_key)
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  test "room instruction editing can be cancelled without changing the saved revision" do
+    save_instruction
+    page.current_window.resize_to(400, 793)
+    login
+    visit room_path(@room, ui_locale: :en)
+    assert_selector ".sd-g1-workspace-launch", visible: true, wait: 10
+    find(".sd-g1-workspace-launch", visible: true).click
+    find("#sd-mobile-workspace [data-workspace-tab='instructions']").click
+    assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
+    assert_selector ".sd-room-ai-instructions__fold[open]"
+    current = find(".sd-room-ai-instructions__current")
+    current.find("summary").click unless current[:open]
+    editor = "room-ai-instruction-text-#{@room.id}"
+    revision = RoomAiInstructionRevision.where(room: @room).last
+    storage_key = "turbo-chat:room-instruction-templates:v2:user:#{@alice.id}"
+    before_storage = page.evaluate_script("localStorage.getItem(arguments[0])", storage_key)
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "RoomAiInstructionRevision.count"] do
+      assert_button "Cancel editing", disabled: true
+      click_button "Edit saved version"
+      assert_field editor, with: revision.content
+      assert_button "Save version", disabled: true
+      click_button "Cancel editing"
+      assert_field editor, with: ""
+      assert_button "Cancel editing", disabled: true
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      click_button "Edit saved version"
+      draft = "Confirm Rails signup acceptance criteria before quoting. Preserve validation errors and do not promise an unapproved deadline."
+      fill_in editor, with: draft
+      click_button "Cancel editing"
+      assert_selector "#sd-confirm-dialog[open]", wait: 10
+      page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+      assert_field editor, with: draft
+      assert_selector "#ai-room-settings[open][data-view='instructions']"
+      click_button "Cancel editing"
+      assert_selector "#sd-confirm-dialog[open]", wait: 10
+      page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_field editor, with: ""
+      assert_button "Save version", disabled: true
+      assert_button "Cancel editing", disabled: true
+      assert_selector "##{editor}:focus"
+      assert_selector "#ai-room-settings[open][data-view='instructions']"
+      assert_selector ".sd-room-ai-instructions__revision", text: "Version 1"
+      assert_equal revision.content, revision.reload.content
       assert_equal before_storage, page.evaluate_script("localStorage.getItem(arguments[0])", storage_key)
     end
   ensure

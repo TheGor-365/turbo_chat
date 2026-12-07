@@ -58,7 +58,11 @@ es:
       forbidden: "Sin permiso para editar"
       request_error: "No se pudo guardar. Revise el texto y su longitud."
       network_error: "No se pudo conectar con el servidor."
+      cancel_draft: "Cancelar edición"
+      discard_draft_confirm: "¿Descartar los cambios no guardados? La versión guardada de la sala no cambiará."
+      discard_draft_action: "Descartar borrador"
       mobile_actions:
+        cancel_draft: "Cancelar"
         save: "Guardar versión"
         history: "Plantillas"
         rebase: "Mi texto"

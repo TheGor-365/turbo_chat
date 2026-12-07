@@ -58,7 +58,11 @@ hy:
       forbidden: "Խմբագրման թույլտվություն չկա"
       request_error: "Չհաջողվեց պահպանել։ Ստուգեք տեքստը։"
       network_error: "Սերվերի հետ կապ չկա։"
+      cancel_draft: "Չեղարկել խմբագրումը"
+      discard_draft_confirm: "Չեղարկե՞լ հրահանգի չպահված փոփոխությունները։ Սենյակի պահպանված տարբերակը չի փոխվի։"
+      discard_draft_action: "Չեղարկել սևագիրը"
       mobile_actions:
+        cancel_draft: "Չեղարկել"
         save: "Պահել տարբերակը"
         history: "Ձևանմուշներ"
         rebase: "Իմ տեքստը"

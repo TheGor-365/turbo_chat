@@ -724,7 +724,7 @@
                              value=""
                              placeholder="<%= t("ui.room_ai_instructions.template_default", count: (instruction_latest&.revision_number || 0) + 1) %>"
                              data-room-ai-instructions-target="inlineName"
-                             data-action="focus->room-ai-instructions#inlineNameFocus blur->room-ai-instructions#inlineNameCommit keydown->room-ai-instructions#inlineNameKeydown"
+                             data-action="focus->room-ai-instructions#inlineNameFocus input->room-ai-instructions#refreshSave blur->room-ai-instructions#inlineNameCommit keydown->room-ai-instructions#inlineNameKeydown"
                              aria-label="<%= t("ui.room_ai_instructions.template_name") %>">
                       <span class="sd-room-ai-instructions__draft-name" data-room-ai-instructions-target="templateTitle" hidden>
                         <%= t("ui.room_ai_instructions.template_default", count: (instruction_latest&.revision_number || 0) + 1) %>
@@ -769,6 +769,12 @@
                             data-action="click->room-ai-instructions#save" aria-label="<%= t("ui.room_ai_instructions.save") %>" disabled>
                       <%= sd_icon("check", size: 16) %>
                       <span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.save") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.save") %></span>
+                    </button>
+                    <button type="button" class="sd-room-ai-instructions__history-button sd-room-ai-instructions__cancel-draft"
+                            data-room-ai-instructions-target="cancelDraft"
+                            data-action="click->room-ai-instructions#cancelDraft" aria-label="<%= t("ui.room_ai_instructions.cancel_draft") %>" disabled>
+                      <%= sd_icon("x", size: 16) %>
+                      <span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.cancel_draft") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.cancel_draft") %></span>
                     </button>
                   <% end %>
                   <button type="button" class="sd-room-ai-instructions__history-button"
