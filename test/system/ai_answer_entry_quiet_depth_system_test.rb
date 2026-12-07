@@ -1380,7 +1380,26 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     original = "Checkout scope: validate quantity on staging only. Price and deadline not approved."
     edited = "Checkout scope: validate quantity and coupon on staging. Production remains excluded."
     open_room
+    assert_selector "[data-inbox-sync-connected='true']", wait: 15
     open_context_via_workspace
+    # Each successful write broadcasts an account invalidation after commit.
+    # Observe actual delivery before beginning the next independent action:
+    # a displayed HTTP-refreshed row alone is not a Cable completion barrier.
+    # Never suppress events or retry a confirmation/write automatically.
+    page.execute_script(<<~JS)
+      const root = document.documentElement
+      root.dataset.qaKnowledgeWriteEvents = "0"
+      document.addEventListener("ai-room-context:updated", event => {
+        if (event.detail?.origin !== "realtime" || event.detail.recovery) return
+        root.dataset.qaKnowledgeWriteEvents = String(Number(root.dataset.qaKnowledgeWriteEvents) + 1)
+      })
+    JS
+    expected_events = 0
+    await_write_event = -> {
+      expected_events += 1
+      page.document.assert_selector "html[data-qa-knowledge-write-events='#{expected_events}']",
+        visible: :all, wait: 15
+    }
     assert_selector ".sd-ai-knowledge[data-open='false']", visible: true
     assert_no_selector ".sd-ai-knowledge__entry", visible: :all
     assert_no_difference ["Message.count", "AiUsageReservation.count"] do
@@ -1416,6 +1435,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_field "Knowledge text", with: original, wait: 10
         assert_selector ".sd-ai-knowledge__entry", text: peer.body, wait: 10
         click_button "Save knowledge"
+        await_write_event.call
         assert_selector ".sd-ai-knowledge__entry", text: original, wait: 10
         own = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: original)
         row = "[data-knowledge-id='#{own.id}']"
@@ -1441,27 +1461,37 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_no_selector "#{row} [data-select-knowledge]"
         assert_nil own.reload.shared_membership_id
+        assert_equal 0, own.lock_version
+        assert_equal 1, page.evaluate_script("Number(document.documentElement.dataset.qaKnowledgeWriteEvents)")
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").send_keys(:escape)
         assert_no_selector "#sd-confirm-dialog[open]", visible: :all
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         assert_nil own.reload.shared_membership_id
+        assert_equal 0, own.lock_version
+        assert_equal 1, page.evaluate_script("Number(document.documentElement.dataset.qaKnowledgeWriteEvents)")
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        await_write_event.call
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 10
         find(row).click_button "Edit knowledge"
         fill_in "Edit knowledge text", with: edited
         click_button "Save knowledge"
+        await_write_event.call
         assert_selector row, text: edited, wait: 10
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private"
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        await_write_event.call
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", text: "Shared for selection", wait: 10
         find(row).click_button "Revoke sharing"
         assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private", wait: 10
         assert_selector "#{row} .sd-ai-knowledge__state[data-apply-feedback=success] .sd-ai-knowledge__ack svg", wait: 2
+        await_write_event.call
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", text: "Private", wait: 10
         find(row).click_button "Delete knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        await_write_event.call
         assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
         assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
         assert_not AiKnowledgeAsset.exists?(own.id)
