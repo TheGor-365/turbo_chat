@@ -586,3 +586,91 @@ echo F2_MOBILE_RAIL_QA_ACTIVATION_PASS
 BASH
 ```
 
+## 2026-12-07 — F2 History / saved-instruction activation (PREPARED, NOT EXECUTED; exact full CI pending)
+Exact c9665e278d5d7b987abde6bf03b56f0ada69dc7d CI 5/6 SUCCESS at inspection 2026-12-07: focused 47870967588 job 146809997370 SUCCESS 108/2830/0 failures/0 errors/0 skips, new History/saved-instruction F2 six-width test PASS 5.41s, prior Knowledge/workspace F2 PASS 4.65s. Locale 47870967770, security 47870967402, Compose 47870967633, production image 47870967553 SUCCESS; all six migration drills SUCCESS. Baseline 47870967931 job 146810003033 in progress (assets/DB setup PASS, Rails tests running). Exact full gate OPEN, no repeat focused regression absent defect. Prior checkpoint 6892d326 exact CI 6/6 SUCCESS. Local runtime remains 8a9918bf; no new activation or owner visual.
+Second-slice bounded activation preparation CLOSED (procedure only; NOT EXECUTED). Compare 8a9918bf..c9665e27 ahead6 behind0, 12 paths: 1 SCSS + 1 ERB + 4 locales, 1 existing test, AGENTS and 4 docs; no JS/backend/schema/migration/dependency/config/image changes. Reuse original QA container/mount, clean detached SHA, exact six-workflow guard, narrower allowlist, same read-only DB aggregate and legacy hash checks, both asset builds and only verified web restart. Prepared exact command in C1_LOCAL_ACTIVATION.md, no owner action before independent full exact CI green. If failed or runtime drift, do not run; revise pin as required. After F2_HISTORY_INSTRUCTION_QA_ACTIVATION_PASS, 400x793 EN dark room5 Context Studio History blocks and Room instructions for Beautify only, verify rails and disabled/hidden semantics without Apply/Generate/Send or writes. No repeat first-slice acceptance.
+Close local QA tabs before authorized activation. Do not run until independent exact 6/6 SUCCESS is confirmed. On STOP report output; do not rerun blindly. No migrations, data reset, provider, Send or production.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=8a9918bfb1848f5fc8fa6dd79f3306742af3fff6
+candidate=c9665e278d5d7b987abde6bf03b56f0ada69dc7d
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test -z "$(git symbolic-ref -q HEAD || true)"
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+# Fail closed before any fetch/checkout/restart if exact CI is not green.
+# No credentials are passed to the public read-only Actions API.
+curl -fsS --connect-timeout 10 --max-time 30 \
+  "https://api.github.com/repos/TheGor-365/turbo_chat/actions/runs?head_sha=$candidate&per_page=30" |
+python3 -c 'import json,sys
+expected = {"Baseline Rails CI", "AI Answer / Quiet Depth focused Chrome CI", "Locale YAML integrity", "Security audit", "Local Docker Compose smoke", "Production image build (no deploy)"}
+runs = json.load(sys.stdin)["workflow_runs"]
+sha = sys.argv[1]
+latest = {}
+for run in runs:
+    if run["head_sha"] == sha and run["name"] in expected:
+        if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
+            latest[run["name"]] = run
+for name in sorted(expected):
+    run = latest.get(name, {})
+    print(name, run.get("status", "missing"), run.get("conclusion"), run.get("id", ""))
+if set(latest) != expected or any(r["status"] != "completed" or r["conclusion"] != "success" for r in latest.values()):
+    sys.exit("STOP: exact candidate CI is not 6/6 green")
+' "$candidate"
+echo F2_EXACT_CI_GATE_PASS
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+while IFS= read -r path; do
+  case "$path" in AGENTS.md|app/assets/stylesheets/chat_ai_context_studio.scss|app/views/layouts/_new_message_form.html.erb|config/locales/ai_knowledge.en.yml|config/locales/ai_knowledge.es.yml|config/locales/ai_knowledge.hy.yml|config/locales/ai_knowledge.ru.yml|test/system/ai_answer_entry_quiet_depth_system_test.rb|docs/*) ;; *) echo "STOP: unexpected delta $path"; exit 1;; esac
+done < <(git diff --name-only "$old" "$candidate")
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 51 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f' '2|1|f')
+printf 'DB_BEFORE\n%s\n' "$before"
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+printf 'LEGACY_BEFORE=%s\n' "$legacy_before"
+test "$legacy_before" = 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build && yarn build:css'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 4 -o /dev/null http://127.0.0.1:3001/up
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+legacy_after=$(legacy_hash)
+printf 'DB_AFTER\n%s\nLEGACY_AFTER=%s\n' "$after" "$legacy_after"
+test "$after" = "$before"
+test "$legacy_after" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+echo F2_HISTORY_INSTRUCTION_QA_ACTIVATION_PASS
+BASH
+```
