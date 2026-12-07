@@ -742,6 +742,78 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_equal 1, @room.messages.count
     end
   end
+  test "F2 mobile room instruction footer and template rails preserve draft and revision" do
+    save_instruction
+    page.current_window.resize_to(400, 793)
+    login
+    visit room_path(@room, ui_locale: :en)
+    assert_selector ".composer-controls .sd-ai-answer-entry[aria-label^='AI Answer · '][data-state] .sd-icon", wait: 10
+    find(".sd-g1-workspace-launch", visible: true).click
+    find("#sd-mobile-workspace [data-workspace-tab='instructions']").click
+    assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "RoomAiInstructionRevision.count"] do
+      assert_selector ".sd-room-ai-instructions__fold[open]", wait: 10
+      find("[data-room-ai-instructions-target='historyToggle']").click
+      assert_selector ".sd-room-ai-instructions__history-entry summary small", text: "Version 1", wait: 10
+      find(".sd-room-ai-instructions__history-entry summary small", text: /\\AVersion 1\\z/).find(:xpath, "../..").find("summary").click
+      assert_selector ".sd-room-ai-instructions__history-entry[open] .sd-room-ai-instructions__history-rail", wait: 10
+      expected = [%w[save history], %w[copy_version apply_template_now rename_template]].map do |keys|
+        keys.map { |key| I18n.t("ui.room_ai_instructions.#{key}", locale: :en) }
+      end
+      [320, 360, 390, 400, 430, 600].each do |width|
+        page.current_window.resize_to(width, 793)
+        rails = page.evaluate_script(<<~JS)
+          (() => {
+            const root = document.querySelector("#ai-room-settings")
+            const footer = root.querySelector(".sd-room-ai-instructions__actions")
+            const template = root.querySelector(".sd-room-ai-instructions__history-entry[open] .sd-room-ai-instructions__history-rail")
+            return [footer, template].map(rail => {
+              const all = [...rail.querySelectorAll(":scope > button")]
+              const buttons = all.filter(b => !b.hidden)
+              const rects = buttons.map(b => b.getBoundingClientRect())
+              const css = getComputedStyle(rail)
+              return {
+                labels:buttons.map(b => b.getAttribute("aria-label")),
+                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+                  Math.max(...rects.map(r => r.top)) - Math.min(...rects.map(r => r.top)) < 2,
+                sizes:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                captions:buttons.every(b => {
+                  const short = b.querySelector(".sd-mobile-action-caption")
+                  const glyph = b.querySelector(".sd-icon")
+                  return short?.textContent.trim() && short.getAttribute("aria-hidden") === "true" &&
+                    getComputedStyle(short).display !== "none" &&
+                    glyph.getBoundingClientRect().height > parseFloat(getComputedStyle(short).fontSize)
+                }),
+                hidden:all.filter(b => b.hidden).every(b => getComputedStyle(b).display === "none"),
+                scroll:["auto","scroll"].includes(css.overflowX),
+                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
+                  document.documentElement.scrollWidth <= window.innerWidth + 1
+              }
+            })
+          })()
+        JS
+        assert_equal 2, rails.length
+        rails.each_with_index do |rail, index|
+          assert_equal expected[index], rail.fetch("labels")
+          %w[row sizes captions hidden scroll contained].each do |key|
+            assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+          end
+        end
+        assert_selector "[data-room-ai-instructions-target='save']:disabled"
+        assert_selector "[data-room-ai-instructions-target='conflict'][inert][aria-hidden='true']", visible: :all
+      end
+      within ".sd-room-ai-instructions__history-entry[open]" do
+        find(".sd-room-ai-instructions__rename-button").click
+        assert_selector ".sd-room-ai-instructions__history-tools > input:not([hidden])"
+        find(".sd-room-ai-instructions__history-tools > input").send_keys(:escape)
+        assert_selector ".sd-room-ai-instructions__history-tools > input[hidden]", visible: :all
+        assert_selector ".sd-room-ai-instructions__rename-button:not([hidden])"
+      end
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "saved template can explicitly activate a new room instruction revision" do
     open_room
     find(".composer-controls .sd-ai-answer-entry").click

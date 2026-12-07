@@ -58,3 +58,12 @@ es:
       forbidden: "Sin permiso para editar"
       request_error: "No se pudo guardar. Revise el texto y su longitud."
       network_error: "No se pudo conectar con el servidor."
+      mobile_actions:
+        save: "Guardar versión"
+        history: "Plantillas"
+        rebase: "Mi texto"
+        use_server: "Usar última"
+        copy_version: "Al borrador"
+        apply_template_now: "Aplicar a sala"
+        rename_template: "Renombrar"
+        confirm_template_name: "Guardar nombre"

@@ -259,3 +259,40 @@
     grid-column:auto;
   }
 }
+
+/* F2: room instructions, scoped to existing actions, never editor fields. */
+.sd-app #ai-room-settings .sd-room-ai-instructions__history-rail {
+  display:contents;
+}
+.sd-app #ai-room-settings .sd-room-ai-instructions__history-rail > button {
+  display:inline-flex;align-items:center;justify-content:center;gap:var(--sd-space-2);
+}
+.sd-app #ai-room-settings .sd-room-ai-instructions__history-rail > button[hidden] {display:none!important;}
+@media(max-width:620px) {
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-rail) {
+    display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;justify-content:flex-start;
+    gap:var(--sd-space-1);min-width:0;max-width:100%;width:100%;
+    overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history-tools {
+    min-width:0;max-width:100%;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history-tools > input {
+    min-width:0;max-width:100%;flex-basis:100%;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) > button {
+    display:inline-flex;flex:0 0 auto;flex-direction:column;align-items:center;justify-content:center;
+    gap:var(--sd-space-1);width:auto;max-width:none;min-width:var(--sd-hit,44px);
+    min-height:var(--sd-hit,44px);padding:var(--sd-space-1) var(--sd-space-2);outline-offset:-2px;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) > button > .sd-icon {
+    width:22px;height:22px;inline-size:22px;block-size:22px;flex:none;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-rail) > button > .sd-mobile-action-full {display:none;}
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-rail) > button > .sd-mobile-action-caption {
+    display:block;font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__current-rename {
+    min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+  }
+}

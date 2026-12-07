@@ -651,6 +651,11 @@
                    data-room-ai-instructions-room-id-value="<%= @single_room.id %>"
                    data-room-ai-instructions-copy-value="<%= t("ui.room_ai_instructions").to_json %>"
                    aria-label="<%= t("ui.room_ai_instructions.title") %>">
+            <% if instruction_can_edit %>
+              <% {"draft" => "file-pen-line", "room" => "check", "rename" => "pencil", "confirm" => "check"}.each do |action, glyph| %>
+                <template data-room-instruction-action-icon="<%= action %>"><%= sd_icon(glyph, size: 16) %></template>
+              <% end %>
+            <% end %>
             <details class="sd-room-ai-instructions__fold">
               <summary class="sd-room-ai-instructions__summary">
                 <span class="sd-room-ai-instructions__icon" aria-hidden="true"><%= sd_icon("file-text", size: 19) %></span>
@@ -761,17 +766,17 @@
                   <% if instruction_can_edit %>
                     <button type="button" class="sd-room-ai-instructions__save"
                             data-room-ai-instructions-target="save"
-                            data-action="click->room-ai-instructions#save" disabled>
+                            data-action="click->room-ai-instructions#save" aria-label="<%= t("ui.room_ai_instructions.save") %>" disabled>
                       <%= sd_icon("check", size: 16) %>
-                      <%= t("ui.room_ai_instructions.save") %>
+                      <span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.save") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.save") %></span>
                     </button>
                   <% end %>
                   <button type="button" class="sd-room-ai-instructions__history-button"
                           data-room-ai-instructions-target="historyToggle"
                           data-action="click->room-ai-instructions#toggleHistory"
-                          aria-expanded="false">
+                          aria-label="<%= t("ui.room_ai_instructions.history") %>" aria-expanded="false">
                     <%= sd_icon("inbox", size: 16) %>
-                    <%= t("ui.room_ai_instructions.history") %>
+                    <span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.history") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.history") %></span>
                   </button>
                 </div>
                 <p class="sd-room-ai-instructions__status" data-room-ai-instructions-target="status"
@@ -782,12 +787,12 @@
                     <p data-room-ai-instructions-target="conflictSummary"></p>
                     <div class="sd-room-ai-instructions__actions">
                       <button type="button" data-action="click->room-ai-instructions#rebaseDraft"
-                              class="sd-room-ai-instructions__history-button">
-                        <%= t("ui.room_ai_instructions.rebase") %>
+                              class="sd-room-ai-instructions__history-button" aria-label="<%= t("ui.room_ai_instructions.rebase") %>">
+                        <%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.rebase") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.rebase") %></span>
                       </button>
                       <button type="button" data-action="click->room-ai-instructions#useServer"
-                              class="sd-room-ai-instructions__history-button">
-                        <%= t("ui.room_ai_instructions.use_server") %>
+                              class="sd-room-ai-instructions__history-button" aria-label="<%= t("ui.room_ai_instructions.use_server") %>">
+                        <%= sd_icon("file-text", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.room_ai_instructions.use_server") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.room_ai_instructions.mobile_actions.use_server") %></span>
                       </button>
                     </div>
                   </div>

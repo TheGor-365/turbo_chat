@@ -58,3 +58,12 @@ ru:
       forbidden: "Нет прав для изменения"
       request_error: "Не удалось сохранить. Проверьте длину и содержимое."
       network_error: "Не удалось связаться с сервером."
+      mobile_actions:
+        save: "Сохр. версию"
+        history: "Шаблоны"
+        rebase: "Мой текст"
+        use_server: "Взять новую"
+        copy_version: "В черновик"
+        apply_template_now: "В комнату"
+        rename_template: "Имя"
+        confirm_template_name: "Сохранить имя"
