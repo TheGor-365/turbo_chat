@@ -755,7 +755,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-room-ai-instructions__fold[open]", wait: 10
       find("[data-room-ai-instructions-target='historyToggle']").click
       assert_selector ".sd-room-ai-instructions__history-entry summary small", text: "Version 1", wait: 10
-      find(".sd-room-ai-instructions__history-entry summary small", text: /\\AVersion 1\\z/).find(:xpath, "../..").find("summary").click
+      find(".sd-room-ai-instructions__history-entry summary small", text: /\AVersion 1\z/).find(:xpath, "../..").find("summary").click
       assert_selector ".sd-room-ai-instructions__history-entry[open] .sd-room-ai-instructions__history-rail", wait: 10
       expected = [%w[save history], %w[copy_version apply_template_now rename_template]].map do |keys|
         keys.map { |key| I18n.t("ui.room_ai_instructions.#{key}", locale: :en) }
