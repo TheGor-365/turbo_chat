@@ -835,8 +835,14 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     find("#sd-mobile-workspace [data-workspace-tab='instructions']").click
     assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
     assert_selector ".sd-room-ai-instructions__fold[open]"
-    current = find(".sd-room-ai-instructions__current")
-    current.find("summary").click unless current[:open]
+    # Activate the native disclosure with the keyboard, not a pointer aimed
+    # at its changing mobile entrance geometry. Assert the actual open state.
+    current = ".sd-room-ai-instructions__current"
+    unless has_css?("#{current}[open]", visible: :all, wait: 0)
+      find("#{current} > summary", visible: true).send_keys(:space)
+    end
+    assert_selector "#{current}[open]", wait: 10
+    assert_button "Edit saved version", wait: 10
     editor = "room-ai-instruction-text-#{@room.id}"
     revision = RoomAiInstructionRevision.where(room: @room).last
     storage_key = "turbo-chat:room-instruction-templates:v2:user:#{@alice.id}"
@@ -856,6 +862,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       click_button "Cancel editing"
       assert_selector "#sd-confirm-dialog[open]", wait: 10
       page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
       assert_field editor, with: draft
       assert_selector "#ai-room-settings[open][data-view='instructions']"
       click_button "Cancel editing"
