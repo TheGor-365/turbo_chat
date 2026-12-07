@@ -419,3 +419,72 @@ test -z "$(git status --porcelain)"
 echo CONTEXT_CAPACITY_QA_ACTIVATION_PASS
 BASH
 ```
+
+
+## 2026-12-07 — ACTIVE Context capacity placement bounded QA activation
+ACTIVE A3 capacity placement bounded local activation — exact green 188d1de6 from clean detached fc9ce6b5, existing QA containers, JS-only build, restart web only; expected K1 1|6|f K2 2|1|f, 51 messages, settled 12/185715000/185715000, uncertain 2/2000000000/NULL and identical legacy SHA256. Guarded command in C1_LOCAL_ACTIVATION.md; owner terminal pending. Then only verify placement via Settings > AI plan > History coverage: capacity before Approved sources. Do not click AI Answer, Generate, Send or repeat arithmetic/CRUD. No migrations, dependency changes, recreation, provider/main/production. A4/A5 remaining reliability/ack/matrix and contextual flag-off retained. Paid gate BLOCKED.
+Close local QA tabs. Exact green candidate in CURRENT; previous commands historical. Stop on guard failure and report output, no automatic rollback. Aggregate and metadata equality plus legacy hash, not full DB identity. Flags below scoped to build process only.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=fc9ce6b58357524ae3901ae2a465483bc221a2f3
+candidate=188d1de60bd0a9bd4ffc7f2a67502a2bc58674b5
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test -z "$(git symbolic-ref -q HEAD || true)"
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+while IFS= read -r path; do
+  case "$path" in app/javascript/controllers/ai_answer_entry_controller.js|test/system/ai_answer_entry_quiet_depth_system_test.rb|docs/*) ;; *) echo "STOP: unexpected delta $path"; exit 1;; esac
+done < <(git diff --name-only "$old" "$candidate")
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 51 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f' '2|1|f')
+printf 'DB_BEFORE\n%s\n' "$before"
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+printf 'LEGACY_BEFORE=%s\n' "$legacy_before"
+test "$legacy_before" = 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 4 -o /dev/null http://127.0.0.1:3001/up
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+legacy_after=$(legacy_hash)
+printf 'DB_AFTER\n%s\nLEGACY_AFTER=%s\n' "$after" "$legacy_after"
+test "$after" = "$before"
+test "$legacy_after" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+echo CONTEXT_CAPACITY_PLACEMENT_ACTIVATION_PASS
+BASH
+```
