@@ -125,6 +125,10 @@
   border-radius:999px;min-height:44px;
 }
 @media(max-width:620px) {
+  // Preserve status visibility override with the mobile rail.
+  .sd-app dialog#sd-mobile-workspace[data-mode="status"] .sd-workspace-tabs,
+  .sd-app dialog#sd-mobile-workspace[data-mode="ai"] .sd-workspace-tabs,
+  .sd-app #sd-mobile-workspace .sd-workspace-tabs {display:flex!important;}
   .sd-app :is(dialog#ai-room-settings,dialog#ai-draft-panel).sd-unified-sheet,
   .sd-app dialog#sd-ai-context-studio.sd-ai-context-studio {
     inset:auto 0 0 0;width:100vw;max-width:100vw;

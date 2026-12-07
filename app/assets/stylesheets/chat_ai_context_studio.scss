@@ -843,3 +843,32 @@
 @media(prefers-reduced-motion:reduce) {
   .sd-app .sd-ai-context-local-save {animation:none;}
 }
+
+/* F2: compact existing groups, never content or permission status. */
+@media(max-width:620px) {
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge .sd-ai-context-saved__actions,
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions {
+    display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;
+    justify-content:flex-start;gap:var(--sd-space-1);min-width:0;max-width:100%;
+    width:100%;overflow-x:auto;overflow-y:hidden;
+    scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge .sd-ai-context-saved__actions > button,
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button {
+    display:inline-flex;flex:0 0 auto;flex-direction:column;justify-content:center;
+    align-items:center;gap:var(--sd-space-1);width:auto;max-width:none;
+    min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+    padding:var(--sd-space-1) var(--sd-space-2);outline-offset:-2px;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-icon {
+    width:22px;height:22px;flex:none;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-mobile-action-full {display:none;}
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-mobile-action-caption {
+    display:block;font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {gap:var(--sd-space-2);}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__toolbar {padding-block:0;}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__selection {gap:var(--sd-space-1);min-width:0;}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__row-actions {padding-inline:0;}
+}

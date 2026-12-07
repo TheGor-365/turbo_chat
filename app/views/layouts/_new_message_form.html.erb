@@ -1630,25 +1630,25 @@
   </dialog>
   <template id="sd-mobile-workspace-tabs">
     <nav class="sd-workspace-tabs" aria-label="<%= t("ui.composer_hub.aiSettings") %>">
-      <button type="button" role="tab" data-workspace-tab="status" data-action="click->mobile-composer-hub#navigate">
-        <%= sd_icon("shield-check", size: 18) %><span><%= t("ui.composer_hub.heading") %></span>
+      <button type="button" role="tab" data-workspace-tab="status" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.composer_hub.heading") %>">
+        <%= sd_icon("shield-check", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.composer_hub.heading") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.status") %></span>
       </button>
       <% if @single_room.is_private? %>
-        <button type="button" role="tab" data-workspace-tab="plan" data-action="click->mobile-composer-hub#navigate">
-          <%= sd_icon("file-text", size: 18) %><span><%= t("ui.ai_generation_preview.inspectPlan") %></span>
+        <button type="button" role="tab" data-workspace-tab="plan" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.ai_generation_preview.inspectPlan") %>">
+          <%= sd_icon("file-text", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.ai_generation_preview.inspectPlan") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.plan") %></span>
         </button>
-        <button type="button" role="tab" data-workspace-tab="context" data-action="click->mobile-composer-hub#navigate">
-          <%= sd_icon("messages", size: 18) %><span><%= t("ui.ai_context_studio.title") %></span>
+        <button type="button" role="tab" data-workspace-tab="context" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.ai_context_studio.title") %>">
+          <%= sd_icon("messages", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.title") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.context") %></span>
         </button>
-        <button type="button" role="tab" data-workspace-tab="instructions" data-action="click->mobile-composer-hub#navigate">
-          <%= sd_icon("file-pen-line", size: 18) %><span><%= t("ui.composer_hub.instructions") %></span>
+        <button type="button" role="tab" data-workspace-tab="instructions" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.composer_hub.instructions") %>">
+          <%= sd_icon("file-pen-line", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.composer_hub.instructions") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.instructions") %></span>
         </button>
       <% end %>
-      <button type="button" role="tab" data-workspace-tab="message" data-action="click->mobile-composer-hub#navigate">
-        <%= sd_icon("pencil", size: 18) %><span><%= t("ui.chat_compose.message_settings_title") %></span>
+      <button type="button" role="tab" data-workspace-tab="message" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.chat_compose.message_settings_title") %>">
+        <%= sd_icon("pencil", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.message_settings_title") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.message") %></span>
       </button>
-      <button type="button" role="tab" data-workspace-tab="room" data-action="click->mobile-composer-hub#navigate">
-        <%= sd_icon("sliders-horizontal", size: 18) %><span><%= t("ui.chat_compose.room_settings") %></span>
+      <button type="button" role="tab" data-workspace-tab="room" data-action="click->mobile-composer-hub#navigate" aria-label="<%= t("ui.chat_compose.room_settings") %>">
+        <%= sd_icon("sliders-horizontal", size: 18) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.room_settings") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.room") %></span>
       </button>
     </nav>
   </template>
@@ -1915,14 +1915,14 @@
             <span data-ai-context-studio-target="notice" role="status" aria-live="polite"></span>
           </div>
           <div class="sd-ai-context-studio__footer-actions">
-            <button type="button" class="sd-ai-context-studio__ai-filter" disabled
+            <button type="button" class="sd-ai-context-studio__ai-filter" aria-label="<%= t("ui.ai_context_studio.aiFilter") %>" disabled
                     title="<%= t("ui.ai_context_studio.aiFilterLater") %>">
-              <%= sd_icon("sparkles", size: 16) %> <%= t("ui.ai_context_studio.aiFilter") %>
+              <%= sd_icon("sparkles", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.aiFilter") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.filter") %></span>
             </button>
             <button type="button" class="sd-ai-context-studio__apply"
                     data-ai-context-studio-target="apply"
-                    data-action="click->ai-context-studio#apply" disabled>
-              <%= sd_icon("check", size: 17) %> <%= t("ui.ai_context_studio.apply") %>
+                    data-action="click->ai-context-studio#apply" aria-label="<%= t("ui.ai_context_studio.apply") %>" disabled>
+              <%= sd_icon("check", size: 17) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.apply") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.apply") %></span>
             </button>
           </div>
         </footer>

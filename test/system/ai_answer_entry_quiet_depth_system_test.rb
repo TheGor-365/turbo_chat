@@ -1368,6 +1368,66 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_nil second.reload.shared_membership_id
   end
 
+  test "F2 mobile Knowledge and workspace action rails stay one row with full names" do
+    save_instruction
+    grant_all
+    own = AiWorkspace::KnowledgeAssets.new.create!(room: @room, actor: @alice,
+      text: "Staging quantity and coupon validation only. Price and production deployment remain unapproved.")
+    page.current_window.resize_to(400, 793)
+    open_room
+    open_context_via_workspace
+    within ".sd-ai-knowledge" do
+      click_button "Knowledge"
+      assert_selector "[data-knowledge-id='#{own.id}']", text: own.body, wait: 10
+    end
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiKnowledgeAsset.count"] do
+      [320, 360, 400, 430, 600].each do |width|
+        page.current_window.resize_to(width, 793)
+        assert_selector "#sd-ai-context-studio[open] .sd-workspace-tabs"
+        metrics = page.evaluate_script(<<~JS)
+          (() => {
+            const root = document.querySelector("#sd-ai-context-studio")
+            return [...root.querySelectorAll(".sd-workspace-tabs, .sd-ai-knowledge__toolbar, .sd-ai-knowledge__selection > .sd-ai-context-saved__actions, .sd-ai-knowledge__row-actions, .sd-ai-context-studio__footer-actions")].map(rail => {
+              const buttons = [...rail.querySelectorAll(":scope > button")]
+              const rects = buttons.map(b => b.getBoundingClientRect())
+              const css = getComputedStyle(rail)
+              return { count:buttons.length,
+                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+                  Math.max(...rects.map(r => r.top)) - Math.min(...rects.map(r => r.top)) < 2,
+                sizes:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                captions:buttons.every(b => {
+                  const short = b.querySelector(".sd-mobile-action-caption")
+                  const long = b.querySelector(".sd-mobile-action-full")
+                  return b.getAttribute("aria-label")?.trim() && short?.textContent.trim() &&
+                    getComputedStyle(short).display !== "none" && getComputedStyle(long).display === "none" &&
+                    b.querySelector(".sd-icon").getBoundingClientRect().height > parseFloat(getComputedStyle(short).fontSize)
+                }),
+                scroll:["auto","scroll"].includes(css.overflowX),
+                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1
+              }
+            })
+          })()
+        JS
+        assert_equal 5, metrics.length
+        metrics.each do |rail|
+          assert_operator rail.fetch("count"), :>=, 2
+          %w[row sizes captions scroll contained].each do |key|
+            assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+          end
+        end
+        assert_field "chat-text", with: ""
+      end
+      find("[data-knowledge-id='#{own.id}']").click_button "Delete knowledge"
+      assert_selector "#sd-confirm-dialog[open]"
+      page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_equal 0, own.reload.lock_version
+      assert_nil own.shared_membership_id
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "Context Studio knowledge management stays explicit local and clears disclosed text on close" do
     save_instruction
     grant_all

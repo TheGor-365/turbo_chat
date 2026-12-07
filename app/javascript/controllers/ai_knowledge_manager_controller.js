@@ -266,8 +266,11 @@ export default class extends Controller {
     const controller = this.selectionController()
     const canChoose = Boolean(controller?.canSelectKnowledge())
     const applied = this.appliedKnowledge()
-    this.applyTarget.querySelector("[data-knowledge-label]").textContent = this.selectionLabel("applySelection")
-    this.clearTarget.querySelector("[data-knowledge-label]").textContent = this.selectionLabel("clearSelection")
+    for (const [button, key] of [[this.applyTarget, "applySelection"], [this.clearTarget, "clearSelection"]]) {
+      const label = this.selectionLabel(key)
+      button.querySelector("[data-knowledge-label]").textContent = label
+      button.setAttribute("aria-label", label)
+    }
     this.applyTarget.disabled = this.busy || !canChoose || !this.selected.size
     this.clearTarget.disabled = this.busy || (!this.selected.size && !applied.length)
     this.selectionStatusTarget.textContent = this.selectionLabel("selectionCount")
@@ -283,6 +286,7 @@ export default class extends Controller {
         button.closest(".sd-ai-knowledge__entry").dataset.chosen = String(chosen)
         const label = this.selectionLabel(chosen ? "deselect" : "select")
         button.querySelector("[data-knowledge-label]").textContent = label
+        button.querySelector(".sd-mobile-action-caption").textContent = this.copyValue.short[chosen ? "deselect" : "select"]
         button.setAttribute("aria-label", label + " K" + id)
         button.disabled = this.busy || !canChoose || (!chosen &&
           (button.dataset.selectable !== "true" || (!this.selected.has(id) && this.selected.size >= 16)))
@@ -475,8 +479,14 @@ export default class extends Controller {
     if (template) button.append(template.content.cloneNode(true))
     const caption = document.createElement("span")
     caption.dataset.knowledgeLabel = ""
+    caption.className = "sd-mobile-action-full"
     caption.textContent = label
-    button.append(caption)
+    button.setAttribute("aria-label", label)
+    const short = document.createElement("span")
+    short.className = "sd-mobile-action-caption"
+    short.setAttribute("aria-hidden", "true")
+    short.textContent = this.copyValue.short[icon] || label
+    button.append(caption, short)
     button.addEventListener("click", callback)
     return button
   }
