@@ -1308,7 +1308,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_nil second.reload.shared_membership_id
   end
 
-  test "Context Studio knowledge management stays explicit local and clears revoked peer text" do
+  test "Context Studio knowledge management stays explicit local and clears disclosed text on close" do
     save_instruction
     grant_all
     service = AiWorkspace::KnowledgeAssets.new
@@ -1406,17 +1406,65 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
         assert_not AiKnowledgeAsset.exists?(own.id)
       end
-      AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
-      page.execute_script("document.dispatchEvent(new Event('ai-room-context:updated'))")
+      # Keep CRUD and explicit close independent of the asynchronous consent
+      # revocation scenario below. Never inject a second fake Cable event.
+      within ".sd-ai-knowledge" do
+        click_button "Knowledge"
+      end
       assert_selector ".sd-ai-knowledge[data-open='false']", visible: :all
       assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+      find(".sd-ai-context-studio__close").click
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+    end
+  end
+
+  test "A4 peer consent revoke purges Knowledge through real Cable and permits an empty fresh review" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    peer = service.create!(room: @room, actor: @bob,
+      text: "Peer reference: staging logs only; production scope not agreed.")
+    peer = service.share!(room: @room, actor: @bob, id: peer.id,
+      expected_revision: peer.lock_version, confirmed: true)
+    open_room
+    assert_selector "[data-inbox-sync-connected='true']", wait: 15
+    open_context_via_workspace
+    within ".sd-ai-knowledge" do
+      click_button "Knowledge"
+      assert_selector "[data-knowledge-id='#{peer.id}']", text: peer.body, wait: 10
+    end
+    # Register after Stimulus has opened the inventory. The real signal
+    # must synchronously purge the disclosed row before its fresh GET settles.
+    # There are no preceding owner writes in this browser and no fake event.
+    page.execute_script(<<~JS)
+      document.addEventListener("ai-room-context:updated", event => {
+        if (event.detail?.origin !== "realtime" || event.detail.recovery) return
+        const root = document.documentElement
+        const row = document.querySelector("[data-knowledge-id='#{peer.id}']")
+        root.dataset.qaKnowledgeRevoked = row ? "not-purged" : "purged"
+      })
+    JS
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiKnowledgeAsset.count"] do
+      consent = AiRoomContextConsent.find_by!(room: @room, user: @bob)
+      consent.revoke!
+      assert_not consent.reload.enabled?
+      assert_selector "html[data-qa-knowledge-revoked='purged']", visible: :all, wait: 15
+      assert_no_selector "[data-knowledge-id='#{peer.id}']", visible: :all
+      within ".sd-ai-knowledge" do
+        assert_text "No visible knowledge yet.", wait: 10
+        assert_no_selector ".sd-ai-knowledge__entry", visible: :all
+        click_button "Knowledge"
+      end
+      assert_selector ".sd-ai-knowledge[data-open='false']", visible: :all
       within ".sd-ai-knowledge" do
         click_button "Knowledge"
         assert_text "No visible knowledge yet.", wait: 10
         assert_no_selector ".sd-ai-knowledge__entry", visible: :all
       end
+      assert_equal peer.lock_version, peer.reload.lock_version
+      assert_field "chat-text", with: ""
       find(".sd-ai-context-studio__close").click
-      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
       assert_no_selector ".sd-ai-knowledge__entry", visible: :all
     end
   end
