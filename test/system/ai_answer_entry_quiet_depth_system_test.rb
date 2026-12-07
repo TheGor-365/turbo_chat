@@ -165,6 +165,15 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-effective-plan__body", text: "Included / scanned"
     assert_selector ".sd-ai-effective-plan__body",
       text: "NOT full room history"
+    # Default free Plan opened through settings, not the AI Answer action.
+    # Capacity must be discoverable BEFORE a potentially long source list.
+    assert_selector "[data-plan-capacity] + [data-plan-reviewed-sources]"
+    within "[data-plan-capacity]" do
+      assert_text "Local context capacity"
+      assert_text "1 / 16"
+      assert_text "Knowledge (sources · characters)"
+      assert_text "0 · 0"
+    end
     assert_equal 0, AiUsageReservation.count
     assert_equal 1, @room.messages.count
 
@@ -1348,6 +1357,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
             assert_no_selector "input, select", visible: :all
           end
           assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{@room.messages.first.id}']"
+          assert_selector "[data-plan-capacity] + [data-plan-reviewed-sources]"
           within "[data-plan-capacity]" do
             assert_text "Local context capacity"
             assert_text "Characters used"

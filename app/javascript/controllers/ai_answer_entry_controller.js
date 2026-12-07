@@ -1070,8 +1070,8 @@ export default class extends Controller {
       this.planPair(coverage, copy.omitted, ctx.omitted_within_scan)
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
-      this.planReviewedSources(coverage, data, copy)
       this.planCapacity(coverage, data, copy)
+      this.planReviewedSources(coverage, data, copy)
       this.planReviewedKnowledge(coverage, data, copy)
 
     } else {
@@ -1098,9 +1098,9 @@ export default class extends Controller {
         this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
         coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
         if (emptyContext) coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.scopeEmpty))
-        if (data.sources.length) this.planReviewedSources(coverage, data, copy)
         this.planCapacity(coverage, data, copy)
-      this.planReviewedKnowledge(coverage, data, copy)
+        if (data.sources.length) this.planReviewedSources(coverage, data, copy)
+        this.planReviewedKnowledge(coverage, data, copy)
       }
       const provider = plan.provider_request
       if (provider?.request_metadata) {
