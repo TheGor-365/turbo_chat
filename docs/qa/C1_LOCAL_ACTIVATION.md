@@ -492,3 +492,93 @@ test -z "$(git status --porcelain)"
 echo CONTEXT_CAPACITY_PLACEMENT_ACTIVATION_PASS
 BASH
 ```
+
+## 2026-12-07 — F2 mobile action rail activation (PREPARED, NOT EXECUTED)
+Exact 8a9918bf at inspection: Security 47842114415 and Locale 47842114315 SUCCESS; six migration drills SUCCESS. Baseline 47842114311 job 146708192469, focused 47842114321 job 146708196000, Compose 47842114381 and image 47842114329 IN_PROGRESS. F2 geometry result NOT_AVAILABLE; no CI_PASS or owner acceptance claim.
+A5 activation preparation CLOSED (procedure only): GitHub compare 188d1de6..8a9918bf ahead 12, 21 changed paths; runtime delta 3 SCSS + 1 Knowledge Stimulus controller + 2 ERB + 4 locale files, remainder tests/docs/AGENTS; no migrations, dependencies, backend/model/ledger, config or deployment changes. Reused already attested QA checkout/container and read-only aggregate/hash procedure, added exact six-workflow success gate (public Actions API) before fetch/checkout, explicit path allowlist, remote runtime drift guard, both assets rebuild, restart only verified QA web, /up and before/after metadata/legacy hash. New guarded block in C1_LOCAL_ACTIVATION.md is PREPARED, NOT EXECUTED; if candidate CI fails or new non-doc diff, supersede pin, do not execute. No owner action until exact green confirmed. No repeated prior activation or full data reset.
+Close local QA tabs before an authorized run. Only the exact green candidate below is eligible. This command refuses pending/failed/missing CI or changed non-doc HEAD, and stops on any local guard failure. It does not install dependencies, migrate, touch private config, recreate containers, delete data, send messages, call providers or change production. Build-only env flags do not change existing container environment. Aggregate/hash equality is not full DB identity. Do not use older historical commands. On success marker, inspect 400×793 EN dark Plan and Knowledge on room 5, compare one horizontal nav/action group per row, local scroll, icons larger than labels, visible main content and disabled/destructive semantics; no Generate/Apply/Send or data edit. Record new screenshots and scoped UI gates, not overall matrix PASS.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=188d1de60bd0a9bd4ffc7f2a67502a2bc58674b5
+candidate=8a9918bfb1848f5fc8fa6dd79f3306742af3fff6
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test -z "$(git symbolic-ref -q HEAD || true)"
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+# Fail closed before any fetch/checkout/restart if exact CI is not green.
+# No credentials are passed to the public read-only Actions API.
+curl -fsS --connect-timeout 10 --max-time 30 \
+  "https://api.github.com/repos/TheGor-365/turbo_chat/actions/runs?head_sha=$candidate&per_page=30" |
+python3 -c 'import json,sys
+expected = {"Baseline Rails CI", "AI Answer / Quiet Depth focused Chrome CI", "Locale YAML integrity", "Security audit", "Local Docker Compose smoke", "Production image build (no deploy)"}
+runs = json.load(sys.stdin)["workflow_runs"]
+sha = sys.argv[1]
+latest = {}
+for run in runs:
+    if run["head_sha"] == sha and run["name"] in expected:
+        if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
+            latest[run["name"]] = run
+for name in sorted(expected):
+    run = latest.get(name, {})
+    print(name, run.get("status", "missing"), run.get("conclusion"), run.get("id", ""))
+if set(latest) != expected or any(r["status"] != "completed" or r["conclusion"] != "success" for r in latest.values()):
+    sys.exit("STOP: exact candidate CI is not 6/6 green")
+' "$candidate"
+echo F2_EXACT_CI_GATE_PASS
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+while IFS= read -r path; do
+  case "$path" in AGENTS.md|app/assets/stylesheets/chat_ai_context_studio.scss|app/assets/stylesheets/chat_composer_status_hub.scss|app/assets/stylesheets/chat_g1_owner_b16.scss|app/javascript/controllers/ai_knowledge_manager_controller.js|app/views/layouts/_ai_knowledge_manager.html.erb|app/views/layouts/_new_message_form.html.erb|config/locales/ai_knowledge.en.yml|config/locales/ai_knowledge.es.yml|config/locales/ai_knowledge.hy.yml|config/locales/ai_knowledge.ru.yml|test/system/ai_answer_entry_quiet_depth_system_test.rb|test/system/ai_compact_responsive_system_test.rb|test/system/ai_quick_beautify_system_test.rb|docs/*) ;; *) echo "STOP: unexpected delta $path"; exit 1;; esac
+done < <(git diff --name-only "$old" "$candidate")
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 51 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f' '2|1|f')
+printf 'DB_BEFORE\n%s\n' "$before"
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+printf 'LEGACY_BEFORE=%s\n' "$legacy_before"
+test "$legacy_before" = 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build && yarn build:css'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 4 -o /dev/null http://127.0.0.1:3001/up
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+legacy_after=$(legacy_hash)
+printf 'DB_AFTER\n%s\nLEGACY_AFTER=%s\n' "$after" "$legacy_after"
+test "$after" = "$before"
+test "$legacy_after" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+echo F2_MOBILE_RAIL_QA_ACTIVATION_PASS
+BASH
+```
+
