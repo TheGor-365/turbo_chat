@@ -985,6 +985,66 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "A4 Answer confirmation cannot spend an expired review and requires a fresh explicit review" do
+    save_instruction
+    grant_all
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        page.execute_script(<<~JS)
+          const form = document.querySelector(".msg-form")
+          const nativeFetch = window.fetch.bind(window)
+          window.__a4ExpiryReviews = []
+          window.__a4ExpiryDispatches = 0
+          window.__a4RealNow = Date.now
+          window.fetch = async (url, options) => {
+            if (String(url) === form.dataset.aiAnswerEntryGenerateUrlValue) {
+              window.__a4ExpiryDispatches++
+              return new Response("{}", {status: 409})
+            }
+            const response = await nativeFetch(url, options)
+            if (String(url) === form.dataset.aiAnswerEntryPreviewUrlValue && options?.method === "POST") {
+              const review = await response.clone().json()
+              if (response.ok) window.__a4ExpiryReviews.push(review.prepared_request_id)
+            }
+            return response
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          prepare_answer_from_entry
+          assert_equal 1, page.evaluate_script("window.__a4ExpiryReviews.length")
+          find(".composer-controls .sd-ai-answer-entry").click
+          assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]"
+          # Move only the client clock past its nine-minute review window.
+          # Real server expiration is independently covered in service tests.
+          page.execute_script("Date.now = () => window.__a4RealNow() + 541000")
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+          assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+          assert_equal 0, page.evaluate_script("window.__a4ExpiryDispatches")
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          assert_field "chat-text", with: ""
+
+          # The next explicit click prepares a new free receipt, not a dispatch.
+          find(".composer-controls .sd-ai-answer-entry").click
+          assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+          assert_selector "html", visible: :all, wait: 10 do
+            page.evaluate_script("window.__a4ExpiryReviews.length === 2")
+          end
+          assert page.evaluate_script("window.__a4ExpiryReviews.every(Boolean) && new Set(window.__a4ExpiryReviews).size === 2")
+          assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+          assert_equal 0, page.evaluate_script("window.__a4ExpiryDispatches")
+          find(".composer-controls .sd-ai-answer-entry").click
+          page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+          assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+          assert_equal 0, page.evaluate_script("window.__a4ExpiryDispatches")
+          assert_field "chat-text", with: ""
+        end
+      ensure
+        page.execute_script("if (window.__a4RealNow) Date.now = window.__a4RealNow")
+      end
+    end
+  end
+
   test "Answer review is invalidated by a settings change even after closing the Plan" do
     save_instruction
     grant_all

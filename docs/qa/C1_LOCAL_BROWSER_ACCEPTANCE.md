@@ -167,7 +167,7 @@ Do not send M messages merely to populate fixture. If disposable M setup absent,
 
 ## A4 — scope, lifecycle, failure and realtime
 
-**Current checkpoint 2026-12-07:** A3 capacity placement/exact local attestation CLOSED on 188d1de6. A4 controlled confirmation/stale History and isolated real Knowledge revoke/CRUD exact CI CLOSED on ffb33a9d. Active delayed Answer visibility restore regression; see CURRENT and latest LIVE_STATUS. Tests-only candidate, no owner repeat/activation.
+**Current checkpoint 2026-12-07:** A3 exact local attestation CLOSED on 188d1de6; A4 controlled Share/History, real Knowledge revoke/CRUD and existing server expiry/cross-mode evidence CLOSED on ffb33a9d. Delayed Answer restore 264d6ade baseline/focused pending at inspection; client expiry candidate pending. See CURRENT and latest LIVE_STATUS; no owner repeat/activation. Remaining local changed-flow checks and A5 matrix, then A6.
 
 Close/reopen Plan and Studio rapidly; use Tab/Esc/outside, focus returns, no stale callbacks or draft loss. Use a permitted read-only preview and a stale selection in disposable data to observe failure/retry; no paid retry. Explicit two-browser reaction recovery on existing synthetic test message is a state-changing action, so reserve for authorized disposable room, compare missed reaction recovery after sync and queued sync; no chat Send. Actual full Chrome CI already covers both but local remains NOT_RUN until tested. Do not manipulate production or attempt network disruption beyond controlled local browser offline mode. Test references: message_revision_recovery_system_test, ai_coverage_preview_system_test.
 

@@ -211,6 +211,68 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "A4 expired contextual Beautify review clears disclosed sources and never dispatches" do
+    [users(:one), users(:two)].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: users(:two),
+      body: "Orders quantity validation needs review in staging. The USD 1,200 estimate is not approved.")
+    original = "Orders quantity needs review. Please confirm the staging scope before approving any estimate."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(users(:one))
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          const form = document.querySelector(".msg-form")
+          const nativeFetch = window.fetch.bind(window)
+          window.__a4BeautifyReviews = []
+          window.__a4BeautifyDispatches = 0
+          window.__a4RealNow = Date.now
+          window.fetch = async (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__a4BeautifyDispatches++
+              return new Response("{}", {status: 409})
+            }
+            const response = await nativeFetch(url, options)
+            if (String(url) === form.dataset.quickBeautifyContextPreviewUrl && options?.method === "POST") {
+              const review = await response.clone().json()
+              if (response.ok) window.__a4BeautifyReviews.push(review.prepared_request_id)
+            }
+            return response
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          beautify(confirm_own: false)
+          assert_button "Generate with context", disabled: false, wait: 10
+          assert_selector "[data-quick-reviewed-knowledge] [data-source-ref='M#{source.id}']"
+          assert_equal 1, page.evaluate_script("window.__a4BeautifyReviews.length")
+          # Exercise expiry at the action boundary even if the browser timer
+          # has not yet fired (e.g. a suspended/background tab).
+          page.execute_script("Date.now = () => window.__a4RealNow() + 241000")
+          click_button "Generate with context"
+          assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-source-ref]", visible: :all
+          assert_no_selector "#quick-ai-text", visible: true
+          assert_equal 0, page.evaluate_script("window.__a4BeautifyDispatches")
+          assert_field "chat-text", with: original
+          beautify(confirm_own: false)
+          assert_button "Generate with context", disabled: false, wait: 10
+          assert_selector "[data-quick-reviewed-knowledge] [data-source-ref='M#{source.id}']"
+          assert_equal 2, page.evaluate_script("window.__a4BeautifyReviews.length")
+          assert page.evaluate_script("window.__a4BeautifyReviews.every(Boolean) && new Set(window.__a4BeautifyReviews).size === 2")
+          assert_equal 0, page.evaluate_script("window.__a4BeautifyDispatches")
+          assert_field "chat-text", with: original
+          find(".sd-quick-beautify-close").click
+          assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+          assert_equal 0, page.evaluate_script("window.__a4BeautifyDispatches")
+        end
+      ensure
+        page.execute_script("if (window.__a4RealNow) Date.now = window.__a4RealNow")
+      end
+    end
+  end
+
   test "AI arrow sends edited candidate, stamps provenance, and keeps two arrows separate" do
     original = "I has received document and will answer tomorow."
     improved = "I have received the document and will answer tomorrow."
