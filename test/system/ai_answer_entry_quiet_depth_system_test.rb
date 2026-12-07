@@ -1374,7 +1374,14 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     own = AiWorkspace::KnowledgeAssets.new.create!(room: @room, actor: @alice,
       text: "Staging quantity and coupon validation only. Price and production deployment remain unapproved.")
     page.current_window.resize_to(400, 793)
-    open_room
+    # The shared desktop helper requires a visible text label; mobile
+    # intentionally hides that span while retaining the full accessible name.
+    login
+    visit room_path(@room, ui_locale: :en)
+    assert_selector ".composer-controls .sd-ai-answer-entry[aria-label='AI Answer'] .sd-icon", wait: 10
+    assert_equal "answer", page.evaluate_script("document.querySelector('.msg-form').dataset.aiComposerMode")
+    assert_no_selector ".sd-ai-conversation-goal", visible: :all
+    assert_no_selector ".sd-ai-answer-consent", visible: :all
     open_context_via_workspace
     within ".sd-ai-knowledge" do
       click_button "Knowledge"

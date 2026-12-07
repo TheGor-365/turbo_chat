@@ -360,8 +360,28 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-room-settings .sd-ai-option-disclosure--smart > summary").click
       assert_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
       find("#ai-room-settings .sd-ai-option-disclosure--smart > summary").click
+      assert_selector "#ai-room-settings .sd-ai-option-disclosure--smart:not([open])"
+      assert_no_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
 
-      find("#ai-room-settings .sd-ai-option-disclosure--auto > summary").click
+      # Native details-content close animates layout. Scroll the next real
+      # target into the unobscured viewport, then verify its hit area is not
+      # behind the sticky workspace header or a still-moving disclosure.
+      auto = "#ai-room-settings .sd-ai-option-disclosure--auto > summary"
+      find(auto).scroll_to(:center)
+      assert_selector auto, wait: 5 do |node|
+        page.evaluate_script(<<~JS)
+          (() => {
+            const summary = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--auto > summary")
+            const smart = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--smart")
+            const rect = summary.getBoundingClientRect()
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return !smart.open && !smart.getAnimations({subtree:true}).some(a => a.playState === "running") &&
+              !!hit && summary.contains(hit)
+          })()
+        JS
+      end
+      # One genuine pointer activation; no JS toggle, retry or forced state.
+      find(auto).click
       begin
         assert_selector "#ai-room-settings #ai-room-auto-explanation",
           text: /Automatic AI editing is not implemented/
