@@ -25,5 +25,8 @@
 ![Safety and control](06-plan-safety.png)
 Переиспользовать короткие фактические label/value rows, смысловой цвет, иконку статуса и прозрачные ограничения. Не прятать cost/consent/Send. Источник: canonical Plan renderer in `ai_answer_entry_controller.js`. Снимок показывает будущую резервацию, не списание.
 
+## Mobile — обязательная поправка владельца 07.12.2026
+Desktop R01–R06 остаются эталонами семантики, цвета, типографики и компонентов, не разрешением переносить длинные CTA или multi-row action navigation на narrow panels. 0A F2 имеет приоритет: icon-first single horizontal rail, local overflow, content first, full localized accessible names. Mobile 400×793 owner defect observations recorded in CURRENT/LIVE_STATUS; private original screenshots not published. New positive mobile reference only after actual acceptance.
+
 ## Обязательный pre-code record
 `UI00: reference IDs opened | existing paths/classes/controllers inspected | reused components | required differences | icon/action/typography/spacing map | states & motion | responsive/themes/locales/a11y | ACL/consent/spend/Send | planned UI01–UI11 evidence`. Если эталоны недоступны — BLOCKED, не генерация. После изменения: точный SHA, CI, локальная визуальная проверка и явно незакрытые пункты. Новый UI не принимается по одному desktop screenshot.
