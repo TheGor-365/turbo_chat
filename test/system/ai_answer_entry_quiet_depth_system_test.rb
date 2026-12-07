@@ -1586,6 +1586,105 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "A4 a delayed visibility return cannot restore revoked Knowledge or arm Answer generation" do
+    save_instruction
+    grant_all
+    service = AiWorkspace::KnowledgeAssets.new
+    peer = service.create!(room: @room, actor: @bob,
+      text: "Signup validation: two staging cases; price and production release remain unapproved.")
+    peer = service.share!(room: @room, actor: @bob, id: peer.id,
+      expected_revision: peer.lock_version, confirmed: true)
+    AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+      AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
+        open_room
+        open_context_via_workspace
+        within ".sd-ai-knowledge" do
+          click_button "Knowledge"
+          assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
+          find("[data-select-knowledge='#{peer.id}']").click
+          click_button "Apply Answer knowledge"
+          assert_text "1 chosen, 1 applied.", wait: 10
+        end
+        find(".sd-ai-context-studio__close").click
+        prepare_answer_from_entry
+        assert_selector "[data-plan-reviewed-knowledge] [data-source-ref='K#{peer.id}']", text: peer.body, wait: 10
+        # Capture a real authorized free restore response, not a fabricated
+        # receipt. Hold only delivery; leave the server and its ACL intact.
+        page.execute_script(<<~JS)
+          const composer = document.querySelector("[data-ai-answer-entry-preview-url-value]")
+          const preview = new URL(composer.dataset.aiAnswerEntryPreviewUrlValue, location.origin).href
+          const generate = new URL(composer.dataset.aiAnswerEntryGenerateUrlValue, location.origin).href
+          const nativeFetch = window.fetch.bind(window)
+          let capture = true
+          window.__a4RestoreGenerateCount = 0
+          window.fetch = async (url, options) => {
+            const target = new URL(url, location.origin).href
+            if (target === generate && options?.method === "POST") window.__a4RestoreGenerateCount++
+            if (!capture || target !== preview || options?.method !== "POST")
+              return nativeFetch(url, options)
+            capture = false
+            const response = await nativeFetch(url, options)
+            const data = await response.json()
+            return new Promise(resolve => {
+              window.__a4ReleaseRestore = () => resolve({
+                ok: response.ok, status: response.status,
+                json: () => {
+                  setTimeout(() => { document.documentElement.dataset.qaRestoreDelivered = "true" }, 0)
+                  return Promise.resolve(data)
+                }
+              })
+              document.documentElement.dataset.qaRestoreHeld =
+                response.ok && data.knowledge_sources?.some(row =>
+                  row.ref === "K#{peer.id}" && row.revision === #{peer.lock_version}) &&
+                data.effective_plan?.provider_called === false &&
+                data.effective_plan?.budget_reserved === false ? "authorized" : "failed"
+            })
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count", "AiKnowledgeAsset.count"] do
+          page.execute_script(<<~JS)
+            Object.defineProperty(document, "hidden", {configurable: true, value: true})
+            document.dispatchEvent(new Event("visibilitychange"))
+          JS
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          assert_no_selector "[data-plan-capacity]", visible: :all
+          page.execute_script(<<~JS)
+            delete document.hidden
+            document.dispatchEvent(new Event("visibilitychange"))
+          JS
+          assert_selector "html[data-qa-restore-held='authorized']", visible: :all, wait: 10
+
+          # Persist real revocation, but control the single delivery order.
+          # Independent real Cable scenarios cover actual callback delivery.
+          consent = AiRoomContextConsent.find_by!(room: @room, user: @bob)
+          consent.update_columns(granted_at: nil, revoked_at: Time.current)
+          assert_not consent.reload.enabled?
+          page.execute_script(<<~JS)
+            document.dispatchEvent(new CustomEvent("ai-room-context:updated",
+              {detail: {origin: "realtime", recovery: false}}))
+          JS
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed", wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge]", visible: :all
+          page.execute_script("window.__a4ReleaseRestore()")
+          assert_selector "html[data-qa-restore-delivered='true']", visible: :all, wait: 10
+          assert_no_selector "[data-plan-reviewed-knowledge], [data-plan-reviewed-sources], [data-plan-capacity]", visible: :all
+          assert_selector ".sd-ai-effective-plan__status", text: "Goal, selection or source data changed"
+          assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          assert_field "chat-text", with: ""
+          # A subsequent real click must recheck consent, not dispatch the
+          # previously captured signed review or open spend confirmation.
+          find(".composer-controls .sd-ai-answer-entry").click
+          assert_selector ".sd-ai-answer-readiness[data-state='consent']:not([hidden])", wait: 10
+          assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+          assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
+          assert_equal 0, page.evaluate_script("window.__a4RestoreGenerateCount")
+          assert_field "chat-text", with: ""
+        end
+      end
+    end
+  end
+
   test "shared knowledge withdrawal propagates through real account cable to peer Plan and candidate" do
     save_instruction
     grant_all
