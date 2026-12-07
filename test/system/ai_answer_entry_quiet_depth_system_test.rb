@@ -1109,6 +1109,115 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
     assert_equal 9, @room.messages.count
   end
+  test "A4 realtime invalidation cancels Knowledge confirmation without a write and permits fresh explicit review" do
+    save_instruction
+    grant_all
+    own = AiWorkspace::KnowledgeAssets.new.create!(room: @room, actor: @alice,
+      text: "Staging quantity validation only; production and budget remain unapproved.")
+    revision = own.lock_version
+    row = "[data-knowledge-id='#{own.id}']"
+    open_room
+    open_context_via_workspace
+    click_button "Knowledge"
+    assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", wait: 10
+    page.execute_script(<<~JS)
+      window.__a4ShareRequests = 0
+      const nativeFetch = window.fetch.bind(window)
+      window.fetch = (url, options) => {
+        if (String(url).endsWith("/#{own.id}/share") && options?.method === "POST")
+          window.__a4ShareRequests++
+        return nativeFetch(url, options)
+      }
+    JS
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiKnowledgeAsset.count"] do
+      find(row).click_button "Share knowledge"
+      assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]", wait: 10
+      # Controlled delivery of an account-context signal, not a claim about
+      # actual Cable timing. No permission or revision is changed here.
+      page.execute_script(<<~JS)
+        document.dispatchEvent(new CustomEvent("ai-room-context:updated",
+          {detail: {origin: "realtime", recovery: false}}))
+      JS
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", wait: 10
+      assert_equal revision, own.reload.lock_version
+      assert_nil own.shared_membership_id
+      assert_equal 0, page.evaluate_script("window.__a4ShareRequests")
+      # A second user gesture must open a fresh confirmation, not resume
+      # or approve the earlier operation. Cancel remains an explicit no-op.
+      find(row).click_button "Share knowledge"
+      assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]", wait: 10
+      page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_equal 0, page.evaluate_script("window.__a4ShareRequests")
+      assert_equal revision, own.reload.lock_version
+      assert_nil own.shared_membership_id
+    end
+  end
+
+  test "A4 History blocks ignore an old authorized response after revoke and explicit reopen" do
+    save_instruction
+    grant_all
+    old_body = @room.messages.first.body
+    open_room
+    open_context_via_workspace
+    open_message_selection
+    assert_selector ".sd-ai-context-message__switch", count: 1, wait: 10
+    page.execute_script(<<~JS)
+      const studio = document.querySelector("[data-ai-context-studio-summary-url-value]")
+      const target = new URL(studio.dataset.aiContextStudioSummaryUrlValue, location.origin).href
+      const nativeFetch = window.fetch.bind(window)
+      let capture = true
+      window.fetch = async (url, options) => {
+        if (!capture || new URL(url, location.origin).href !== target)
+          return nativeFetch(url, options)
+        capture = false
+        // Capture the real authorized response before invalidation, then
+        // deliberately deliver its body after the controller aborts it.
+        const response = await nativeFetch(url, options)
+        const data = await response.json()
+        return new Promise(resolve => {
+          window.__a4ReleaseHistory = () => resolve({
+            ok: response.ok,
+            json: () => {
+              setTimeout(() => { document.documentElement.dataset.qaA4Delivered = "true" }, 0)
+              return Promise.resolve(data)
+            }
+          })
+          document.documentElement.dataset.qaA4Held = response.ok ? "true" : "failed"
+        })
+      }
+    JS
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      click_button "History blocks"
+      assert_selector "html[data-qa-a4-held='true']", visible: :all, wait: 10
+      # Isolate the exact event ordering from asynchronous Cable delivery.
+      # The existing permission-change test separately exercises real Cable.
+      consent = AiRoomContextConsent.find_by!(room: @room, user: @bob)
+      consent.update_columns(granted_at: nil, revoked_at: Time.current)
+      assert_not consent.reload.enabled?
+      page.execute_script(<<~JS)
+        document.dispatchEvent(new CustomEvent("ai-room-context:updated",
+          {detail: {origin: "realtime", recovery: false}}))
+      JS
+      assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
+      assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+      click_button "History blocks"
+      within ".sd-ai-context-summary" do
+        assert_text "No eligible messages.", wait: 10
+        assert_no_selector "article", visible: :all
+      end
+      page.execute_script("window.__a4ReleaseHistory()")
+      assert_selector "html[data-qa-a4-delivered='true']", visible: :all, wait: 10
+      within ".sd-ai-context-summary" do
+        assert_text "No eligible messages."
+        assert_no_selector "article", visible: :all
+        assert_no_text old_body
+      end
+      assert_field "chat-text", with: ""
+    end
+  end
+
   test "History blocks select exact older sources across pages and require canonical review before synthetic Answer" do
     save_instruction
     grant_all
