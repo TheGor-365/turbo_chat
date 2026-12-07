@@ -1378,7 +1378,11 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     # intentionally hides that span while retaining the full accessible name.
     login
     visit room_path(@room, ui_locale: :en)
-    assert_selector ".composer-controls .sd-ai-answer-entry[aria-label='AI Answer'] .sd-icon", wait: 10
+    # render() appends actual readiness to the accessible name. Test the
+    # dynamic contract rather than the transient server-rendered label.
+    assert_selector ".composer-controls .sd-ai-answer-entry[aria-label^='AI Answer · '][data-state] .sd-icon", wait: 10
+    label = find(".composer-controls .sd-ai-answer-entry")["aria-label"]
+    assert_match(/\AAI Answer · \S/, label)
     assert_equal "answer", page.evaluate_script("document.querySelector('.msg-form').dataset.aiComposerMode")
     assert_no_selector ".sd-ai-conversation-goal", visible: :all
     assert_no_selector ".sd-ai-answer-consent", visible: :all
@@ -1424,7 +1428,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         end
         assert_field "chat-text", with: ""
       end
-      find("[data-knowledge-id='#{own.id}']").click_button "Delete knowledge"
+      # The visible short caption differs from the full accessible name.
+      # Use the actual named button, independent of Capybara aria-label lookup.
+      find("[data-knowledge-id='#{own.id}']").find("button[aria-label='Delete knowledge']").click
       assert_selector "#sd-confirm-dialog[open]"
       page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
       assert_no_selector "#sd-confirm-dialog[open]", visible: :all
