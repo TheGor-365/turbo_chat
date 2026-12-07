@@ -802,13 +802,24 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_selector "[data-room-ai-instructions-target='save']:disabled"
         assert_selector "[data-room-ai-instructions-target='conflict'][inert][aria-hidden='true']", visible: :all
       end
+      storage_key = "turbo-chat:room-instruction-templates:v2:user:#{@alice.id}"
+      before_storage = page.evaluate_script("localStorage.getItem(arguments[0])", storage_key)
       within ".sd-room-ai-instructions__history-entry[open]" do
+        original_name = find(".sd-room-ai-instructions__history-name").text
         find(".sd-room-ai-instructions__rename-button").click
         assert_selector ".sd-room-ai-instructions__history-tools > input:not([hidden])"
-        find(".sd-room-ai-instructions__history-tools > input").send_keys(:escape)
+        input = find(".sd-room-ai-instructions__history-tools > input")
+        input.set("Rails signup scope — uncommitted name")
+        input.send_keys(:escape)
         assert_selector ".sd-room-ai-instructions__history-tools > input[hidden]", visible: :all
         assert_selector ".sd-room-ai-instructions__rename-button:not([hidden])"
+        assert_selector "button[aria-label='Save name'][hidden]", visible: :all
+        assert_selector ".sd-room-ai-instructions__rename-button:focus"
+        assert_equal original_name, find(".sd-room-ai-instructions__history-name").text
       end
+      assert_selector "#ai-room-settings[open][data-view='instructions']"
+      assert_selector ".sd-room-ai-instructions__history-entry[open]"
+      assert_equal before_storage, page.evaluate_script("localStorage.getItem(arguments[0])", storage_key)
     end
   ensure
     page.current_window.resize_to(1400, 1000)

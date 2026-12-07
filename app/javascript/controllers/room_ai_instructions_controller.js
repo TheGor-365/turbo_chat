@@ -672,9 +672,14 @@ export default class extends Controller {
             event.preventDefault()
             this.renameStoredTemplate(template.id, nameInput)
           } else if (event.key === "Escape") {
+            // Cancel this inline edit, not the parent room-settings sheet.
+            event.preventDefault()
+            event.stopPropagation()
+            nameInput.value = template.name
             nameInput.hidden = true
             pencil.hidden = false
             check.hidden = true
+            pencil.focus()
           }
         })
         const activate = document.createElement("button")
