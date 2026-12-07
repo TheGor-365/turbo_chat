@@ -2060,8 +2060,46 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           assert_field "chat-text", with: ""
           # A subsequent real click must recheck consent, not dispatch the
           # previously captured signed review or open spend confirmation.
-          find(".composer-controls .sd-ai-answer-entry").click
-          assert_selector ".sd-ai-answer-readiness[data-state='consent']:not([hidden])", wait: 10
+          trigger = ".composer-controls .sd-ai-answer-entry"
+          find(trigger).scroll_to(:center)
+          assert_selector trigger, wait: 5 do |node|
+            page.evaluate_script(<<~JS)
+              (() => {
+                const button = document.querySelector(".composer-controls .sd-ai-answer-entry")
+                const rect = button.getBoundingClientRect()
+                const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                return !button.disabled && !!hit && button.contains(hit)
+              })()
+            JS
+          end
+          # Record actual activation without forcing a click or waiting for
+          # consent refresh to finish. Keep the concurrent-refresh contract.
+          page.execute_script(<<~JS)
+            window.__a4AnswerClickCount = 0
+            document.querySelector(".composer-controls .sd-ai-answer-entry")
+              .addEventListener("click", () => window.__a4AnswerClickCount++)
+          JS
+          find(trigger).click
+          begin
+            assert_selector ".sd-ai-answer-readiness[data-state='consent']:not([hidden])", wait: 10
+          rescue Minitest::Assertion
+            diagnostic = page.evaluate_script(<<~JS)
+              (() => {
+                const button = document.querySelector(".composer-controls .sd-ai-answer-entry")
+                const readiness = document.querySelector(".sd-ai-answer-readiness")
+                const status = document.querySelector(".sd-ai-answer-status")
+                return { clicks: window.__a4AnswerClickCount,
+                  generatePosts: window.__a4RestoreGenerateCount,
+                  buttonState: button?.dataset.state, disabled: button?.disabled,
+                  statusState: status?.dataset.state, readinessState: readiness?.dataset.state,
+                  readinessHidden: readiness?.hidden,
+                  planHidden: document.querySelector(".sd-ai-effective-plan")?.hidden,
+                  confirmOpen: document.querySelector("#sd-confirm-dialog")?.open }
+              })()
+            JS
+            warn "A4_REVOKED_RESTORE_DIAGNOSTIC #{diagnostic.to_json}"
+            raise
+          end
           assert_no_selector "#sd-confirm-dialog[open]", visible: :all
           assert_no_selector ".sd-ai-answer-result[data-mode='candidate']:not([hidden])"
           assert_equal 0, page.evaluate_script("window.__a4RestoreGenerateCount")

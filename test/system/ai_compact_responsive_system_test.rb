@@ -342,7 +342,23 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-room-settings .sd-ai-members-permission > summary").click
       assert_selector "#ai-room-settings .sd-ai-member-list", visible: true
 
-      find("#ai-room-settings .sd-ai-option-disclosure--spell > summary").click
+      # The members disclosure changes the geometry above Spell. As with
+      # the Auto disclosure below, wait for the real unobscured hit area.
+      spell = "#ai-room-settings .sd-ai-option-disclosure--spell > summary"
+      find(spell).scroll_to(:center)
+      assert_selector spell, wait: 5 do |node|
+        page.evaluate_script(<<~JS)
+          (() => {
+            const summary = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--spell > summary")
+            const members = document.querySelector("#ai-room-settings .sd-ai-members-permission")
+            const rect = summary.getBoundingClientRect()
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return members.open && !members.getAnimations({subtree:true}).some(a => a.playState === "running") &&
+              !!hit && summary.contains(hit)
+          })()
+        JS
+      end
+      find(spell).click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure--spell[open]"
       assert_selector "#ai-room-settings .sd-ai-room-option-description",
         text: /Built-in browser dictionary/
