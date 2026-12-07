@@ -49,6 +49,9 @@ ru:
       selectionAppliedBeautify: "Применено к Beautify. Проверьте точные источники перед подтверждением генерации."
       selectionClearedBeautify: "Знания Beautify очищены."
     mobile_actions:
+      previous: "Назад"
+      next: "Далее"
+      retry: "Повтор"
       status: "Статус"
       plan: "План"
       context: "Контекст"

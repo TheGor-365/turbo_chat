@@ -1865,11 +1865,11 @@
                 <div class="sd-ai-context-studio__messages" data-ai-context-studio-target="summaryList"></div>
                 <div class="sd-ai-context-saved__actions sd-ai-context-summary__navigation">
                   <button type="button" data-ai-context-studio-target="summaryPrevious"
-                          data-action="click->ai-context-studio#summaryPrevious" disabled><%= sd_icon("arrow-left", size: 16) %><span><%= t("ui.ai_context_studio.summaryPrevious") %></span></button>
+                          data-action="click->ai-context-studio#summaryPrevious" aria-label="<%= t("ui.ai_context_studio.summaryPrevious") %>" disabled><%= sd_icon("arrow-left", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.summaryPrevious") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.previous") %></span></button>
                   <button type="button" data-ai-context-studio-target="summaryNext"
-                          data-action="click->ai-context-studio#summaryNext" disabled><span><%= t("ui.ai_context_studio.summaryNext") %></span><%= sd_icon("arrow-left", size: 16) %></button>
+                          data-action="click->ai-context-studio#summaryNext" aria-label="<%= t("ui.ai_context_studio.summaryNext") %>" disabled><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.summaryNext") %></span><%= sd_icon("arrow-left", size: 16) %><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.next") %></span></button>
                   <button type="button" data-ai-context-studio-target="summaryRetry"
-                          data-action="click->ai-context-studio#summaryRetry" hidden><%= sd_icon("refresh-cw", size: 16) %><span><%= t("ui.ai_context_studio.summaryRetry") %></span></button>
+                          data-action="click->ai-context-studio#summaryRetry" aria-label="<%= t("ui.ai_context_studio.summaryRetry") %>" hidden><%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.summaryRetry") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.retry") %></span></button>
                 </div>
               </div>
             </div>
@@ -1893,11 +1893,11 @@
                 <p class="sd-ai-context-message__text" data-ai-context-studio-target="instructionText" hidden></p>
                 <div class="sd-ai-context-saved__actions">
                   <button type="button" data-ai-context-studio-target="instructionApply"
-                          data-action="click->ai-context-studio#applyInstruction" disabled><%= t("ui.ai_generation_preview.instructionsInclude") %></button>
+                          data-action="click->ai-context-studio#applyInstruction" aria-label="<%= t("ui.ai_generation_preview.instructionsInclude") %>" disabled><%= sd_icon("check", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_generation_preview.instructionsInclude") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.select") %></span></button>
                   <button type="button" data-ai-context-studio-target="instructionClear"
-                          data-action="click->ai-context-studio#clearInstruction" disabled><%= t("ui.ai_generation_preview.instructionsClear") %></button>
+                          data-action="click->ai-context-studio#clearInstruction" aria-label="<%= t("ui.ai_generation_preview.instructionsClear") %>" disabled><%= sd_icon("x", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_generation_preview.instructionsClear") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.clear") %></span></button>
                   <button type="button" data-ai-context-studio-target="instructionRetry"
-                          data-action="click->ai-context-studio#loadInstruction" hidden><%= t("ui.ai_context_studio.instructionRetry") %></button>
+                          data-action="click->ai-context-studio#loadInstruction" aria-label="<%= t("ui.ai_context_studio.instructionRetry") %>" hidden><%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_context_studio.instructionRetry") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.retry") %></span></button>
                 </div>
               </div>
             </div>

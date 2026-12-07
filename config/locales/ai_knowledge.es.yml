@@ -49,6 +49,9 @@ es:
       selectionAppliedBeautify: "Aplicado a Beautify. Revisa las fuentes exactas antes de confirmar."
       selectionClearedBeautify: "Selección de Beautify borrada."
     mobile_actions:
+      previous: "Anterior"
+      next: "Siguiente"
+      retry: "Reintentar"
       status: "Estado"
       plan: "Plan"
       context: "Contexto"

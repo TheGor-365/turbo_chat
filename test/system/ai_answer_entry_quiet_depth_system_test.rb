@@ -1441,6 +1441,90 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "F2 mobile History and saved instruction actions preserve labels and boundaries" do
+    save_instruction
+    grant_all
+    8.times do |i|
+      @room.messages.create!(user: @bob, body: "Checkout staging milestone #{i}: delivery not agreed.")
+    end
+    page.current_window.resize_to(400, 793)
+    login
+    visit room_path(@room, ui_locale: :en)
+    assert_selector ".composer-controls .sd-ai-answer-entry[aria-label^='AI Answer · '][data-state] .sd-icon", wait: 10
+    open_context_via_workspace
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "RoomAiInstructionRevision.count"] do
+      find("[data-ai-context-studio-target='summaryToggle']").click
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+      find("[data-ai-context-studio-target='instructionToggle']").click
+      assert_selector "[data-ai-context-studio-target='instructionText']", text: "Clarify scope before agreeing to work", wait: 10
+      expected = [
+        %w[summaryPrevious summaryNext summaryRetry],
+        %w[instructionApply instructionClear instructionRetry]
+      ]
+      full_labels = [
+        %w[ui.ai_context_studio.summaryPrevious ui.ai_context_studio.summaryNext ui.ai_context_studio.summaryRetry],
+        %w[ui.ai_generation_preview.instructionsInclude ui.ai_generation_preview.instructionsClear ui.ai_context_studio.instructionRetry]
+      ].map { |keys| keys.map { |key| I18n.t(key, locale: :en) } }
+      [320, 360, 390, 400, 430, 600].each do |width|
+        page.current_window.resize_to(width, 793)
+        assert_selector "#sd-ai-context-studio[open]"
+        rails = page.evaluate_script(<<~JS)
+          (() => {
+            const root = document.querySelector("#sd-ai-context-studio")
+            return [...root.querySelectorAll(".sd-ai-context-summary .sd-ai-context-saved__actions, .sd-ai-context-instructions .sd-ai-context-saved__actions")].map(rail => {
+              const all = [...rail.querySelectorAll(":scope > button")]
+              const buttons = all.filter(b => !b.hidden)
+              const rects = buttons.map(b => b.getBoundingClientRect())
+              const css = getComputedStyle(rail)
+              return {
+                targets:all.map(b => b.dataset.aiContextStudioTarget),
+                labels:all.map(b => b.getAttribute("aria-label")),
+                hidden:all.filter(b => b.hidden).every(b => getComputedStyle(b).display === "none"),
+                count:buttons.length,
+                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+                  Math.max(...rects.map(r => r.top)) - Math.min(...rects.map(r => r.top)) < 2,
+                sizes:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                captions:buttons.every(b => {
+                  const short = b.querySelector(".sd-mobile-action-caption")
+                  const long = b.querySelector(".sd-mobile-action-full")
+                  const glyph = b.querySelector(".sd-icon")
+                  return short?.textContent.trim() && short.getAttribute("aria-hidden") === "true" &&
+                    getComputedStyle(short).display !== "none" && getComputedStyle(long).display === "none" &&
+                    glyph.getBoundingClientRect().height > parseFloat(getComputedStyle(short).fontSize)
+                }),
+                scroll:["auto","scroll"].includes(css.overflowX),
+                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
+                  document.documentElement.scrollWidth <= window.innerWidth + 1
+              }
+            })
+          })()
+        JS
+        assert_equal 2, rails.length
+        rails.each_with_index do |rail, index|
+          assert_equal expected[index], rail.fetch("targets")
+          assert_equal full_labels[index], rail.fetch("labels")
+          assert_equal 2, rail.fetch("count")
+          %w[hidden row sizes captions scroll contained].each do |key|
+            assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+          end
+        end
+        assert_selector "button[data-ai-context-studio-target='summaryPrevious']:disabled"
+        assert_selector "button[data-ai-context-studio-target='summaryNext']:not(:disabled)"
+        assert_selector "button[data-ai-context-studio-target='instructionApply']:disabled"
+        assert_selector "button[data-ai-context-studio-target='instructionClear']:disabled"
+        assert_field "chat-text", with: ""
+      end
+      find("button[data-ai-context-studio-target='summaryNext']").send_keys(:space)
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 2/2", wait: 10
+      assert_selector "button[data-ai-context-studio-target='summaryNext']:disabled"
+      find("button[data-ai-context-studio-target='summaryPrevious']").send_keys(:space)
+      assert_selector "[data-ai-context-studio-target='summaryStatus']", text: "Block 1/2", wait: 10
+      assert_selector "button[data-ai-context-studio-target='summaryPrevious']:disabled"
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "Context Studio knowledge management stays explicit local and clears disclosed text on close" do
     save_instruction
     grant_all

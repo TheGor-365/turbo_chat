@@ -49,6 +49,9 @@ en:
       selectionAppliedBeautify: "Applied to Beautify. Review exact sources before confirming generation."
       selectionClearedBeautify: "Beautify knowledge cleared."
     mobile_actions:
+      previous: "Prev"
+      next: "Next"
+      retry: "Retry"
       status: "Status"
       plan: "Plan"
       context: "Context"

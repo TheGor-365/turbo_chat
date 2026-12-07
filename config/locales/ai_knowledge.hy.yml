@@ -49,6 +49,9 @@ hy:
       selectionAppliedBeautify: "Կիրառված է Beautify-ին։ Նախքան հաստատումը ստուգեք ճշգրիտ աղբյուրները։"
       selectionClearedBeautify: "Beautify-ի գիտելիքների ընտրությունը մաքրված է։"
     mobile_actions:
+      previous: "Նախորդ"
+      next: "Հաջորդ"
+      retry: "Կրկնել"
       status: "Վիճակ"
       plan: "Պլան"
       context: "Կոնտեքստ"
