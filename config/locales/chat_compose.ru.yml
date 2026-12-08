@@ -271,6 +271,9 @@ ru:
         oneShotSaved: "Сохранено"
         oneShotApply: "Применить разовые параметры"
         oneShotReset: "Вернуть сохранённые настройки"
+        oneShotMobileApply: "Применить"
+        oneShotMobileSaved: "Сохранённые"
+        oneShotMobilePreview: "Предпросмотр"
         oneShotActive: "Следующий Beautify · разово"
         promptSections:
           scope:

@@ -772,9 +772,19 @@ export default class extends Controller {
       row.append(caption, select, hint)
       details.append(row)
     }
-    const apply = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotApply)
-    const reset = this.planElement("button", "sd-ai-plan-open-canonical", labels.oneShotReset)
-    apply.type = reset.type = "button"
+    const actionButton = (icon, label, caption) => {
+      const button = this.planElement("button", "sd-ai-plan-open-canonical")
+      button.type = "button"
+      button.setAttribute("aria-label", label)
+      button.title = label
+      const short = this.planElement("span", "sd-mobile-action-caption", caption)
+      short.setAttribute("aria-hidden", "true")
+      button.append(this.planIcon(icon),
+        this.planElement("span", "sd-mobile-action-full", label), short)
+      return button
+    }
+    const apply = actionButton("check", labels.oneShotApply, labels.oneShotMobileApply)
+    const reset = actionButton("refresh-cw", labels.oneShotReset, labels.oneShotMobileSaved)
     const applyDelta = value => {
       if (!commit(value)) return
       // The previous preview is no longer valid. Don't display old compiled

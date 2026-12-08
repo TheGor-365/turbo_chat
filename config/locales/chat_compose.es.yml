@@ -271,6 +271,9 @@ es:
         oneShotSaved: "Guardado"
         oneShotApply: "Aplicar opciones temporales"
         oneShotReset: "Usar ajustes guardados"
+        oneShotMobileApply: "Aplicar"
+        oneShotMobileSaved: "Guardados"
+        oneShotMobilePreview: "Vista previa"
         oneShotActive: "Siguiente Beautify · temporal"
         promptSections:
           scope:

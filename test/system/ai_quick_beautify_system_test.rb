@@ -105,6 +105,78 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "F2 mobile manual one-shot reset and free preview share a dense rail without sending" do
+    actor = users(:one)
+    saved = AiRoomWritingPreference.create!(user: actor, room: room, profile_id: "business",
+      writing_style: "professional_client_reply", language: "en", tone: "professional")
+    before = saved.attributes
+    reservations = AiUsageReservation.count
+    draft = "Review the order before agreeing."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, false) do
+        page.current_window.resize_to(400, 793)
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: draft
+        find(".sd-g1-workspace-launch").click
+        find("#sd-mobile-workspace [data-workspace-tab='message']").click
+        assert_selector "#ai-draft-panel[open]"
+        assert_field "ai-draft-edit", with: draft
+        assert_selector "[data-ai-draft-target='manualPreviewButton']:not(:disabled)"
+        [320, 360, 390, 400, 430, 600].each do |width|
+          page.current_window.resize_to(width, 793)
+          rail = page.evaluate_script(<<~JS)
+            (() => {
+              const root = document.querySelector("#ai-draft-panel")
+              const rail = root.querySelector(".sd-ai-manual-one-shot__actions")
+              const buttons = [...rail.querySelectorAll(":scope > button")]
+              const rects = buttons.map(b => b.getBoundingClientRect())
+              const css = getComputedStyle(rail)
+              return {
+                labels:buttons.map(b => b.getAttribute("aria-label")),
+                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+                  Math.abs(rects[0].top - rects[1].top) < 2,
+                hits:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                glyphs:buttons.every(b => {
+                  const caption = b.querySelector(".sd-mobile-action-caption")
+                  return caption?.textContent.trim() && caption.getAttribute("aria-hidden") === "true" &&
+                    getComputedStyle(caption).display !== "none" &&
+                    getComputedStyle(b.querySelector(".sd-mobile-action-full")).display === "none" &&
+                    b.querySelector(".sd-icon").getBoundingClientRect().height > parseFloat(getComputedStyle(caption).fontSize)
+                }),
+                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
+                  document.documentElement.scrollWidth <= innerWidth + 1,
+                scroll:["auto","scroll"].includes(css.overflowX)
+              }
+            })()
+          JS
+          assert_equal ["Use saved settings", "Preview next manual edit (free)"], rail.fetch("labels")
+          %w[row hits glyphs contained scroll].each do |key|
+            assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+          end
+        end
+        page.current_window.resize_to(400, 793)
+        find(".sd-ai-manual-one-shot > summary").click
+        find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
+        find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
+        find("[data-ai-draft-target='manualPreviewButton']").click
+        assert_selector "[data-ai-draft-target='manualPreviewStatus']", text: "Prepared locally", wait: 10
+        assert_selector "[data-ai-draft-target='manualPreview']:not([hidden])"
+        assert_selector "[data-ai-draft-target='manualPreviewFacts']", text: "concise"
+        find("[data-ai-draft-target='manualReset']").click
+        assert_equal "", find("#sd-manual-preset", visible: :all).value
+        assert_selector "[data-ai-draft-target='manualPreview'][hidden]", visible: :all
+        assert_field "ai-draft-edit", with: draft
+        assert_field "chat-text", with: draft
+        assert_equal before, saved.reload.attributes
+        assert_equal reservations, AiUsageReservation.count
+        assert_equal 0, room.messages.count
+      end
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "public Quick Beautify displays own draft review and sends only its signed identity after confirmation" do
     actor = users(:one)
     public_room = Room.create!(name: "Public QA order diagnostics")

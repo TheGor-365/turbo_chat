@@ -271,6 +271,9 @@ en:
         oneShotSaved: "Saved"
         oneShotApply: "Apply temporary choices"
         oneShotReset: "Use saved settings"
+        oneShotMobileApply: "Apply"
+        oneShotMobileSaved: "Saved"
+        oneShotMobilePreview: "Preview"
         oneShotActive: "Next Beautify · temporary"
         promptSections:
           scope:

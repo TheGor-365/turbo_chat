@@ -271,6 +271,9 @@ hy:
         oneShotSaved: "Պահված"
         oneShotApply: "Կիրառել ժամանակավոր ընտրությունները"
         oneShotReset: "Օգտագործել պահված կարգավորումները"
+        oneShotMobileApply: "Կիրառել"
+        oneShotMobileSaved: "Պահված"
+        oneShotMobilePreview: "Նախադիտում"
         oneShotActive: "Հաջորդ Beautify · ժամանակավոր"
         promptSections:
           scope:

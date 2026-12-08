@@ -1083,6 +1083,39 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         open_plan_via_workspace
         assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
         find(".sd-ai-plan-one-shot[data-request-mode='answer'] > summary").click
+        [320, 360, 390, 400, 430, 600].each do |width|
+          page.current_window.resize_to(width, 793)
+          rail = page.evaluate_script(<<~JS)
+            (() => {
+              const root = document.querySelector("#sd-ai-effective-plan")
+              const rail = root.querySelector(".sd-ai-plan-one-shot__actions")
+              const buttons = [...rail.querySelectorAll(":scope > button")]
+              const rects = buttons.map(b => b.getBoundingClientRect())
+              const css = getComputedStyle(rail)
+              return {
+                labels:buttons.map(b => b.getAttribute("aria-label")),
+                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+                  Math.abs(rects[0].top - rects[1].top) < 2,
+                hits:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                glyphs:buttons.every(b => {
+                  const caption = b.querySelector(".sd-mobile-action-caption")
+                  return caption?.textContent.trim() && caption.getAttribute("aria-hidden") === "true" &&
+                    getComputedStyle(caption).display !== "none" &&
+                    getComputedStyle(b.querySelector(".sd-mobile-action-full")).display === "none" &&
+                    b.querySelector(".sd-icon").getBoundingClientRect().height > parseFloat(getComputedStyle(caption).fontSize)
+                }),
+                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
+                  document.documentElement.scrollWidth <= innerWidth + 1,
+                scroll:["auto","scroll"].includes(css.overflowX)
+              }
+            })()
+          JS
+          assert_equal ["Apply temporary choices", "Use saved settings"], rail.fetch("labels")
+          %w[row hits glyphs contained scroll].each do |key|
+            assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+          end
+        end
+        page.current_window.resize_to(1400, 1000)
         {"writing_style" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
           find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__trigger").click
           find("#sd-next-answer-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
