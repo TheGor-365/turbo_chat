@@ -536,7 +536,7 @@
               aria-controls="sd-mobile-workspace ai-draft-panel ai-room-settings" aria-expanded="false" aria-haspopup="dialog"
               aria-label="<%= t("ui.composer_hub.aiSettings") %>"
               title="<%= t("ui.composer_hub.aiSettings") %>">
-        <%= sd_icon("sliders-horizontal", size: 19) %><span class="sd-g1-launch-label"><%= t("ui.composer_hub.aiSettings") %></span>
+        <%= sd_icon("sliders-horizontal", size: 19) %>
       </button>
       <button type="button" class="sd-ai-quick-undo" data-ai-draft-target="quickUndo"
               data-action="click->ai-draft#undo" hidden
@@ -546,10 +546,10 @@
       </button>
       <button type="button" class="sd-icon-button sd-quiet-action sd-g1-attachments-launch"
               data-action="click->mobile-composer-hub#openAttachments"
-              aria-controls="sd-mobile-attachments"
+              aria-controls="sd-mobile-attachments" aria-haspopup="dialog"
               aria-label="<%= t("ui.mobile_composer.tools") %>"
               title="<%= t("ui.mobile_composer.tools") %>">
-        <%= sd_icon("plus", size: 20) %><span class="sd-g1-launch-label"><%= t("ui.mobile_composer.tools") %></span>
+        <%= sd_icon("plus", size: 20) %>
       </button>
       <button type="button" class="sd-icon-button sd-quiet-action" title="<%= t("ui.chat_compose.take_photo") %>" aria-label="<%= t("ui.chat_compose.take_photo") %>"
         data-action="click->message-composer#openCamera">
