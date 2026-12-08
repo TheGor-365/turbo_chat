@@ -77,6 +77,25 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         find(".sd-next-generation-options").click
         assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
         find(".sd-ai-plan-one-shot > summary").click
+        page.current_window.resize_to(400, 793)
+        assert_selector ".sd-ai-plan-one-shot__grid .sd-ui-select__trigger", count: 3
+        assert_selector ".sd-ai-plan-one-shot__actions > button > .sd-mobile-action-caption", count: 2, visible: true
+        assert_equal true, page.evaluate_script(<<~JS)
+          (() => {
+            const grid = document.querySelector(".sd-ai-plan-one-shot__grid")
+            const rail = document.querySelector(".sd-ai-plan-one-shot__actions")
+            const fields = [...grid.querySelectorAll(".sd-ui-select__trigger")].map(b => b.getBoundingClientRect())
+            const buttons = [...rail.querySelectorAll(":scope > button")]
+            const rects = buttons.map(b => b.getBoundingClientRect())
+            return fields.length === 3 && fields.every(r => r.height >= 43.5 && Math.abs(r.top-fields[0].top)<2 && Math.abs(r.width-fields[0].width)<2) &&
+              buttons.length === 2 && buttons.every(b => b.getAttribute("aria-label") &&
+                b.querySelector(".sd-icon").getBoundingClientRect().height >= 21 &&
+                getComputedStyle(b.querySelector(".sd-mobile-action-full")).display === "none") &&
+              Math.abs(rects[0].top-rects[1].top)<2 && Math.abs(rects[0].width-rects[1].width)<2 &&
+              document.documentElement.scrollWidth <= innerWidth + 1
+          })()
+        JS
+        page.current_window.resize_to(1400, 1000)
         {"preset" => "Concise", "language" => "Russian", "tone" => "Warm"}.each do |key, label|
           find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__trigger").click
           find("#sd-next-beautify-#{key} + .sd-ui-select .sd-ui-select__option", text: label, exact_text: true).click
@@ -157,6 +176,19 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         end
         page.current_window.resize_to(400, 793)
         find(".sd-ai-manual-one-shot > summary").click
+        assert_selector ".sd-ai-manual-one-shot__grid .sd-ui-select__trigger", count: 3
+        assert_equal true, page.evaluate_script(<<~JS)
+          (() => {
+            const fields = [...document.querySelectorAll(".sd-ai-manual-one-shot__grid .sd-ui-select__trigger")].map(b=>b.getBoundingClientRect())
+            const rail = document.querySelector(".sd-ai-translation-action-rail")
+            const buttons = [...rail.querySelectorAll(":scope > button")]
+            const rects = buttons.map(b=>b.getBoundingClientRect())
+            return fields.length === 3 && fields.every(r => Math.abs(r.top-fields[0].top)<2 && Math.abs(r.width-fields[0].width)<2 && r.height>=43.5) &&
+              buttons.length === 2 && rects.every(r=>r.height>=43.5 && Math.abs(r.top-rects[0].top)<2 && Math.abs(r.width-rects[0].width)<2) &&
+              buttons.every(b=>b.getAttribute("aria-label") && getComputedStyle(b.querySelector(".sd-mobile-action-caption")).display!=="none") &&
+              document.documentElement.scrollWidth <= innerWidth+1
+          })()
+        JS
         find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
         find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
         find("[data-ai-draft-target='manualPreviewButton']").click

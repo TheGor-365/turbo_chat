@@ -274,6 +274,10 @@ es:
         oneShotMobileApply: "Aplicar"
         oneShotMobileSaved: "Guardados"
         oneShotMobilePreview: "Vista previa"
+        oneShotMobileFreePreview: "Vista gratuita"
+        oneShotMobileAiTranslate: "Traducir IA"
+        oneShotMobileReload: "Recargar"
+        oneShotMobileUndo: "Deshacer"
         oneShotActive: "Siguiente Beautify · temporal"
         promptSections:
           scope:

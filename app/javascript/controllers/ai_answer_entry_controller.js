@@ -742,6 +742,7 @@ export default class extends Controller {
     details.append(this.planElement("summary", "", title),
       this.planElement("p", "sd-ai-plan-tip", help))
     const inputs = {}
+    const grid = this.planElement("div", "sd-ai-plan-one-shot__grid")
     for (const [key, group, label] of fields) {
       const row = this.planElement("div", "sd-ai-plan-one-shot__row")
       const select = this.planElement("select", "")
@@ -770,8 +771,9 @@ export default class extends Controller {
         hint.append(value)
       }
       row.append(caption, select, hint)
-      details.append(row)
+      grid.append(row)
     }
+    details.append(grid)
     const actionButton = (icon, label, caption) => {
       const button = this.planElement("button", "sd-ai-plan-open-canonical")
       button.type = "button"
@@ -784,6 +786,7 @@ export default class extends Controller {
       return button
     }
     const apply = actionButton("check", labels.oneShotApply, labels.oneShotMobileApply)
+    apply.classList.add("sd-ai-one-shot-primary")
     const reset = actionButton("refresh-cw", labels.oneShotReset, labels.oneShotMobileSaved)
     const applyDelta = value => {
       if (!commit(value)) return

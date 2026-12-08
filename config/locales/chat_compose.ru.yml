@@ -274,6 +274,10 @@ ru:
         oneShotMobileApply: "Применить"
         oneShotMobileSaved: "Сохранённые"
         oneShotMobilePreview: "Предпросмотр"
+        oneShotMobileFreePreview: "Бесплатный просмотр"
+        oneShotMobileAiTranslate: "AI-перевод"
+        oneShotMobileReload: "Обновить"
+        oneShotMobileUndo: "Отменить"
         oneShotActive: "Следующий Beautify · разово"
         promptSections:
           scope:

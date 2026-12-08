@@ -120,14 +120,25 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
     assert_equal true, page.evaluate_script(<<~JS)
       (() => {
         const panel = document.querySelector("#ai-draft-panel")
-        const buttons = [...panel.querySelectorAll(".sd-ai-draft-presets button")]
+        const rail = panel.querySelector(".sd-ai-draft-presets")
+        const buttons = [...rail.querySelectorAll("button")]
         const box = panel.getBoundingClientRect()
-        return box.left >= -1 && box.right <= innerWidth + 1 &&
+        const bounds = rail.getBoundingClientRect()
+        const rects = buttons.map(el => el.getBoundingClientRect())
+        const equalRow = rects.every(r => Math.abs(r.top - rects[0].top) < 2 &&
+          Math.abs(r.width - rects[0].width) < 2 && Math.abs(r.height - rects[0].height) < 2 &&
+          r.width >= 44 && r.height >= 44)
+        const reachable = buttons.every(el => {
+          el.scrollIntoView({block:"nearest", inline:"nearest"})
+          const r = el.getBoundingClientRect()
+          return r.left >= bounds.left - 2 && r.right <= bounds.right + 2
+        })
+        rail.scrollLeft = 0
+        return buttons.length === 5 && equalRow && reachable &&
+          box.left >= -1 && box.right <= innerWidth + 1 &&
           box.height <= innerHeight - 12 &&
-          buttons.every(el => {
-            const r = el.getBoundingClientRect()
-            return r.left >= box.left - 1 && r.right <= box.right + 1
-          }) &&
+          bounds.left >= box.left - 1 && bounds.right <= box.right + 1 &&
+          ["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
           document.documentElement.scrollWidth <= innerWidth + 1
       })()
     JS

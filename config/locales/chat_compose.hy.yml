@@ -274,6 +274,10 @@ hy:
         oneShotMobileApply: "Կիրառել"
         oneShotMobileSaved: "Պահված"
         oneShotMobilePreview: "Նախադիտում"
+        oneShotMobileFreePreview: "Անվճար դիտում"
+        oneShotMobileAiTranslate: "AI թարգմանել"
+        oneShotMobileReload: "Թարմացնել"
+        oneShotMobileUndo: "Չեղարկել"
         oneShotActive: "Հաջորդ Beautify · ժամանակավոր"
         promptSections:
           scope:

@@ -1092,17 +1092,21 @@
           <option value="hy">Հայերեն</option>
           <option value="es">Español</option>
         </select>
-        <% if manual_ai_available %>
-          <button type="button" class="sd-ai-plan-open-canonical sd-translation-preview-button"
-                  data-ai-draft-target="translationPreviewButton"
-                  data-action="click->ai-draft#inspectTranslationRequest" disabled>
-            <%= sd_icon("play", size: 16) %><span><%= t("ui.chat_compose.quick.translationPreviewTitle") %></span>
+        <div class="sd-ai-translation-action-rail">
+          <% if manual_ai_available %>
+            <button type="button" class="sd-ai-plan-open-canonical sd-translation-preview-button"
+                    data-ai-draft-target="translationPreviewButton"
+                    data-action="click->ai-draft#inspectTranslationRequest" disabled
+                    aria-label="<%= t("ui.chat_compose.quick.translationPreviewTitle") %>" title="<%= t("ui.chat_compose.quick.translationPreviewTitle") %>">
+              <%= sd_icon("play", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.quick.translationPreviewTitle") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobileFreePreview") %></span>
+            </button>
+          <% end %>
+          <button type="button" class="sd-ai-generate-button sd-writing-translate" data-ai-draft-target="translateButton"
+                  data-action="click->ai-draft#translate" disabled
+                  aria-label="<%= t("ui.chat_runtime.ai.gen_translate") %>" title="<%= t("ui.chat_runtime.ai.gen_translate") %>">
+            <%= sd_icon("globe", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.chat_runtime.ai.gen_translate") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobileAiTranslate") %></span>
           </button>
-        <% end %>
-        <button type="button" class="sd-ai-generate-button sd-writing-translate" data-ai-draft-target="translateButton"
-                data-action="click->ai-draft#translate" disabled>
-          <%= sd_icon("globe", size: 16) %> <span><%= t("ui.chat_runtime.ai.gen_translate") %></span>
-        </button>
+        </div>
       </div>
       <% if manual_ai_available %>
         <p class="sd-ai-plan-tip" role="status" aria-live="polite" data-ai-draft-target="translationPreviewStatus"></p>
@@ -1165,19 +1169,19 @@
         </div>
        <div class="sd-ai-draft-action-row">
         <button type="button" class="sd-ai-draft-refresh" aria-label="<%= t("ui.chat_compose.reload_message") %>" title="<%= t("ui.chat_compose.reload_message") %>" data-action="click->ai-draft#refresh">
-          <%= sd_icon("refresh-cw", size: 16) %> <%= t("ui.chat_compose.reload") %>
+          <%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.reload") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobileReload") %></span>
         </button>
         <button type="button" class="sd-ai-draft-refresh" data-ai-draft-target="previewDraftButton"
-                data-action="click->ai-draft#previewLocalDraft">
-          <%= sd_icon("eye", size: 15) %> <%= t("ui.chat_compose.preview") %>
+                data-action="click->ai-draft#previewLocalDraft" aria-label="<%= t("ui.chat_compose.preview") %>" title="<%= t("ui.chat_compose.preview") %>">
+          <%= sd_icon("eye", size: 15) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.preview") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobilePreview") %></span>
         </button>
         <button type="button" class="sd-ai-draft-apply" data-ai-draft-target="apply"
-                data-action="click->ai-draft#apply" disabled>
-          <%= sd_icon("check", size: 16) %> <%= t("ui.chat_compose.apply") %>
+                data-action="click->ai-draft#apply" aria-label="<%= t("ui.chat_compose.apply") %>" title="<%= t("ui.chat_compose.apply") %>" disabled>
+          <%= sd_icon("check", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.apply") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobileApply") %></span>
         </button>
         <button type="button" class="sd-ai-draft-undo" data-ai-draft-target="undo"
-                data-action="click->ai-draft#undo" hidden>
-          <%= sd_icon("refresh-cw", size: 15) %><%= t("ui.chat_compose.undo_edit") %></button>
+                data-action="click->ai-draft#undo" aria-label="<%= t("ui.chat_compose.undo_edit") %>" title="<%= t("ui.chat_compose.undo_edit") %>" hidden>
+          <%= sd_icon("refresh-cw", size: 15) %><span class="sd-mobile-action-full"><%= t("ui.chat_compose.undo_edit") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.chat_compose.quick.oneShotMobileUndo") %></span></button>
       </div>
       </section>
       <section class="sd-ai-ui-section sd-ai-ui-section--actions" aria-labelledby="ai-draft-actions-heading">
