@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_210000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -91,6 +91,43 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
     t.index ["owner_id"], name: "index_ai_deliverables_on_owner_id"
     t.index ["room_id", "owner_id", "created_at"], name: "index_ai_deliverables_room_owner_created"
     t.index ["room_id"], name: "index_ai_deliverables_on_room_id"
+  end
+
+  create_table "ai_dialogue_consent_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "membership_id", null: false
+    t.boolean "granted", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_consent_history"
+    t.index ["user_id"], name: "index_ai_dialogue_consent_events_on_user_id"
+  end
+
+  create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "user_id", null: false
+    t.integer "revision", null: false
+    t.string "mode", limit: 16, null: false
+    t.bigint "actor_membership_id"
+    t.bigint "peer_membership_id"
+    t.bigint "peer_id"
+    t.datetime "enabled_at"
+    t.bigint "max_spend_ticks"
+    t.integer "max_turns"
+    t.integer "max_duration_seconds"
+    t.integer "goal_revision"
+    t.integer "personal_revision"
+    t.string "context_fingerprint", limit: 64
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.jsonb "configuration"
+    t.index ["room_id", "user_id", "revision"], name: "idx_dialogue_policy_revision", unique: true
+    t.index ["room_id"], name: "index_ai_dialogue_policy_revisions_on_room_id"
+    t.index ["user_id"], name: "index_ai_dialogue_policy_revisions_on_user_id"
+    t.check_constraint "configuration IS NULL OR mode::text <> 'off'::text AND jsonb_typeof(configuration) = 'object'::text", name: "dialogue_policy_configuration_shape"
+    t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
+    t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying, 'suggest'::character varying, 'auto_limited'::character varying, 'autonomous'::character varying]::text[]))", name: "dialogue_policy_mode_revision"
   end
 
   create_table "ai_evidence_review_events", force: :cascade do |t|
@@ -209,12 +246,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
     t.datetime "updated_at", null: false
     t.string "operation_fingerprint", limit: 64
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
-    t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["request_key_hash"], name: "index_ai_usage_reservations_unique_request", unique: true
     t.index ["room_id", "month_utc"], name: "index_ai_usage_reservations_room_month"
     t.index ["room_id"], name: "index_ai_usage_reservations_on_room_id"
     t.index ["user_id", "day_utc"], name: "index_ai_usage_reservations_user_day"
     t.index ["user_id", "month_utc"], name: "index_ai_usage_reservations_user_month"
+    t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["user_id"], name: "index_ai_usage_reservations_on_user_id"
     t.check_constraint "reserved_ticks > 0 AND allocated_ticks >= 0 AND (actual_ticks IS NULL OR actual_ticks >= 0)", name: "ai_usage_reservations_nonnegative_ticks"
   end
@@ -276,7 +313,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
     t.index ["room_id", "created_at"], name: "index_messages_on_room_id_and_created_at"
     t.index ["room_id"], name: "index_messages_on_room_id"
     t.index ["user_id"], name: "index_messages_on_user_id"
-    t.check_constraint "origin IS NULL OR origin::text = 'manual'::text AND ai_assisted = false OR (origin::text = ANY (ARRAY['ai_edited'::character varying, 'ai_generated'::character varying, 'ai_assisted_legacy'::character varying, 'synthetic'::character varying]::text[])) AND ai_assisted = true", name: "messages_origin_consistent"
+    t.check_constraint "origin IS NULL OR origin::text = 'manual'::text AND ai_assisted = false OR (origin::text = ANY (ARRAY['ai_edited'::character varying::text, 'ai_generated'::character varying::text, 'ai_assisted_legacy'::character varying::text, 'synthetic'::character varying::text])) AND ai_assisted = true", name: "messages_origin_consistent"
   end
 
   create_table "notifications", force: :cascade do |t|
@@ -377,6 +414,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_05_150000) do
   add_foreign_key "ai_deliverable_revisions", "users", column: "author_id"
   add_foreign_key "ai_deliverables", "rooms"
   add_foreign_key "ai_deliverables", "users", column: "owner_id"
+  add_foreign_key "ai_dialogue_consent_events", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
+  add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
   add_foreign_key "ai_evidence_review_events", "messages"
   add_foreign_key "ai_evidence_review_events", "rooms"
   add_foreign_key "ai_evidence_review_events", "users", column: "reviewer_id"
