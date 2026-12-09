@@ -293,6 +293,20 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_no_difference ["AiUsageReservation.count", "Message.count"] do
       open_plan_via_workspace
       assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+      # Cards have staggered entrance transforms. Measure their real
+      # final rectangles, not two different phases of that animation.
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+      loop do
+        settled = page.evaluate_script(<<~JS)
+          (() => {
+            const cards = [...document.querySelectorAll(".sd-ai-effective-plan__body .sd-ai-plan-grid > .sd-ai-plan-card")].slice(0,2)
+            return cards.length === 2 && cards.every(c => c.getAnimations().every(a => a.playState === "finished"))
+          })()
+        JS
+        break if settled
+        flunk "Plan pair entrance did not settle" if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        sleep 0.05
+      end
       pair = page.evaluate_script(<<~JS)
         (() => {
           const cards = [...document.querySelectorAll(".sd-ai-effective-plan__body .sd-ai-plan-grid > .sd-ai-plan-card")].slice(0,2)
@@ -348,6 +362,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           assert_equal 2, footer.length
           assert_in_delta footer[0].fetch("width"), footer[1].fetch("width"), 1, rails.inspect
           assert_in_delta footer[0].fetch("top"), footer[1].fetch("top"), 1, rails.inspect
+          assert_in_delta footer[0].fetch("height"), footer[1].fetch("height"), 1, rails.inspect
         end
       end
       page.current_window.resize_to(400, 793)
@@ -1027,6 +1042,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
                 row:css.display === "flex" && css.flexWrap === "nowrap" &&
                   Math.max(...rects.map(r => r.top)) - Math.min(...rects.map(r => r.top)) < 2,
                 sizes:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+                equalWidths:Math.max(...rects.map(r => r.width)) - Math.min(...rects.map(r => r.width)) <= 1,
                 captions:buttons.every(b => {
                   const short = b.querySelector(".sd-mobile-action-caption")
                   const glyph = b.querySelector(".sd-icon")
@@ -1045,7 +1061,7 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_equal 2, rails.length
         rails.each_with_index do |rail, index|
           assert_equal expected[index], rail.fetch("labels")
-          %w[row sizes captions hidden scroll contained].each do |key|
+          %w[row sizes equalWidths captions hidden scroll contained].each do |key|
             assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
           end
         end

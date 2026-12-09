@@ -941,8 +941,16 @@
   }
 }
 @media(max-width:620px) {
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions {
+    display:grid;grid-template-columns:repeat(2,minmax(var(--sd-hit,44px),1fr));align-items:stretch;
+  }
   .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button {
-    flex:1 1 0;min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+    width:100%;min-width:0;min-height:var(--sd-hit,44px);
+    box-sizing:border-box;align-self:stretch;justify-self:stretch;
+    padding:var(--sd-space-2);
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button > .sd-mobile-action-caption {
+    white-space:normal;overflow-wrap:anywhere;text-align:center;
   }
 }
 

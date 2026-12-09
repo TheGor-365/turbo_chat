@@ -674,3 +674,33 @@
    graphite identity exception only; functional theme accents are unchanged. */
 .sd-app .sd-brand__mark {background:transparent;color:inherit;flex:none;}
 .sd-app .sd-brand__mark img {display:block;width:100%;height:100%;object-fit:contain;}
+
+/* F2.5d — keep the one Settings route and show its real access state.
+   This dot summarizes existing status labels, never model readiness. */
+.sd-app .sd-composer-dock .composer-controls > .sd-g1-workspace-launch {
+  position:relative;min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+  --sd-settings-state-color:var(--sd-warning);
+}
+.sd-app .sd-g1-workspace-launch[data-workspace-state="on"] {--sd-settings-state-color:var(--sd-success);}
+.sd-app .sd-g1-workspace-launch[data-workspace-state="off"] {--sd-settings-state-color:var(--sd-danger);}
+.sd-app .sd-g1-workspace-launch::after {
+  content:"";position:absolute;inset-inline-end:var(--sd-space-1);
+  inset-block-end:var(--sd-space-1);width:8px;height:8px;border-radius:50%;
+  background:var(--sd-settings-state-color);pointer-events:none;
+}
+@media(forced-colors:active) {
+  .sd-app .sd-g1-workspace-launch::after {background:CanvasText;border:1px solid Canvas;}
+}
+@media(max-width:620px) {
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) {
+    align-items:stretch;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) > button:not([hidden]) {
+    flex:1 0 88px;min-width:88px;max-width:none;width:auto;
+    box-sizing:border-box;padding:var(--sd-space-2);border-width:1px;
+    border-style:solid;align-self:stretch;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) > button > .sd-mobile-action-caption {
+    white-space:normal;overflow-wrap:anywhere;text-align:center;
+  }
+}

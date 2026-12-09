@@ -325,6 +325,9 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
         text: alice.chat_label, visible: :all, wait: 10
       assert_selector ".sd-ai-member-chip.is-on",
         text: bob.chat_label, visible: :all, wait: 10
+      assert_selector ".composer-controls > .sd-g1-workspace-launch[data-workspace-state='on']", count: 1
+      assert_selector ".sd-g1-workspace-launch[aria-describedby='sd-workspace-access-description']"
+      assert page.evaluate_script("document.getElementById('sd-workspace-access-description').textContent.trim().length > 0")
       open_message_settings_from_launcher
       assert_selector "#ai-draft-panel[open]", wait: 10
       assert_button "Suggest reply with AI", disabled: false, wait: 10
@@ -333,6 +336,7 @@ class AiContextualReplySystemTest < ApplicationSystemTestCase
       AiRoomContextConsent.find_by!(room: room, user: bob).revoke!
       assert_selector ".sd-ai-member-chip.is-off", text: bob.chat_label, visible: :all, wait: 16
       assert_selector ".sd-ai-consent-summary[data-ready='false']", wait: 10, visible: :all
+      assert_selector ".sd-g1-workspace-launch[data-workspace-state='off']", visible: :all, wait: 10
       assert_button "Suggest reply with AI", disabled: true
       find("#ai-draft-panel .sd-workspace-tabs [data-workspace-tab='room']").click
       find("#ai-room-settings .sd-ai-members-permission > summary").click
