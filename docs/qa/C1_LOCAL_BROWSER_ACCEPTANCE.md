@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5a candidate / owner requirements updated
+## Latest checkpoint — F2.5a exact CI CLOSED / activation ACTIVE
+
+See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Exact code c4350e0b89b83c4aa4e0dd4f634ad7fcf04b1efc hosted 6/6 SUCCESS. Current QA 59dec791; guarded assets-only activation pending, then Room defaults / Status visual. No migrations or provider/Send. Do not repeat older activation or prior source audit. Historical instructions below are superseded.
+
+## Historical checkpoint — F2.5a candidate / owner requirements updated
 
 See CURRENT and LIVE_STATUS. F2.4b owner checklist 6/6 reported; screenshots support new workspace UX requirements, not dedicated Finalizer isolation or all Message geometry. F2.4b activation and served identity remain CLOSED on 59dec791; do not repeat. ACTIVE F2.5a Room defaults + Status exact CI then bounded QA activation and changed-flow owner visual. Subsequent room switcher/Context/Plan/Rules/composer, residual Finalizer and free preview remain open. No Send/provider calls. Existing accepted checks do not rerun absent regression.
 

@@ -1,6 +1,10 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.4b activation and served identity CLOSED
+## Latest checkpoint — F2.5a exact CI CLOSED / activation ACTIVE
+
+See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Exact code c4350e0b89b83c4aa4e0dd4f634ad7fcf04b1efc hosted 6/6 SUCCESS. Current QA 59dec791; guarded assets-only activation pending, then Room defaults / Status visual. No migrations or provider/Send. Do not repeat older activation or prior source audit. Historical instructions below are superseded.
+
+## Historical checkpoint — F2.4b activation and served identity CLOSED
 
 See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Owner F2_4B_QA_ACTIVATION_PASS exact `59dec79179623813998d811750f9d4892c898aa6`; data/legacy parity, same containers, /up200, new Sprockets identity PASS. Historical activation commands below are superseded; do not rerun. ACTIVE scoped Message/Finalizer visual acceptance, then residual Plan/Manual free Reset/Preview/working-copy. A4 hosted consent readiness visibility regression on docs-only 74a665162 remains separate release blocker. No paid/Send/deploy/merge.
 
