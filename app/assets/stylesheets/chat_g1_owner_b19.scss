@@ -549,9 +549,28 @@
   outline-offset:-2px;
 }
 
+/* F2.5b2: the existing roster uses its mobile top-layer mechanism on
+   desktop too. Keep the accepted compact width and anchor when it fits;
+   do not clip the invitation controls at the right edge of the chat pane. */
+@media(min-width:621px) {
+  .sd-app #private-group-details > .sd-private-group-details__popover[popover] {
+    position:fixed;inset:auto;margin:0;
+    left:var(--sd-group-roster-left,8px);top:var(--sd-group-roster-top,112px);
+    width:min(320px,calc(100vw - 16px));max-width:calc(100vw - 16px);
+    max-height:min(65dvh,500px,calc(100dvh - var(--sd-group-roster-top,112px) - 8px));
+    box-sizing:border-box;overflow-x:hidden;overflow-y:auto;
+  }
+  .sd-app #private-group-details > .sd-private-group-details__popover:popover-open {
+    display:block;visibility:visible;transform:none;scale:1;
+  }
+}
+
 /* F2.5b2: reuse the conversation disclosure surface, without a second header. */
 .sd-app #single_room .sd-conversation-identity {min-width:0;gap:4px;}
-.sd-app #single_room .sd-room-switcher {position:relative;flex:1 1 auto;min-width:0;}
+.sd-app #single_room .sd-room-switcher {position:relative;flex:0 1 auto;min-width:0;}
+@media(max-width:620px) {
+  .sd-app #single_room .sd-room-switcher {flex:1 1 auto;}
+}
 .sd-app #single_room .sd-room-switcher .sd-conversation-name {font-size:14px;font-weight:500;overflow:visible;}
 .sd-app #single_room .sd-room-switcher__trigger {
   display:flex;align-items:center;gap:3px;min-width:0;max-width:100%;min-height:44px;
