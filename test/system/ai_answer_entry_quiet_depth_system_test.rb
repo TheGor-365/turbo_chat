@@ -285,6 +285,96 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 1, @room.messages.count
   end
 
+  test "Context choice rails remain equal and reachable and Plan retains its safe data layout" do
+    save_instruction
+    grant_all
+    open_room
+    page.current_window.resize_to(1440, 1000)
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      open_plan_via_workspace
+      assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+      pair = page.evaluate_script(<<~JS)
+        (() => {
+          const cards = [...document.querySelectorAll(".sd-ai-effective-plan__body .sd-ai-plan-grid > .sd-ai-plan-card")].slice(0,2)
+          return cards.map(c => { const r = c.getBoundingClientRect(); return {width:r.width,height:r.height,top:r.top} })
+        })()
+      JS
+      assert_equal 2, pair.length
+      assert_in_delta pair[0].fetch("width"), pair[1].fetch("width"), 1
+      assert_in_delta pair[0].fetch("height"), pair[1].fetch("height"), 1
+      assert_in_delta pair[0].fetch("top"), pair[1].fetch("top"), 1
+      find(".sd-ai-effective-plan__close").click
+      assert_selector ".sd-ai-effective-plan[hidden]", visible: :all
+
+      original = "Please confirm the Rails signup acceptance criteria in staging. Production is not approved; no delivery date or price has been agreed."
+      fill_in "chat-text", with: original
+      open_context_via_workspace
+      assert_selector ".sd-ai-context-studio__scope", count: 5
+      assert_selector ".sd-ai-context-studio__preset", count: 4
+      [320, 360, 390, 400, 430, 600, 768, 1440].each do |width|
+        page.current_window.resize_to(width, 844)
+        rails = page.evaluate_script(<<~JS)
+          (() => {
+            const dialog = document.querySelector("#sd-ai-context-studio")
+            const rect = el => { const r=el.getBoundingClientRect(); return {left:r.left,right:r.right,top:r.top,width:r.width,height:r.height} }
+            const rail = selector => {
+              const el = dialog.querySelector(selector)
+              return {box:rect(el), scrollWidth:el.scrollWidth, clientWidth:el.clientWidth,
+                buttons:[...el.querySelectorAll(":scope > button")].map(rect)}
+            }
+            return {viewport:innerWidth, scrollWidth:document.documentElement.scrollWidth,
+              body:rect(dialog.querySelector(".sd-ai-context-studio__body")),
+              scopes:rail(".sd-ai-context-studio__scopes"), presets:rail(".sd-ai-context-studio__presets"),
+              footer:rail(".sd-ai-context-studio__footer-actions")}
+          })()
+        JS
+        assert_operator rails.fetch("scrollWidth"), :<=, rails.fetch("viewport") + 1, rails.inspect
+        %w[scopes presets].each do |name|
+          rail = rails.fetch(name)
+          assert_operator rail.dig("box", "left"), :>=, rails.dig("body", "left") - 1, rails.inspect
+          assert_operator rail.dig("box", "right"), :<=, rails.dig("body", "right") + 1, rails.inspect
+          buttons = rail.fetch("buttons")
+          assert_equal(name == "scopes" ? 5 : 4, buttons.length)
+          buttons.each do |button|
+            assert_in_delta buttons.first.fetch("top"), button.fetch("top"), 1, rails.inspect
+            assert_in_delta buttons.first.fetch("width"), button.fetch("width"), 1, rails.inspect
+            assert_in_delta buttons.first.fetch("height"), button.fetch("height"), 1, rails.inspect
+            assert_operator button.fetch("width"), :>=, 44
+            assert_operator button.fetch("height"), :>=, 44
+          end
+        end
+        if width <= 600
+          footer = rails.dig("footer", "buttons")
+          assert_equal 2, footer.length
+          assert_in_delta footer[0].fetch("width"), footer[1].fetch("width"), 1, rails.inspect
+          assert_in_delta footer[0].fetch("top"), footer[1].fetch("top"), 1, rails.inspect
+        end
+      end
+      page.current_window.resize_to(400, 793)
+      first = find(".sd-ai-context-studio__scope[data-scope='shared']")
+      first.click
+      4.times { page.driver.browser.action.send_keys(:tab).perform }
+      assert_equal "finalize", page.evaluate_script("document.activeElement.dataset.scope")
+      assert page.evaluate_script(<<~JS)
+        (() => {
+          const el = document.activeElement, rail = el.parentElement
+          const a=el.getBoundingClientRect(), b=rail.getBoundingClientRect()
+          return a.left >= b.left - 1 && a.right <= b.right + 1
+        })()
+      JS
+      page.driver.browser.action.send_keys(:enter).perform
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][aria-pressed='true']"
+      assert_selector ".sd-ai-context-board__row[data-mode='finalize'] .sd-ai-context-board__state"
+      find(".sd-ai-context-studio__scope[data-scope='shared']").click
+      assert_selector ".sd-ai-context-studio__scope[data-scope='shared'][aria-pressed='true']"
+      find(".sd-ai-context-studio__close").click
+      assert_no_selector "#sd-ai-context-studio[open]", visible: :all
+      assert_field "chat-text", with: original
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "reduced motion keeps Plan and Context Studio keyboard closure and draft isolation on mobile" do
     save_instruction
     grant_all

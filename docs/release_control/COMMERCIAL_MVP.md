@@ -44,6 +44,8 @@ C6: stable API version, scoped tokens/rotation/revocation, rate limits, tenant A
 C7: sellable onboarding (demo workspace, first useful reply, configure business preset, readiness test, enable automation, connect widget, plan/payment), public pricing and truthful capability matrix, docs/API examples, privacy/terms, support, operational monitoring (latency/error/cost/queue/realtime), customer pilot and feedback. Actual production smoke after every increment. Mobile responsive web mandatory; native/Capacitor postponed until after M1. 
    
 ## 7. Single sequential delivery queue (no parallel implementation lines)
+
+Owner 2026-12-09 — continuous MVP implementation: CI and owner acceptance are proof/release gates, not an idle-wait barrier for independent next-slice development. Keep one integration branch and one ordered implementation queue; preserve exact candidate SHA, outstanding validation and defects separately from implemented items. While CI/owner QA is pending, continue the next independent bounded slice, recording dependencies and explicit NOT_RUN/PENDING. Never mark inherited CI/owner acceptance for changed runtime without evidence, never deploy unaccepted code, never bypass ACL/consent/ledger/Send/production or budget gates. If a failure blocks the next slice's contract, prioritize that specific correction; avoid restarting checks solely for status prose.
 | ID | Existing contract | Exit / release value |
 |---|---|---|
 | C0 | SEC02/UX4/UX5b/SC1–3 | current exact CI, remaining local owner QA, sync; do not repeat closed steps |

@@ -893,3 +893,55 @@
   .sd-app #sd-ai-context-studio .sd-ai-knowledge__selection {gap:var(--sd-space-1);min-width:0;}
   .sd-app #sd-ai-context-studio .sd-ai-knowledge__row-actions {padding-inline:0;}
 }
+
+/* F2.5c1 — equal choice rails. Keep the canonical scope/preset controls,
+   real state/permission notes and selection registry; only change geometry.
+   Narrow panels scroll the rail, never the dialog horizontally. */
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scopes,.sd-ai-context-studio__presets) {
+  display:grid;align-items:stretch;gap:var(--sd-space-2);min-width:0;max-width:100%;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
+  padding:var(--sd-space-1);scrollbar-width:thin;
+  scrollbar-color:var(--sd-scroll-thumb) transparent;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scopes {
+  grid-template-columns:repeat(5,minmax(128px,1fr));
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__presets {
+  grid-template-columns:repeat(4,minmax(96px,1fr));
+}
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset) {
+  min-width:0;min-height:var(--sd-hit,44px);height:100%;box-sizing:border-box;
+  border-radius:var(--sd-radius-control);overflow-wrap:anywhere;
+}
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset):focus-visible {
+  outline-offset:-2px;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scope .sd-ai-context-studio__scope-note {
+  font-size:12px;line-height:1.3;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__save-row button,
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scope-help button,
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__library-shortcut {
+  min-height:var(--sd-hit,44px);
+}
+@media(max-width:899px) {
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__scope {
+    justify-content:flex-start;gap:var(--sd-space-1);padding:var(--sd-space-2);
+    font-size:12px;font-weight:500;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__scope small {
+    font-size:12px;line-height:1.3;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__preset {
+    flex-direction:column;gap:var(--sd-space-1);padding:var(--sd-space-2);
+    font-size:12px;font-weight:500;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset) > .sd-icon {
+    width:22px;height:22px;flex:none;
+  }
+}
+@media(max-width:620px) {
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button {
+    flex:1 1 0;min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+  }
+}

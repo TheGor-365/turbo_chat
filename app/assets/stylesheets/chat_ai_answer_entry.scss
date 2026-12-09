@@ -820,3 +820,12 @@
 @media(max-width:480px) {
   .sd-app #ai-draft-panel .sd-translation-preview-button {width:100%;}
 }
+
+/* F2.5c1 — R02: equal first data-card pair on wide Plan surfaces.
+   Do not stretch all later variable-length source/safety cards; narrow
+   content is one readable column, not a horizontally scrolling action rail. */
+@media(min-width:691px) {
+  .sd-app .sd-ai-plan-grid:not(.sd-ai-plan-grid--beautify) > .sd-ai-plan-card:nth-child(-n+2) {
+    align-self:stretch;
+  }
+}
