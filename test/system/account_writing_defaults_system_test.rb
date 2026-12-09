@@ -196,6 +196,44 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     find("#private-group-details > summary").click
     assert_selector "[data-ai-member-user-id='#{owner.id}'][data-ai-member-state='on']", text: "AI ON", wait: 15
     assert_selector "[data-ai-member-user-id='#{member.id}'][data-ai-member-state='off']", text: "AI OFF", wait: 15
+    original_size = page.current_window.size
+    begin
+      [320, 400].each do |width|
+        page.current_window.resize_to(width, 793)
+        assert_selector "#private-group-details[open] .sd-private-group-members > li", count: 2
+        geometry = page.evaluate_script(<<~JS)
+          (() => {
+            const list = document.querySelector("#private-group-details .sd-private-group-members")
+            const rows = [...list.querySelectorAll(":scope > li")]
+            const rect = el => el.getBoundingClientRect()
+            const aligned = selector => {
+              const a = rows.map(row => rect(row.querySelector(selector)))
+              return a.every(r => Math.abs(r.left-a[0].left)<2 && Math.abs(r.width-a[0].width)<2)
+            }
+            const colors = [...list.querySelectorAll(".sd-room-ai-member-indicator")].map(el => {
+              const probe = document.createElement("span")
+              probe.style.color = el.dataset.aiMemberState==="on" ? "var(--sd-success)" : "var(--sd-danger)"
+              el.parentElement.append(probe)
+              const expected = getComputedStyle(probe).color
+              probe.remove()
+              return getComputedStyle(el).color===expected
+            })
+            const remove = list.querySelector(".sd-private-group-remove")
+            return {aligned:aligned(".sd-private-group-member-avatar") &&
+                aligned(".sd-private-group-member-name") && aligned(".sd-room-ai-member-indicator"),
+              semantic:colors.length===2 && colors.every(Boolean),
+              touch:rect(remove).height>=43.5 && rect(remove).width>=43.5,
+              contained:list.scrollWidth<=list.clientWidth+1 &&
+                document.documentElement.scrollWidth<=innerWidth+1}
+          })()
+        JS
+        %w[aligned semantic touch contained].each do |key|
+          assert geometry.fetch(key), "#{width}px roster #{key}: #{geometry.inspect}"
+        end
+      end
+    ensure
+      page.current_window.resize_to(*original_size)
+    end
     room.participants.where(user: member).delete_all
     page.execute_script("document.dispatchEvent(new Event('room-membership:changed'))")
     assert_no_selector "[data-ai-member-user-id='#{member.id}'][data-ai-member-state='off']", visible: :all, wait: 15

@@ -503,3 +503,47 @@
     align-items:stretch;justify-items:stretch;gap:var(--sd-space-2);
   }
 }
+
+/* F2.5b1: one aligned roster, the existing membership controller owns state.
+   Subgrid shares the same columns even when the owner row has no Remove. */
+.sd-app #private-group-details .sd-private-group-members {
+  display:grid;grid-template-columns:28px minmax(0,1fr) max-content minmax(44px,max-content);
+  gap:8px;min-width:0;
+  padding:4px;overflow-x:hidden;scrollbar-width:thin;
+  scrollbar-color:var(--sd-scroll-thumb) transparent;
+}
+.sd-app #private-group-details .sd-private-group-members > li {
+  display:grid;grid-column:1/-1;grid-template-columns:subgrid;
+  align-items:center;justify-content:stretch;min-width:0;min-height:44px;
+  gap:8px;margin:0;
+}
+.sd-app #private-group-details .sd-private-group-member-avatar {
+  grid-column:1;display:grid;place-items:center;width:28px;height:28px;
+  border-radius:50%;object-fit:cover;background:var(--sd-surface-3);
+  color:var(--sd-text);font-size:12px;
+}
+.sd-app #private-group-details .sd-private-group-member-name {
+  grid-column:2;min-width:0;overflow-wrap:anywhere;
+  font-size:12px;font-weight:500;line-height:1.4;
+}
+.sd-app #private-group-details .sd-private-group-member-role {
+  font-size:11px;font-weight:400;color:var(--sd-muted);
+}
+.sd-app .sd-room-ai-member-indicator {
+  font-size:11px;font-weight:500;white-space:nowrap;color:var(--sd-muted);
+}
+.sd-app .sd-room-ai-member-indicator[data-ai-member-state="on"] {color:var(--sd-success);}
+.sd-app .sd-room-ai-member-indicator[data-ai-member-state="off"] {color:var(--sd-danger);}
+.sd-app #private-group-details .sd-private-group-members .sd-room-ai-member-indicator {
+  grid-column:3;text-align:center;
+}
+.sd-app #private-group-details .sd-private-group-members > li > form {
+  grid-column:4;max-width:96px;min-width:44px;margin:0;
+}
+.sd-app #private-group-details .sd-private-group-remove {
+  width:100%;min-width:44px;min-height:44px;
+  font-size:12px;font-weight:500;white-space:normal;overflow-wrap:anywhere;
+}
+.sd-app #private-group-details .sd-private-group-remove:focus-visible {
+  outline-offset:-2px;
+}

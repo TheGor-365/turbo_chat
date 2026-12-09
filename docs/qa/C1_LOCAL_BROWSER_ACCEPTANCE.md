@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5a activation CLOSED / scoped owner visuals ACTIVE
+## Latest checkpoint — F2.5a scoped acceptance CLOSED / F2.5b1 roster candidate
+
+See CURRENT and LIVE_STATUS. Owner 9/9 PASS on exact c4350e0b; activation and scoped Room/Status visuals CLOSED, do not repeat. ACTIVE F2.5b1 roster exact CI then guarded activation and changed roster visual only; F2.5b2 header/switcher next. No Send/provider/production. Full matrix remains separate.
+
+## Historical checkpoint — F2.5a activation CLOSED / scoped owner visuals (superseded)
 
 See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Exact c4350e0b89b83c4aa4e0dd4f634ad7fcf04b1efc hosted 6/6 and owner F2_5A_QA_ACTIVATION_PASS; original containers, /up200, new Sprockets identity and data/legacy parity. Do not repeat activation. ACTIVE Room defaults / Status at room5 400x793 EN dark, horizontal equal tiles and footer, no Save/Send/provider or shared preference change. Then F2.5b; previous source audit CLOSED. Historical commands below superseded.
 
