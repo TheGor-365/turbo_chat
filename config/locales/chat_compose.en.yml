@@ -36,6 +36,7 @@ en:
       suggest: "Suggest reply with AI"
       suggest_hint: "Prepare a response"
       work_conversation: "Work with conversation"
+      finalizer_context: "Finalizer AI Context"
       choose_task: "Choose a task"
       generate: "Generate with AI"
       review_brief: "Review document"

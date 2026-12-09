@@ -148,6 +148,59 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
   ensure
     page.current_window.resize_to(*original) if original
   end
+  test "F2 mobile message tiles and finish actions fill available width without sending" do
+    original = page.current_window.size
+    page.current_window.resize_to(400, 793)
+    AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+      AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+        login_for_editor(users(:one))
+        visit room_path(room, ui_locale: :en)
+        draft = "Please confirm the Rails signup acceptance criteria before estimating implementation."
+        fill_in "chat-text", with: draft
+        open_message_editor
+        expand_ai_style(:draft)
+        assert_selector ".sd-ai-room-preference-reset[aria-label][title] > .sd-icon"
+        assert_selector ".sd-ai-dialogue-workflows .sd-ai-context-redirect[data-context-scope='finalize']", text: "Finalizer AI Context"
+        [320, 390, 400, 600].each do |width|
+          page.current_window.resize_to(width, 793)
+          geometry = page.evaluate_script(<<~JS)
+            (() => {
+              const root = document.querySelector("#ai-draft-panel")
+              const rect = e => {const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right}}
+              const pref = root.querySelector(".sd-writing-personal-fields .sd-ai-room-preference-grid")
+              const tiles = [...pref.querySelectorAll(":scope > label")].map(rect)
+              const reset = root.querySelector(".sd-ai-room-preference-reset")
+              const rr=rect(reset), ra=rect(reset.parentElement)
+              const finish = root.querySelector(".sd-ai-ui-section--finish .sd-ai-draft-action-row")
+              const fr=rect(finish)
+              const buttons=[...finish.querySelectorAll(":scope > button:not([hidden])")].map(rect)
+              const reply=root.querySelector("[data-ai-draft-target='replyButton']")
+              const task=root.querySelector(".sd-ai-task-picker-trigger")
+              const fills=(child,parent)=>Math.abs(rect(child).w-rect(parent).w)<2
+              return {
+                tiles:tiles.length===2 && tiles.every(t=>Math.abs(t.w-tiles[0].w)<2 && Math.abs(t.y-tiles[0].y)<2 && t.h>=44),
+                reset:rr.w>=43.5 && rr.h>=43.5 && Math.abs(rr.right-ra.right)<2 && reset.textContent.trim()==="" && !!reset.getAttribute("aria-label"),
+                finish:buttons.length===3 && buttons.every(b=>Math.abs(b.w-buttons[0].w)<2 && Math.abs(b.y-buttons[0].y)<2 && b.h>=43.5) && Math.abs(buttons.at(-1).right-fr.right)<2,
+                reply:fills(reply,reply.parentElement),
+                task:fills(task,task.parentElement),
+                contained:document.documentElement.scrollWidth<=innerWidth+1,
+                details:{tiles,rr,ra,fr,buttons,reply:rect(reply),replyParent:rect(reply.parentElement),task:rect(task),taskParent:rect(task.parentElement)}
+              }
+            })()
+          JS
+          %w[tiles reset finish reply task contained].each do |key|
+            assert geometry.fetch(key), "#{width}px #{key}: #{geometry.inspect}"
+          end
+        end
+        assert_field "chat-text", with: draft
+        assert_equal 0, room.messages.count
+        assert_equal 0, AiUsageReservation.count
+      end
+    end
+  ensure
+    page.current_window.resize_to(*original) if original
+  end
+
   test "room settings keep distinct assistance and translation; personal styles stay in Message settings" do
     AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
       login_for_editor(users(:one))

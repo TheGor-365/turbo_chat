@@ -36,6 +36,7 @@ es:
       suggest: "Sugerir respuesta con IA"
       suggest_hint: "Preparar una respuesta"
       work_conversation: "Trabajar con conversación"
+      finalizer_context: "Contexto IA de Finalizer"
       choose_task: "Elige una tarea"
       generate: "Generar con IA"
       review_brief: "Revisar documento"

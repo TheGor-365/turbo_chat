@@ -445,3 +445,61 @@
     min-height:2.5em;line-height:1.2;overflow-wrap:anywhere;
   }
 }
+
+/* F2.4b — accepted style rail untouched; align the remaining Message
+   controls with the same SD surfaces and touch geometry. */
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-grid {
+  grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;
+  gap:var(--sd-space-2);
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-grid > label {
+  display:grid;grid-template-rows:auto 1fr;align-items:center;gap:var(--sd-space-1);
+  min-width:0;margin:0;padding:var(--sd-space-2);box-sizing:border-box;
+  border-radius:var(--sd-radius-control);background:var(--sd-surface-3);
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-select-caption {
+  min-height:0;min-width:0;font-size:12px;line-height:1.3;
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ui-select__trigger {
+  min-height:var(--sd-hit,44px);padding-inline:var(--sd-space-1);
+  gap:var(--sd-space-1);background:transparent;
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-actions {
+  position:relative;display:flex;justify-content:flex-end;align-items:center;
+  width:100%;margin-block:var(--sd-space-3);gap:var(--sd-space-2);
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-reset {
+  display:grid;place-items:center;flex:0 0 var(--sd-hit,44px);
+  width:var(--sd-hit,44px)!important;height:var(--sd-hit,44px);
+  min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+  margin:0!important;padding:0!important;color:var(--sd-accent);
+}
+.sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-reset > .sd-icon {
+  width:20px;height:20px;
+}
+.sd-app dialog#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row {
+  display:grid!important;grid-auto-flow:column;grid-auto-columns:minmax(64px,1fr);
+  align-items:stretch;justify-content:stretch;min-width:0;max-width:100%;width:100%!important;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;gap:var(--sd-space-2);
+}
+.sd-app dialog#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row > button:not([hidden]) {
+  width:100%!important;max-width:none!important;min-width:0;min-height:var(--sd-hit,44px);
+  box-sizing:border-box;justify-self:stretch;align-self:stretch;
+  margin:0!important;
+}
+.sd-app dialog#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row > button[hidden] {display:none!important;}
+.sd-app dialog#ai-draft-panel .sd-ai-dialogue-workflows__actions .sd-ai-task-picker,
+.sd-app dialog#ai-draft-panel .sd-ai-dialogue-workflows__actions .sd-ai-task-picker-trigger {
+  width:100%!important;max-width:none!important;min-width:0;box-sizing:border-box;
+  justify-self:stretch;align-self:stretch;
+}
+@media(max-width:720px) {
+  .sd-app dialog#ai-draft-panel .sd-ai-ui-section--actions .sd-ai-ui-action-grid > [data-ai-draft-target="replyButton"] {
+    grid-column:1 / -1!important;justify-self:stretch;align-self:stretch;
+    width:100%!important;max-width:none!important;min-width:0;box-sizing:border-box;
+  }
+  .sd-app dialog#ai-draft-panel .sd-ai-dialogue-workflows__actions > .sd-ai-context-task-controls {
+    display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;
+    align-items:stretch;justify-items:stretch;gap:var(--sd-space-2);
+  }
+}

@@ -36,6 +36,7 @@ hy:
       suggest: "Առաջարկել պատասխան AI-ով"
       suggest_hint: "Պատրաստել պատասխան"
       work_conversation: "Աշխատել զրույցի հետ"
+      finalizer_context: "Finalizer-ի AI համատեքստ"
       choose_task: "Ընտրեք առաջադրանքը"
       generate: "Ստեղծել AI-ով"
       review_brief: "Ստուգել փաստաթուղթը"

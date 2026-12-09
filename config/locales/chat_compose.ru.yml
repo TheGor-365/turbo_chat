@@ -36,6 +36,7 @@ ru:
       suggest: "Предложить ответ с AI"
       suggest_hint: "Подготовить ответ"
       work_conversation: "Работа с перепиской"
+      finalizer_context: "AI-контекст Finalizer"
       choose_task: "Выберите задачу"
       generate: "Создать с AI"
       review_brief: "Проверить документ"

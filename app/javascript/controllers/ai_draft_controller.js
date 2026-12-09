@@ -873,7 +873,7 @@ export default class extends Controller {
     document.body.classList.remove("sd-ai-sheet-open")
     const studio = this.application.getControllerForElementAndIdentifier(
       this.element, "ai-context-studio")
-    studio?.open()
+    studio?.open(undefined, {scope: event?.currentTarget?.dataset.contextScope})
   }
 
   // Navigate between the canonical modal workspace and the read-only Plan

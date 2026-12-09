@@ -180,9 +180,18 @@ export default class extends Controller {
     return this.overrides[this.activeScope]
   }
 
-  async open(event) {
+  async open(event, {scope} = {}) {
     event?.preventDefault()
     if (!this.hasDialogTarget || this.dialogTarget.open) return
+    // Finalizer uses the existing independent device-draft scope, not a
+    // second editor or a live provider grant. Ordinary Context returns to
+    // its preceding conversation scope instead of inheriting this navigation.
+    if (scope === "finalize") {
+      if (this.activeScope !== "finalize") this.previousConversationScope = this.activeScope
+      this.activeScope = "finalize"
+    } else if (this.activeScope === "finalize") {
+      this.activeScope = this.previousConversationScope || "shared"
+    }
     this.returnFocus = document.activeElement
     const answer = this.answer()
     if (answer?.planOpen) answer.hidePlan()

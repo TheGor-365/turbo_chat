@@ -1045,9 +1045,10 @@
           <button type="button" class="sd-ai-room-preference-reset"
                   data-ai-draft-target="resetRoomDefaults"
                   data-action="click->ai-draft#resetRoomWritingOverrides"
+                  aria-label="<%= t("ui.writing_settings_scope.inherit") %>"
+                  title="<%= t("ui.writing_settings_scope.inherit") %>"
                   <%= "disabled" unless room_writing_preference %>>
-            <%= sd_icon("refresh-cw", size: 15) %>
-            <%= t("ui.writing_settings_scope.inherit") %>
+            <%= sd_icon("refresh-cw", size: 20) %>
           </button>
         </div>
           <details class="sd-writing-profile-options" data-ai-draft-target="profileDisclosure">
@@ -1448,10 +1449,11 @@
             <div><h4><%= t("ui.chat_compose.work_conversation") %></h4></div>
           </div>
           <div class="sd-ai-dialogue-workflows__actions" style="align-items:stretch">
-          <button type="button" class="sd-ai-context-redirect"
-                  data-action="click->ai-draft#openContextStudio">
+          <button type="button" class="sd-ai-context-redirect" data-context-scope="finalize"
+                  data-action="click->ai-draft#openContextStudio"
+                  title="<%= t("ui.chat_compose.finalizer_context") %>">
             <%= sd_icon("messages", size: 16) %>
-            <%= t("ui.ai_context_studio.button") %>
+            <%= t("ui.chat_compose.finalizer_context") %>
           </button>
           <% if context_tasks_available %>
           <div class="sd-ai-context-task-controls" data-ai-draft-target="taskControls">

@@ -606,6 +606,45 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "Finalizer context entry opens independent local scope and returns to ordinary context" do
+    save_instruction
+    grant_all
+    AiWorkspace::ContextReplyGeneration.stub(:enabled?, true) do
+      open_room
+      page.current_window.resize_to(400, 793)
+      open_context_via_workspace
+      find(".sd-ai-context-studio__scope[data-scope='answer']").click
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][aria-pressed='true']"
+      page.send_keys(:escape)
+      assert_no_selector "#sd-ai-context-studio[open]"
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='message']").click
+      assert_selector "#ai-draft-panel[open]"
+      find(".sd-ai-context-redirect[data-context-scope='finalize']").click
+      assert_selector "#sd-ai-context-studio[open]"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][aria-pressed='true']"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][data-custom='false']"
+      open_message_selection
+      assert_selector ".sd-ai-context-message", minimum: 1, wait: 10
+      find(".sd-ai-context-studio [data-preset='custom']").click
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][data-custom='true']"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][data-custom='false']"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='shared'][data-custom='false']"
+      click_button "Apply selection"
+      assert_selector "[data-ai-context-studio-target='notice'] .sd-ai-context-local-save", text: "Saved locally · not applied", wait: 10
+      page.send_keys(:escape)
+      assert_no_selector "#sd-ai-context-studio[open]"
+      open_context_via_workspace
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][aria-pressed='true']"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][data-custom='false']"
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][data-custom='true']"
+      assert_equal 1, @room.messages.count
+      assert_equal 0, AiUsageReservation.count
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "Context Studio autosaves distinct shared and Answer selections and restores only drafts" do
     save_instruction
     grant_all
