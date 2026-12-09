@@ -111,8 +111,13 @@ module AiWorkspace
             return blocked(:configuration_dependencies_changed, revision)
           end
         end
-        DialogueEligibility.new.check(policy: config, actor: actor, room: current_room,
+        candidate = DialogueEligibility.new.check(policy: config, actor: actor, room: current_room,
           source_message_id: source_message_id, expected_revision: expected_revision)
+        return candidate unless candidate.status == :dry_run_candidate
+
+        reason = DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor,
+          room: current_room, source_message_id: candidate.message_id)
+        reason ? blocked(reason, revision) : candidate
       end
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
       blocked(:permission_required, nil)

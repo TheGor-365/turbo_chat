@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "securerandom"
 
 class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
   def setup
@@ -181,6 +182,84 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 2,
         content: "Request redacted logs for the staging validation error; no delivery commitment.")
       assert_equal :configuration_dependencies_changed, check(second, revision: 2).reason
+    end
+  end
+
+  test "remaining dialogue spend reserves full request allowance and includes settled actual cost" do
+    publish(max_spend_ticks: AiWorkspace::PostgresUsageLedger::REQUEST_TICKS - 1)
+    consent
+    first = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :spend_limit_reached, check(first).reason
+    end
+    publish(expected_revision: 1, max_spend_ticks: 1_000_000_000)
+    consent(expected_revision: 2)
+    second = inbound
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    entry = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+      purpose: "reply_unattended")
+    assert_equal :outstanding_usage, check(second, revision: 2).reason
+    ledger.settle!(reservation: entry, cost_ticks: 1)
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :spend_limit_reached, check(second, revision: 2).reason
+      assert_equal 1, AiUsageReservation.find(entry.id).allocated_ticks
+    end
+  end
+
+  test "zero-cost unattended attempts count as turns and old uncertain holds survive republishing" do
+    publish(max_turns: 1, max_spend_ticks: 3_000_000_000)
+    consent
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    entry = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+      purpose: "reply_unattended")
+    ledger.settle!(reservation: entry, cost_ticks: 0)
+    assert_equal :turn_limit_reached, check(inbound).reason
+    hold = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+      purpose: "reply_unattended")
+    ledger.mark_uncertain!(reservation: hold)
+    travel 61.seconds do
+      publish(expected_revision: 1, max_spend_ticks: 3_000_000_000)
+      consent(expected_revision: 2)
+      message = inbound
+      assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+        assert_equal :outstanding_usage, check(message, revision: 2).reason
+        assert_equal "uncertain", AiUsageReservation.find(hold.id).state
+        assert_equal 1_000_000_000, AiUsageReservation.find(hold.id).allocated_ticks
+      end
+    end
+  end
+
+  test "cooldown spans revisions and expired incoming events never rearm" do
+    travel_to Time.utc(2026, 12, 7, 9) do
+      publish(max_spend_ticks: 3_000_000_000)
+      consent
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      entry = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+        purpose: "reply_unattended")
+      ledger.settle!(reservation: entry, cost_ticks: 0)
+      travel 1.second
+      publish(expected_revision: 1, max_spend_ticks: 3_000_000_000)
+      consent(expected_revision: 2)
+      message = inbound
+      assert_equal :cooldown_active, check(message, revision: 2).reason
+      travel 59.seconds
+      assert_equal :dry_run_candidate, check(message, revision: 2).status
+      travel 241.seconds
+      assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+        assert_equal :event_expired, check(message, revision: 2).reason
+      end
+    end
+  end
+
+  test "manual and other actor ledger purposes do not become dialogue attempts" do
+    publish(max_turns: 1)
+    consent
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid, purpose: "reply_proposal")
+    ledger.reserve!(actor: @peer, room: @room, request_id: SecureRandom.uuid, purpose: "reply_unattended")
+    message = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :dry_run_candidate, check(message).status
     end
   end
 
