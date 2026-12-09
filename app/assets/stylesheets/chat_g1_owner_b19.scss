@@ -342,15 +342,31 @@
   width:22px;height:22px;
 }
 .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__grid,#ai-draft-panel .sd-ai-manual-one-shot__grid) {
-  display:grid;grid-template-columns:repeat(3,minmax(108px,1fr));gap:var(--sd-space-2);
+  display:grid;grid-template-columns:repeat(3,minmax(108px,1fr));grid-template-rows:auto auto auto;
+  column-gap:var(--sd-space-2);row-gap:var(--sd-space-1);
   width:100%;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;
   scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
   margin-block:var(--sd-space-2);padding-block:2px;
 }
 .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__grid,#ai-draft-panel .sd-ai-manual-one-shot__grid) > .sd-ai-plan-one-shot__row {
-  display:grid;grid-template-rows:auto auto 1fr;align-content:start;align-items:start;
+  display:grid;grid-row:1 / span 3;grid-template-rows:subgrid;align-items:start;
   min-width:0;margin:0;padding:0;border:0;border-radius:0;background:transparent;
   gap:var(--sd-space-1);
+}
+.sd-app #ai-draft-panel .sd-ai-manual-one-shot__grid {
+  grid-template-rows:auto auto;
+}
+.sd-app #ai-draft-panel .sd-ai-manual-one-shot__grid > .sd-ai-plan-one-shot__row {
+  grid-row:1 / span 2;
+}
+.sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__grid,#ai-draft-panel .sd-ai-manual-one-shot__grid) > .sd-ai-plan-one-shot__row > label {
+  grid-row:1;
+}
+.sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__grid,#ai-draft-panel .sd-ai-manual-one-shot__grid) > .sd-ai-plan-one-shot__row > :is(select,.sd-ui-select) {
+  grid-row:2;
+}
+.sd-app #sd-ai-effective-plan .sd-ai-plan-one-shot__grid > .sd-ai-plan-one-shot__row > small {
+  grid-row:3;
 }
 .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__grid,#ai-draft-panel .sd-ai-manual-one-shot__grid) label {
   min-height:2.5em;display:flex;align-items:center;gap:4px;overflow-wrap:anywhere;line-height:1.2;
@@ -369,10 +385,14 @@
   width:100%;max-width:none;min-width:0;
 }
 .sd-app dialog#ai-draft-panel .sd-ai-translation-action-rail {
-  display:flex;align-items:stretch;gap:var(--sd-space-2);width:100%;min-width:0;
+  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(120px,1fr);
+  align-items:stretch;gap:var(--sd-space-2);width:100%;min-width:0;max-width:100%;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;
+  scrollbar-color:var(--sd-scroll-thumb) transparent;
 }
 .sd-app dialog#ai-draft-panel .sd-ai-translation-action-rail > button {
-  flex:1 0 0;min-width:44px;max-width:none;width:auto;margin:0;min-height:44px;
+  box-sizing:border-box;min-width:0;max-width:none;width:100%!important;
+  min-height:44px;margin:0;padding:var(--sd-space-2);align-self:stretch;
 }
 .sd-app :is(.sd-ai-plan-one-shot__actions,.sd-ai-manual-one-shot__actions,.sd-ai-translation-action-rail,.sd-ai-draft-action-row) > button > .sd-mobile-action-caption {
   display:none;
@@ -384,7 +404,7 @@
   background:color-mix(in srgb,var(--sd-surface-3) 78%,var(--sd-accent));border-color:var(--sd-accent);color:var(--sd-text);
 }
 @media(max-width:620px) {
-  .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__actions,#ai-draft-panel .sd-ai-manual-one-shot__actions,#ai-draft-panel .sd-ai-translation-action-rail,#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row) {
+  .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__actions,#ai-draft-panel .sd-ai-manual-one-shot__actions,#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row) {
     display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;
     align-items:stretch;justify-content:flex-start;gap:var(--sd-space-2);
     min-width:0;max-width:100%;width:100%;overflow-x:auto;overflow-y:hidden;
@@ -407,6 +427,16 @@
   .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__actions,#ai-draft-panel .sd-ai-manual-one-shot__actions,#ai-draft-panel .sd-ai-translation-action-rail,#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row) > button > .sd-mobile-action-full {display:none!important;}
   .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__actions,#ai-draft-panel .sd-ai-manual-one-shot__actions,#ai-draft-panel .sd-ai-translation-action-rail,#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row) > button > .sd-mobile-action-caption {
     display:block!important;font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+  }
+  /* The two translation actions have different inherited border/padding
+     rules. Equal explicit tracks, not content-sized flex items, own width. */
+  .sd-app dialog#ai-draft-panel .sd-ai-translation-action-rail > button:not([hidden]) {
+    width:100%!important;min-width:0;box-sizing:border-box;
+    min-height:var(--sd-hit,44px);padding:var(--sd-space-2);
+    justify-self:stretch;align-self:stretch;
+  }
+  .sd-app dialog#ai-draft-panel .sd-ai-translation-action-rail > button > .sd-mobile-action-caption {
+    white-space:normal;overflow-wrap:anywhere;text-align:center;
   }
   .sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-grid {
     grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:var(--sd-space-2);

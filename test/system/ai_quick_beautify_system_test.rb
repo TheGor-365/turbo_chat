@@ -177,18 +177,38 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         page.current_window.resize_to(400, 793)
         find(".sd-ai-manual-one-shot > summary").click
         assert_selector ".sd-ai-manual-one-shot__grid .sd-ui-select__trigger", count: 3
-        assert_equal true, page.evaluate_script(<<~JS)
+        geometry = page.evaluate_script(<<~JS)
           (() => {
-            const fields = [...document.querySelectorAll(".sd-ai-manual-one-shot__grid .sd-ui-select__trigger")].map(b=>b.getBoundingClientRect())
+            const grid = document.querySelector(".sd-ai-manual-one-shot__grid")
+            const fields = [...grid.querySelectorAll(".sd-ui-select__trigger")]
             const rail = document.querySelector(".sd-ai-translation-action-rail")
             const buttons = [...rail.querySelectorAll(":scope > button")]
-            const rects = buttons.map(b=>b.getBoundingClientRect())
-            return fields.length === 3 && fields.every(r => Math.abs(r.top-fields[0].top)<2 && Math.abs(r.width-fields[0].width)<2 && r.height>=43.5) &&
-              buttons.length === 2 && rects.every(r=>r.height>=43.5 && Math.abs(r.top-rects[0].top)<2 && Math.abs(r.width-rects[0].width)<2) &&
-              buttons.every(b=>b.getAttribute("aria-label") && getComputedStyle(b.querySelector(".sd-mobile-action-caption")).display!=="none") &&
-              document.documentElement.scrollWidth <= innerWidth+1
+            const rect = e => {
+              const r = e.getBoundingClientRect()
+              return {x:r.x,y:r.y,w:r.width,h:r.height}
+            }
+            const fr = fields.map(rect), br = buttons.map(rect)
+            return {
+              fieldCount:fr.length,
+              fieldsAligned:fr.length === 3 && fr.every(r=>Math.abs(r.y-fr[0].y)<2 && Math.abs(r.w-fr[0].w)<2 && r.h>=43.5),
+              buttonCount:br.length,
+              buttonsAligned:br.length === 2 && br.every(r=>r.h>=43.5 && Math.abs(r.y-br[0].y)<2 && Math.abs(r.w-br[0].w)<2),
+              labels:buttons.every(b=>!!b.getAttribute("aria-label") && getComputedStyle(b.querySelector(".sd-mobile-action-caption")).display!=="none"),
+              pageContained:document.documentElement.scrollWidth <= innerWidth+1,
+              fields:fr, buttons:br,
+              gridTracks:getComputedStyle(grid).gridTemplateColumns,
+              railTracks:getComputedStyle(rail).gridTemplateColumns,
+              railDisplay:getComputedStyle(rail).display,
+              buttonStyles:buttons.map(b=>{const c=getComputedStyle(b);return {width:c.width,padding:c.padding,border:c.borderWidth,boxSizing:c.boxSizing,display:c.display}}),
+              viewport:[innerWidth,innerHeight,document.documentElement.scrollWidth]
+            }
           })()
         JS
+        assert_equal 3, geometry.fetch("fieldCount"), geometry.inspect
+        assert_equal 2, geometry.fetch("buttonCount"), geometry.inspect
+        %w[fieldsAligned buttonsAligned labels pageContained].each do |key|
+          assert geometry.fetch(key), "F2.4a #{key}: #{geometry.inspect}"
+        end
         find("#sd-manual-preset + .sd-ui-select .sd-ui-select__trigger").click
         find("#sd-manual-preset + .sd-ui-select .sd-ui-select__option", text: "Concise", exact_text: true).click
         find("[data-ai-draft-target='manualPreviewButton']").click
