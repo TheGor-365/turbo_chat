@@ -32,7 +32,7 @@ export function requestConfirmation({title, message, action, kind = "general", d
       dialog.removeEventListener("pointerdown", containPointer)
       dialog.removeEventListener("keydown", containEscape)
       dialog.removeEventListener("cancel", escape)
-      dialog.removeEventListener("close", rejected)
+      dialog.removeEventListener("close", closed)
       document.removeEventListener("turbo:before-cache", rejected)
       document.removeEventListener("visibilitychange", visibility)
       signal?.removeEventListener("abort", rejected)
@@ -45,6 +45,10 @@ export function requestConfirmation({title, message, action, kind = "general", d
     }
     const approved = () => finish(true)
     const rejected = () => finish(false)
+    // Native close events are queued. A previous request may already have
+    // settled and this same dialog reopened by the time its close arrives.
+    // Reject only if the current dialog is actually closed.
+    const closed = () => { if (!dialog.open) rejected() }
     const escape = event => { event.preventDefault(); rejected() }
     // The underlying non-modal workspace listens for outside pointers and
     // Escape on document. Top-layer interaction must not close that workspace.
@@ -60,7 +64,7 @@ export function requestConfirmation({title, message, action, kind = "general", d
     dialog.addEventListener("pointerdown", containPointer)
     dialog.addEventListener("keydown", containEscape)
     dialog.addEventListener("cancel", escape)
-    dialog.addEventListener("close", rejected)
+    dialog.addEventListener("close", closed)
     document.addEventListener("turbo:before-cache", rejected)
     document.addEventListener("visibilitychange", visibility)
     signal?.addEventListener("abort", rejected, {once: true})

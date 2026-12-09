@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5b1 Saved Library correction / exact CI ACTIVE
+## Latest checkpoint — F2.5b1 confirmation lifecycle correction / exact CI ACTIVE
+
+See CURRENT and LIVE_STATUS. d26586ea Full Chrome253/5717 PASS, Saved Library PASS in both suites; Focused Knowledge confirmation error. New shared native close lifecycle guard requires exact 6/6 before activation. Runtime c4350e0b unchanged. Then roster, Saved Library and existing confirmation open/cancel/reopen scoped local checks (no accept/share or new input required); F2.5a CLOSED. F2.5b2 next.
+
+## Historical checkpoint — F2.5b1 Saved Library correction (superseded)
 
 See CURRENT and LIVE_STATUS. Exact 8adb48e3 Full Chrome PASS including roster; Focused Chrome recurrent Saved Library close failure. Correction candidate in current branch; no activation until corrected exact 6/6. Runtime c4350e0b remains accepted. After guarded activation, scope owner checks to roster and Saved Library opening/closing/reopening and focus, no new text/Save/Apply/Send/provider needed. F2.5a CLOSED; no repeat. F2.5b2 next.
 

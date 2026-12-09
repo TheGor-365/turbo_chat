@@ -1845,6 +1845,46 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
               selection.getBoundingClientRect().bottom < list.getBoundingClientRect().top
           })()
         JS
+        # Native close is queued: exercise a reopen in the same task before
+        # the old close notification arrives. This is an additional lifecycle
+        # probe, not a replacement for the physical pointer/Escape checks.
+        find(row).click_button "Share knowledge"
+        page.document.assert_selector "#sd-confirm-dialog[open]"
+        page.execute_script(<<~JS)
+          (() => {
+            const root = document.documentElement
+            const dialog = document.getElementById("sd-confirm-dialog")
+            const share = document.querySelector("#{row} button[aria-label='Share knowledge']")
+            root.dataset.qaConfirmReopen = "pending"
+            dialog.addEventListener("close", () => {
+              requestAnimationFrame(() => {
+                root.dataset.qaConfirmReopen = dialog.open ? "open" : "closed"
+              })
+            }, {once:true})
+            dialog.querySelector("[data-confirm-cancel]").click()
+            queueMicrotask(() => share.click())
+          })()
+        JS
+        page.document.assert_selector "html[data-qa-confirm-reopen='open']", visible: :all, wait: 5
+        page.document.assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]"
+        # A genuine external native close must still reject the request.
+        page.execute_script(<<~JS)
+          (() => {
+            const root = document.documentElement
+            const dialog = document.getElementById("sd-confirm-dialog")
+            dialog.addEventListener("close", () => {
+              requestAnimationFrame(() => {
+                root.dataset.qaConfirmExternalClose = dialog.open ? "open" : "closed"
+              })
+            }, {once:true})
+            dialog.close()
+          })()
+        JS
+        page.document.assert_selector "html[data-qa-confirm-external-close='closed']", visible: :all, wait: 5
+        assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+        assert_nil own.reload.shared_membership_id
+        assert_equal 0, own.lock_version
+        assert_equal 1, page.evaluate_script("Number(document.documentElement.dataset.qaKnowledgeWriteEvents)")
         find(row).click_button "Share knowledge"
         page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
         assert_no_selector "#sd-confirm-dialog[open]", visible: :all
