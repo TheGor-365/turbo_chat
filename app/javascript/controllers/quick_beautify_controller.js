@@ -49,11 +49,15 @@ export default class extends Controller {
       if (invalidatedKnowledge) this.beautifyKnowledge = Object.freeze([])
       if (invalidatedKnowledge || (this.usesContext() && (this.pending || this.beautifyKnowledge.length || this.beautifyHistory || this.beautifyInstructionRevision)) || this.contextApproval?.contextual ||
           this.generationDetails?.mode === "contextual_draft" || this.generationDetails?.knowledge_refs?.length) {
+        const interrupted = this.pending || this.contextApproval?.contextual
         ++this.epoch
         this.clearContextApproval()
-        if (this.lastGenerated && (this.generationDetails?.mode === "contextual_draft" ||
-            this.generationDetails?.knowledge_refs?.length)) {
-          this.provenance = null
+        const staleResult = this.lastGenerated && (this.generationDetails?.mode === "contextual_draft" ||
+          this.generationDetails?.knowledge_refs?.length)
+        if (staleResult) this.provenance = null
+        // The superseded response cannot update this status in its catch/finally.
+        // Explain the interruption immediately; do not rearm or retry the request.
+        if (interrupted || staleResult) {
           this.statusTarget.textContent = this.copyValue.contextStale
           this.statusTarget.hidden = false
         }

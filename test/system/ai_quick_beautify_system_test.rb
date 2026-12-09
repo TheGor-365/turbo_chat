@@ -397,6 +397,67 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "A4 interrupted contextual Beautify preview reports stale and cannot rearm from a late response" do
+    actor, peer = users(:one), users(:two)
+    [actor, peer].each do |author|
+      AiRoomContextConsent.find_or_initialize_by(room: room, user: author).grant!
+    end
+    source = room.messages.create!(user: peer,
+      body: "Orders quantity validation needs review in staging. The USD 1,200 estimate is not approved.")
+    original = "Please confirm the staging validation scope before we discuss the unapproved estimate."
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      AiWorkspace::ManualDraftGeneration.stub(:contextual_enabled?, true) do
+        sign_in(actor)
+        visit room_path(room, ui_locale: :en)
+        fill_in "chat-text", with: original
+        page.execute_script(<<~JS)
+          const form = document.querySelector(".msg-form")
+          const nativeFetch = window.fetch.bind(window)
+          window.__a4BeautifyPreviewCount = 0
+          window.__a4BeautifyPaidCount = 0
+          window.fetch = async (url, options) => {
+            if (String(url) === form.dataset.quickBeautifyUrl) {
+              window.__a4BeautifyPaidCount++
+              return new Response("{}", {status: 409})
+            }
+            const response = await nativeFetch(url, options)
+            if (String(url) !== form.dataset.quickBeautifyContextPreviewUrl || options?.method !== "POST") return response
+            window.__a4BeautifyPreviewCount++
+            if (window.__a4BeautifyPreviewCount !== 1) return response
+            const data = await response.clone().json()
+            window.__a4BeautifyHeldReview = {ok: response.ok, ids: data.source_ids,
+              prepared: Boolean(data.prepared_review_token)}
+            return new Promise(resolve => {
+              window.__a4ReleaseBeautify = () => resolve(response)
+              form.dataset.a4BeautifyHeld = "true"
+            })
+          }
+        JS
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          beautify(confirm_own: false)
+          assert_selector ".msg-form[data-a4-beautify-held='true']", wait: 10
+          assert_equal({"ok" => true, "ids" => [source.id], "prepared" => true},
+            page.evaluate_script("window.__a4BeautifyHeldReview"))
+          assert_selector "[data-quick-beautify-target='status']", text: "Checking permitted history"
+          AiRoomContextConsent.find_by!(room: room, user: peer).revoke!
+          page.execute_script("document.dispatchEvent(new CustomEvent('ai-room-context:updated', {detail: {origin: 'realtime'}}))")
+          assert_selector "[data-quick-beautify-target='status']", text: "Preview expired or changed. Review again."
+          page.execute_script("window.__a4ReleaseBeautify()")
+          assert_selector "[data-quick-beautify-target='generate']:not([disabled])", wait: 10
+          assert_selector "[data-quick-beautify-target='status']", text: "Preview expired or changed. Review again."
+          assert_no_selector "[data-quick-beautify-target='contextReview']:not([hidden])"
+          assert_no_selector "[data-quick-reviewed-knowledge] [data-source-ref]", visible: :all
+          assert_selector "[data-quick-beautify-target='contextConfirm'][disabled]", visible: :all
+          assert_selector "[data-quick-beautify-target='sendAi'][disabled]", visible: :all
+          assert_no_selector "#quick-ai-text", visible: true
+          assert_field "chat-text", with: original
+          assert_equal 1, page.evaluate_script("window.__a4BeautifyPreviewCount")
+          assert_equal 0, page.evaluate_script("window.__a4BeautifyPaidCount")
+        end
+      end
+    end
+  end
+
   test "AI arrow sends edited candidate, stamps provenance, and keeps two arrows separate" do
     original = "I has received document and will answer tomorow."
     improved = "I have received the document and will answer tomorrow."
