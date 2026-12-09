@@ -56,7 +56,7 @@ class AiWorkspaceDialogueScriptTest < ActiveSupport::TestCase
     reordered["steps"].reverse!
     reordered["facts"].reverse!
     assert_equal script.sha256, AiWorkspace::DialogueScript.new(reordered).sha256
-    data["steps"].first["question"].replace("Different text")
+    data["steps"].first["question"] = "Has the staging order validation changed? No estimate is approved."
     assert_not_equal script.sha256, AiWorkspace::DialogueScript.new(data).sha256
     assert script.frozen?
     assert script.definition.frozen?
