@@ -131,6 +131,7 @@ Rails.application.routes.draw do
     collection do
       post :search
       get :inbox
+      get :switcher, defaults: { format: :json }
     end
   end
 
