@@ -1,6 +1,10 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.5b1 History reopen diagnostic CI ACTIVE
+## Latest checkpoint — F2.5b1 exact CI PASS / guarded QA activation ACTIVE
+
+See CURRENT and LIVE_STATUS. Exact 6626da22 6/6; Full Chrome253/5721, Focused112/3176, zero failures/errors/skips. History PASS both, root cause unproved; retain trace. Local c4350e0b unchanged. Owner guarded activation exact 6626da22: fresh aggregate/legacy parity, ten-file allowlist, same containers, blank provider key/flags during assets build, web-only restart, /up200 and Sprockets digest/fresh HTTP identity. Earlier pinned commands historical; do not rerun them. F2.5a CLOSED. F2.5b2 next.
+
+## Historical checkpoint — F2.5b1 History reopen diagnostic candidate (superseded)
 
 See CURRENT and LIVE_STATUS. 57377895 Focused112/3176 PASS; Full Chrome253/5716 one History reopen failure after consent revoke. Roster/Saved Library/confirmation/A4 targeted tests PASS in both. Passive diagnostic added to existing test only, no application change; exact CI and assessment pending. Runtime c4350e0b unchanged. Do not activate or repeat prior probes. F2.5a CLOSED.
 

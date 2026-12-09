@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5b1 History reopen diagnostic CI ACTIVE
+## Latest checkpoint — F2.5b1 exact CI PASS / guarded QA activation ACTIVE
+
+See CURRENT and LIVE_STATUS. Exact 6626da22 6/6; Full Chrome253/5721, Focused112/3176, zero failures/errors/skips. History PASS both, root cause unproved; retain trace. Local c4350e0b unchanged. After owner activation marker, scoped roster at 320/400px, Saved Library opening/closing/reopening and focus, Knowledge confirmation open/Cancel/reopen/Escape using existing disposable private item; no accept/share, new input, Save, Send, provider or consent change. History not changed in app; no repeat unless regression. F2.5a CLOSED. F2.5b2 next.
+
+## Historical checkpoint — F2.5b1 History reopen diagnostic candidate (superseded)
 
 See CURRENT and LIVE_STATUS. 57377895 Focused112/3176 PASS; Full Chrome253/5716 one History reopen failure after consent revoke. Roster/Saved Library/confirmation/A4 targeted tests PASS in both. Passive diagnostic added to existing test only, no application change; exact CI and assessment pending. Runtime c4350e0b unchanged. Do not activate or repeat prior probes. F2.5a CLOSED.
 
