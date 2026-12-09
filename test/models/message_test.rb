@@ -1,6 +1,23 @@
 require "test_helper"
 
 class MessageTest < ActiveSupport::TestCase
+  include ActionCable::TestHelper
+
+  test "message broadcast append targets only the originating room canvas" do
+    room = rooms(:one)
+    alice = users(:one)
+    stream = Turbo::StreamsChannel.send(:stream_name_from, [room, alice])
+    broadcasts = capture_broadcasts(stream) do
+      room.messages.create!(user: alice, body: "Landing page staging scope remains unchanged.")
+    end
+    assert_equal 1, broadcasts.length
+    payload = Nokogiri::HTML.fragment(broadcasts.first)
+    tag = payload.at_css("turbo-stream[action=append]")
+    assert tag, "Expected an actual append broadcast"
+    assert_equal room.message_stream_target, tag["targets"]
+    assert_nil tag["target"]
+    assert_includes broadcasts.first, "Landing page staging scope remains unchanged."
+  end
   test "reaction belongs to a message and is unique per user and emoji" do
     msg = rooms(:one).messages.create!(user: users(:one), body: "React here")
     first = msg.message_reactions.create!(user: users(:one), emoji: "👍")

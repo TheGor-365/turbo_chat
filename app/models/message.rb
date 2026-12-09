@@ -24,8 +24,8 @@ class Message < ApplicationRecord
     broadcast_recipients.each do |recipient|
       # Persist before signaling; repeated callbacks cannot duplicate events.
       Notification.record_message!(self, recipient) unless recipient.id == user_id
-      broadcast_append_to [room, recipient],
-        target: "messages-container",
+      Turbo::StreamsChannel.broadcast_append_to [room, recipient],
+        targets: room.message_stream_target,
         partial: "messages/message",
         locals: { message: self, viewer: recipient }
       RoomInboxChannel.notify(recipient)

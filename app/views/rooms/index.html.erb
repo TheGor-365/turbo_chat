@@ -342,8 +342,8 @@
         <% end %>
         <div id="messages" data-scroll-target="scroller" data-scroll-phase="pending">
           <%= turbo_frame_tag "page_handler" %>
-          <%= render 'messages/pager', pagy: @pagy %>
-          <div id="messages-container">
+          <%= render 'messages/pager', pagy: @pagy, room: @single_room %>
+          <div id="messages-container" data-room-id="<%= @single_room.id %>">
             <%= render partial: "messages/message", collection: @messages, as: :message, locals: { viewer: current_user } %>
           </div>
         </div>

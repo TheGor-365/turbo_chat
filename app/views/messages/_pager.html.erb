@@ -1,4 +1,4 @@
-<div id="pager" class="sd-history-pager">
+<div id="pager" class="sd-history-pager" data-room-id="<%= room.id %>">
   <% if pagy.next %>
     <%= link_to url_for(page: pagy.next),
       class: "sd-history-more",

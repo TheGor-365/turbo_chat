@@ -35,7 +35,8 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "private, no-store", response.headers["Cache-Control"]
     assert_equal newest.id.to_s, response.headers["X-Chat-Last-Id"]
-    assert_select 'turbo-stream[action="append"][target="messages-container"]'
+    assert_select "turbo-stream[action=append][targets=?]", room.message_stream_target, count: 1
+    assert_select "turbo-stream[action=append][target=messages-container]", count: 0
     assert_includes response.body, "Missing from stale tab"
     assert_not_includes response.body, "Before sync"
   end
@@ -60,9 +61,9 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     }
     assert_response :success
     assert_select "turbo-stream[action=replace][target=?]", "message_#{edited.id}", count: 1
-    assert_select "turbo-stream[action=remove][target=?]", "message_#{removed.id}", count: 1
+    assert_select "turbo-stream[action=remove][targets=?]", "#{room.message_stream_target} > #message_#{removed.id}", count: 1
     assert_select "turbo-stream[action=replace][target=?]", "message_#{unchanged.id}", count: 0
-    assert_select "turbo-stream[action=append][target=messages-container]", count: 1
+    assert_select "turbo-stream[action=append][targets=?]", room.message_stream_target, count: 1
     assert_includes response.body, "Edited while disconnected"
     assert_not_includes response.body, "Before sync revision"
     assert_not_includes response.body, "Do not rerender unchanged"
@@ -77,7 +78,8 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
 
     get sync_room_messages_path(room), params: { after_id: alien.id, recheck: "#{alien.id}:#{version}" }
     assert_response :success
-    assert_select "turbo-stream[action=remove][target=?]", "message_#{alien.id}", count: 1
+    assert_select "turbo-stream[action=remove][targets=?]", "#{room.message_stream_target} > #message_#{alien.id}", count: 1
+    assert_select "turbo-stream[action=remove][target=?]", "message_#{alien.id}", count: 0
     assert_not_includes response.body, alien.body
 
     invalid = [

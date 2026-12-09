@@ -2,6 +2,62 @@ require "application_system_test_case"
 require "cgi"
 
 class ChatRealtimeSystemTest < ApplicationSystemTestCase
+  test "late room streams cannot append history or remove messages after a same document Turbo visit" do
+    alice, bob = users(:one), users(:two)
+    a = Room.create!(name: "QA landing staging stream isolation")
+    b = Room.create!(name: "QA order validation stream isolation")
+    [a, b].each do |room|
+      room.joinables.create!(user: alice)
+      room.joinables.create!(user: bob)
+    end
+    older = a.messages.create!(user: alice, body: "Landing page staging diagnostics are still pending.")
+    25.times do |index|
+      a.messages.create!(user: alice, body: "Landing page staging check #{index + 1}: record the result before proposing production changes.")
+    end
+    current = b.messages.create!(user: bob, body: "Order quantity validation stays within staging scope.")
+    login_as_browser(alice)
+    visit room_path(a)
+    assert_selector "#messages-container[data-room-id='#{a.id}']"
+    assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]", visible: :all, wait: 15
+
+    # Capture genuine server payloads, including a recheck of a foreign ID
+    # that must not remove the new room's message after navigation.
+    page.execute_script(<<~JS)
+      window.__roomSwitchMarker = "same-document"
+      window.__oldRoomSource = document.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      Promise.all([
+        fetch(#{sync_room_messages_path(a, after_id: 0, recheck: "#{current.id}:#{(current.updated_at.to_r * 1_000_000).to_i}").to_json}, {
+          credentials: "same-origin", headers: {Accept: "text/vnd.turbo-stream.html"}
+        }),
+        fetch(#{room_path(a, page: 3).to_json}, {
+          credentials: "same-origin", headers: {"Turbo-Frame": "page_handler"}
+        })
+      ]).then(async responses => {
+        if (responses.some(response => !response.ok)) throw new Error("old room payload unavailable")
+        const [sync, history] = await Promise.all(responses.map(response => response.text()))
+        const parsed = new DOMParser().parseFromString(history, "text/html")
+        window.__oldRoomStreams = sync + [...parsed.querySelectorAll("turbo-stream")].map(node => node.outerHTML).join("")
+        document.documentElement.dataset.oldRoomStreamsReady = "true"
+      })
+    JS
+    assert_selector "html[data-old-room-streams-ready='true']", visible: :all, wait: 15
+    page.execute_script("window.Turbo.visit(#{room_path(b).to_json})")
+    assert_current_path room_path(b), ignore_query: true
+    assert_selector "#messages-container[data-room-id='#{b.id}'] #message_#{current.id}"
+    assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]", visible: :all, wait: 15
+    assert_equal "same-document", page.evaluate_script("window.__roomSwitchMarker")
+    assert_equal false, page.evaluate_script("window.__oldRoomSource.isConnected")
+    barrier = %(<turbo-stream action="append" targets="#{b.message_stream_target}"><template><span id="late-stream-barrier"></span></template></turbo-stream>)
+    page.execute_script("window.Turbo.renderStreamMessage(window.__oldRoomStreams + #{barrier.to_json})")
+    assert_selector "#late-stream-barrier", visible: :all
+    assert_selector "#messages-container #message_#{current.id}"
+    assert_no_selector "#messages-container #message_#{older.id}"
+    assert_no_text "Landing page staging check"
+    assert_selector "#pager[data-room-id='#{b.id}']"
+    fresh = b.messages.create!(user: bob, body: "The quantity regression report is ready for review; production has not been verified.")
+    assert_selector "#messages-container #message_#{fresh.id}", wait: 15
+  end
+
   test "mute and unmute only future notification events without blocking live messages" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")

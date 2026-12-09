@@ -177,7 +177,8 @@ export default class extends Controller {
         if (!response.ok) throw new Error("Sync HTTP " + response.status)
 
         const html = await response.text()
-        if (this.suspended || request.signal.aborted) return
+        if (this.suspended || request.signal.aborted || !this.element.isConnected ||
+            this.request !== request) return
         if (html.trim()) await window.Turbo.renderStreamMessage(html)
 
         const next = Number(response.headers.get("X-Chat-Last-Id"))

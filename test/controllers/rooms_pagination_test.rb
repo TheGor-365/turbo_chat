@@ -21,8 +21,10 @@ class RoomsPaginationTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_select 'turbo-frame#page_handler'
-    assert_select 'turbo-stream[action="prepend"][target="messages-container"]', count: 1
-    assert_select 'turbo-stream[action="replace"][target="pager"]', count: 1
+    assert_select "turbo-stream[action=prepend][targets=?]", room.message_stream_target, count: 1
+    assert_select "turbo-stream[action=replace][targets=?]", room.history_pager_stream_target, count: 1
+    assert_select "turbo-stream[target=messages-container], turbo-stream[target=pager]", count: 0
+    assert_select "#pager[data-room-id=?]", room.id.to_s, count: 1
     assert_select '#pager.sd-history-pager a.sd-history-more[aria-label="Load earlier messages"][title="Load earlier messages"][data-turbo-frame="page_handler"]', count: 1 do
       assert_select "svg.sd-icon[aria-hidden='true']", count: 1
       assert_select "span.sd-visually-hidden", text: "Load earlier messages"

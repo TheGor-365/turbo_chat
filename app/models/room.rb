@@ -50,6 +50,16 @@ class Room < ApplicationRecord
     is_private? ? participants.exists?(user_id: user.id) : joinables.exists?(user_id: user.id)
   end
 
+  # Existing DOM IDs remain stable for layout, but a delayed Turbo stream
+  # must never address another conversation's identical IDs.
+  def message_stream_target
+    "#messages-container[data-room-id='#{id}']"
+  end
+
+  def history_pager_stream_target
+    "#pager[data-room-id='#{id}']"
+  end
+
   def broadcast_if_public
     return if is_private?
 
