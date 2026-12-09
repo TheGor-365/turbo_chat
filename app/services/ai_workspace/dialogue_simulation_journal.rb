@@ -11,7 +11,8 @@ module AiWorkspace
       :script_sha256, :stop_reason, keyword_init: true)
     STOP_EVENTS = DialogueStateMachine::STOP_EVENTS.keys.freeze
 
-    def start!(actor:, room:, source_message_id:, expected_revision:, expected_script_sha256:)
+    def start!(actor:, room:, source_message_id:, expected_revision:, expected_script_sha256:,
+        expected_source_version: nil)
       with_room(actor, room) do |current|
         require_candidate!(actor, current, source_message_id, expected_revision)
         policy_row = AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: expected_revision)
@@ -19,13 +20,17 @@ module AiWorkspace
         script = policy.configuration&.script
         invalid! unless script && script.sha256 == expected_script_sha256
         consent = latest_consent(policy_row)
-        invalid! unless consent&.granted?
+        source = current.messages.select(:id, :created_at, :updated_at).find_by(id: source_message_id)
+        invalid! unless consent&.granted? && source && source.created_at >= consent.created_at
+        source_version = source.updated_at.utc.iso8601(6)
+        invalid! unless expected_source_version.nil? || expected_source_version == source_version
         if AiDialogueSimulation.exists?(ai_dialogue_policy_revision: policy_row, source_message_id: source_message_id)
           raise Conflict, "Simulation already recorded."
         end
         run = AiDialogueSimulation.create!(ai_dialogue_policy_revision: policy_row,
           source_message_id: source_message_id, consent_event_id: consent.id,
-          machine_version: DialogueStateMachine::VERSION, script_sha256: script.sha256)
+          machine_version: DialogueStateMachine::VERSION, script_sha256: script.sha256,
+          source_version: source_version)
         machine = DialogueStateMachine.start(policy: policy, source_message_id: source_message_id)
         snapshot(run, append!(run, machine, :eligibility_passed))
       end
@@ -59,7 +64,11 @@ module AiWorkspace
         decision = DialoguePolicyStore.new.check_current(actor: actor, room: current,
           source_message_id: run.source_message_id, expected_revision: expected_revision)
         consent = latest_consent(run.ai_dialogue_policy_revision)
-        unless decision.status == :dry_run_candidate && consent&.granted? && consent.id == run.consent_event_id
+        source = current.messages.where(id: run.source_message_id).pick(:updated_at)
+        source_current = run.source_version.present? && source &&
+          source.utc.iso8601(6) == run.source_version
+        unless decision.status == :dry_run_candidate && consent&.granted? &&
+            consent.id == run.consent_event_id && source_current
           stop = %i[event_expired spend_limit_reached turn_limit_reached cooldown_active outstanding_usage].include?(decision.reason) ?
             "limit_exhausted" : "permission_changed"
           next snapshot(run, append!(run, machine, :fail, reason: stop))

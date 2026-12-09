@@ -388,10 +388,12 @@ jobs:
           # Roundtrip the new dialogue tables only. Keep all earlier migrations
           # and historical rows intact. This is a disposable CI database.
           bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_source_version_down
+          bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_journal_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_configuration_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
-          bin/rails db:migrate VERSION=20261209220000
+          bin/rails db:migrate VERSION=20261210220000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up

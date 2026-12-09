@@ -502,6 +502,56 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "offline poller resumes from persisted sequence and processes FIFO without dispatch" do
+    publish
+    consent
+    first = inbound
+    second = inbound
+    a = accept_intake(intake_receipt(first)).simulation
+    b = accept_intake(intake_receipt(second)).simulation
+    tick = -> { AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room, confirmed: true) }
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room)
+      end
+      assert_equal intake_receipt(first).source_version, AiDialogueSimulation.find(a.id).source_version
+      # Abort one short transaction: a new poller must see the old sequence.
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_equal :context_planned, tick.call.state
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 2, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: a.id).sequence
+      assert_equal [a.id, :context_planned], tick.call.then { |run| [run.id, run.state] }
+      assert_equal [a.id, :policy_checked], tick.call.then { |run| [run.id, run.state] }
+      assert_equal [b.id, :context_planned], tick.call.then { |run| [run.id, run.state] }
+      assert_equal [b.id, :policy_checked], tick.call.then { |run| [run.id, run.state] }
+      assert_nil tick.call
+      assert_equal 8, AiDialogueSimulationEvent.count
+    end
+  end
+
+  test "poller refuses changed source and legacy unversioned journal without rearming" do
+    publish
+    consent
+    first = inbound
+    second = inbound
+    a = accept_intake(intake_receipt(first)).simulation
+    b = accept_intake(intake_receipt(second)).simulation
+    AiDialogueSimulation.where(id: b.id).update_all(source_version: nil)
+    travel 1.second do
+      first.update!(body: "The staging HTTP 422 reproduction was withdrawn; do not treat it as confirmed.")
+      tick = -> { AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room, confirmed: true) }
+      assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(intake_receipt(first)) }
+        stopped = tick.call
+        assert_equal [a.id, :failed, "permission_changed"], [stopped.id, stopped.state, stopped.stop_reason]
+        stopped = tick.call
+        assert_equal [b.id, :failed, "permission_changed"], [stopped.id, stopped.state, stopped.stop_reason]
+        assert_nil tick.call
+      end
+    end
+  end
+
   test "public scope and unrelated peer selection are rejected" do
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(room: rooms(:one)) }
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(allowed_peer_ids: [@peer.id + @owner.id + 1]) }

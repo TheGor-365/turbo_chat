@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_09_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -127,7 +127,33 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_210000) do
     t.index ["user_id"], name: "index_ai_dialogue_policy_revisions_on_user_id"
     t.check_constraint "configuration IS NULL OR mode::text <> 'off'::text AND jsonb_typeof(configuration) = 'object'::text", name: "dialogue_policy_configuration_shape"
     t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
-    t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying, 'suggest'::character varying, 'auto_limited'::character varying, 'autonomous'::character varying]::text[]))", name: "dialogue_policy_mode_revision"
+    t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying::text, 'suggest'::character varying::text, 'auto_limited'::character varying::text, 'autonomous'::character varying::text]))", name: "dialogue_policy_mode_revision"
+  end
+
+  create_table "ai_dialogue_simulation_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_simulation_id", null: false
+    t.integer "sequence", null: false
+    t.string "event", limit: 32, null: false
+    t.string "state", limit: 32, null: false
+    t.string "reason", limit: 32
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_simulation_id", "sequence"], name: "idx_dialogue_simulation_sequence", unique: true
+    t.check_constraint "(state::text = ANY (ARRAY['paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])) AND reason IS NOT NULL OR (state::text <> ALL (ARRAY['paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])) AND reason IS NULL", name: "dialogue_simulation_stop_reason"
+    t.check_constraint "sequence >= 1 AND sequence <= 8", name: "dialogue_simulation_sequence"
+    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying, 'queue_planned'::character varying, 'context_planned'::character varying, 'policy_checked'::character varying, 'awaiting_approval'::character varying, 'generation_planned'::character varying, 'validation_pending'::character varying, 'validated'::character varying, 'simulation_completed'::character varying, 'paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])", name: "dialogue_simulation_state"
+  end
+
+  create_table "ai_dialogue_simulations", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "source_message_id", null: false
+    t.bigint "consent_event_id", null: false
+    t.integer "machine_version", null: false
+    t.string "script_sha256", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "source_message_id"], name: "idx_dialogue_simulation_source", unique: true
+    t.check_constraint "source_message_id > 0 AND consent_event_id > 0 AND machine_version > 0 AND script_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_simulation_identity"
   end
 
   create_table "ai_evidence_review_events", force: :cascade do |t|
@@ -418,6 +444,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_210000) do
   add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade
+  add_foreign_key "ai_dialogue_simulations", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_evidence_review_events", "messages"
   add_foreign_key "ai_evidence_review_events", "rooms"
   add_foreign_key "ai_evidence_review_events", "users", column: "reviewer_id"

@@ -33,12 +33,13 @@ module AiWorkspace
           source_message_id: fresh.source_message_id)
         if existing
           invalid! unless existing.consent_event_id == fresh.consent_event_id &&
-            existing.script_sha256 == fresh.script_sha256
+            existing.script_sha256 == fresh.script_sha256 && existing.source_version == fresh.source_version
           next Result.new(status: :duplicate,
             simulation: journal.read(actor: actor, room: current, id: existing.id)).freeze
         end
         run = journal.start!(actor: actor, room: current, source_message_id: fresh.source_message_id,
-          expected_revision: fresh.policy_revision, expected_script_sha256: fresh.script_sha256)
+          expected_revision: fresh.policy_revision, expected_script_sha256: fresh.script_sha256,
+          expected_source_version: fresh.source_version)
         run = journal.advance!(actor: actor, room: current, id: run.id,
           expected_revision: fresh.policy_revision, expected_sequence: run.sequence, event: :plan_queue)
         Result.new(status: run.state == :queue_planned ? :accepted : :stopped, simulation: run).freeze
