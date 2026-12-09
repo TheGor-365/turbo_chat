@@ -465,14 +465,14 @@
   gap:var(--sd-space-1);background:transparent;
 }
 .sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-actions {
-  position:relative;display:flex;justify-content:flex-end;align-items:center;
+  position:relative;display:flex;flex-flow:row nowrap;justify-content:flex-end;align-items:center;
   width:100%;margin-block:var(--sd-space-3);gap:var(--sd-space-2);
 }
 .sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-reset {
   display:grid;place-items:center;flex:0 0 var(--sd-hit,44px);
   width:var(--sd-hit,44px)!important;height:var(--sd-hit,44px);
   min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
-  margin:0!important;padding:0!important;color:var(--sd-accent);
+  margin:0!important;margin-inline-start:auto!important;padding:0!important;color:var(--sd-accent);
 }
 .sd-app dialog#ai-draft-panel .sd-writing-personal-fields .sd-ai-room-preference-reset > .sd-icon {
   width:20px;height:20px;

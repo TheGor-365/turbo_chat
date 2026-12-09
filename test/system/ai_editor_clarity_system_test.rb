@@ -161,7 +161,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
         expand_ai_style(:draft)
         assert_selector ".sd-ai-room-preference-reset[aria-label][title] > .sd-icon"
         assert_selector ".sd-ai-dialogue-workflows .sd-ai-context-redirect[data-context-scope='finalize']", text: "Finalizer AI Context"
-        [320, 390, 400, 600].each do |width|
+        [320, 390, 400, 540, 541, 600].each do |width|
           page.current_window.resize_to(width, 793)
           geometry = page.evaluate_script(<<~JS)
             (() => {
@@ -171,6 +171,7 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
               const tiles = [...pref.querySelectorAll(":scope > label")].map(rect)
               const reset = root.querySelector(".sd-ai-room-preference-reset")
               const rr=rect(reset), ra=rect(reset.parentElement)
+              const resetRow=getComputedStyle(reset.parentElement)
               const finish = root.querySelector(".sd-ai-ui-section--finish .sd-ai-draft-action-row")
               const fr=rect(finish)
               const buttons=[...finish.querySelectorAll(":scope > button:not([hidden])")].map(rect)
@@ -179,12 +180,12 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
               const fills=(child,parent)=>Math.abs(rect(child).w-rect(parent).w)<2
               return {
                 tiles:tiles.length===2 && tiles.every(t=>Math.abs(t.w-tiles[0].w)<2 && Math.abs(t.y-tiles[0].y)<2 && t.h>=44),
-                reset:rr.w>=43.5 && rr.h>=43.5 && Math.abs(rr.right-ra.right)<2 && reset.textContent.trim()==="" && !!reset.getAttribute("aria-label"),
+                reset:rr.w>=43.5 && rr.h>=43.5 && Math.abs(rr.right-ra.right)<2 && reset.textContent.trim()==="" && !!reset.getAttribute("aria-label") && resetRow.flexDirection==="row" && resetRow.flexWrap==="nowrap",
                 finish:buttons.length===3 && buttons.every(b=>Math.abs(b.w-buttons[0].w)<2 && Math.abs(b.y-buttons[0].y)<2 && b.h>=43.5) && Math.abs(buttons.at(-1).right-fr.right)<2,
                 reply:fills(reply,reply.parentElement),
                 task:fills(task,task.parentElement),
                 contained:document.documentElement.scrollWidth<=innerWidth+1,
-                details:{tiles,rr,ra,fr,buttons,reply:rect(reply),replyParent:rect(reply.parentElement),task:rect(task),taskParent:rect(task.parentElement)}
+                details:{tiles,rr,ra,resetDirection:resetRow.flexDirection,resetWrap:resetRow.flexWrap,fr,buttons,reply:rect(reply),replyParent:rect(reply.parentElement),task:rect(task),taskParent:rect(task.parentElement)}
               }
             })()
           JS
