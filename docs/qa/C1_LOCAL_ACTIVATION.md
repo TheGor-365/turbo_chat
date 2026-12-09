@@ -1,8 +1,8 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.4b exact CI and prior asset identity CLOSED
+## Latest checkpoint — F2.4b activation and served identity CLOSED
 
-See [CURRENT](../release_control/CURRENT.md) for active gate and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md) for evidence. Exact activation target `59dec79179623813998d811750f9d4892c898aa6`; prior runtime `f453ea6d` identity PASS; guarded activation pending, then scoped owner acceptance. Historical commands/status below are superseded; do not rerun. No paid/Send/deploy/merge.
+See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Owner F2_4B_QA_ACTIVATION_PASS exact `59dec79179623813998d811750f9d4892c898aa6`; data/legacy parity, same containers, /up200, new Sprockets identity PASS. Historical activation commands below are superseded; do not rerun. ACTIVE scoped Message/Finalizer visual acceptance, then residual Plan/Manual free Reset/Preview/working-copy. A4 hosted consent readiness visibility regression on docs-only 74a665162 remains separate release blocker. No paid/Send/deploy/merge.
 
 ## Historical checkpoint — F2.4a activation CLOSED / F2.4b candidate
 2026-12-09 — exact f453ea6ddb01e76c29064e8f18291fb292dbb710 hosted 6/6, Full Chrome251/5615, Focused111/3142 zero failures/errors/skips; [7545868470](https://github.com/TheGor-365/turbo_chat/pull/22#issuecomment-7545868470). Owner activation PASS, clean detached, same containers, JS0.28s CSS2.73s /up200, 52 messages, reservation/Knowledge/legacy hash parity. Built JS d0d6d4cec869b2542ebb243402ed618dca29cc873664422b1f5c56919e2dd7f7 CSS 30833a229f5a237798db0093127b058e08122226a881e089d3fa00dfa235aa8b. Owner approved upper Writing style rail; Translation and Manual paired geometry observed 400x793 EN dark. [7546224674](https://github.com/TheGor-365/turbo_chat/pull/22#issuecomment-7546224674). F2.4a engineering/activation and these scoped visuals CLOSED; do not repeat. Plan expanded grid, manual expanded dropdowns/free Reset/Preview, distinct working copy and served-byte identity not attested; preserve as residual gates.
