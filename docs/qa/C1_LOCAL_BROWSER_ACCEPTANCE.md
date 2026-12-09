@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5b1 confirmation lifecycle correction / exact CI ACTIVE
+## Latest checkpoint — F2.5b1 History reopen diagnostic CI ACTIVE
+
+See CURRENT and LIVE_STATUS. 57377895 Focused112/3176 PASS; Full Chrome253/5716 one History reopen failure after consent revoke. Roster/Saved Library/confirmation/A4 targeted tests PASS in both. Passive diagnostic added to existing test only, no application change; exact CI and assessment pending. Runtime c4350e0b unchanged. Do not activate or repeat prior probes. F2.5a CLOSED.
+
+## Historical checkpoint — F2.5b1 confirmation lifecycle correction (superseded)
 
 See CURRENT and LIVE_STATUS. d26586ea Full Chrome253/5717 PASS, Saved Library PASS in both suites; Focused Knowledge confirmation error. New shared native close lifecycle guard requires exact 6/6 before activation. Runtime c4350e0b unchanged. Then roster, Saved Library and existing confirmation open/cancel/reopen scoped local checks (no accept/share or new input required); F2.5a CLOSED. F2.5b2 next.
 

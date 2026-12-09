@@ -1380,21 +1380,84 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     end
     # Consent revoke already broadcasts a real account-scoped invalidation.
     # Do not inject a duplicate event that can race with reopening the fold.
+    # Observe real input, invalidation and response timing without changing
+    # dispatch, requests, waits or the permission assertions below.
     page.execute_script(<<~JS)
+      (() => {
+        const section = document.querySelector(".sd-ai-context-summary")
+        const toggle = section.querySelector("[data-ai-context-studio-target='summaryToggle']")
+        const root = section.closest("[data-controller~='ai-context-studio']")
+        const started = performance.now()
+        const events = []
+        const abort = new AbortController()
+        const record = (kind, detail = {}) => {
+          if (events.length >= 120) events.shift()
+          const r = toggle.getBoundingClientRect()
+          events.push({ms: Math.round(performance.now()-started), kind,
+            open: section.dataset.open, expanded: toggle.getAttribute("aria-expanded"),
+            rect: [r.left,r.top,r.width,r.height].map(Math.round), ...detail})
+        }
+        const options = {capture:true, signal:abort.signal}
+        for (const kind of ["pointerdown", "pointerup", "click"]) {
+          document.addEventListener(kind, event => record(kind, {
+            hit: toggle.contains(event.target),
+            x: event.clientX, y: event.clientY
+          }), options)
+        }
+        document.addEventListener("ai-room-context:updated", event => record("invalidation", {
+          origin: event.detail?.origin === "realtime" ? "realtime" : "other",
+          recovery: event.detail?.recovery === true
+        }), options)
+        const observer = new MutationObserver(records => {
+          for (const change of records) record("state", {previous:change.oldValue})
+        })
+        observer.observe(section, {attributes:true, attributeFilter:["data-open"], attributeOldValue:true})
+        const endpoint = name => {
+          const value = root?.getAttribute("data-ai-context-studio-" + name + "-value")
+          return value ? new URL(value, location.origin).pathname : null
+        }
+        const inventory = endpoint("url"), summary = endpoint("summary-url")
+        window.__qaHistoryTrace = {
+          read: () => ({events, resources:performance.getEntriesByType("resource")
+            .filter(entry => entry.startTime>=started)
+            .map(entry => {
+              const path = new URL(entry.name).pathname
+              return {kind:path===summary?"summary":path===inventory?"inventory":null,
+                start:Math.round(entry.startTime-started),
+                duration:Math.round(entry.duration), status:entry.responseStatus??null}
+            }).filter(entry => entry.kind).slice(-30),
+            final:{open:section.dataset.open, inert:section.querySelector("[data-ai-context-studio-target='summaryPanel']").inert,
+              articles:section.querySelectorAll("article").length,
+              statusPresent:Boolean(section.querySelector("[data-ai-context-studio-target='summaryStatus']").textContent.trim())}}),
+          stop: () => {abort.abort(); observer.disconnect()}
+        }
+        record("start")
+      })()
       document.documentElement.removeAttribute("data-qa-history-revoked")
       document.addEventListener("ai-room-context:updated", event => {
         if (event.detail?.origin === "realtime" && !event.detail.recovery)
           document.documentElement.dataset.qaHistoryRevoked = "true"
       })
     JS
-    AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
-    assert_selector "html[data-qa-history-revoked='true']", visible: :all, wait: 15
-    assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
-    assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
-    click_button "History blocks"
-    within ".sd-ai-context-summary" do
-      assert_text "No eligible messages.", wait: 10
-      assert_no_selector "article"
+    begin
+      AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!
+      assert_selector "html[data-qa-history-revoked='true']", visible: :all, wait: 15
+      assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
+      assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
+      click_button "History blocks"
+      within ".sd-ai-context-summary" do
+        assert_text "No eligible messages.", wait: 10
+        assert_no_selector "article"
+      end
+    rescue Minitest::Assertion, Capybara::ElementNotFound
+      begin
+        warn "HISTORY_REOPEN_TRACE=#{page.evaluate_script('window.__qaHistoryTrace.read()').to_json}"
+      rescue StandardError => trace_error
+        warn "HISTORY_REOPEN_TRACE unavailable: #{trace_error.class}"
+      end
+      raise
+    ensure
+      page.execute_script("window.__qaHistoryTrace?.stop(); delete window.__qaHistoryTrace")
     end
     find(".sd-ai-context-studio__close").click
     assert_no_selector "#sd-ai-context-studio[open]", visible: :all
