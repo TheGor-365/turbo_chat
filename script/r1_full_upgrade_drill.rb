@@ -18,12 +18,14 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000].freeze
+  JOURNAL_VERSION = "20261209220000"
+  JOURNAL_TABLES = %w[ai_dialogue_simulations ai_dialogue_simulation_events].freeze
   CONFIG_VERSION = "20261209210000"
   DIALOGUE_VERSION = "20261209200000"
   DIALOGUE_TABLES = %w[ai_dialogue_policy_revisions ai_dialogue_consent_events].freeze
   NEW_TABLES = %w[ai_room_shared_writing_preferences ai_personal_enablements
-    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES).freeze
+    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES).freeze
   OLD_TABLES = %w[users rooms participants messages ai_account_writing_preferences
     ai_room_writing_preferences ai_room_context_consents room_ai_instruction_revisions
     ai_usage_reservations].freeze
@@ -41,8 +43,9 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
-    when "verify_dialogue_down" then verify_up!(dialogue: false, configuration: false)
-    when "verify_configuration_down" then verify_up!(configuration: false)
+    when "verify_dialogue_down" then verify_up!(dialogue: false, configuration: false, journal: false)
+    when "verify_configuration_down" then verify_up!(configuration: false, journal: false)
+    when "verify_journal_down" then verify_up!(journal: false)
     else abort "Unknown R1 drill stage"
     end
     puts "R1_FULL_UPGRADE_DRILL #{stage} PASS"
@@ -124,17 +127,28 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true)
+  def verify_up!(dialogue: true, configuration: true, journal: true)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
-      (dialogue ? [] : [DIALOGUE_VERSION])
-    expected_tables = dialogue ? NEW_TABLES : NEW_TABLES - DIALOGUE_TABLES
+      (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION])
+    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES)
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(baseline(saved.fetch("columns")) == saved.fetch("rows"), "historical rows changed")
     expected_tables.each do |table|
       check!(@db.table_exists?(table), "missing #{table}")
       check!(@db.select_value("SELECT COUNT(*) FROM #{@db.quote_table_name(table)}").to_i.zero?,
         "unexpected historical backfill in #{table}")
+    end
+    if journal
+      runs, events = JOURNAL_TABLES
+      check!(@db.indexes(runs).any? { |index| index.name == "idx_dialogue_simulation_source" && index.unique },
+        "simulation source uniqueness missing")
+      check!(@db.indexes(events).any? { |index| index.name == "idx_dialogue_simulation_sequence" && index.unique },
+        "simulation sequence uniqueness missing")
+      check!(@db.foreign_keys(events).any? { |key| key.to_table == runs && key.on_delete == :cascade },
+        "simulation event cascade missing")
+    else
+      check!(JOURNAL_TABLES.none? { |table| @db.table_exists?(table) }, "journal rollback left tables")
     end
     if dialogue
       verify_dialogue_constraints!

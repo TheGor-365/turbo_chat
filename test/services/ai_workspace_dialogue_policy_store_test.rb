@@ -320,6 +320,100 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_equal "off", publish(expected_revision: 1, mode: "off", script: nil).mode
   end
 
+  def start_simulation(policy, message)
+    AiWorkspace::DialogueSimulationJournal.new.start!(actor: @owner, room: @room,
+      source_message_id: message.id, expected_revision: policy.revision,
+      expected_script_sha256: policy.configuration.script.sha256)
+  end
+
+  def advance_simulation(run, event, **changes)
+    AiWorkspace::DialogueSimulationJournal.new.advance!(**{actor: @owner, room: @room,
+      id: run.id, expected_revision: run.policy_revision, expected_sequence: run.sequence,
+      event: event}.merge(changes))
+  end
+
+  test "journal persists one simulation per source and revision and rejects stale sequences" do
+    policy = publish
+    consent
+    message = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      run = start_simulation(policy, message)
+      assert_equal :eligible, run.state
+      assert_equal 1, run.sequence
+      assert_raises(AiWorkspace::DialogueSimulationJournal::Conflict) { start_simulation(policy, message) }
+      next_run = advance_simulation(run, :plan_queue)
+      assert_equal :queue_planned, next_run.state
+      assert_raises(AiWorkspace::DialogueSimulationJournal::Conflict) { advance_simulation(run, :plan_queue) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        advance_simulation(next_run, :plan_context, actor: @peer)
+      end
+      assert_equal next_run, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: run.id)
+      assert_equal 1, AiDialogueSimulation.count
+      assert_equal [1, 2], AiDialogueSimulationEvent.order(:sequence).pluck(:sequence)
+      assert_raises(ActiveRecord::ReadOnlyRecord) { AiDialogueSimulationEvent.first.update!(state: "failed") }
+    end
+  end
+
+  test "journal completes only synthetic goal validation with no actual send transition" do
+    policy = publish
+    consent
+    message = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      run = start_simulation(policy, message)
+      %i[plan_queue plan_context policy_checked plan_suggestion simulate_review].each do |event|
+        run = advance_simulation(run, event)
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { advance_simulation(run, :send) }
+      run = advance_simulation(run, :simulate_validation, facts: {"staging_reproduced" => true})
+      assert_equal :validated, run.state
+      run = advance_simulation(run, :finish_simulation)
+      assert_equal :simulation_completed, run.state
+      assert_equal 8, run.sequence
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { advance_simulation(run, :send) }
+      assert_equal 8, AiDialogueSimulationEvent.count
+    end
+  end
+
+  test "journal hands off on missing facts and does not rearm after consent revoke and regrant" do
+    policy = publish
+    grant = consent
+    first = inbound
+    second = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      run = start_simulation(policy, first)
+      %i[plan_queue plan_context policy_checked plan_suggestion simulate_review].each do |event|
+        run = advance_simulation(run, event)
+      end
+      stop = advance_simulation(run, :simulate_validation, facts: {})
+      assert_equal :escalated, stop.state
+      assert_equal "missing_required_fact", stop.stop_reason
+      other = start_simulation(policy, second)
+      revoked = consent(granted: false, expected_event_id: grant)
+      consent(expected_event_id: revoked)
+      stopped = advance_simulation(other, :plan_queue)
+      assert_equal :failed, stopped.state
+      assert_equal "permission_changed", stopped.stop_reason
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { advance_simulation(stopped, :plan_queue) }
+    end
+  end
+
+  test "journal invalidates on new policy and permits explicit pause without renewed consent" do
+    policy = publish
+    grant = consent
+    first = inbound
+    second = inbound
+    run = start_simulation(policy, first)
+    other = start_simulation(policy, second)
+    consent(granted: false, expected_event_id: grant)
+    paused = advance_simulation(run, :pause, reason: "human_takeover")
+    assert_equal :paused, paused.state
+    publish(expected_revision: 1)
+    assert_equal :failed, advance_simulation(other, :plan_queue).state
+    assert_raises(AiWorkspace::DialogueSimulationJournal::Conflict) do
+      advance_simulation(other, :plan_queue, expected_revision: 2)
+    end
+  end
+
   test "public scope and unrelated peer selection are rejected" do
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(room: rooms(:one)) }
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(allowed_peer_ids: [@peer.id + @owner.id + 1]) }
