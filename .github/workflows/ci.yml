@@ -338,7 +338,7 @@ jobs:
           bin/rails db:migrate VERSION=20261205150000
           bundle exec ruby script/s5_knowledge_assets_migration_drill.rb verify_up
 
-  # R1: all six post-R0 migrations against ONE synthetic historical database.
+  # Full current post-R0 migration chain against ONE synthetic historical database.
   # Production's last inspected PostgreSQL major was 18; do not connect to it.
   r1-full-upgrade-drill:
     runs-on: ubuntu-24.04
@@ -384,4 +384,10 @@ jobs:
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
           # A second migrate must be a no-op, without mutating historical data.
           bin/rails db:migrate
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
+          # Roundtrip the new dialogue tables only. Keep all earlier migrations
+          # and historical rows intact. This is a disposable CI database.
+          bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
+          bin/rails db:migrate VERSION=20261209200000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
