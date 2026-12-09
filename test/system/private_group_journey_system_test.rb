@@ -44,6 +44,9 @@ class PrivateGroupJourneySystemTest < ApplicationSystemTestCase
     within "#private-group-details" do
       find(".sd-private-group-invite-form button[role='combobox']").click
       find(".sd-private-group-invite-form [role='option']", text: "Eric Test").click
+      # Distinguish roster dismissal from a replaced/reset native picker.
+      assert_equal bob.id.to_s, find("select[name='user_id']", visible: :all).value
+      assert_selector ".sd-private-group-invite-form button[aria-label='Send private group invitation']"
       find(".sd-private-group-invite-form button[aria-label='Send private group invitation']").click
     end
     # The Invite form navigates back to the same URL. Checking only the path

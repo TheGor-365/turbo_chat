@@ -40,6 +40,8 @@ class ChatRealtimeSystemTest < ApplicationSystemTestCase
     assert_equal original.id.to_s, page.evaluate_script("document.querySelector('[data-message-composer-target=replyTo]').value")
     assert_equal before, [Message.count, AiUsageReservation.count]
 
+    assert_selector ".sd-room-switcher__trigger[aria-expanded='true']"
+    assert_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']:focus"
     within("#room-switcher-panel") { click_link target.name }
     assert_selector "#sd-confirm-dialog[open]"
     within("#sd-confirm-dialog") { click_button "Discard and switch" }

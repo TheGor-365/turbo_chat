@@ -48,7 +48,9 @@ export default class extends Controller {
     this.onOutsidePointer = event => {
       if (!this.hasDialogTarget || !this.dialogTarget.open ||
           this.dialogTarget.contains(event.target) ||
-          event.target.closest?.(".sd-ai-context-launch")) return
+          // The room switch guard must inspect unsaved state before leaving.
+          // Exempt only this controller; other outside handlers still run.
+          event.target.closest?.(".sd-ai-context-launch, .sd-room-switcher")) return
       this.close()
     }
     this.onEscape = event => {

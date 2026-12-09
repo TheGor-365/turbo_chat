@@ -27,10 +27,6 @@ export default class extends Controller {
     this.releaseVisit()
   }
 
-  // Context Studio uses an outside pointer handler. Do not discard its
-  // unsaved editor before the switch guard has inspected that state.
-  protect(event) { event.stopPropagation() }
-
   toggle(event) {
     event.preventDefault()
     if (this.selection || this.visiting) return
@@ -87,6 +83,9 @@ export default class extends Controller {
   }
 
   outside(event) {
+    // Dismiss on pointerdown, not a bubbling click after a modal Cancel.
+    // Modal settlement may clear selection before the click reaches window.
+    if (event.target.closest?.("#sd-confirm-dialog")) return
     if (this.opened && !this.selection && !this.element.contains(event.target)) this.close()
   }
 
@@ -281,7 +280,20 @@ export default class extends Controller {
           title: this.copyValue.discard_title, message: this.copyValue.discard_message,
           action: this.copyValue.discard_action, danger: true, signal: selection.signal
         })
-        if (!confirmed) return
+        if (!confirmed) {
+          // Keep the existing directory only if it was not invalidated while
+          // the confirmation was open. Some browsers hide top-layer popovers
+          // on modal transitions; restore the same live, authorized panel.
+          if (this.opened && !selection.signal.aborted && this.selection === selection) {
+            if (this.supportsPopover && !this.panelTarget.matches(":popover-open")) {
+              try { this.panelTarget.showPopover() }
+              catch (_) { this.close(); return }
+            }
+            this.position()
+            if (link.isConnected) link.focus({preventScroll: true})
+          }
+          return
+        }
       }
       if (!this.opened || selection.signal.aborted || this.selection !== selection ||
           !this.sameGuard(before, this.guard())) {
