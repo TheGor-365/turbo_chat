@@ -87,6 +87,9 @@ application.register("incoming-translation", IncomingTranslationController)
 import ConversationToolsController from "./conversation_tools_controller"
 application.register("conversation-tools", ConversationToolsController)
 
+import RoomSwitcherController from "./room_switcher_controller"
+application.register("room-switcher", RoomSwitcherController)
+
 import ArchiveFilterController from "./archive_filter_controller"
 application.register("archive-filter", ArchiveFilterController)
 

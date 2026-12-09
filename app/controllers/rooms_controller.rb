@@ -83,6 +83,7 @@ class RoomsController < ApplicationController
   def show
     @single_room = Room.find(params[:id])
     return head :forbidden unless @single_room.accessible_to?(current_user)
+    response.headers["Cache-Control"] = "private, no-store"
 
     @message = Message.new
 

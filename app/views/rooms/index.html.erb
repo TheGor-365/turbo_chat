@@ -220,7 +220,17 @@
               data: { action: "click->workspace-drawer#open", workspace_drawer_target: "trigger", turbo: false } do %>
               <%= sd_icon("menu", size: 19) %>
             <% end %>
-            <h4 class="sd-conversation-name">
+            <div class="sd-room-switcher" data-controller="room-switcher"
+                 data-room-switcher-url-value="<%= switcher_rooms_path %>"
+                 data-room-switcher-room-id-value="<%= @single_room.id %>"
+                 data-room-switcher-copy-value="<%= t("ui.room_switcher").to_json %>"
+                 data-action="pointerdown->room-switcher#protect click@window->room-switcher#outside keydown.esc@window->room-switcher#escape resize@window->room-switcher#position room-membership:changed@document->room-switcher#invalidate visibilitychange@document->room-switcher#visibility turbo:before-cache@document->room-switcher#beforeCache turbo:before-fetch-response@document->room-switcher#visitResponse turbo:fetch-request-error@document->room-switcher#visitError turbo:load@document->room-switcher#visitLoaded">
+              <h4 class="sd-conversation-name">
+                <button type="button" class="sd-room-switcher__trigger" disabled
+                        data-room-switcher-target="trigger" data-action="click->room-switcher#toggle"
+                        aria-expanded="false" aria-controls="room-switcher-panel"
+                        aria-label="<%= t("ui.room_switcher.open") %>" title="<%= t("ui.room_switcher.open") %>">
+                  <span class="sd-room-switcher__name">
               <% if @single_room.direct_message? %>
                 <% peer = @single_room.participants.find { |participant| participant.user_id != current_user.id }&.user %>
                 <% if peer %>
@@ -231,7 +241,25 @@
               <% else %>
                 <%= @single_room.name %>
               <% end %>
-            </h4>
+                  </span>
+                  <%= sd_icon("chevron-down", size: 16) %>
+                </button>
+              </h4>
+              <div id="room-switcher-panel" class="sd-conversation-tools__panel sd-room-switcher__panel"
+                   data-room-switcher-target="panel" role="group"
+                   aria-label="<%= t("ui.room_switcher.open") %>" hidden>
+                <% %w[private public].each do |visibility| %>
+                  <section class="sd-room-switcher__group" data-room-switcher-group="<%= visibility %>">
+                    <h5><%= sd_icon(visibility == "private" ? "lock" : "globe", size: 16) %><%= t("ui.room_switcher.#{visibility}") %></h5>
+                    <div data-room-switcher-list></div>
+                    <p data-room-switcher-group-status role="status" hidden></p>
+                    <button type="button" class="sd-conversation-tools__row" data-room-switcher-more
+                            data-action="click->room-switcher#more" hidden><%= t("ui.room_switcher.more") %></button>
+                  </section>
+                <% end %>
+              </div>
+              <p class="sd-room-switcher__notice" data-room-switcher-target="notice" role="status" hidden></p>
+            </div>
             <% if @single_room.direct_message? && peer %>
               <%= render "rooms/ai_member_indicator", user_id: peer.id %>
             <% end %>

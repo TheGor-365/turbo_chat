@@ -2,6 +2,85 @@ require "application_system_test_case"
 require "cgi"
 
 class ChatRealtimeSystemTest < ApplicationSystemTestCase
+  test "room switcher groups authorized rooms and guards unsent work before a same document visit" do
+    alice, bob = users(:one), users(:two)
+    source = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    target = Room.create!(name: "QA staging order validation")
+    target.joinables.create!(user: alice)
+    denied = Room.create!(name: "QA unjoined production directory")
+    original = source.messages.create!(user: bob, body: "Please review the landing page staging diagnostics before proposing production changes.")
+    destination = target.messages.create!(user: alice, body: "Order quantity validation remains within staging scope.")
+    login_as_browser(alice)
+    visit room_path(source)
+    assert_selector "#messages-container[data-room-id='#{source.id}'] #message_#{original.id}"
+    assert_selector "meta[name='turbo-cache-control'][content='no-cache']", visible: :all
+    assert_selector ".sd-room-switcher__trigger:not([disabled])"
+    page.execute_script("window.__switcherDocumentMarker = 'same-document'")
+    before = [Message.count, AiUsageReservation.count]
+    draft = "I can review the staging diagnostics and report the findings. Production changes, price and delivery date are not approved."
+    fill_in "chat-text", with: draft
+    page.execute_script(<<~JS)
+      const composer = window.Stimulus.getControllerForElementAndIdentifier(document.querySelector("form.message-composer"), "message-composer")
+      composer.addFiles([new File(["Staging diagnostics pending; no production change approved."], "staging-review.txt", {type:"text/plain"})])
+      composer.replyToTarget.value = "#{original.id}"
+    JS
+    assert_selector ".composer-preview-label", text: "staging-review.txt"
+    click_button "Switch conversation"
+    within("#room-switcher-panel") do
+      assert_selector '[data-room-switcher-group="private"] [aria-current="page"][data-room-switcher-row="' + source.id.to_s + '"]'
+      assert_selector '[data-room-switcher-group="public"] a[data-room-switcher-row="' + target.id.to_s + '"]'
+      assert_no_text denied.name
+      click_link target.name
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    within("#sd-confirm-dialog") { click_button "Cancel" }
+    assert_current_path room_path(source), ignore_query: true
+    assert_equal draft, find("#chat-text").value
+    assert_selector ".composer-preview-label", text: "staging-review.txt"
+    assert_equal original.id.to_s, page.evaluate_script("document.querySelector('[data-message-composer-target=replyTo]').value")
+    assert_equal before, [Message.count, AiUsageReservation.count]
+
+    within("#room-switcher-panel") { click_link target.name }
+    assert_selector "#sd-confirm-dialog[open]"
+    within("#sd-confirm-dialog") { click_button "Discard and switch" }
+    assert_current_path room_path(target), ignore_query: true, wait: 15
+    assert_selector "#messages-container[data-room-id='#{target.id}'] #message_#{destination.id}"
+    assert_equal "same-document", page.evaluate_script("window.__switcherDocumentMarker")
+    assert_equal "", find("#chat-text").value
+    assert_no_selector ".composer-preview-label"
+    assert_equal "", page.evaluate_script("document.querySelector('[data-message-composer-target=replyTo]').value")
+    assert_equal before, [Message.count, AiUsageReservation.count]
+    page.go_back
+    assert_current_path room_path(source), ignore_query: true, wait: 15
+    assert_selector "#messages-container[data-room-id='#{source.id}']"
+    assert_equal "", find("#chat-text").value
+    assert_no_selector ".composer-preview-label"
+    assert_equal before, [Message.count, AiUsageReservation.count]
+  end
+
+  test "room switcher blocks active send and never retains a revoked room in a fresh directory" do
+    alice = users(:one)
+    source = rooms(:one)
+    target = Room.create!(name: "QA authorized switcher destination")
+    membership = target.joinables.create!(user: alice)
+    login_as_browser(alice)
+    visit room_path(source)
+    assert_selector ".sd-room-switcher__trigger:not([disabled])"
+    click_button "Switch conversation"
+    assert_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']"
+    page.execute_script("window.Stimulus.getControllerForElementAndIdentifier(document.querySelector('form.message-composer'), 'message-composer').sending = true")
+    within("#room-switcher-panel") { click_link target.name }
+    assert_selector ".sd-room-switcher__notice", text: "Finish the active operation"
+    assert_no_selector "#sd-confirm-dialog[open]"
+    assert_current_path room_path(source), ignore_query: true
+    page.execute_script("window.Stimulus.getControllerForElementAndIdentifier(document.querySelector('form.message-composer'), 'message-composer').sending = false")
+    membership.destroy!
+    click_button "Switch conversation"
+    assert_selector "#room-switcher-panel [aria-current='page'][data-room-switcher-row='#{source.id}']"
+    assert_no_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']"
+    assert_current_path room_path(source), ignore_query: true
+  end
+
   test "late room streams cannot append history or remove messages after a same document Turbo visit" do
     alice, bob = users(:one), users(:two)
     a = Room.create!(name: "QA landing staging stream isolation")
