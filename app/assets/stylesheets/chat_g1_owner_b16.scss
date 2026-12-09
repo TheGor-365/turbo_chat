@@ -118,7 +118,7 @@
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-disclosure--status > summary {display:none!important;}
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-disclosure__body {padding:5px 0 0;}
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-strip {
-  display:flex;flex-wrap:wrap;overflow:visible;
+  display:flex;flex-flow:row nowrap;overflow-x:auto;overflow-y:hidden;
   margin:0;padding:0;gap:5px;border:0;
 }
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill {
@@ -143,10 +143,10 @@
     border-radius:14px 14px 0 0;padding:10px;
   }
   .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-strip {
-    flex-direction:column;align-items:stretch;gap:3px;
+    flex-flow:row nowrap;align-items:stretch;
   }
   .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill {
-    width:100%;min-height:44px;
+    min-height:44px;
   }
 }
 @media(prefers-reduced-motion:reduce) {

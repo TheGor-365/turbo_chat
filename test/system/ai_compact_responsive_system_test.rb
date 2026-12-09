@@ -184,13 +184,27 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
         const sheet = document.querySelector("#sd-mobile-workspace")
         const pills = [...sheet.querySelectorAll(".sd-composer-status-pill")]
         const rectangles = pills.map(p => p.getBoundingClientRect())
-        return {aligned:rectangles.every(r => Math.abs(r.left - rectangles[0].left) < 2 &&
-          Math.abs(r.width - rectangles[0].width) < 2),
-          minTap:rectangles.every(r => r.height >= 43.5),
+        const rail = sheet.querySelector(".sd-composer-status-strip")
+        const bounds = rail.getBoundingClientRect()
+        const equalRow = rectangles.every(r => Math.abs(r.top - rectangles[0].top) < 2 &&
+          Math.abs(r.width - rectangles[0].width) < 2 &&
+          Math.abs(r.height - rectangles[0].height) < 2)
+        const reachable = pills.every(p => {
+          p.scrollIntoView({block:"nearest",inline:"nearest"})
+          const r = p.getBoundingClientRect()
+          return r.left >= bounds.left - 2 && r.right <= bounds.right + 2
+        })
+        rail.scrollLeft = 0
+        return {aligned:equalRow, reachable,
+          localScroll:["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
+            document.documentElement.scrollWidth <= innerWidth + 1,
+          minTap:rectangles.every(r => r.height >= 43.5 && r.width >= 43.5),
           radius:parseFloat(getComputedStyle(pills[0]).borderTopLeftRadius)}
       })()
     JS
     assert_equal true, appearance.fetch("aligned")
+    assert_equal true, appearance.fetch("reachable")
+    assert_equal true, appearance.fetch("localScroll")
     assert_equal true, appearance.fetch("minTap")
     assert_operator appearance.fetch("radius"), :>=, 9
     find("#sd-mobile-workspace .sd-mobile-workspace__close").click

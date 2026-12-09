@@ -452,7 +452,7 @@
     width:100%;max-width:100%;min-width:0;
   }
   .sd-app .sd-mobile-workspace .sd-composer-status-strip {
-    flex-wrap:wrap!important;overflow:visible!important;
+    flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;
   }
   .sd-app .sd-workspace-tabs {
     display:flex;flex-wrap:nowrap;align-items:stretch;min-width:0;max-width:100%;

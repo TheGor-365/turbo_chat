@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.4b activation and served identity CLOSED
+## Latest checkpoint — F2.5a candidate / owner requirements updated
+
+See CURRENT and LIVE_STATUS. F2.4b owner checklist 6/6 reported; screenshots support new workspace UX requirements, not dedicated Finalizer isolation or all Message geometry. F2.4b activation and served identity remain CLOSED on 59dec791; do not repeat. ACTIVE F2.5a Room defaults + Status exact CI then bounded QA activation and changed-flow owner visual. Subsequent room switcher/Context/Plan/Rules/composer, residual Finalizer and free preview remain open. No Send/provider calls. Existing accepted checks do not rerun absent regression.
+
+## Historical checkpoint — F2.4b activation and served identity CLOSED
 
 See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Owner F2_4B_QA_ACTIVATION_PASS exact `59dec79179623813998d811750f9d4892c898aa6`; data/legacy parity, same containers, /up200, new Sprockets identity PASS. Historical activation commands below are superseded; do not rerun. ACTIVE scoped Message/Finalizer visual acceptance, then residual Plan/Manual free Reset/Preview/working-copy. A4 hosted consent readiness visibility regression on docs-only 74a665162 remains separate release blocker. No paid/Send/deploy/merge.
 

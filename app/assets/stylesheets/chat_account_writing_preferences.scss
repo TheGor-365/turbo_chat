@@ -75,3 +75,35 @@
   background:color-mix(in srgb,var(--sd-ai) 25%,var(--sd-surface-3));color:var(--sd-text);
 }
 .sd-app .sd-shared-defaults-save .sd-icon {color:var(--sd-ai);}
+
+/* F2.5a — canonical Room defaults, no change to the shared snapshot controller.
+   The existing top-layer ui-select menu remains outside the scrolling rail. */
+.sd-app #ai-room-settings .sd-shared-defaults-actions {
+  display:flex;flex-flow:row nowrap;align-items:stretch;gap:8px;width:100%;
+}
+.sd-app #ai-room-settings .sd-shared-defaults-actions > button:not([hidden]) {
+  display:flex;flex:1 1 0;min-width:44px;min-height:44px;
+  align-items:center;justify-content:center;gap:8px;text-align:center;
+}
+@media(max-width:620px) {
+  .sd-app #ai-room-settings .sd-shared-defaults-grid {
+    display:grid;grid-template-columns:none;grid-auto-flow:column;
+    grid-auto-columns:minmax(160px,1fr);align-items:stretch;
+    min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;
+    gap:8px;padding:4px 4px 8px;margin:12px 0;
+    scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
+    scroll-padding-inline:4px;
+  }
+  .sd-app #ai-room-settings .sd-shared-defaults-field {
+    grid-template-rows:subgrid;grid-row:span 2;align-content:stretch;gap:8px;
+  }
+  .sd-app #ai-room-settings .sd-shared-defaults-field .sd-ai-select-caption {
+    display:flex;align-items:center;gap:4px;font-size:12px;font-weight:500;
+  }
+  .sd-app #ai-room-settings .sd-shared-defaults-actions > button:not([hidden]) {
+    flex-direction:column;gap:4px;font-size:12px;font-weight:500;padding:8px;
+  }
+  .sd-app #ai-room-settings .sd-shared-defaults-actions > button > .sd-icon {
+    width:22px;height:22px;flex:none;
+  }
+}

@@ -218,6 +218,42 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     click_button "Room settings"
     within "#shared-writing-defaults" do
       assert_button "Save room defaults", disabled: false, wait: 10
+      original_size = page.current_window.size
+      begin
+        [320, 400, 600].each do |width|
+          page.current_window.resize_to(width, 793)
+          geometry = page.evaluate_script(<<~JS)
+            (() => {
+              const root = document.querySelector("#shared-writing-defaults")
+              const rail = root.querySelector(".sd-shared-defaults-grid")
+              const fields = [...rail.querySelectorAll(".sd-shared-defaults-field")]
+              const rect = el => el.getBoundingClientRect()
+              const boxes = fields.map(rect), bounds = rect(rail)
+              const triggers = fields.map(f => f.querySelector(".sd-ui-select__trigger"))
+              const buttons = [...root.querySelectorAll(".sd-shared-defaults-actions > button:not([hidden])")].map(rect)
+              const footer = rect(root.querySelector(".sd-shared-defaults-actions"))
+              const sameRow = xs => xs.every(x => Math.abs(x.top-xs[0].top)<2 && Math.abs(x.width-xs[0].width)<2)
+              const reachable = triggers.every(el => {
+                el.scrollIntoView({block:"nearest",inline:"nearest"})
+                const r = rect(el)
+                return r.left>=bounds.left-2 && r.right<=bounds.right+2 && r.height>=43.5
+              })
+              rail.scrollLeft=0
+              return {fields:boxes.length===4 && sameRow(boxes),
+                selectors:sameRow(triggers.map(rect)), reachable,
+                footer:buttons.length===2 && sameRow(buttons) &&
+                  buttons.every(r=>r.height>=43.5) && Math.abs(buttons.at(-1).right-footer.right)<2,
+                contained:["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
+                  document.documentElement.scrollWidth<=innerWidth+1}
+            })()
+          JS
+          %w[fields selectors reachable footer contained].each do |key|
+            assert geometry.fetch(key), "#{width}px shared defaults #{key}: #{geometry.inspect}"
+          end
+        end
+      ensure
+        page.current_window.resize_to(*original_size)
+      end
       choose "#shared-default-profile", "Business"
       assert_equal "professional_client_reply", find("#shared-default-style", visible: :all).value
       assert_equal "professional", find("#shared-default-tone", visible: :all).value
