@@ -414,6 +414,94 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def intake_receipt(message, **changes)
+    AiWorkspace::DialogueInboundIntake.new.capture(**{actor: @owner, room: @room,
+      source_message_id: message.id, expected_revision: 1, confirmed: true}.merge(changes))
+  end
+
+  def accept_intake(receipt, **changes)
+    AiWorkspace::DialogueInboundIntake.new.accept!(**{actor: @owner, room: @room,
+      receipt: receipt}.merge(changes))
+  end
+
+  test "offline intake atomically plans one queue entry and duplicate delivery never advances it" do
+    publish
+    consent
+    message = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      receipt = intake_receipt(message)
+      assert receipt.frozen?
+      assert receipt.source_version.frozen?
+      assert_equal 0, AiDialogueSimulation.count
+      first = accept_intake(receipt)
+      assert_equal :accepted, first.status
+      assert_equal :queue_planned, first.simulation.state
+      assert_equal 2, first.simulation.sequence
+      duplicate = accept_intake(receipt)
+      assert_equal :duplicate, duplicate.status
+      assert_equal first.simulation, duplicate.simulation
+      assert_equal 1, AiDialogueSimulation.count
+      assert_equal [1, 2], AiDialogueSimulationEvent.order(:sequence).pluck(:sequence)
+      paused = advance_simulation(first.simulation, :pause, reason: "human_takeover")
+      assert_equal paused, accept_intake(receipt).simulation
+      assert_equal 3, AiDialogueSimulationEvent.count
+    end
+  end
+
+  test "intake rejects pre-consent events unconfirmed capture and foreign scope" do
+    publish
+    old = inbound
+    travel 1.second do
+      consent
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { intake_receipt(old) }
+      message = inbound
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { intake_receipt(message, confirmed: false) }
+      receipt = intake_receipt(message)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipt, actor: @peer) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipt, room: rooms(:one)) }
+      own = @room.messages.create!(user: @owner, body: "Please review the staging validation report; no price is approved.")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { intake_receipt(own) }
+      assert_equal 0, AiDialogueSimulation.count
+    end
+  end
+
+  test "edited or deleted source and old consent receipts cannot be delivered" do
+    publish
+    grant = consent
+    edited = inbound
+    deleted = inbound
+    other = inbound
+    receipts = [edited, deleted, other].map { |message| intake_receipt(message) }
+    travel 1.second do
+      edited.update!(body: "The staging HTTP 422 report is superseded; the reproduction is not confirmed.")
+      deleted.destroy!
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipts[0]) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipts[1]) }
+      revoked = consent(granted: false, expected_event_id: grant)
+      consent(expected_event_id: revoked)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipts[2]) }
+      assert_equal 0, AiDialogueSimulation.count
+    end
+  end
+
+  test "republished policy cannot adopt old intake receipt and messages do not automatically enqueue" do
+    publish
+    consent
+    message = inbound
+    receipt = intake_receipt(message)
+    travel 1.second do
+      publish(expected_revision: 1)
+      consent(expected_revision: 2)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { accept_intake(receipt) }
+      fresh = inbound
+      assert_equal 0, AiDialogueSimulation.count
+      assert_equal 0, AiDialogueSimulationEvent.count
+      accepted = accept_intake(intake_receipt(fresh, expected_revision: 2))
+      assert_equal 2, accepted.simulation.policy_revision
+      assert_equal :queue_planned, accepted.simulation.state
+    end
+  end
+
   test "public scope and unrelated peer selection are rejected" do
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(room: rooms(:one)) }
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(allowed_peer_ids: [@peer.id + @owner.id + 1]) }
