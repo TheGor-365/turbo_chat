@@ -1,8 +1,8 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.5a exact CI CLOSED / activation ACTIVE
+## Latest checkpoint — F2.5a activation CLOSED / scoped owner visuals ACTIVE
 
-See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Exact code c4350e0b89b83c4aa4e0dd4f634ad7fcf04b1efc hosted 6/6 SUCCESS. Current QA 59dec791; guarded assets-only activation pending, then Room defaults / Status visual. No migrations or provider/Send. Do not repeat older activation or prior source audit. Historical instructions below are superseded.
+See [CURRENT](../release_control/CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Exact c4350e0b89b83c4aa4e0dd4f634ad7fcf04b1efc hosted 6/6 and owner F2_5A_QA_ACTIVATION_PASS; original containers, /up200, new Sprockets identity and data/legacy parity. Do not repeat activation. ACTIVE Room defaults / Status at room5 400x793 EN dark, horizontal equal tiles and footer, no Save/Send/provider or shared preference change. Then F2.5b; previous source audit CLOSED. Historical commands below superseded.
 
 ## Historical checkpoint — F2.4b activation and served identity CLOSED
 
