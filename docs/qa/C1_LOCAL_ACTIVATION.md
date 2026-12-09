@@ -1,8 +1,8 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.5b1 exact CI PASS / guarded QA activation ACTIVE
+## Latest checkpoint — F2.5b1 activation CLOSED / scoped owner visuals ACTIVE
 
-See CURRENT and LIVE_STATUS. Exact 6626da22 6/6; Full Chrome253/5721, Focused112/3176, zero failures/errors/skips. History PASS both, root cause unproved; retain trace. Local c4350e0b unchanged. Owner guarded activation exact 6626da22: fresh aggregate/legacy parity, ten-file allowlist, same containers, blank provider key/flags during assets build, web-only restart, /up200 and Sprockets digest/fresh HTTP identity. Earlier pinned commands historical; do not rerun them. F2.5a CLOSED. F2.5b2 next.
+See CURRENT and LIVE_STATUS for exact evidence. Owner F2_5B1_QA_ACTIVATION_PASS on 6626da22479608272aff7ba83c492919884844a5; exact 6/6, clean detached, same containers, /up200, fresh Sprockets pipeline/HTTP identity, aggregate/legacy parity. Do not rerun activation or prior accepted scenarios. ACTIVE scoped owner visual/interaction acceptance on 6626da22: existing authorized private group roster at 320/400px (aligned avatar/name/AI state, semantic readable ON/OFF, owner-only Remove target where present, no removal/invite); existing Context Studio My sets open/close/reopen, focus/containment, no Apply; existing own private Knowledge item Share knowledge opens styled confirmation, Cancel/reopen/Escape, remains Private; no accept/share, new text, Save, Send, provider or consent change. History application unchanged; no repeat owner History acceptance unless regression. Intermittent History root cause unproved; retain passive trace and A4/A6 release risk. F2.5b2 next after scoped acceptance. Full UI matrix, paid, production and merge remain separate and not authorized.
 
 ## Historical checkpoint — F2.5b1 History reopen diagnostic candidate (superseded)
 
