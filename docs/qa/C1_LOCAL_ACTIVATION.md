@@ -1,6 +1,144 @@
 # C1 — bounded isolated QA activation (owner-run)
 
-## Latest checkpoint — F2.5b1 scoped owner acceptance CLOSED / F2.5b2 ACTIVE
+## Latest checkpoint — F2.5b2 exact CI CLOSED / owner activation ACTIVE
+
+2026-12-09 — exact runtime 64472823a00a6624190759cbf72e15aa8a90383d 6/6 SUCCESS: [Baseline48371238694/job148543746190](https://github.com/TheGor-365/turbo_chat/actions/runs/48371238694/job/148543746190) Rails940/17813/0/0/3 expected skips, Redis2/6 Cable1/5, all six migration drills PASS; full Chrome256/5797/0/0/0. PrivateGroupJourney PASS 6.89s (native selected user, actual invite, pending denial, acceptance, live membership and leave/ACL); QA_PRIVATE_INVITE_GEOMETRY viewport1400x857, roster open/topLayer true, panel x551/y130/w320/h305.5, submit x812/y376.5/w44/h44 display:grid visibility:visible. Guarded switcher Cancel/discard/Back/no-write PASS 4.93s, active-Send/revoke PASS 2.68s, late-room stream replay PASS 4.42s, home group mutual dismissal PASS 2.14s. [Focused48371239005/job148543747828](https://github.com/TheGor-365/turbo_chat/actions/runs/48371239005/job/148543747828) 112/3185/0/0/0; Locale48371239014, Security48371238560, Compose48371238784, image48371238754 SUCCESS. All three prior regressions CLOSED; no re-diagnosis absent regression. Successful geometry/interaction confirms correction; precise prior failure mechanism not independently reproduced. Scoped automated evidence only; full UI01–UI11 matrix/owner visual/production/paid remain separate. Activation delta review CLOSED [PR checkpoint](https://github.com/TheGor-365/turbo_chat/pull/22#issuecomment-7561235751): local 64f73278..64472823 ahead9/behind0, exact31 paths; no schema/migrations/dependency/container changes. ACTIVE owner-run bounded activation on exact green 64472823, then changed-flow scoped acceptance. Last verified local 64f73278; no local activation, Send, provider, merge, deployment or spend performed. Documentation-only descendant may inherit runtime CI only with exact non-doc diff equality; release CI on new SHA remains separate.
+
+Run only the bounded command below on the existing owner QA host. STOP on any failure; no blind retry, no migrations, no production. No credentials printed. Historical commands below are superseded. Exact 31-path diff includes historical docs; later docs-only HEAD must have identical non-doc tree.
+
+```bash
+bash <<'BASH'
+set -euo pipefail
+trap 'echo "STOP at line $LINENO; report output, do not rerun blindly" >&2' ERR
+old=64f73278991b9c74555fcf3f4727f1eefb5822d1
+candidate=64472823a00a6624190759cbf72e15aa8a90383d
+branch=feat/ai-server-custom-2026-12-03
+web=545cbb26aa89; db=0ecd089cde5c; redis=79ae9cedf1b2
+cd "$HOME/Рабочий стол/rails_projects/lite/turbo_chat_p4_review"
+test "$(git rev-parse HEAD)" = "$old"
+test -z "$(git status --porcelain)"
+test -z "$(git symbolic-ref -q HEAD || true)"
+check_containers() {
+  for pair in "web:$web" "db:$db" "redis:$redis"; do
+    role=${pair%%:*}; id=${pair#*:}
+    test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$id")" = turbo-chat-p4-qa
+    test "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")" = "$role"
+  done
+  test "$(docker inspect -f '{{.Config.Image}}' "$web")" = turbo-chat-p4-qa-web:sec02-044becf
+  test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app"}}{{.Source}}{{end}}{{end}}' "$web")" = "$(pwd -P)"
+}
+check_containers
+# Fail closed before any fetch/checkout/restart if exact CI is not green.
+# No credentials are passed to the public read-only Actions API.
+curl -fsS --connect-timeout 10 --max-time 30 \
+  "https://api.github.com/repos/TheGor-365/turbo_chat/actions/runs?head_sha=$candidate&per_page=30" |
+python3 -c 'import json,sys
+expected = {"Baseline Rails CI", "AI Answer / Quiet Depth focused Chrome CI", "Locale YAML integrity", "Security audit", "Local Docker Compose smoke", "Production image build (no deploy)"}
+runs = json.load(sys.stdin)["workflow_runs"]
+sha = sys.argv[1]
+latest = {}
+for run in runs:
+    if run["head_sha"] == sha and run["name"] in expected:
+        if run["name"] not in latest or run["id"] > latest[run["name"]]["id"]:
+            latest[run["name"]] = run
+for name in sorted(expected):
+    run = latest.get(name, {})
+    print(name, run.get("status", "missing"), run.get("conclusion"), run.get("id", ""))
+if set(latest) != expected or any(r["status"] != "completed" or r["conclusion"] != "success" for r in latest.values()):
+    sys.exit("STOP: exact candidate CI is not 6/6 green")
+' "$candidate"
+echo F2_EXACT_CI_GATE_PASS
+git fetch --no-tags origin "$branch"
+git merge-base --is-ancestor "$old" "$candidate"
+git merge-base --is-ancestor "$candidate" FETCH_HEAD
+git diff --quiet "$candidate" FETCH_HEAD -- . ':!docs/**'
+diff -u <(cat <<'ALLOWLIST'
+app/assets/stylesheets/chat_g1_owner_b19.scss
+app/controllers/messages_controller.rb
+app/controllers/rooms_controller.rb
+app/javascript/controllers/ai_context_studio_controller.js
+app/javascript/controllers/index.js
+app/javascript/controllers/private_group_details_controller.js
+app/javascript/controllers/realtime_health_controller.js
+app/javascript/controllers/room_switcher_controller.js
+app/models/message.rb
+app/models/room.rb
+app/views/layouts/application.html.erb
+app/views/messages/_pager.html.erb
+app/views/rooms/index.html+turbo_frame.erb
+app/views/rooms/index.html.erb
+config/locales/ui.en.yml
+config/locales/ui.es.yml
+config/locales/ui.hy.yml
+config/locales/ui.ru.yml
+config/routes.rb
+docs/AI_MVP_LIVE_STATUS.md
+docs/qa/C1_LOCAL_ACTIVATION.md
+docs/qa/C1_LOCAL_BROWSER_ACCEPTANCE.md
+docs/release_control/CURRENT.md
+test/controllers/messages_controller_test.rb
+test/controllers/rooms_controller_test.rb
+test/controllers/rooms_pagination_test.rb
+test/integration/localized_message_bubble_contract_test.rb
+test/models/message_test.rb
+test/system/chat_realtime_system_test.rb
+test/system/home_signal_deck_system_test.rb
+test/system/private_group_journey_system_test.rb
+ALLOWLIST
+) <(git diff --name-only "$old" "$candidate" | LC_ALL=C sort)
+echo QA_DELTA_PASS
+snapshot() {
+  docker exec "$db" psql -U postgres -d turbo_chat_p4_clone -X -qAt -v ON_ERROR_STOP=1 -c "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT current_database(); SELECT count(*) FROM messages; SELECT state,count(*),sum(allocated_ticks),coalesce(sum(actual_ticks)::text,'NULL') FROM ai_usage_reservations GROUP BY state ORDER BY state; SELECT id,lock_version,shared_membership_id IS NOT NULL FROM ai_knowledge_assets ORDER BY id; ROLLBACK;"
+}
+legacy_hash() {
+  docker exec "$web" sha256sum /app/storage/ai_h3_local_budget.json | awk '{print $1}'
+}
+before=$(snapshot)
+expected=$(printf '%s\n' turbo_chat_p4_clone 52 'settled|12|185715000|185715000' 'uncertain|2|2000000000|NULL' '1|6|f' '2|1|f')
+printf 'DB_BEFORE\n%s\n' "$before"
+test "$before" = "$expected"
+legacy_before=$(legacy_hash)
+printf 'LEGACY_BEFORE=%s\n' "$legacy_before"
+test "$legacy_before" = 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5
+echo QA_PREFLIGHT_PASS
+git switch --detach "$candidate"
+test "$(git rev-parse HEAD)" = "$candidate"
+docker exec -w /app -e XAI_API_KEY= -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0 -e XAI_ANSWER_GENERATION_ENABLED=0 -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0 -e XAI_PRODUCTION_ENABLED=0 "$web" bash -ec 'yarn build && yarn build:css'
+test -z "$(git status --porcelain)"
+echo QA_ASSETS_PASS
+docker restart -t 30 "$web" >/dev/null
+curl -fsS --retry 20 --retry-all-errors --retry-delay 2 --max-time 4 -o /dev/null http://127.0.0.1:3001/up
+test "$(curl -fsS --max-time 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/up)" = 200
+check_containers
+after=$(snapshot)
+legacy_after=$(legacy_hash)
+printf 'DB_AFTER\n%s\nLEGACY_AFTER=%s\n' "$after" "$legacy_after"
+test "$after" = "$before"
+test "$legacy_after" = "$legacy_before"
+test "$(git rev-parse HEAD)" = "$candidate"
+test -z "$(git status --porcelain)"
+# Compare the live HTTP bytes to the new Rails/Sprockets pipeline.
+assets=$(docker exec -w /app -e XAI_API_KEY= -e XAI_PRODUCTION_ENABLED=0 "$web" bin/rails runner 'require "digest"; %w[application.css application.js].each { |name| a = Rails.application.assets.find_asset(name) or abort("missing asset"); puts "QA_ASSET #{a.digest_path} #{Digest::SHA256.hexdigest(a.source)}" }')
+mapfile -t asset_rows < <(printf '%s\n' "$assets" | grep '^QA_ASSET ')
+test "${#asset_rows[@]}" = 2
+for row in "${asset_rows[@]}"; do
+  read -r tag path expected_sha <<< "$row"
+  case "$path" in
+    application-*.css) test "$path" != application-38b10b508473c804f17d395582b5bc69537ad9e975d972d593c4c246f7bd176f.css ;;
+    application-*.js) test "$path" != application-28f682cd8df05542d13e67d952570a9dc1adbdc3be3035c6944ad660a02aaa44.js ;;
+    *) echo "STOP: unexpected asset $path"; exit 1 ;;
+  esac
+  actual_sha=$(curl -fsS --max-time 30 "http://127.0.0.1:3001/assets/$path" | sha256sum | awk '{print $1}')
+  test "$actual_sha" = "$expected_sha"
+  printf 'QA_SPROCKETS_IDENTITY %s %s\n' "$path" "$actual_sha"
+done
+echo QA_NEW_SPROCKETS_IDENTITY_PASS
+echo F2_5B2_QA_ACTIVATION_PASS
+BASH
+```
+
+## Historical checkpoint — F2.5b1 scoped owner acceptance CLOSED
 
 2026-12-09 — owner terminal F2_5B1_VISUAL_CORRECTION_ACTIVATION_PASS on exact 64f73278991b9c74555fcf3f4727f1eefb5822d1: exact hosted CI6/6 rechecked, twelve-file allowlist, original QA containers/mount, clean detached checkout, JS0.20s CSS3.06s, web-only restart, /up200 after three transient curl56 startup errors (cause not proved). QA_NEW_SPROCKETS_IDENTITY_PASS: CSS application-38b10b508473c804f17d395582b5bc69537ad9e975d972d593c4c246f7bd176f.css pipeline=HTTP SHA256 f4d3d55f5d95254ed419bd4e12af1451a418816dac4c8a805f2eadd7422a908e; JS application-28f682cd8df05542d13e67d952570a9dc1adbdc3be3035c6944ad660a02aaa44.js pipeline=HTTP SHA256 fc531f6d03dc0ca2fa2d9f10705be4fbaba17a6cbcb5fe3fc2baf611d56ece27. Read-only clone turbo_chat_p4_clone pre/post aggregate parity: 52 messages; settled12 allocated=actual185715000 ticks; uncertain2 allocated2000000000 actual NULL; K1 V6/K2 V1 Private. Legacy SHA256 1042e26557d863c6807fdd4b49d0186ed9597adba99e5689c0bbace645c072c5 unchanged. Activation/served identity CLOSED, do not rerun. Owner terminal evidence, not independent browser inspection.
 
