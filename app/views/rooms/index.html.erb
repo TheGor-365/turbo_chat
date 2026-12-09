@@ -260,17 +260,19 @@
               </div>
               <p class="sd-room-switcher__notice" data-room-switcher-target="notice" role="status" hidden></p>
             </div>
-            <% if @single_room.direct_message? && peer %>
-              <%= render "rooms/ai_member_indicator", user_id: peer.id %>
-            <% end %>
             <% if @single_room.private_group? %>
               <%= render "rooms/private_group_details", room: @single_room %>
             <% else %>
-              <span class="sd-conversation-privacy" role="img"
-                    aria-label="<%= t(@single_room.is_private? ? "ui.conversation.private_conversation" : "ui.room_list.public_room") %>"
-                    title="<%= t(@single_room.is_private? ? "ui.conversation.private_conversation" : "ui.room_list.public_room") %>">
-                <%= sd_icon(@single_room.is_private? ? "lock" : "lock-open", size: 15) %>
-              </span>
+              <div class="sd-conversation-meta">
+                <% if @single_room.direct_message? && peer %>
+                  <%= render "rooms/ai_member_indicator", user_id: peer.id %>
+                <% end %>
+                <span class="sd-conversation-privacy" role="img"
+                      aria-label="<%= t(@single_room.is_private? ? "ui.conversation.private_conversation" : "ui.room_list.public_room") %>"
+                      title="<%= t(@single_room.is_private? ? "ui.conversation.private_conversation" : "ui.room_list.public_room") %>">
+                  <%= sd_icon(@single_room.is_private? ? "lock" : "lock-open", size: 15) %>
+                </span>
+              </div>
             <% end %>
           </div>
 
@@ -286,6 +288,7 @@
               </div>
             <% end %>
 
+            <div class="sd-header-actions">
             <div class="realtime-health sd-status-icon" role="status" aria-live="polite"
                  title="<%= t("ui.conversation.connection_status") %>">
               <%= sd_icon("wifi", size: 18) %>
@@ -351,6 +354,7 @@
                   <% end %>
                 <% end %>
               </div>
+            </div>
             </div>
           </div>
         </header>
