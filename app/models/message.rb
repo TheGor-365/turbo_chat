@@ -32,6 +32,7 @@ class Message < ApplicationRecord
     end
   end
 
+  after_create_commit :capture_dialogue_offline_event
   after_update_commit :broadcast_updated_message, if: :saved_change_to_body?
   after_destroy_commit :broadcast_removed_message
 
@@ -56,6 +57,11 @@ class Message < ApplicationRecord
   end
 
   private
+
+  def capture_dialogue_offline_event
+    return unless AiWorkspace::DialogueOfflineScope.current
+    AiWorkspace::DialogueCommittedEventProducer.new.call(message: self)
+  end
 
   def broadcast_recipients
     users = if room.is_private?

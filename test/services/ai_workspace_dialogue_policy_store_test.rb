@@ -552,6 +552,75 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def with_offline_scope(revision: 1, grant:)
+    key = AiWorkspace::DialogueOfflineScope::ENV_KEY
+    previous = ENV[key]
+    ENV[key] = [@owner.id, @room.id, revision, grant].join(":")
+    yield
+  ensure
+    ENV[key] = previous
+  end
+
+  test "after commit producer is default off and scoped to current revision and consent" do
+    publish
+    grant = consent
+    inbound
+    assert_equal 0, AiDialogueSimulation.count
+    with_offline_scope(grant: grant) do
+      # Rolled-back messages cannot produce an after-commit journal record.
+      ActiveRecord::Base.transaction(requires_new: true) do
+        inbound
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 0, AiDialogueSimulation.count
+      message = inbound
+      assert_equal 1, AiDialogueSimulation.count
+      run = AiDialogueSimulation.last
+      assert_equal message.id, run.source_message_id
+      assert_equal grant, run.consent_event_id
+      assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+      assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+        "Message.count", "AiUsageReservation.count", "Notification.count"] do
+        AiWorkspace::DialogueCommittedEventProducer.new.call(message: message)
+      end
+      @room.messages.create!(user: @owner, body: "I will review the staging reproduction before discussing a price.")
+      @room.messages.create!(user: @peer, body: "AI-assisted draft: the staging report is not an approved estimate.",
+        ai_assisted: true, origin: "ai_generated")
+      assert_equal 1, AiDialogueSimulation.count
+      revoked = consent(granted: false, expected_event_id: grant)
+      consent(expected_event_id: revoked)
+      inbound
+      assert_equal 1, AiDialogueSimulation.count
+      assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+    end
+  end
+
+  test "scoped worker debounces a burst and resumes bounded FIFO planning with no send or spend" do
+    travel_to Time.utc(2026, 12, 7, 9) do
+      publish
+      grant = consent
+      with_offline_scope(grant: grant) do
+        first = inbound
+        travel 1.second
+        second = inbound
+        assert_equal 2, AiDialogueSimulation.count
+        assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        travel 1.second
+        assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        travel 1.second
+        assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+          one = AiWorkspace::DialogueOfflineWorker.new.run_batch!(limit: 1)
+          assert_equal [:context_planned], one.map(&:state)
+          assert_equal first.id, AiDialogueSimulation.find(one.first.id).source_message_id
+          rest = AiWorkspace::DialogueOfflineWorker.new.run_batch!
+          assert_equal [:policy_checked, :context_planned, :policy_checked], rest.map(&:state)
+          assert_equal second.id, AiDialogueSimulation.find(rest.last.id).source_message_id
+          assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        end
+      end
+    end
+  end
+
   test "public scope and unrelated peer selection are rejected" do
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(room: rooms(:one)) }
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(allowed_peer_ids: [@peer.id + @owner.id + 1]) }

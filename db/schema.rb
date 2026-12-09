@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_09_220000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_220000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -139,9 +139,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_220000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ai_dialogue_simulation_id", "sequence"], name: "idx_dialogue_simulation_sequence", unique: true
-    t.check_constraint "(state::text = ANY (ARRAY['paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])) AND reason IS NOT NULL OR (state::text <> ALL (ARRAY['paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])) AND reason IS NULL", name: "dialogue_simulation_stop_reason"
+    t.check_constraint "(state::text = ANY (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NOT NULL OR (state::text <> ALL (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NULL", name: "dialogue_simulation_stop_reason"
     t.check_constraint "sequence >= 1 AND sequence <= 8", name: "dialogue_simulation_sequence"
-    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying, 'queue_planned'::character varying, 'context_planned'::character varying, 'policy_checked'::character varying, 'awaiting_approval'::character varying, 'generation_planned'::character varying, 'validation_pending'::character varying, 'validated'::character varying, 'simulation_completed'::character varying, 'paused'::character varying, 'escalated'::character varying, 'failed'::character varying]::text[])", name: "dialogue_simulation_state"
+    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying::text, 'queue_planned'::character varying::text, 'context_planned'::character varying::text, 'policy_checked'::character varying::text, 'awaiting_approval'::character varying::text, 'generation_planned'::character varying::text, 'validation_pending'::character varying::text, 'validated'::character varying::text, 'simulation_completed'::character varying::text, 'paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])", name: "dialogue_simulation_state"
   end
 
   create_table "ai_dialogue_simulations", force: :cascade do |t|
@@ -152,8 +152,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_09_220000) do
     t.string "script_sha256", limit: 64, null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "source_version", limit: 27
     t.index ["ai_dialogue_policy_revision_id", "source_message_id"], name: "idx_dialogue_simulation_source", unique: true
     t.check_constraint "source_message_id > 0 AND consent_event_id > 0 AND machine_version > 0 AND script_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_simulation_identity"
+    t.check_constraint "source_version IS NULL OR char_length(source_version::text) = 27", name: "dialogue_simulation_source_version"
   end
 
   create_table "ai_evidence_review_events", force: :cascade do |t|

@@ -15,7 +15,7 @@ module AiWorkspace
       )
     SQL
 
-    def tick!(actor:, room:, confirmed: false)
+    def tick!(actor:, room:, confirmed: false, scope: nil)
       unless confirmed.equal?(true) && actor.is_a?(User) && actor.persisted? &&
           User.exists?(actor.id) && room.is_a?(Room) && room.persisted?
         raise Errors::Unauthorized
@@ -29,11 +29,22 @@ module AiWorkspace
           # FIFO within the owner's room by committed journal insertion ID.
           # Select only each run's last event. No stale queue entry can
           # rearm a terminal run or an already checked policy.
-          latest = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+          pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
             .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id})
             .where(state: NEXT_EVENTS.keys)
             .where(LATEST_ONLY)
-            .order(:ai_dialogue_simulation_id).first
+          if scope
+            policy = DialogueOfflineScope.current_policy(scope, actor, current)
+            next nil unless policy
+            pending = pending.where(ai_dialogue_simulations: {
+              ai_dialogue_policy_revision_id: policy.id, consent_event_id: scope.consent_event_id})
+            # Trailing debounce for a burst of accepted events; no aggregation
+            # or synthetic fact inference. A continuous burst can expire work
+            # under its existing duration bound rather than force a dispatch.
+            newest = pending.maximum("ai_dialogue_simulations.created_at")
+            next nil if newest && Time.current - newest < 2.seconds
+          end
+          latest = pending.order(:ai_dialogue_simulation_id).first
           next nil unless latest
 
           run = latest.ai_dialogue_simulation
