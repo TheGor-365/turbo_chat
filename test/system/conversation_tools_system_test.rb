@@ -97,8 +97,14 @@ class ConversationToolsSystemTest < ApplicationSystemTestCase
       assert_selector "head link[rel='icon'][href='/favicon.svg?v=h26']", visible: :all
       [320, 360, 390, 400, 430, 600, 768, 1440].each do |width|
         page.current_window.resize_to(width, 793)
-        click_button "Search messages"
-        assert_field "Search messages", visible: true
+        # The icon-only trigger's accessible name is not its title or
+        # visible text. Capybara's default button locator need not use aria-label.
+        # Keep the actual pointer click and require the visible enabled control.
+        trigger = find(".sd-header-actions button.sd-command-trigger[aria-label='Search messages']:not([disabled])", visible: true)
+        puts "QA_HEADER_SEARCH #{room.kind} requested=#{width} viewport=#{page.evaluate_script('innerWidth')}"
+        trigger.click
+        assert_selector "#message-search-panel:not([hidden])", visible: true
+        assert_selector "#message-search-panel input[type='search'][aria-label='Search messages']", visible: true
         geometry = page.evaluate_script(<<~JS)
           (() => {
             const header = document.querySelector(".sd-conversation-header")
