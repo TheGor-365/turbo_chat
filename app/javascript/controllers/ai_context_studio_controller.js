@@ -899,10 +899,13 @@ export default class extends Controller {
 
   showSaved() {
     this.openSaved()
+    // This jump exposes an immediately actionable accordion control.
+    // Do not move that pointer target after the shortcut has returned.
+    // The existing disclosure transition remains independent of navigation.
     this.savedToggleTarget.scrollIntoView({
-      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?
-        "auto" : "smooth", block: "center"
+      behavior: "instant", block: "center", inline: "nearest"
     })
+    this.savedToggleTarget.focus({preventScroll: true})
   }
 
   toggleSaved() {

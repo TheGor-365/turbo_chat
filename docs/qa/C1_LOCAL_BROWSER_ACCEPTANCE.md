@@ -1,6 +1,10 @@
 # C1 — local no-spend browser acceptance (current candidate)
 
-## Latest checkpoint — F2.5a scoped acceptance CLOSED / F2.5b1 roster candidate
+## Latest checkpoint — F2.5b1 Saved Library correction / exact CI ACTIVE
+
+See CURRENT and LIVE_STATUS. Exact 8adb48e3 Full Chrome PASS including roster; Focused Chrome recurrent Saved Library close failure. Correction candidate in current branch; no activation until corrected exact 6/6. Runtime c4350e0b remains accepted. After guarded activation, scope owner checks to roster and Saved Library opening/closing/reopening and focus, no new text/Save/Apply/Send/provider needed. F2.5a CLOSED; no repeat. F2.5b2 next.
+
+## Historical checkpoint — F2.5a scoped acceptance CLOSED / F2.5b1 roster candidate (superseded)
 
 See CURRENT and LIVE_STATUS. Owner 9/9 PASS on exact c4350e0b; activation and scoped Room/Status visuals CLOSED, do not repeat. ACTIVE F2.5b1 roster exact CI then guarded activation and changed roster visual only; F2.5b2 header/switcher next. No Send/provider/production. Full matrix remains separate.
 

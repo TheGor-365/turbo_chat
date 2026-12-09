@@ -720,7 +720,29 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-ai-context-studio__saved[data-open='true']"
     # Contents are expanded but may be below the modal scroll viewport.
     assert_selector ".sd-ai-context-saved__entry", count: 2, visible: :all
+    assert_equal true, page.evaluate_script(<<~JS)
+      document.activeElement === document.querySelector(
+        "#sd-ai-context-saved-library [data-ai-context-studio-target='savedToggle']")
+    JS
+    # Capture the actual pointer target, not a synthetic DOM click. A lost
+    # click during scroll must fail with useful hit geometry.
+    page.execute_script(<<~JS)
+      window.__savedLibraryCloseHit = null
+      document.addEventListener("click", event => {
+        const toggle = document.querySelector(
+          "#sd-ai-context-saved-library [data-ai-context-studio-target='savedToggle']")
+        const r = toggle.getBoundingClientRect()
+        window.__savedLibraryCloseHit = {
+          hit: toggle.contains(event.target), target: event.target.tagName,
+          x: event.clientX, y: event.clientY,
+          rect: {left:r.left, top:r.top, right:r.right, bottom:r.bottom},
+          open: document.getElementById("sd-ai-context-saved-library").dataset.open
+        }
+      }, {capture:true, once:true})
+    JS
     find("#sd-ai-context-saved-library [data-ai-context-studio-target='savedToggle']").click
+    close_hit = page.evaluate_script("window.__savedLibraryCloseHit")
+    assert close_hit && close_hit.fetch("hit"), close_hit.inspect
     assert_selector "#sd-ai-context-saved-library[hidden]", visible: :hidden
     assert_equal 0, page.evaluate_script("document.getElementById('sd-ai-context-saved-library').getClientRects().length")
     assert_selector ".sd-ai-context-studio__library-shortcut[data-count='2'][aria-expanded='false']"
