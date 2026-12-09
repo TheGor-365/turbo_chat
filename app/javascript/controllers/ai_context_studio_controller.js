@@ -902,9 +902,16 @@ export default class extends Controller {
     // This jump exposes an immediately actionable accordion control.
     // Do not move that pointer target after the shortcut has returned.
     // The existing disclosure transition remains independent of navigation.
-    this.savedToggleTarget.scrollIntoView({
-      behavior: "instant", block: "center", inline: "nearest"
-    })
+    const body = this.savedToggleTarget.closest(".sd-ai-context-studio__body")
+    if (body) {
+      const target = this.savedToggleTarget.getBoundingClientRect()
+      const viewport = body.getBoundingClientRect()
+      body.scrollTo({
+        top: body.scrollTop + target.top - viewport.top -
+          (body.clientHeight - target.height) / 2,
+        behavior: "instant"
+      })
+    }
     this.savedToggleTarget.focus({preventScroll: true})
   }
 

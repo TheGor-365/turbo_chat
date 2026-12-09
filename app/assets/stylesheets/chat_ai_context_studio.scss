@@ -436,7 +436,13 @@
   background:color-mix(in srgb,var(--sd-ai) 8%,transparent);
 }
 .sd-app .sd-ai-context-studio__saved {
-  gap:0;padding:0;overflow:hidden;
+  gap:0;padding:0;overflow:hidden;min-width:0;
+  grid-template-columns:minmax(0,1fr);
+}
+.sd-app #sd-ai-context-saved-library,
+.sd-app #sd-ai-context-saved-library .sd-ai-context-studio__reveal,
+.sd-app #sd-ai-context-saved-library .sd-ai-context-studio__reveal-inner {
+  min-width:0;max-width:100%;
 }
 .sd-app .sd-ai-context-studio__accordion-toggle {
   display:flex;align-items:center;justify-content:space-between;
@@ -477,31 +483,32 @@
   padding-bottom:17px;
 }
 .sd-app .sd-ai-context-saved__items {
-  flex-direction:column;gap:7px;
+  flex-direction:column;flex-wrap:nowrap;gap:7px;min-width:0;
 }
 .sd-app .sd-ai-context-saved__entry {
-  display:grid;gap:0;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:0;min-width:0;max-width:100%;
   background:var(--sd-surface);border-radius:11px;
   border:1px solid var(--sd-stroke-subtle,var(--sd-border));
   overflow:hidden;
 }
 .sd-app .sd-ai-context-saved__header {
   display:flex;align-items:center;gap:9px;text-align:start;
-  width:100%;border:0;padding:11px 12px;min-height:44px;
+  width:100%;min-width:0;box-sizing:border-box;border:0;padding:11px 12px;min-height:44px;
   background:transparent;color:var(--sd-text);
 }
 .sd-app .sd-ai-context-saved__header:hover {background:var(--sd-surface-hover);}
 .sd-app .sd-ai-context-saved__header .sd-icon {flex:0 0 16px;color:var(--sd-ai);}
 .sd-app .sd-ai-context-saved__title {
-  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  flex:1 1 0;min-width:0;white-space:normal;overflow-wrap:anywhere;
   font-size:12px;
 }
 .sd-app .sd-ai-context-saved__count {
-  flex:0 0 auto;font-size:11px;color:var(--sd-text-secondary);
+  flex:0 1 auto;min-width:0;max-width:38%;white-space:normal;overflow-wrap:anywhere;
+  font-size:11px;color:var(--sd-text-secondary);
   font-variant-numeric:tabular-nums;
 }
 .sd-app .sd-ai-context-saved__header::after {
-  content:"⌄";color:var(--sd-muted);font-size:17px;
+  content:"⌄";flex:none;color:var(--sd-muted);font-size:17px;
   transition:transform 230ms ease;
 }
 .sd-app .sd-ai-context-saved__entry[data-open="true"] .sd-ai-context-saved__header::after {
@@ -673,7 +680,9 @@
   transition:background-color var(--sd-duration-fast) ease;
 }
 .sd-app .sd-ai-knowledge__disclosure strong {flex:1;min-width:0;}
-.sd-app .sd-ai-knowledge__disclosure:not(:disabled):hover {background:var(--sd-surface-hover);}
+/* A disclosure is not a selected card. Keep the heading quiet even
+   after touch/pointer activation; the chevron and aria-expanded convey state. */
+.sd-app .sd-ai-knowledge__disclosure:is(:hover,:active,[aria-expanded="true"]) {background:transparent;}
 .sd-app .sd-ai-knowledge__disclosure:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
 .sd-app .sd-ai-knowledge__disclosure > .sd-icon {flex:none;color:var(--sd-ai);transition:transform var(--sd-duration-base) var(--sd-ease-standard);}
 .sd-app .sd-ai-knowledge__disclosure[aria-expanded="true"] > .sd-icon {transform:rotate(180deg);}

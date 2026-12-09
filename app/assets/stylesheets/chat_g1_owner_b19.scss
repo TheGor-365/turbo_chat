@@ -507,7 +507,7 @@
 /* F2.5b1: one aligned roster, the existing membership controller owns state.
    Subgrid shares the same columns even when the owner row has no Remove. */
 .sd-app #private-group-details .sd-private-group-members {
-  display:grid;grid-template-columns:28px minmax(0,1fr) max-content minmax(44px,max-content);
+  display:grid;grid-template-columns:28px minmax(0,1fr) max-content 44px;
   gap:8px;min-width:0;
   padding:4px;overflow-x:hidden;scrollbar-width:thin;
   scrollbar-color:var(--sd-scroll-thumb) transparent;
@@ -538,12 +538,13 @@
   grid-column:3;text-align:center;
 }
 .sd-app #private-group-details .sd-private-group-members > li > form {
-  grid-column:4;max-width:96px;min-width:44px;margin:0;
+  grid-column:4;width:44px;min-width:44px;margin:0;
 }
 .sd-app #private-group-details .sd-private-group-remove {
-  width:100%;min-width:44px;min-height:44px;
-  font-size:12px;font-weight:500;white-space:normal;overflow-wrap:anywhere;
+  display:grid;place-items:center;width:44px;min-width:44px;min-height:44px;
+  padding:0;color:var(--sd-danger);
 }
+.sd-app #private-group-details .sd-private-group-remove .sd-icon {color:inherit;}
 .sd-app #private-group-details .sd-private-group-remove:focus-visible {
   outline-offset:-2px;
 }

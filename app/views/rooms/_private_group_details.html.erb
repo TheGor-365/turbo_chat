@@ -49,11 +49,13 @@
           <span class="sd-private-group-member-name"><%= membership.user.chat_label %><% if membership.user_id == room.owner_id %> <small class="sd-private-group-member-role">· <%= t("ui.group_popover.owner") %></small><% end %></span>
           <%= render "rooms/ai_member_indicator", user_id: membership.user_id %>
           <% if room.owned_by?(current_user) && membership.user_id != room.owner_id %>
-            <%= button_to t("ui.group_popover.remove"), remove_member_private_group_path(room, user_id: membership.user_id),
+            <%= button_to remove_member_private_group_path(room, user_id: membership.user_id),
               method: :delete, class: "btn btn-sm sd-private-group-remove",
               form: { data: { turbo: false } },
               title: t("ui.group_popover.remove_title", name: membership.user.chat_label),
-               aria: { label: t("ui.group_popover.remove_room", name: membership.user.chat_label, room: room.name) } %>
+              aria: { label: t("ui.group_popover.remove_room", name: membership.user.chat_label, room: room.name) } do %>
+              <%= sd_icon("trash", size: 20) %>
+            <% end %>
           <% end %>
         </li>
       <% end %>

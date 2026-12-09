@@ -219,7 +219,15 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
               return getComputedStyle(el).color===expected
             })
             const remove = list.querySelector(".sd-private-group-remove")
-            return {aligned:aligned(".sd-private-group-member-avatar") &&
+            const danger = document.createElement("span")
+            danger.style.color = "var(--sd-danger)"
+            remove.parentElement.append(danger)
+            const dangerColor = getComputedStyle(danger).color
+            danger.remove()
+            const glyph = remove.querySelector("svg.sd-icon")
+            return {iconOnly: Boolean(glyph && !remove.textContent.trim() &&
+                remove.getAttribute("aria-label") && getComputedStyle(glyph).color===dangerColor),
+              aligned:aligned(".sd-private-group-member-avatar") &&
                 aligned(".sd-private-group-member-name") && aligned(".sd-room-ai-member-indicator"),
               semantic:colors.length===2 && colors.every(Boolean),
               touch:rect(remove).height>=43.5 && rect(remove).width>=43.5,
@@ -227,7 +235,7 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
                 document.documentElement.scrollWidth<=innerWidth+1}
           })()
         JS
-        %w[aligned semantic touch contained].each do |key|
+        %w[iconOnly aligned semantic touch contained].each do |key|
           assert geometry.fetch(key), "#{width}px roster #{key}: #{geometry.inspect}"
         end
       end

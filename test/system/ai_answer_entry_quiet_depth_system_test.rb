@@ -752,8 +752,43 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 0, AiUsageReservation.count
     assert_equal 2, @room.messages.count
 
-    # The saved library is reached from the board in a scrollable modal. Escape is
-    # a user-facing close path that works even when the header is out of view.
+    # The library must scroll only its body; the title/close and trailing
+    # card metadata must remain within the sheet at narrow widths.
+    original_size = page.current_window.size
+    begin
+      [320, 400].each do |width|
+        page.current_window.resize_to(width, 793)
+        assert_selector "#sd-ai-context-saved-library:not([hidden])[data-open='true']"
+        geometry = page.evaluate_script(<<~JS)
+          (() => {
+            const dialog = document.getElementById("sd-ai-context-studio")
+            const rect = el => el.getBoundingClientRect()
+            const bounds = rect(dialog)
+            const header = rect(dialog.querySelector(".sd-ai-context-studio__header"))
+            const close = rect(dialog.querySelector(".sd-ai-context-studio__close"))
+            const library = document.getElementById("sd-ai-context-saved-library")
+            const cards = [...library.querySelectorAll(".sd-ai-context-saved__entry")]
+            return {pinned: dialog.scrollTop===0 && header.top>=bounds.top &&
+                close.top>=header.top && close.bottom<=header.bottom+1 &&
+                close.right<=bounds.right,
+              contained: cards.length===2 && cards.every(card => {
+                const r=rect(card), count=rect(card.querySelector(".sd-ai-context-saved__count"))
+                const title=card.querySelector(".sd-ai-context-saved__title")
+                return r.right<=rect(library).right+1 &&
+                  count.right<=r.right+1 && title.scrollWidth<=title.clientWidth+1 &&
+                  card.scrollWidth<=card.clientWidth+1
+              })}
+          })()
+        JS
+        %w[pinned contained].each do |key|
+          assert geometry.fetch(key), "#{width}px saved library #{key}: #{geometry.inspect}"
+        end
+      end
+    ensure
+      page.current_window.resize_to(*original_size)
+    end
+
+    # Escape remains a user-facing close path.
     page.send_keys(:escape)
     assert_no_selector "#sd-ai-context-studio[open]", visible: :all
     visit room_path(@room, ui_locale: :en)
@@ -1650,7 +1685,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_no_selector "#{row} [data-select-knowledge]"
         assert_button "Apply Answer knowledge", disabled: true
         find("#{row} .sd-ai-knowledge__disclosure").click
-        assert_selector "#{row} .sd-ai-knowledge__disclosure[aria-expanded='true']"
+        assert_selector "#{row} .sd-ai-knowledge__disclosure[aria-expanded='true']" do |node|
+          page.evaluate_script("getComputedStyle(arguments[0]).backgroundColor === 'rgba(0, 0, 0, 0)'", node.native)
+        end
         assert_selector "#{row} .sd-ai-context-studio__reveal[aria-hidden='false']:not([inert])"
         assert_equal original, page.evaluate_script("document.querySelector(#{("#{row} .sd-ai-context-studio__reveal-inner p").to_json}).textContent")
         assert_selector "#{other} .sd-ai-knowledge__disclosure[aria-expanded='false']"
