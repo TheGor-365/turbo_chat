@@ -16,11 +16,24 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     @store = AiWorkspace::DialoguePolicyStore.new
   end
 
+  def dialogue_script
+    {"version" => 1, "entry" => "reproduction", "facts" => ["staging_reproduced"],
+      "steps" => [
+        {"id" => "reproduction", "kind" => "ask", "fact" => "staging_reproduced",
+          "question" => "Does a zero-quantity POST /orders reproduce HTTP 422 in staging? No production change or price is approved.",
+          "next" => "decision"},
+        {"id" => "decision", "kind" => "branch", "fact" => "staging_reproduced",
+          "if_true" => "goal", "if_false" => "handoff"},
+        {"id" => "goal", "kind" => "complete", "requires" => {"staging_reproduced" => true}},
+        {"id" => "handoff", "kind" => "handoff", "reason" => "missing_required_fact"}
+      ]}
+  end
+
   def publish(**changes)
     @store.publish!(**{actor: @owner, room: @room, expected_revision: 0,
       mode: "suggest", confirmed: true, allowed_peer_ids: [@peer.id],
       max_spend_ticks: 1_000_000_000, max_turns: 2,
-      max_duration_seconds: 300, goal_revision: 1, channel: "chat",
+      max_duration_seconds: 300, goal_revision: 1, channel: "chat", script: dialogue_script,
       schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
         windows: (1..7).map { |day| [day, 0, 1440] })}.merge(changes))
   end
@@ -261,6 +274,50 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
       assert_equal :dry_run_candidate, check(message).status
     end
+  end
+
+  test "script is bound to the exact persisted policy revision and preview has no side effects" do
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { publish(script: nil) }
+    policy = publish
+    consent
+    message = inbound
+    script = policy.configuration.script
+    preview = ->(facts, **changes) do
+      @store.simulate_script(**{actor: @owner, room: @room, source_message_id: message.id,
+        expected_revision: 1, expected_script_sha256: script.sha256, facts: facts}.merge(changes))
+    end
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :ask, preview.call({}).status
+      assert_equal :goal_met, preview.call({"staging_reproduced" => true}).status
+      assert_equal :handoff, preview.call({"staging_reproduced" => false}).status
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        preview.call({}, expected_script_sha256: "0" * 64)
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call({}, actor: @peer) }
+      assert_equal script.sha256, @store.read(actor: @owner, room: @room).configuration.script.sha256
+      changed = dialogue_script
+      changed["steps"].first["question"] = "Does the redacted staging reproduction still return HTTP 422 for zero quantity? Do not confirm a price."
+      next_policy = publish(expected_revision: 1, script: changed)
+      assert_not_equal script.sha256, next_policy.configuration.script.sha256
+      assert_equal :stale_policy, check(message).reason
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call({}) }
+    end
+    assert_equal :automation_consent_required, check(inbound, revision: 2).reason
+  end
+
+  test "legacy configuration with no script remains readable but cannot preview or receive a new grant" do
+    publish
+    consent
+    message = inbound
+    record = AiDialoguePolicyRevision.last
+    old = record.configuration.except("script", "script_sha256")
+    AiDialoguePolicyRevision.where(id: record.id).update_all(configuration: old)
+    assert_nil @store.read(actor: @owner, room: @room).configuration.script
+    assert_equal :script_required, check(message).reason
+    assert_raises(AiWorkspace::Errors::ConsentRequired) do
+      consent(expected_event_id: AiDialogueConsentEvent.last.id)
+    end
+    assert_equal "off", publish(expected_revision: 1, mode: "off", script: nil).mode
   end
 
   test "public scope and unrelated peer selection are rejected" do
