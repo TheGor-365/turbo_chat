@@ -961,7 +961,7 @@ export default class extends Controller {
       if (!response.ok) throw new Error("Context not available")
       const data = await response.json()
       if (version !== this.consentReadVersion || this.consentUpdating) return
-      this.applySmartReplyStatus(data)
+      this.applySmartReplyStatus(data, {origin: "consent-status"})
       if (this.contextReady) this.restoreSavedBrief()
     } catch (_) {
       if (version !== this.consentReadVersion || this.consentUpdating) return
@@ -977,7 +977,7 @@ export default class extends Controller {
     }
   }
 
-  applySmartReplyStatus(data) {
+  applySmartReplyStatus(data, {origin} = {}) {
     this.lastConsentStatus = data
     const previouslyReady = this.contextReady
     this.contextStatusError = false
@@ -1030,7 +1030,8 @@ export default class extends Controller {
     if (signature !== this.lastEmittedConsentSignature) {
       this.lastEmittedConsentSignature = signature
       this.element.dispatchEvent(new CustomEvent("ai-room-context:updated", {
-        bubbles: true, detail: {ready: this.contextReady, granted: this.contextGranted}
+        bubbles: true, detail: {ready: this.contextReady, granted: this.contextGranted,
+          ...(origin ? {origin} : {})}
       }))
     }
     if (previouslyReady !== this.contextReady) {

@@ -1724,8 +1724,18 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     open_context_via_workspace
     open_message_selection
     assert_selector ".sd-ai-context-message__switch", count: 1, wait: 10
+    assert_selector ".sd-ai-member-chip.is-on", text: @bob.chat_label, visible: :all, wait: 10
     page.execute_script(<<~JS)
       const studio = document.querySelector("[data-ai-context-studio-summary-url-value]")
+      // Controlled race only: leave the real Cable/poll regression separate.
+      // Hold the periodic read until the explicit post-revoke reopen below,
+      // then use the actual canonical GET/consent-signature producer.
+      const draft = window.Stimulus.getControllerForElementAndIdentifier(studio, "ai-draft")
+      clearInterval(draft.consentTimer)
+      document.addEventListener("ai-room-context:updated", event => {
+        if (event.detail?.origin === "consent-status")
+          document.documentElement.dataset.qaA4ConsentStatus = "true"
+      })
       const target = new URL(studio.dataset.aiContextStudioSummaryUrlValue, location.origin).href
       const nativeFetch = window.fetch.bind(window)
       let capture = true
@@ -1764,6 +1774,16 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
       assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
       click_button "History blocks"
+      within ".sd-ai-context-summary" do
+        assert_text "No eligible messages.", wait: 10
+        assert_no_selector "article", visible: :all
+      end
+      page.execute_script(<<~JS)
+        const root = document.querySelector("[data-ai-context-studio-summary-url-value]")
+        void window.Stimulus.getControllerForElementAndIdentifier(root, "ai-draft").loadSmartReplyStatus()
+      JS
+      assert_selector "html[data-qa-a4-consent-status='true']", visible: :all, wait: 10
+      assert_selector ".sd-ai-context-summary[data-open='true']"
       within ".sd-ai-context-summary" do
         assert_text "No eligible messages.", wait: 10
         assert_no_selector "article", visible: :all
@@ -2484,10 +2504,34 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
           # consent refresh to finish. Keep the concurrent-refresh contract.
           page.execute_script(<<~JS)
             window.__a4AnswerClickCount = 0
+            const root = document.querySelector("[data-ai-answer-entry-goal-url-value]")
+            const goal = new URL(root.dataset.aiAnswerEntryGoalUrlValue, location.origin).href
+            const priorFetch = window.fetch.bind(window)
+            let armed = false
             document.querySelector(".composer-controls .sd-ai-answer-entry")
-              .addEventListener("click", () => window.__a4AnswerClickCount++)
+              .addEventListener("click", () => { window.__a4AnswerClickCount++; armed = true }, {capture: true, once: true})
+            window.fetch = async (url, options) => {
+              if (!armed || new URL(url, location.origin).href !== goal ||
+                  (options?.method && options.method !== "GET")) return priorFetch(url, options)
+              armed = false
+              const response = await priorFetch(url, options)
+              return new Promise(resolve => {
+                window.__a4ReleaseClickGate = () => resolve(response)
+                document.documentElement.dataset.qaA4ClickGateHeld = response.ok ? "true" : "failed"
+              })
+            }
           JS
           find(trigger).click
+          assert_selector "html[data-qa-a4-click-gate-held='true']", visible: :all, wait: 10
+          # Force the observed overlap using the already committed real
+          # revoke. The newer metadata read must win; the old click is
+          # allowed only to display the blocking gate, never to spend.
+          page.execute_script(<<~JS)
+            document.dispatchEvent(new CustomEvent("ai-room-context:updated",
+              {detail: {origin: "consent-status"}}))
+          JS
+          assert_selector ".sd-ai-answer-status[data-state='consent']", visible: :all, wait: 10
+          page.execute_script("window.__a4ReleaseClickGate()")
           begin
             assert_selector ".sd-ai-answer-readiness[data-state='consent']:not([hidden])", wait: 10
           rescue Minitest::Assertion

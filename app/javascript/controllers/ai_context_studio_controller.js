@@ -41,6 +41,7 @@ export default class extends Controller {
     this.summaryResult = null
     this.summaryLoading = false
     this.summaryQuery = ""
+    this.summaryReopenAfterRealtime = false
     this.instructionSerial = 0
     this.instructionSnapshot = null
     this.instructionBusy = false
@@ -68,7 +69,16 @@ export default class extends Controller {
       this.appliedBeautify = null
       this.resetInstruction()
       if (!this.hasDialogTarget || !this.dialogTarget.open) return
-      // Clear possibly revoked excerpts before requesting a fresh server snapshot.
+      // An account signal closes the old review immediately. If the user
+      // explicitly reopens before the consent metadata read reports its
+      // changed signature, keep that new open intent, NOT its old receipt
+      // or text. Re-read page one with the current server permissions.
+      const origin = event.detail?.origin
+      const wasOpen = this.summarySectionTarget.dataset.open === "true"
+      const preserveReopen = origin === "consent-status" &&
+        this.summaryReopenAfterRealtime && wasOpen
+      this.summaryReopenAfterRealtime = origin === "realtime" &&
+        (wasOpen || this.summaryReopenAfterRealtime)
       this.resetSummary()
       this.snapshot = null
       this.items = []
@@ -79,11 +89,13 @@ export default class extends Controller {
         this.statusTarget.textContent = this.copyValue.unavailable
       } else {
         this.loadPage(1)
+        if (preserveReopen && navigator.onLine !== false) this.openSummary()
       }
     }
     document.addEventListener("ai-room-context:updated", this.onContextChanged)
     window.addEventListener("resize", this.onResize)
     this.onSummaryCache = () => {
+      this.summaryReopenAfterRealtime = false
       this.clearLocalSaveNotice()
       this.setConversationOpen(false)
       this.setSavedOpen(false)
@@ -228,12 +240,14 @@ export default class extends Controller {
   }
 
   close() {
+    this.summaryReopenAfterRealtime = false
     this.resetInstruction()
     this.resetSummary()
     if (this.dialogTarget.open) this.dialogTarget.close()
   }
 
   closed() {
+    this.summaryReopenAfterRealtime = false
     this.clearLocalSaveNotice()
     clearApplyFeedback(this.applyTarget)
     this.setConversationOpen(false)
@@ -558,9 +572,15 @@ export default class extends Controller {
 
   toggleSummary() {
     if (this.summarySectionTarget.dataset.open === "true") {
+      this.summaryReopenAfterRealtime = false
       this.resetSummary()
       return
     }
+    this.openSummary()
+  }
+
+  openSummary() {
+    if (!this.dialogTarget.open) return
     this.summarySectionTarget.dataset.open = "true"
     this.summaryToggleTarget.setAttribute("aria-expanded", "true")
     this.summaryPanelTarget.inert = false

@@ -29,6 +29,7 @@ export default class extends Controller {
     this.visibleAnswerPlan = null
     this.visibilityRestore = null
     this.openingAnswer = false
+    this.contextRefresh = null
     this.pending = false
     this.goal = null
     this.access = null
@@ -77,7 +78,7 @@ export default class extends Controller {
         this.resultTextTarget.textContent = ""
         this.resultTarget.hidden = true
       }
-      this.refresh()
+      this.contextRefresh = this.refresh()
     }
     document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
     this.boundKnowledgeVisibility = () => {
@@ -327,7 +328,15 @@ export default class extends Controller {
       return
     }
     // Read the current goal and grants on EVERY user click, not only on mount.
+    const clickEpoch = this.epoch + 1
     await this.refresh({preserveReview: true})
+    const superseded = clickEpoch !== this.epoch
+    if (superseded) {
+      // A concurrent invalidation can supersede the click's metadata read.
+      // Await the latest read solely to explain a blocking gate. A superseded
+      // intent can never open a new review, spend confirmation or generation.
+      await this.contextRefresh
+    }
     if (!this.element.isConnected || !this.goal || !this.access ||
         this.editor().value.trim() || this.element.dataset.personalAiEnabled !== "true") return
     if (!this.goal.configured) {
@@ -343,6 +352,7 @@ export default class extends Controller {
       this.showReadiness("provider", this.text("modelOff"))
       return
     }
+    if (superseded) return
     this.hideReadiness()
     if (!this.currentAnswerReview()) {
       // Never dispatch from the same click that creates a review.
