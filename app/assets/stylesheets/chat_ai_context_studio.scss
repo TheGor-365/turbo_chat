@@ -945,3 +945,21 @@
     flex:1 1 0;min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
   }
 }
+
+/* F2.5c2 — local saved-set disclosure actions share the existing icon
+   vocabulary and one equal, keyboard-reachable action rail. */
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions {
+  display:grid;grid-template-columns:repeat(2,minmax(var(--sd-hit,44px),1fr));
+  gap:var(--sd-space-2);min-width:0;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions > button {
+  min-width:0;min-height:var(--sd-hit,44px);gap:var(--sd-space-1);
+  padding:var(--sd-space-2);white-space:normal;overflow-wrap:anywhere;
+  border-radius:var(--sd-radius-control);font-size:12px;font-weight:500;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__delete {
+  color:var(--sd-danger);
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions .sd-icon {
+  flex:none;width:20px;height:20px;
+}

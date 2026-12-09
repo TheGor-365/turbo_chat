@@ -262,41 +262,38 @@ export default class extends Controller {
 
   preset(event) {
     const name = event.currentTarget.dataset.preset
-    const cfg = this.editConfig()
-    const selectedBefore = this.items.filter(row => this.selected(row, cfg)).map(row => row.id)
-    cfg.excluded = []
-    cfg.included = []
-    cfg.authorId = null
+    // Resolve a requested preset without mutating the current draft or
+    // creating an inherited-scope override until the request is valid.
+    const next = this.defaultConfig()
     if (name === "last") {
-      const incoming = this.snapshot?.latest_incoming_id ?
-        {id: this.snapshot.latest_incoming_id} : this.items.find(row => row.incoming)
-      if (!incoming) {
+      const id = this.snapshot?.latest_incoming_id ||
+        (this.snapshot && this.items.find(row => row.incoming)?.id)
+      if (!Number.isSafeInteger(id) || id <= 0) {
         this.noticeTarget.textContent = this.copyValue.noIncoming
         return
       }
-      cfg.kind = "last"
-      cfg.included = [incoming.id]
+      next.kind = "last"
+      next.included = [id]
     } else if (name === "author") {
-      const chosen = Number(this.presetAuthorTarget.value) ||
-        Number(this.authorTarget.value) ||
-        this.snapshot?.participants?.find(person => !person.own)?.id ||
-        this.snapshot?.participants?.[0]?.id
+      const people = this.snapshot?.participants || []
+      const chosen = [Number(this.presetAuthorTarget.value),
+        Number(this.authorTarget.value), people.find(person => !person.own)?.id,
+        people[0]?.id].find(id => people.some(person => person.id === id))
       if (!chosen) {
         this.noticeTarget.textContent = this.copyValue.chooseAuthor
         return
       }
-      cfg.kind = "author"
-      cfg.authorId = chosen
-      this.presetAuthorTarget.value = String(chosen)
-      this.presetAuthorTarget.dispatchEvent(new Event("ui-select:sync"))
-    } else if (name === "all") {
-      cfg.kind = "all"
+      next.kind = "author"
+      next.authorId = chosen
     } else if (name === "custom") {
       // Starting manual mode retains the visible selection instead of
       // unexpectedly clearing every switch. Later pages remain opt-in.
-      cfg.kind = "custom"
-      cfg.included = selectedBefore
+      next.kind = "custom"
+      next.included = this.items.filter(row => this.selected(row)).map(row => row.id)
+    } else if (name !== "all") {
+      return
     }
+    Object.assign(this.editConfig(), next)
     this.persistLocal()
     this.render()
   }
@@ -1125,12 +1122,18 @@ export default class extends Controller {
     this.persistLocal()
     this.render()
     this.noticeTarget.textContent = this.copyValue.loaded
+    if (this.savedToggleTarget.getClientRects().length) {
+      this.savedToggleTarget.focus({preventScroll: true})
+    }
   }
 
   deleteSet(row) {
     this.namedSets = this.namedSets.filter(entry => entry !== row)
     this.persistLocal()
     this.renderSaved()
+    if (this.savedToggleTarget.getClientRects().length) {
+      this.savedToggleTarget.focus({preventScroll: true})
+    }
   }
 
   renderSaved() {
@@ -1160,12 +1163,14 @@ export default class extends Controller {
       const indicator = this.el("small", "sd-ai-context-saved__count",
         String(count) + " · " + this.scopeLabel(mode))
       header.append(title, indicator)
+      const reveal = this.el("div", "sd-ai-context-studio__reveal")
+      reveal.inert = true
       header.addEventListener("click", () => {
         const opened = item.dataset.open !== "true"
         item.dataset.open = String(opened)
         header.setAttribute("aria-expanded", String(opened))
+        reveal.inert = !opened
       })
-      const reveal = this.el("div", "sd-ai-context-studio__reveal")
       const inner = this.el("div", "sd-ai-context-studio__reveal-inner")
       const sameInventory = Boolean(this.snapshot &&
         row.snapshot_fingerprint === this.snapshot.snapshot_fingerprint)
@@ -1189,6 +1194,12 @@ export default class extends Controller {
         this.copyValue.deleteSaved)
       remove.type = "button"
       remove.addEventListener("click", () => this.deleteSet(row))
+      // Reuse the first-party, server-rendered icon templates. No HTML
+      // from localStorage or message content enters these buttons.
+      for (const [button, name] of [[load, "select"], [remove, "delete"]]) {
+        const template = this.dialogTarget.querySelector(`template[data-knowledge-icon="${name}"]`)
+        if (template?.content) button.prepend(template.content.cloneNode(true))
+      }
       actions.append(load, remove)
       inner.append(actions)
       reveal.append(inner)

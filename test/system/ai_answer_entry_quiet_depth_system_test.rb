@@ -639,6 +639,51 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_equal 2, @room.messages.count
   end
 
+  test "Refused last-incoming preset retains explicit local selection and inherited scope" do
+    # Synthetic own-only conversation: the requested incoming preset is
+    # unavailable, but a previously selected own source remains a valid draft.
+    @room.messages.first.destroy!
+    own = @room.messages.create!(user: @alice,
+      body: "I can review Rails signup validation in staging. Production access and price remain unapproved.")
+    save_instruction
+    grant_all
+    open_room
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      open_context_via_workspace
+      open_message_selection
+      assert_selector ".sd-ai-context-message__switch[data-id='#{own.id}']", wait: 10
+      find(".sd-ai-context-studio__scope[data-scope='shared']").click
+      find(".sd-ai-context-message__solo[data-id='#{own.id}']").click
+      assert_selector ".sd-ai-context-message__switch[data-id='#{own.id}'][aria-checked='true']"
+      find(".sd-ai-context-studio__scope[data-scope='answer']").click
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][data-custom='false']"
+      before = page.evaluate_script(<<~JS)
+        localStorage.getItem(Object.keys(localStorage).find(key => key.includes("context-studio:v1:")))
+      JS
+      assert before.present?
+      find(".sd-ai-context-studio__preset[data-preset='last']").click
+      assert_selector "[data-ai-context-studio-target='notice']",
+        text: I18n.t("ui.ai_context_studio.noIncoming", locale: :en)
+      # Re-render instead of trusting the unchanged DOM from the refused click.
+      find(".sd-ai-context-studio__scope[data-scope='shared']").click
+      find(".sd-ai-context-studio__scope[data-scope='answer']").click
+      assert_selector ".sd-ai-context-studio__scope[data-scope='answer'][data-custom='false']"
+      assert_selector ".sd-ai-context-message__switch[data-id='#{own.id}'][aria-checked='true']"
+      assert_equal before, page.evaluate_script(<<~JS)
+        localStorage.getItem(Object.keys(localStorage).find(key => key.includes("context-studio:v1:")))
+      JS
+      find(".sd-ai-context-studio__scope[data-scope='shared']").click
+      find(".sd-ai-context-studio__preset[data-preset='last']").click
+      assert_selector "[data-ai-context-studio-target='notice']",
+        text: I18n.t("ui.ai_context_studio.noIncoming", locale: :en)
+      find(".sd-ai-context-studio__scope[data-scope='answer']").click
+      find(".sd-ai-context-studio__scope[data-scope='shared']").click
+      assert_selector ".sd-ai-context-message__switch[data-id='#{own.id}'][aria-checked='true']"
+      assert_field "chat-text", with: ""
+      find(".sd-ai-context-studio__close").click
+    end
+  end
+
   test "Context Studio refuses an empty incoming selection and all history resets safely" do
     save_instruction
     grant_all
@@ -839,6 +884,25 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     find(".sd-ai-context-studio__library-shortcut").click
     assert_selector "#sd-ai-context-saved-library:not([hidden])[data-open='true']"
     assert_selector ".sd-ai-context-saved__entry", count: 2, visible: :all
+    assert_selector ".sd-ai-context-saved__entry > .sd-ai-context-studio__reveal[inert]", count: 2, visible: :all
+    within all(".sd-ai-context-saved__entry", minimum: 2).first do
+      header = find(".sd-ai-context-saved__header")
+      header.click
+      assert_selector ".sd-ai-context-studio__reveal:not([inert])", visible: :all
+      assert_selector ".sd-ai-context-saved__actions button > svg.sd-icon", count: 2
+      actions = page.evaluate_script(<<~JS)
+        [...document.querySelectorAll(".sd-ai-context-saved__entry[data-open='true'] .sd-ai-context-saved__actions > button")].map(el => {
+          const r=el.getBoundingClientRect()
+          return {width:r.width,height:r.height,top:r.top}
+        })
+      JS
+      assert_equal 2, actions.length
+      assert_in_delta actions[0].fetch("top"), actions[1].fetch("top"), 1
+      assert_in_delta actions[0].fetch("width"), actions[1].fetch("width"), 1
+      actions.each { |action| assert_operator action.fetch("height"), :>=, 44 }
+      header.click
+      assert_selector ".sd-ai-context-studio__reveal[inert]", visible: :all
+    end
     assert_equal 0, AiUsageReservation.count
     assert_equal 2, @room.messages.count
 
