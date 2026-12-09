@@ -900,6 +900,7 @@
 .sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scopes,.sd-ai-context-studio__presets) {
   display:grid;align-items:stretch;gap:var(--sd-space-2);min-width:0;max-width:100%;
   overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
+  scroll-behavior:auto;scroll-padding-inline:var(--sd-space-1);
   padding:var(--sd-space-1);scrollbar-width:thin;
   scrollbar-color:var(--sd-scroll-thumb) transparent;
 }

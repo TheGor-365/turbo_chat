@@ -370,13 +370,15 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       first.click
       4.times { page.driver.browser.action.send_keys(:tab).perform }
       assert_equal "finalize", page.evaluate_script("document.activeElement.dataset.scope")
-      assert page.evaluate_script(<<~JS)
-        (() => {
-          const el = document.activeElement, rail = el.parentElement
-          const a=el.getBoundingClientRect(), b=rail.getBoundingClientRect()
-          return a.left >= b.left - 1 && a.right <= b.right + 1
-        })()
-      JS
+      assert_selector ".sd-ai-context-studio__scope[data-scope='finalize']:focus", wait: 5 do
+        page.evaluate_script(<<~JS)
+          (() => {
+            const el = document.activeElement, rail = el.parentElement
+            const a=el.getBoundingClientRect(), b=rail.getBoundingClientRect()
+            return a.left >= b.left - 1 && a.right <= b.right + 1
+          })()
+        JS
+      end
       page.driver.browser.action.send_keys(:enter).perform
       assert_selector ".sd-ai-context-studio__scope[data-scope='finalize'][aria-pressed='true']"
       assert_selector ".sd-ai-context-board__row[data-mode='finalize'] .sd-ai-context-board__state"
@@ -1052,7 +1054,11 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
                 }),
                 hidden:all.filter(b => b.hidden).every(b => getComputedStyle(b).display === "none"),
                 scroll:["auto","scroll"].includes(css.overflowX),
-                contained:rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
+                railBounds:[rail.getBoundingClientRect().left,rail.getBoundingClientRect().right],
+                rootBounds:[root.getBoundingClientRect().left,root.getBoundingClientRect().right],
+                scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth,
+                contained:rail.getBoundingClientRect().left >= root.getBoundingClientRect().left - 1 &&
+                  rail.getBoundingClientRect().right <= root.getBoundingClientRect().right + 1 &&
                   document.documentElement.scrollWidth <= window.innerWidth + 1
               }
             })
@@ -1925,8 +1931,11 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
               const buttons = [...rail.querySelectorAll(":scope > button")]
               const rects = buttons.map(b => b.getBoundingClientRect())
               const css = getComputedStyle(rail)
-              return { count:buttons.length,
-                row:css.display === "flex" && css.flexWrap === "nowrap" &&
+              const footer = rail.matches(".sd-ai-context-studio__footer-actions")
+              const layout = footer ? css.display === "grid" :
+                css.display === "flex" && css.flexWrap === "nowrap"
+              return { count:buttons.length, kind:rail.className,
+                row:layout &&
                   Math.max(...rects.map(r => r.top)) - Math.min(...rects.map(r => r.top)) < 2,
                 sizes:rects.every(r => r.width >= 43.5 && r.height >= 43.5),
                 captions:buttons.every(b => {

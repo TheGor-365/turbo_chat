@@ -692,6 +692,23 @@
   .sd-app .sd-g1-workspace-launch::after {background:CanvasText;border:1px solid Canvas;}
 }
 @media(max-width:620px) {
+  /* Keep intrinsic widths of three equal actions inside the existing
+     disclosure and scroll the action rail, not the history card/dialog. */
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history {
+    grid-template-columns:minmax(0,1fr);min-width:0;max-width:100%;
+  }
+  .sd-app #ai-room-settings :is(.sd-room-ai-instructions__history-entry,.sd-room-ai-instructions__history-tools,.sd-room-ai-instructions__history-rail) {
+    min-width:0;max-width:100%;box-sizing:border-box;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history-entry {
+    width:100%;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history-tools {
+    width:100%;flex-wrap:wrap;
+  }
+  .sd-app #ai-room-settings .sd-room-ai-instructions__history-rail {
+    flex:0 1 100%;width:100%;
+  }
   .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) {
     align-items:stretch;
   }

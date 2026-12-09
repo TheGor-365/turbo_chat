@@ -60,6 +60,25 @@ export default class extends Controller {
       this.close()
     }
     this.onResize = () => { if (this.hasDialogTarget && this.dialogTarget.open) this.positionPanel() }
+    // Native Tab may scroll only part of a grid tile into view. Reveal the
+    // actual focused choice inside its own rail without moving the dialog.
+    this.onChoiceFocus = event => {
+      const choice = event.target.closest?.(".sd-ai-context-studio__scope,.sd-ai-context-studio__preset")
+      const rail = choice?.closest(".sd-ai-context-studio__scopes,.sd-ai-context-studio__presets")
+      if (!rail || !this.dialogTarget.open) return
+      cancelAnimationFrame(this.choiceFocusFrame)
+      this.choiceFocusFrame = requestAnimationFrame(() => {
+        if (!this.dialogTarget.open || document.activeElement !== choice || !rail.isConnected) return
+        const bounds = rail.getBoundingClientRect()
+        const rect = choice.getBoundingClientRect()
+        const left = bounds.left + rail.clientLeft
+        const right = left + rail.clientWidth
+        const delta = rect.left < left ? rect.left - left :
+          rect.right > right ? rect.right - right : 0
+        if (delta) rail.scrollBy({left: delta, behavior: "instant"})
+      })
+    }
+    this.dialogTarget.addEventListener("focusin", this.onChoiceFocus)
     document.addEventListener("pointerdown", this.onOutsidePointer)
     document.addEventListener("keydown", this.onEscape)
     this.onContextChanged = event => {
@@ -112,6 +131,8 @@ export default class extends Controller {
   disconnect() {
     this.clearLocalSaveNotice()
     if (this.hasApplyTarget) clearApplyFeedback(this.applyTarget)
+    this.dialogTarget.removeEventListener("focusin", this.onChoiceFocus)
+    cancelAnimationFrame(this.choiceFocusFrame)
     document.removeEventListener("pointerdown", this.onOutsidePointer)
     document.removeEventListener("keydown", this.onEscape)
     document.removeEventListener("ai-room-context:updated", this.onContextChanged)
