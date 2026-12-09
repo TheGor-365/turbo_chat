@@ -79,11 +79,18 @@
 /* F2.5a — canonical Room defaults, no change to the shared snapshot controller.
    The existing top-layer ui-select menu remains outside the scrolling rail. */
 .sd-app #ai-room-settings .sd-shared-defaults-actions {
-  display:flex;flex-flow:row nowrap;align-items:stretch;gap:8px;width:100%;
+  display:grid;grid-template-rows:auto;grid-auto-flow:column;
+  grid-auto-columns:minmax(0,1fr);align-items:stretch;gap:8px;
+  width:100%;min-width:0;
+}
+.sd-app #ai-room-settings .sd-shared-defaults-actions > button[hidden] {
+  display:none!important;
 }
 .sd-app #ai-room-settings .sd-shared-defaults-actions > button:not([hidden]) {
-  display:flex;flex:1 1 0;min-width:44px;min-height:44px;
+  display:flex;box-sizing:border-box;width:100%;min-width:44px;min-height:44px;
+  margin:0;border:1px solid var(--sd-control-boundary);
   align-items:center;justify-content:center;gap:8px;text-align:center;
+  overflow-wrap:anywhere;
 }
 @media(max-width:620px) {
   .sd-app #ai-room-settings .sd-shared-defaults-grid {

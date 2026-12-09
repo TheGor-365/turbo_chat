@@ -230,8 +230,16 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
               const rect = el => el.getBoundingClientRect()
               const boxes = fields.map(rect), bounds = rect(rail)
               const triggers = fields.map(f => f.querySelector(".sd-ui-select__trigger"))
-              const buttons = [...root.querySelectorAll(".sd-shared-defaults-actions > button:not([hidden])")].map(rect)
-              const footer = rect(root.querySelector(".sd-shared-defaults-actions"))
+              const actionRail = root.querySelector(".sd-shared-defaults-actions")
+              const actionButtons = [...actionRail.querySelectorAll(":scope > button:not([hidden])")]
+              const buttons = actionButtons.map(rect)
+              const footer = rect(actionRail)
+              const describe = el => {
+                const r = rect(el), c = getComputedStyle(el)
+                return {left:r.left,right:r.right,top:r.top,width:r.width,height:r.height,
+                  display:c.display,boxSizing:c.boxSizing,borderLeft:c.borderLeftWidth,
+                  borderRight:c.borderRightWidth,marginLeft:c.marginLeft,marginRight:c.marginRight}
+              }
               const sameRow = xs => xs.every(x => Math.abs(x.top-xs[0].top)<2 && Math.abs(x.width-xs[0].width)<2)
               const reachable = triggers.every(el => {
                 el.scrollIntoView({block:"nearest",inline:"nearest"})
@@ -242,9 +250,12 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
               return {fields:boxes.length===4 && sameRow(boxes),
                 selectors:sameRow(triggers.map(rect)), reachable,
                 footer:buttons.length===2 && sameRow(buttons) &&
-                  buttons.every(r=>r.height>=43.5) && Math.abs(buttons.at(-1).right-footer.right)<2,
+                  buttons.every(r=>r.height>=43.5 && r.width>=43.5 && Math.abs(r.height-buttons[0].height)<2) &&
+                  Math.abs(buttons[0].left-footer.left)<2 && Math.abs(buttons.at(-1).right-footer.right)<2,
                 contained:["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
-                  document.documentElement.scrollWidth<=innerWidth+1}
+                  document.documentElement.scrollWidth<=innerWidth+1,
+                details:{footer:describe(actionRail),buttons:actionButtons.map(describe),
+                  columns:getComputedStyle(actionRail).gridTemplateColumns}}
             })()
           JS
           %w[fields selectors reachable footer contained].each do |key|
@@ -291,6 +302,23 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
       assert_selector "#shared-default-language:disabled", visible: :all
       assert_equal "ru", find("#shared-default-language", visible: :all).value
       assert_no_button "Save room defaults"
+      original_size = page.current_window.size
+      begin
+        page.current_window.resize_to(320, 793)
+        assert_equal true, page.evaluate_script(<<~JS)
+          (() => {
+            const rail = document.querySelector("#shared-writing-defaults .sd-shared-defaults-actions")
+            const save = rail.querySelector(".sd-shared-defaults-save")
+            const refresh = rail.querySelector("[data-action='shared-writing-defaults#refresh']")
+            const a = rail.getBoundingClientRect(), b = refresh.getBoundingClientRect()
+            return save.hidden && save.getClientRects().length===0 &&
+              b.height>=43.5 && b.width>=43.5 &&
+              Math.abs(a.left-b.left)<2 && Math.abs(a.right-b.right)<2
+          })()
+        JS
+      ensure
+        page.current_window.resize_to(*original_size)
+      end
     end
     assert_equal "es", personal.reload.language
     assert_equal "es", AiWorkspace::WritingPreferenceResolver.for(user: member, room: room).effective.fetch(:language)
