@@ -19,7 +19,8 @@ module AiWorkspace
 
     def publish!(actor:, room:, expected_revision:, mode:, confirmed:,
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
-        max_duration_seconds: nil, goal_revision: nil)
+        max_duration_seconds: nil, goal_revision: nil, schedule: nil,
+        channel: nil, instruction_revision: nil, knowledge_receipt: nil)
       raise Errors::InvalidSelection unless confirmed == true &&
         expected_revision.instance_of?(Integer) && expected_revision >= 0
 
@@ -39,6 +40,9 @@ module AiWorkspace
             personal = PersonalEnablement.authorize!(actor: actor)
             RoomContextAccess.new.authorize!(room: current_room, actor: actor)
             raise Errors::InvalidSelection unless goal_current?(current_room, actor.id, goal_revision)
+            configuration = build_configuration!(current_room, actor, schedule: schedule,
+              channel: channel, instruction_revision: instruction_revision, knowledge_receipt: knowledge_receipt)
+            attributes[:configuration] = configuration.to_storage
             attributes.merge!(actor_membership_id: membership.fetch(actor.id),
               peer_membership_id: membership.fetch(config.allowed_peer_ids.first),
               peer_id: config.allowed_peer_ids.first, enabled_at: config.enabled_at,
@@ -77,7 +81,8 @@ module AiWorkspace
           raise Conflict unless event&.id == expected_event_id
           if granted
             owner = User.find_by(id: owner_id)
-            raise Errors::ConsentRequired unless owner && current_dependencies?(record, owner, current_room)
+            raise Errors::ConsentRequired unless owner && current_dependencies?(record, owner, current_room) &&
+              record.configuration && configuration_current?(record.snapshot.configuration, owner, current_room)
           end
           AiDialogueConsentEvent.create!(ai_dialogue_policy_revision: record, user: actor,
             membership_id: membership.fetch(actor.id), granted: granted).id
@@ -96,10 +101,14 @@ module AiWorkspace
         config = record&.snapshot || DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)
         if record && !config.off?
           return blocked(:policy_dependencies_changed, revision) unless current_dependencies?(record, actor, current_room)
+          return blocked(:configuration_required, revision) unless config.configuration
           event = latest_consent(record)
           unless event&.granted? && event.user_id == record.peer_id &&
               event.membership_id == record.peer_membership_id
             return blocked(:automation_consent_required, revision)
+          end
+          unless configuration_current?(config.configuration, actor, current_room)
+            return blocked(:configuration_dependencies_changed, revision)
           end
         end
         DialogueEligibility.new.check(policy: config, actor: actor, room: current_room,
@@ -157,6 +166,35 @@ module AiWorkspace
       RoomContextAccess.new.authorize!(room: room, actor: actor)
       goal_current?(room, actor.id, record.goal_revision) &&
         context_fingerprint(room) == record.context_fingerprint
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      false
+    end
+
+    def build_configuration!(room, actor, schedule:, channel:, instruction_revision:, knowledge_receipt:)
+      # Do not silently adopt a newer instruction or an unreviewed Knowledge
+      # revision. Existing canonical validators enforce text and source ACL.
+      instruction = nil
+      unless instruction_revision.nil?
+        raise Errors::InvalidSelection unless instruction_revision.instance_of?(Integer) && instruction_revision.positive?
+        instruction = RoomInstructionGoal.load!(room: room, actor: actor, expected_revision: instruction_revision)
+      end
+      configuration = DialogueConfiguration.new(schedule: schedule, channel: channel,
+        instruction_revision: instruction_revision, instruction_sha256: instruction&.sha256,
+        knowledge_receipt: knowledge_receipt)
+      raise Errors::InvalidSelection unless configuration_current?(configuration, actor, room)
+      configuration
+    end
+
+    def configuration_current?(configuration, actor, room)
+      if configuration.instruction_revision
+        instruction = RoomInstructionGoal.load!(room: room, actor: actor,
+          expected_revision: configuration.instruction_revision)
+        return false unless instruction.sha256 == configuration.instruction_sha256
+      end
+      if configuration.knowledge_receipt
+        KnowledgeAssets.new.revalidate!(room: room, actor: actor, receipt: configuration.knowledge_receipt)
+      end
+      true
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
       false
     end

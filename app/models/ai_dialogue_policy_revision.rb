@@ -20,6 +20,7 @@ class AiDialoguePolicyRevision < ApplicationRecord
       revision: revision, mode: mode, enabled_at: enabled_at&.to_time,
       allowed_peer_ids: peer_id ? [peer_id] : [], max_spend_ticks: max_spend_ticks,
       max_turns: max_turns, max_duration_seconds: max_duration_seconds,
-      goal_revision: goal_revision)
+      goal_revision: goal_revision,
+      configuration: configuration && AiWorkspace::DialogueConfiguration.from_storage(configuration))
   end
 end

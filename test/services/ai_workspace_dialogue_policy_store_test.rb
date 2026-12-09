@@ -19,7 +19,9 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     @store.publish!(**{actor: @owner, room: @room, expected_revision: 0,
       mode: "suggest", confirmed: true, allowed_peer_ids: [@peer.id],
       max_spend_ticks: 1_000_000_000, max_turns: 2,
-      max_duration_seconds: 300, goal_revision: 1}.merge(changes))
+      max_duration_seconds: 300, goal_revision: 1, channel: "chat",
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+        windows: (1..7).map { |day| [day, 0, 1440] })}.merge(changes))
   end
 
   def consent(**changes)
@@ -107,6 +109,79 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     @room.participants.create!(user: @peer)
     assert_equal :policy_dependencies_changed, check(message).reason
     assert_raises(AiWorkspace::Errors::Unauthorized) { consent }
+  end
+
+  test "persisted working hours gate both event and evaluation time" do
+    travel_to Time.utc(2026, 12, 7, 8, 55) do
+      schedule = AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 540, 600]])
+      publish(schedule: schedule)
+      consent
+      early = inbound
+      assert_equal :outside_working_hours, check(early).reason
+      travel 10.minutes
+      assert_equal :outside_working_hours, check(early).reason
+      current = inbound
+      assert_equal :dry_run_candidate, check(current).status
+      assert_equal schedule.windows, @store.read(actor: @owner, room: @room).configuration.schedule.windows
+      travel 55.minutes
+      assert_equal :outside_working_hours, check(current).reason
+    end
+  end
+
+  test "active policy requires explicit channel and schedule and historical nil config stays blocked" do
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { publish(schedule: nil) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { publish(channel: "email") }
+    publish
+    consent
+    message = inbound
+    # Simulate a pre-DIA1c row, not a supported editing API.
+    AiDialoguePolicyRevision.update_all(configuration: nil)
+    assert_equal :configuration_required, check(message).reason
+    assert_raises(AiWorkspace::Errors::ConsentRequired) do
+      consent(expected_event_id: AiDialogueConsentEvent.last.id)
+    end
+    assert_equal 2, publish(expected_revision: 1, mode: "off", schedule: nil, channel: nil).revision
+    assert_equal :off, check(message, revision: 2).status
+  end
+
+  test "exact instruction and shared knowledge references persist without text and stale sources fail closed" do
+    text = "Clarify the staging 422 reproduction; do not approve an estimate or production release."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: text)
+    service = AiWorkspace::KnowledgeAssets.new
+    asset = service.create!(room: @room, actor: @peer,
+      text: "Quantity zero reproduces HTTP 422 in staging. Price and delivery remain unapproved.")
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      service.prepare!(room: @room, actor: @owner, ids: [asset.id])
+    end
+    asset = service.share!(room: @room, actor: @peer, id: asset.id,
+      expected_revision: asset.lock_version, confirmed: true)
+    receipt = service.prepare!(room: @room, actor: @owner, ids: [asset.id]).receipt
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { publish(instruction_revision: 2) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      publish(knowledge_receipt: receipt.merge("fingerprint" => "0" * 64))
+    end
+    publish(instruction_revision: 1, knowledge_receipt: receipt)
+    consent
+    message = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :dry_run_candidate, check(message).status
+      stored = AiDialoguePolicyRevision.last.configuration
+      assert_equal receipt, stored.fetch("knowledge_receipt")
+      assert_equal 1, stored.fetch("instruction_revision")
+      assert_not_includes stored.to_json, text
+      assert_not_includes stored.to_json, asset.body
+      service.revoke!(room: @room, actor: @peer, id: asset.id, expected_revision: asset.lock_version)
+      assert_equal :configuration_dependencies_changed, check(message).reason
+    end
+    publish(expected_revision: 1, instruction_revision: 1)
+    consent(expected_revision: 2)
+    second = inbound
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do
+      assert_equal :dry_run_candidate, check(second, revision: 2).status
+      RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 2,
+        content: "Request redacted logs for the staging validation error; no delivery commitment.")
+      assert_equal :configuration_dependencies_changed, check(second, revision: 2).reason
+    end
   end
 
   test "public scope and unrelated peer selection are rejected" do

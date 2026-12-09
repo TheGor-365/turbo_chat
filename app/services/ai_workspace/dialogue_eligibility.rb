@@ -44,6 +44,12 @@ module AiWorkspace
           return decision(:blocked, :event_outside_policy, policy)
         end
 
+        if policy.configuration &&
+            (!policy.configuration.schedule.open_at?(message.created_at) ||
+             !policy.configuration.schedule.open_at?(Time.current))
+          return decision(:blocked, :outside_working_hours, policy)
+        end
+
         PersonalEnablement.authorize!(actor: actor)
         RoomContextAccess.new.authorize!(room: current_room, actor: actor)
         unless AiConversationGoal.exists?(room: current_room, user: actor,
