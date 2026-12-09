@@ -1899,6 +1899,10 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_no_text hidden.body
         assert_no_text "Knowledge loaded."
         assert_no_text "Manage room reference texts. Nothing is added to AI automatically."
+        assert_selector "#sd-ai-knowledge-policy[hidden]", visible: :hidden
+        assert_selector "button[aria-describedby='sd-ai-knowledge-policy']"
+        assert_equal "Manage room reference texts. Nothing is added to AI automatically.",
+          page.evaluate_script("document.getElementById('sd-ai-knowledge-policy').textContent")
         assert_selector ".sd-ai-knowledge__new .sd-icon"
         assert_selector "[data-select-knowledge] .sd-icon"
         click_button "New knowledge"
