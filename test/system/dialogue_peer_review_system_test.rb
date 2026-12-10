@@ -43,6 +43,15 @@ class DialoguePeerReviewSystemTest < ApplicationSystemTestCase
       payload: payload.deep_stringify_keys)
   end
 
+  # Capybara's button locator need not use aria-label by default. Match the
+  # actual enabled target and assert the full accessible name independently.
+  def click_peer_action(target, label, caption)
+    button = find("button[data-dialogue-peer-review-target='#{target}']:not([disabled])")
+    assert_equal label, button["aria-label"]
+    assert_equal caption, button.text
+    button.click
+  end
+
   test "peer reviews exact terms, cancels, grants, rejects stale and withdraws without sending" do
     publish(0, "suggest")
     visit room_path(@room, ui_locale: :en)
@@ -58,35 +67,35 @@ class DialoguePeerReviewSystemTest < ApplicationSystemTestCase
     assert_selector root, text: "Load the current test terms"
     assert_no_selector "#{root} dl", visible: true
     within root do
-      click_button "Review current automation terms"
+      click_peer_action("reload", "Review current automation terms", "Review")
       assert_selector "dl", text: "Not decided"
       assert_text "Mon 00:00–24:00"
       assert_text "Payment or refund"
       assert_no_text "zero-quantity POST"
-      click_button "Agree to this version"
+      click_peer_action("grant", "Agree to this version", "Agree")
     end
     assert_selector "#sd-confirm-dialog[open]"
     find("#sd-confirm-dialog [data-confirm-cancel]").click
     assert_no_selector "#sd-confirm-dialog[open]"
     assert_equal 0, AiDialogueConsentEvent.count
-    within(root) { click_button "Agree to this version" }
+    within(root) { click_peer_action("grant", "Agree to this version", "Agree") }
     find("#sd-confirm-dialog [data-confirm-accept]").click
     assert_selector "#{root} dl", text: "Agreed"
     assert_equal 1, AiDialogueConsentEvent.count
     publish(1, "auto_limited")
-    within(root) { click_button "Withdraw agreement to this version" }
+    within(root) { click_peer_action("revoke", "Withdraw agreement to this version", "Withdraw") }
     find("#sd-confirm-dialog [data-confirm-accept]").click
     assert_selector "#{root} [role='status']", text: "Terms or decision changed."
     assert_equal 1, AiDialogueConsentEvent.count
     within root do
-      click_button "Review current automation terms"
+      click_peer_action("reload", "Review current automation terms", "Review")
       assert_selector "dl", text: "Limited automation"
       assert_text "Not decided"
-      click_button "Agree to this version"
+      click_peer_action("grant", "Agree to this version", "Agree")
     end
     find("#sd-confirm-dialog [data-confirm-accept]").click
     assert_selector "#{root} dl", text: "Agreed"
-    within(root) { click_button "Withdraw agreement to this version" }
+    within(root) { click_peer_action("revoke", "Withdraw agreement to this version", "Withdraw") }
     find("#sd-confirm-dialog [data-confirm-accept]").click
     assert_selector "#{root} dl", text: "Withdrawn"
     assert_equal 3, AiDialogueConsentEvent.count
