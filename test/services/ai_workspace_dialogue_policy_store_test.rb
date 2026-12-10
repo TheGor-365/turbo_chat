@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "securerandom"
+require "minitest/mock"
 
 class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
   def setup
@@ -561,27 +562,31 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     ENV[key] = previous
   end
 
-  test "after commit producer is default off and scoped to current revision and consent" do
+  test "transactional producer is default off and scoped to current revision and consent" do
     publish
     grant = consent
-    inbound
+    excluded = inbound
     assert_equal 0, AiDialogueSimulation.count
     with_offline_scope(grant: grant) do
-      # Rolled-back messages cannot produce an after-commit journal record.
-      ActiveRecord::Base.transaction(requires_new: true) do
-        inbound
-        raise ActiveRecord::Rollback
+      # The journal exists inside the source transaction, but both roll back.
+      assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          rolled_back = inbound
+          run = AiDialogueSimulation.find_by!(source_message_id: rolled_back.id)
+          assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+          raise ActiveRecord::Rollback
+        end
       end
-      assert_equal 0, AiDialogueSimulation.count
       message = inbound
       assert_equal 1, AiDialogueSimulation.count
-      run = AiDialogueSimulation.last
+      refute AiDialogueSimulation.exists?(source_message_id: excluded.id)
+      run = AiDialogueSimulation.find_by!(source_message_id: message.id)
       assert_equal message.id, run.source_message_id
       assert_equal grant, run.consent_event_id
       assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
       assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
         "Message.count", "AiUsageReservation.count", "Notification.count"] do
-        AiWorkspace::DialogueCommittedEventProducer.new.call(message: message)
+        assert_equal :duplicate, accept_intake(intake_receipt(message)).status
       end
       @room.messages.create!(user: @owner, body: "I will review the staging reproduction before discussing a price.")
       @room.messages.create!(user: @peer, body: "AI-assisted draft: the staging report is not an approved estimate.",
@@ -592,6 +597,28 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       inbound
       assert_equal 1, AiDialogueSimulation.count
       assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+    end
+  end
+
+  test "transactional producer rolls back source and journal on database write failure" do
+    publish
+    grant = consent
+    with_offline_scope(grant: grant) do
+      assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+        "AiUsageReservation.count", "Notification.count"] do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          AiDialogueSimulationEvent.stub(:create!, ->(*) { raise ActiveRecord::StatementInvalid, "synthetic outbox write failure" }) do
+            assert_raises(ActiveRecord::StatementInvalid) { inbound }
+          end
+          # Even if the caller catches the write failure and commits its
+          # surrounding transaction, neither the source nor journal survives.
+          assert_equal 0, AiDialogueSimulation.count
+          assert_equal 0, AiDialogueSimulationEvent.count
+        end
+      end
+      message = inbound
+      assert_equal [message.id], AiDialogueSimulation.pluck(:source_message_id)
+      assert_equal [1, 2], AiDialogueSimulationEvent.order(:sequence).pluck(:sequence)
     end
   end
 

@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
 module AiWorkspace
-  # DIA3a: explicit offline intake, not an automatic Message callback.
-  # Future after-commit producers must capture the committed event identity
-  # and retain it across queue delivery. Never resolve an old event against
-  # a newer policy or grant. This service performs no external work.
+  # Explicit offline intake, also used inside the scoped source transaction.
+  # The journal retains the event identity across worker delivery. Never
+  # resolve an old event against a newer policy or grant.
+  # This service performs no external work.
   class DialogueInboundIntake
     Receipt = Struct.new(:actor_id, :room_id, :source_message_id, :policy_revision,
       :consent_event_id, :script_sha256, :source_version, keyword_init: true)
