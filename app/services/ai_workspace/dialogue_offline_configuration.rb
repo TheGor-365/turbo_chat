@@ -118,6 +118,97 @@ module AiWorkspace
       end
     end
 
+    # DIA5c: metadata-only historical replay through the existing owner inbox
+    # and journal. Cursors are independent; reading never prepares receipts.
+    def read_history(actor:, room:, after_revision:, after_event_id:, after_run_id:)
+      with_scope(actor, room) do |current, _peer|
+        raise Errors::InvalidSelection unless integer?(after_run_id, 0, MAX_BIGINT)
+        inbox = DialogueOwnerNotificationInbox.new.read(actor: actor, room: current,
+          after_revision: after_revision, after_event_id: after_event_id, limit: 10)
+        runs = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+          .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id})
+          .where("ai_dialogue_simulations.id > ?", after_run_id)
+          .order("ai_dialogue_simulations.id ASC").limit(11).pluck("ai_dialogue_simulations.id")
+        page = runs.first(10)
+        journal = DialogueSimulationJournal.new
+        summaries = page.map do |id|
+          state = journal.read(actor: actor, room: current, id: id)
+          {id: state.id, policy_revision: state.policy_revision, state: state.state,
+            sequence: state.sequence, stop_reason: state.stop_reason}.freeze
+        end
+        inbox.merge(simulations: summaries.freeze, next_run_id: page.last || after_run_id,
+          more_runs: runs.length > 10, actual_spend_authorized: false,
+          runtime_status: :unavailable).freeze
+      end
+    end
+
+    # Candidate source metadata is not eligibility evidence. No body or
+    # attachments are read, and the actual preview rechecks every boundary.
+    def simulation_inputs(actor:, room:)
+      with_scope(actor, room) do |current, peer|
+        policy = DialoguePolicyStore.new.read(actor: actor, room: current)
+        validate_editor_membership!(policy, current, actor, peer)
+        script = policy.configuration&.script
+        consent = if script
+          AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: policy.revision)
+            .ai_dialogue_consent_events.order(id: :desc).first
+        end
+        available = !!(script && consent&.granted?)
+        sources = if available
+          current.messages.where(user_id: peer.user_id, ai_assisted: false, origin: [nil, "manual"])
+            .where("created_at >= ?", [policy.enabled_at, consent.created_at].max)
+            .order(id: :desc).limit(20).pluck(:id, :created_at, :updated_at).map do |id, created, updated|
+              {id: id, created_at: created.utc.iso8601(6), source_version: updated.utc.iso8601(6)}.freeze
+            end
+        else
+          []
+        end
+        {revision: policy.revision, configured_mode: policy.mode, review_available: available,
+          script_sha256: available ? script.sha256 : nil, consent_event_id: available ? consent.id : nil,
+          facts: available ? script.definition.fetch("facts") : [].freeze,
+          source_candidates: sources.freeze, runtime_status: :unavailable,
+          actual_auto_send_authorized: false, actual_spend_authorized: false, origin: :offline}.freeze
+      end
+    end
+
+    def simulate(actor:, room:, payload:)
+      with_scope(actor, room) do |current, peer|
+        unless payload.instance_of?(Hash) && payload.keys.sort ==
+            %w[confirmed expected_consent_event_id expected_revision expected_script_sha256 facts source_message_id source_version] &&
+            payload["confirmed"] == true &&
+            integer?(payload["expected_revision"], 1, MAX_INT) &&
+            integer?(payload["expected_consent_event_id"], 1, MAX_BIGINT) &&
+            integer?(payload["source_message_id"], 1, MAX_BIGINT) &&
+            payload["expected_script_sha256"].is_a?(String) &&
+            DialogueConfiguration::SHA.match?(payload["expected_script_sha256"]) &&
+            payload["source_version"].is_a?(String) && payload["source_version"].bytesize <= 40 &&
+            payload["facts"].instance_of?(Hash)
+          raise Errors::InvalidSelection
+        end
+        store = DialoguePolicyStore.new
+        policy = store.read(actor: actor, room: current)
+        raise DialoguePolicyStore::Conflict unless policy.revision == payload["expected_revision"]
+        validate_editor_membership!(policy, current, actor, peer)
+        raise Errors::InvalidSelection if policy.off?
+        row = AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: policy.revision)
+        grant = row.ai_dialogue_consent_events.order(id: :desc).first
+        raise DialoguePolicyStore::Conflict unless grant&.granted? && grant.id == payload["expected_consent_event_id"]
+        source = current.messages.where(user_id: peer.user_id, id: payload["source_message_id"])
+          .pick(:created_at, :updated_at)
+        raise Errors::InvalidSelection unless source && source.first >= grant.created_at
+        raise DialoguePolicyStore::Conflict unless source.last.utc.iso8601(6) == payload["source_version"]
+        # Canonical gate checks schedule, eligibility, permissions, current
+        # dependencies, limits, policy and script digest. Facts stay synthetic.
+        result = store.simulate_script(actor: actor, room: current, source_message_id: payload["source_message_id"],
+          expected_revision: policy.revision, expected_script_sha256: payload["expected_script_sha256"],
+          facts: payload["facts"])
+        {revision: policy.revision, status: result.status, step_id: result.step_id,
+          fact_id: result.fact_id, question: result.question, reason: result.reason,
+          synthetic_facts: true, persisted: false, runtime_status: :unavailable,
+          actual_auto_send_authorized: false, actual_spend_authorized: false, origin: :offline}.freeze
+      end
+    end
+
     def publish!(actor:, room:, payload:)
       with_scope(actor, room) do |current, peer|
         attributes = validated_attributes(payload, peer)

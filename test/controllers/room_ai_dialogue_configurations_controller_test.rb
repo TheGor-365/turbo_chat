@@ -250,6 +250,114 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     assert_response :forbidden
   end
 
+  test "owner history reads canonical journal and receipts without writes and isolates the peer" do
+    url = room_ai_dialogue_history_path(@room)
+    sign_in @owner
+    get url, as: :json
+    assert_response :forbidden
+    enable_scope
+    body = configuration.deep_merge(automation: {schedule: {timezone: "Etc/UTC",
+      windows: (1..7).map { |day| [day, 0, 1440] }}})
+    patch @url, params: body, as: :json
+    assert_response :success
+    store = AiWorkspace::DialoguePolicyStore.new
+    store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    inbound = @room.messages.create!(user: @peer,
+      body: "The staging POST /orders returns HTTP 422 for zero quantity. No production change or price is approved.")
+    policy = store.read(actor: @owner, room: @room)
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    run = journal.start!(actor: @owner, room: @room, source_message_id: inbound.id,
+      expected_revision: 1, expected_script_sha256: policy.configuration.script.sha256)
+    journal.advance!(actor: @owner, room: @room, id: run.id, expected_revision: 1,
+      expected_sequence: run.sequence, event: :escalate, reason: "missing_required_fact")
+    assert_no_difference ["AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      get url, as: :json
+      assert_response :success
+      result = response.parsed_body
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      assert_equal false, result.fetch("actual_delivery_authorized")
+      assert_equal false, result.fetch("actual_auto_send_authorized")
+      assert_equal false, result.fetch("actual_spend_authorized")
+      assert_equal "suggest", result.fetch("mode_changes").first.dig("receipt", "event", "new_mode")
+      assert_equal "not_recorded", result.fetch("mode_changes").first.dig("receipt", "receipt_status")
+      assert_equal "simulation_escalation", result.fetch("simulation_events").first.dig("receipt", "event", "kind")
+      assert_equal({"id" => run.id, "policy_revision" => 1, "state" => "escalated",
+        "sequence" => 2, "stop_reason" => "missing_required_fact"}, result.fetch("simulations").first)
+      refute_includes response.body, inbound.body
+      get url, params: {after_revision: result.fetch("next_revision"), after_event_id: result.fetch("next_event_id"),
+        after_run_id: result.fetch("next_run_id")}, as: :json
+      assert_response :success
+      %w[mode_changes simulation_events simulations].each { |key| assert_empty response.parsed_body.fetch(key) }
+      get url, params: {after_run_id: "-1"}, as: :json
+      assert_response :unprocessable_entity
+      sign_out @owner
+      sign_in @peer
+      get url, as: :json
+      assert_response :forbidden
+    end
+  end
+
+  test "explicit synthetic preview uses current grant source version and script without writes" do
+    url = room_ai_dialogue_simulation_path(@room)
+    enable_scope
+    sign_in @owner
+    get url, as: :json
+    assert_response :success
+    assert_equal false, response.parsed_body.fetch("review_available")
+    body = configuration.deep_merge(automation: {schedule: {timezone: "Etc/UTC",
+      windows: (1..7).map { |day| [day, 0, 1440] }}})
+    patch @url, params: body, as: :json
+    assert_response :success
+    store = AiWorkspace::DialoguePolicyStore.new
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    inbound = @room.messages.create!(user: @peer,
+      body: "The staging POST /orders returns HTTP 422 for zero quantity. No production change or price is approved.")
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueOwnerReceipt.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      get url, as: :json
+      assert_response :success
+      result = response.parsed_body
+      assert_equal true, result.fetch("review_available")
+      assert_equal ["staging_reproduced"], result.fetch("facts")
+      assert_equal [inbound.id], result.fetch("source_candidates").map { |source| source.fetch("id") }
+      refute_includes response.body, inbound.body
+      selection = {automation: {confirmed: true, expected_revision: 1,
+        expected_consent_event_id: grant, expected_script_sha256: result.fetch("script_sha256"),
+        source_message_id: inbound.id, source_version: result.fetch("source_candidates").first.fetch("source_version"), facts: {}}}
+      post url, params: selection, as: :json
+      assert_response :success
+      assert_equal "ask", response.parsed_body.fetch("status")
+      assert_equal true, response.parsed_body.fetch("synthetic_facts")
+      assert_equal false, response.parsed_body.fetch("persisted")
+      assert_equal false, response.parsed_body.fetch("actual_auto_send_authorized")
+      assert_equal false, response.parsed_body.fetch("actual_spend_authorized")
+      [true, false].zip(%w[goal_met handoff]).each do |value, status|
+        post url, params: selection.deep_merge(automation: {facts: {staging_reproduced: value}}), as: :json
+        assert_response :success
+        assert_equal status, response.parsed_body.fetch("status")
+      end
+      post url, params: selection.deep_merge(automation: {confirmed: false}), as: :json
+      assert_response :unprocessable_entity
+      post url, params: selection.deep_merge(automation: {expected_script_sha256: "0" * 64}), as: :json
+      assert_response :unprocessable_entity
+      post url, params: selection.deep_merge(automation: {source_version: "stale"}), as: :json
+      assert_response :conflict
+      store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+        expected_revision: 1, expected_event_id: grant, granted: false, confirmed: true)
+      post url, params: selection, as: :json
+      assert_response :conflict
+      sign_out @owner
+      sign_in @peer
+      get url, as: :json
+      assert_response :forbidden
+      post url, params: selection, as: :json
+      assert_response :forbidden
+    end
+  end
+
   def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
     {consent: {expected_revision: revision, expected_event_id: event_id,
       granted: granted, confirmed: confirmed}}

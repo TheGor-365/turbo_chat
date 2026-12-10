@@ -7,7 +7,8 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   before_action :private_response
   before_action :authenticate_user!
   before_action :load_room!
-  before_action :limit_writes, only: %i[update decide review_dependencies]
+  before_action :limit_writes, only: %i[update decide review_dependencies simulate]
+  before_action :limit_reads, only: %i[history simulation_inputs]
 
   def show
     configuration = AiWorkspace::DialogueOfflineConfiguration.new
@@ -20,6 +21,40 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
   rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def history
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.read_history(actor: current_user, room: @room,
+      after_revision: cursor!(:after_revision, 10), after_event_id: cursor!(:after_event_id, 19),
+      after_run_id: cursor!(:after_run_id, 19))
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def simulation_inputs
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.simulation_inputs(actor: current_user, room: @room)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def simulate
+    return head :unsupported_media_type unless request.media_type == "application/json"
+    return head :payload_too_large if request.raw_post.bytesize > 4_000
+    body = request.request_parameters
+    raw = body["automation"]
+    return head :unprocessable_entity unless body.keys == ["automation"] && raw.is_a?(Hash)
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.simulate(
+      actor: current_user, room: @room, payload: raw.to_hash)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::DialoguePolicyStore::Conflict
+    render json: {error: "stale_simulation_inputs"}, status: :conflict
+  rescue AiWorkspace::Errors::ConsentRequired, AiWorkspace::Errors::InvalidSelection
     head :unprocessable_entity
   end
 
@@ -97,6 +132,19 @@ class RoomAiDialogueConfigurationsController < ApplicationController
     @room = Room.find_by(id: params[:room_id])
     return head :not_found unless @room
     return head :forbidden unless @room.direct_message? && @room.accessible_to?(current_user)
+  end
+
+  def cursor!(key, digits)
+    raw = params[key]
+    return 0 if raw.nil?
+    unless raw.is_a?(String) && raw.match?(/\A(?:0|[1-9][0-9]{0,18})\z/) && raw.length <= digits
+      raise AiWorkspace::Errors::InvalidSelection
+    end
+    raw.to_i
+  end
+
+  def limit_reads
+    enforce_request_limit(scope: "offline-dialogue-observation", limit: 30, period: 60.seconds)
   end
 
   def limit_writes
