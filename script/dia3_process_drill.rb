@@ -1,0 +1,312 @@
+# frozen_string_literal: true
+
+# Real independent Ruby/PostgreSQL processes, synthetic CI database only.
+# No production access, provider, paid action, or actual automated Send.
+require "json"
+require "timeout"
+require "rbconfig"
+
+database = "turbo_chat_dia3_process_drill"
+abort "DIA3 process drill refused outside dedicated CI database" unless
+  ENV["GITHUB_ACTIONS"] == "true" && ENV["RAILS_ENV"] == "test" &&
+  ENV["DIA3_DRILL_DB"] == database &&
+  ENV["DATABASE_URL"] == "postgresql://postgres:postgres@localhost:5432/#{database}" &&
+  ENV["RUNNER_TEMP"]&.start_with?("/")
+
+require_relative "../config/environment"
+
+class Dia3ProcessDrill
+  SCOPE_KEY = AiWorkspace::DialogueOfflineScope::ENV_KEY
+  Child = Struct.new(:pid, :reader, :writer, keyword_init: true)
+
+  def initialize(database)
+    @db = ActiveRecord::Base.connection
+    check!(Rails.env.test? && @db.select_value("SELECT current_database()") == database,
+      "wrong database")
+    check!(@db.select_value("SHOW server_version_num").to_i.between?(180_000, 189_999),
+      "expected PostgreSQL 18")
+    @children = []
+  end
+
+  def run
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiDialogueSimulationEvent.count.zero? && AiUsageReservation.count.zero?, "not an empty drill database")
+    seed_scope!
+    ActiveRecord::Base.uncached do
+      # A real writer killed before commit cannot leave a source, journal
+      # or notification visible to another database session.
+      killed = spawn_child("source_hold")
+      frame = receive(killed)
+      check!(frame.fetch("phase") == "source_ready", "source did not reach transaction barrier")
+      hidden!(frame.fetch("message_id"))
+      terminate(killed)
+      hidden!(frame.fetch("message_id"))
+      puts "DIA3_PROCESS_DRILL SOURCE_CRASH_ROLLBACK PASS"
+
+      writer = spawn_child("source_hold")
+      frame = receive(writer)
+      check!(frame.fetch("phase") == "source_ready", "source not ready")
+      first = frame.fetch("message_id")
+      hidden!(first)
+      command(writer, "commit")
+      check!(receive(writer).fetch("phase") == "committed", "source not committed")
+      finish(writer)
+      check!(Message.exists?(first) && Notification.exists?(message_id: first), "committed source missing")
+      check!(states(first) == %w[eligible queue_planned], "committed queue missing")
+      second = source!("The same staging validation affects a second order; implementation is not yet authorized.").id
+      check!(states(second) == %w[eligible queue_planned], "second queue missing")
+      puts "DIA3_PROCESS_DRILL SOURCE_COMMIT_VISIBILITY PASS"
+
+      settle_debounce!
+      baseline = effects
+      # Kill a worker after it has written a transition, but before COMMIT.
+      crashed = spawn_child("worker_hold")
+      frame = receive(crashed)
+      check!(frame.fetch("phase") == "worker_ready" && frame.fetch("states") == ["context_planned"],
+        "worker did not reach uncommitted transition")
+      check!(states(first) == %w[eligible queue_planned], "uncommitted transition visible")
+      terminate(crashed)
+      check!(states(first) == %w[eligible queue_planned], "crashed worker transition survived")
+      puts "DIA3_PROCESS_DRILL WORKER_CRASH_ROLLBACK PASS"
+
+      # Hold the shared room row until both independent backends are
+      # demonstrably waiting for a PostgreSQL lock, not merely started.
+      workers = []
+      Room.transaction do
+        Room.lock.find(@room.id)
+        workers = [spawn_child("worker_one"), spawn_child("worker_one")]
+        frames = workers.map { |child| receive(child) }
+        check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "contender not ready")
+        pids = frames.map { |f| f.fetch("backend_pid") }
+        check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "not independent database sessions")
+        workers.each { |child| command(child, "run") }
+        wait_for_locks!(pids)
+      end
+      transitions = workers.map do |child|
+        frame = receive(child)
+        check!(frame.fetch("phase") == "worker_done", "worker did not finish")
+        finish(child)
+        frame.fetch("states").sole
+      end
+      check!(transitions.sort == %w[context_planned policy_checked], "duplicate or missing transition")
+      check!(states(first) == %w[eligible queue_planned context_planned policy_checked] &&
+        states(second) == %w[eligible queue_planned], "FIFO or sequence violation")
+      check!(run_worker == %w[context_planned policy_checked] && run_worker.empty?, "restart did not drain once")
+      check!(states(second) == states(first) && effects == baseline, "unexpected worker side effect")
+      puts "DIA3_PROCESS_DRILL CONCURRENT_FIFO_RESTART PASS"
+
+      edited = source!("The staging POST /orders returns HTTP 422; the USD 1,200 estimate is not approved.")
+      edited.update!(body: "The earlier staging reproduction was withdrawn; the estimate remains unapproved.")
+      settle_debounce!
+      baseline = effects
+      check!(run_worker == ["failed"] && states(edited.id) == %w[eligible queue_planned failed],
+        "changed source was advanced")
+      check!(events(edited.id).last.reason == "permission_changed" && effects == baseline,
+        "changed source stop or effects incorrect")
+
+      revoked = source!("Please confirm the redacted staging request before suggesting a fix.")
+      store = AiWorkspace::DialoguePolicyStore.new
+      revoke_id = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+        expected_revision: 1, expected_event_id: @grant, granted: false, confirmed: true)
+      store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+        expected_revision: 1, expected_event_id: revoke_id, granted: true, confirmed: true)
+      settle_debounce!
+      baseline = effects
+      check!(run_worker.empty? && states(revoked.id) == %w[eligible queue_planned],
+        "old grant was rearmed")
+      check!(effects == baseline && AiUsageReservation.count.zero?, "unexpected send, notification or spend")
+      puts "DIA3_PROCESS_DRILL STALE_SOURCE_GRANT PASS"
+    end
+    puts "DIA3_PROCESS_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(SCOPE_KEY)
+  end
+
+  def child_run(mode)
+    scope = AiWorkspace::DialogueOfflineScope.current || raise("scope disabled")
+    @room = Room.find(scope.room_id)
+    @owner = User.find(scope.actor_id)
+    @peer = @room.participants.where.not(user_id: @owner.id).sole.user
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    report = ->(payload) { output.puts(JSON.generate(payload)) }
+    case mode
+    when "source_hold"
+      Message.transaction do
+        source = source!("The zero-quantity staging POST /orders returns HTTP 422. No production fix is approved.")
+        check!(states(source.id) == %w[eligible queue_planned], "source journal not atomic")
+        report.call(phase: "source_ready", message_id: source.id, backend_pid: backend_pid)
+        check!(input.gets&.strip == "commit", "source command invalid")
+      end
+      report.call(phase: "committed")
+    when "worker_hold"
+      Room.transaction do
+        result = AiWorkspace::DialogueOfflineWorker.new.run_batch!(limit: 1)
+        report.call(phase: "worker_ready", states: result.map(&:state).map(&:to_s))
+        check!(input.gets&.strip == "commit", "worker command invalid")
+      end
+      report.call(phase: "committed")
+    when "worker_one", "worker_batch"
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      check!(input.gets&.strip == "run", "worker command invalid")
+      limit = mode == "worker_one" ? 1 : AiWorkspace::DialogueOfflineWorker::MAX_STEPS
+      result = AiWorkspace::DialogueOfflineWorker.new.run_batch!(limit: limit)
+      report.call(phase: "worker_done", states: result.map(&:state).map(&:to_s))
+    else
+      raise "unknown child mode"
+    end
+  ensure
+    output&.close
+    input&.close
+  end
+
+  private
+
+  def check!(condition, reason)
+    raise "DIA3 process drill: #{reason}" unless condition
+  end
+
+  def seed_scope!
+    @owner = User.create!(email: "dia3-owner@example.test", password: "synthetic-password-123")
+    @peer = User.create!(email: "dia3-peer@example.test", password: "synthetic-password-123")
+    @room = Room.create_private_room([@owner, @peer], "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    [@owner, @peer].each do |user|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
+    end
+    AiConversationGoal.create!(room: @room, user: @owner, revision: 1, active: true,
+      purpose: "Investigate staging order validation; no approved production change or estimate.")
+    script = {"version" => 1, "entry" => "reproduction", "facts" => ["staging_reproduced"],
+      "steps" => [
+        {"id" => "reproduction", "kind" => "ask", "fact" => "staging_reproduced",
+          "question" => "Does a zero-quantity POST /orders reproduce HTTP 422 in staging?",
+          "next" => "decision"},
+        {"id" => "decision", "kind" => "branch", "fact" => "staging_reproduced",
+          "if_true" => "goal", "if_false" => "handoff"},
+        {"id" => "goal", "kind" => "complete", "requires" => {"staging_reproduced" => true}},
+        {"id" => "handoff", "kind" => "handoff", "reason" => "missing_required_fact"}
+      ]}
+    store = AiWorkspace::DialoguePolicyStore.new
+    store.publish!(actor: @owner, room: @room, expected_revision: 0, mode: "suggest",
+      confirmed: true, allowed_peer_ids: [@peer.id], max_spend_ticks: 1_000_000_000,
+      max_turns: 2, max_duration_seconds: 300, goal_revision: 1, channel: "chat", script: script,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+        windows: (1..7).map { |day| [day, 0, 1440] }))
+    @grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    ENV[SCOPE_KEY] = [@owner.id, @room.id, 1, @grant].join(":")
+  end
+
+  def source!(body)
+    Message.create!(room: @room, user: @peer, body: body, origin: "manual", ai_assisted: false)
+  end
+
+  def events(source)
+    AiDialogueSimulation.find_by!(source_message_id: source).ai_dialogue_simulation_events.order(:sequence)
+  end
+
+  def states(source)
+    events(source).pluck(:state)
+  end
+
+  def hidden!(source)
+    check!(!Message.exists?(source) && !AiDialogueSimulation.exists?(source_message_id: source) &&
+      !Notification.exists?(message_id: source), "uncommitted source or journal visible")
+  end
+
+  def effects
+    [Message.count, Notification.count, AiUsageReservation.count]
+  end
+
+  def settle_debounce!
+    # Actual wall clock shared by all independent interpreters.
+    sleep 2.1
+  end
+
+  def backend_pid
+    @db.select_value("SELECT pg_backend_pid()").to_i
+  end
+
+  def wait_for_locks!(pids)
+    Timeout.timeout(15) do
+      loop do
+        @db.execute("SELECT pg_stat_clear_snapshot()")
+        count = @db.raw_connection.exec_params(
+          "SELECT COUNT(*) FROM pg_stat_activity WHERE pid IN ($1, $2) AND wait_event_type = 'Lock'", pids)
+        waiting = count.getvalue(0, 0).to_i
+        count.clear
+        break if waiting == 2
+        sleep 0.05
+      end
+    end
+  end
+
+  def spawn_child(mode)
+    reader, output = IO.pipe
+    input, writer = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, File.expand_path(__FILE__), mode, 3 => output, 4 => input, close_others: true)
+    output.close
+    input.close
+    child = Child.new(pid: pid, reader: reader, writer: writer)
+    @children << child
+    child
+  end
+
+  def receive(child)
+    line = Timeout.timeout(30) { child.reader.gets }
+    check!(line, "child exited before reporting")
+    JSON.parse(line)
+  end
+
+  def command(child, value)
+    child.writer.puts(value)
+    child.writer.flush
+  end
+
+  def finish(child)
+    status = Timeout.timeout(15) { Process.waitpid2(child.pid).last }
+    child.pid = nil
+    check!(status.success?, "child failed")
+    cleanup(child)
+  end
+
+  def terminate(child)
+    Process.kill("KILL", child.pid)
+    status = Timeout.timeout(15) { Process.waitpid2(child.pid).last }
+    child.pid = nil
+    check!(status.signaled? && status.termsig == Signal.list.fetch("KILL"), "crash was not observed")
+    cleanup(child)
+  end
+
+  def cleanup(child)
+    if child.pid
+      begin
+        Process.kill("KILL", child.pid)
+        Process.waitpid(child.pid)
+      rescue Errno::ESRCH, Errno::ECHILD
+        # Already exited.
+      end
+      child.pid = nil
+    end
+    [child.reader, child.writer].each { |io| io.close unless io.closed? }
+  end
+
+  def run_worker
+    child = spawn_child("worker_batch")
+    check!(receive(child).fetch("phase") == "contender_ready", "worker not ready")
+    command(child, "run")
+    result = receive(child)
+    check!(result.fetch("phase") == "worker_done", "worker did not finish")
+    finish(child)
+    result.fetch("states")
+  end
+end
+
+drill = Dia3ProcessDrill.new(database)
+if ARGV.empty?
+  drill.run
+else
+  abort "Unexpected child arguments" unless ARGV.size == 1
+  drill.child_run(ARGV.first)
+end
