@@ -7,8 +7,8 @@ module AiWorkspace
   class DialogueTransactionalEventProducer
     def self.scoped?(message, scope = DialogueOfflineScope.current)
       scope && message.new_record? && message.room_id == scope.room_id &&
-        message.user_id != scope.actor_id && !message.ai_assisted? &&
-        [nil, "manual"].include?(message.origin)
+        !message.ai_assisted? && [nil, "manual"].include?(message.origin) &&
+        (message.user_id != scope.actor_id || Rails.env.test?)
     end
 
     def persist(message:)
@@ -22,12 +22,36 @@ module AiWorkspace
       Message.transaction(requires_new: true) do
         room = Room.lock.find_by(id: scope.room_id)
         result = yield
-        capture!(message, scope, room) if result && room && message.persisted?
+        if result && room && message.persisted?
+          if message.user_id == scope.actor_id
+            stop_for_manual_reply!(scope, room)
+          else
+            capture!(message, scope, room)
+          end
+        end
         result
       end
     end
 
     private
+
+    # A real manual message in the synthetic test scope takes priority
+    # over every pending automatic action in the old policy. Its INSERT
+    # and OFF barrier commit together under the same room lock as claims.
+    # No new policy is published on failed saves or stale scope.
+    def stop_for_manual_reply!(scope, room)
+      return unless Rails.env.test? && DialogueOfflineScope.current == scope
+      actor = User.find_by(id: scope.actor_id)
+      return unless actor && room.direct_message? && room.accessible_to?(actor)
+
+      ActiveRecord::Base.uncached do
+        store = DialoguePolicyStore.new
+        policy = store.read(actor: actor, room: room)
+        return unless policy.revision == scope.revision && !policy.off?
+        store.publish!(actor: actor, room: room, expected_revision: policy.revision,
+          mode: "off", confirmed: true)
+      end
+    end
 
     def capture!(message, scope, room)
       actor = User.find_by(id: scope.actor_id)

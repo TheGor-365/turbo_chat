@@ -599,7 +599,6 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
         "Message.count", "AiUsageReservation.count", "Notification.count"] do
         assert_equal :duplicate, accept_intake(intake_receipt(message)).status
       end
-      @room.messages.create!(user: @owner, body: "I will review the staging reproduction before discussing a price.")
       @room.messages.create!(user: @peer, body: "AI-assisted draft: the staging report is not an approved estimate.",
         ai_assisted: true, origin: "ai_generated")
       assert_equal 1, AiDialogueSimulation.count
@@ -1031,6 +1030,34 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       assert_no_difference "AiDialogueSimulation.count" do
         @room.messages.create!(user: @peer,
           body: "Please wait for the manual investigation before proposing a production change.")
+      end
+    end
+  end
+
+  test "manual owner message and OFF revision commit or roll back together" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    run = start_simulation(policy, inbound)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      assert_no_difference ["Message.count", "AiDialoguePolicyRevision.count", "Notification.count"] do
+        Room.transaction(requires_new: true) do
+          @room.messages.create!(user: @owner, body: "I will investigate the staging reproduction manually; no price is approved.")
+          assert_equal "off", @store.read(actor: @owner, room: @room).mode
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal 1, @store.read(actor: @owner, room: @room).revision
+      assert_equal :offline_candidate, attempt_readiness(run).status
+      assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count"] do
+        assert_difference "AiDialoguePolicyRevision.count", 1 do
+          @room.messages.create!(user: @owner, body: "I am taking over the staging investigation. Do not approve the estimate.")
+        end
+        assert_equal "off", @store.read(actor: @owner, room: @room).mode
+        assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+        @room.messages.create!(user: @owner, body: "I will report the results after reviewing the redacted logs.")
+        assert_equal 2, @store.read(actor: @owner, room: @room).revision
       end
     end
   end
