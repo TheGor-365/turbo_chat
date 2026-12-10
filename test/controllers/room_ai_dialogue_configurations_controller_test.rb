@@ -286,11 +286,12 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
       assert_equal({"id" => run.id, "policy_revision" => 1, "state" => "escalated",
         "sequence" => 2, "stop_reason" => "missing_required_fact"}, result.fetch("simulations").first)
       refute_includes response.body, inbound.body
-      get url, params: {after_revision: result.fetch("next_revision"), after_event_id: result.fetch("next_event_id"),
-        after_run_id: result.fetch("next_run_id")}, as: :json
+      query = {after_revision: result.fetch("next_revision"), after_event_id: result.fetch("next_event_id"),
+        after_run_id: result.fetch("next_run_id")}.to_query
+      get "#{url}?#{query}", as: :json
       assert_response :success
       %w[mode_changes simulation_events simulations].each { |key| assert_empty response.parsed_body.fetch(key) }
-      get url, params: {after_run_id: "-1"}, as: :json
+      get "#{url}?after_run_id=-1", as: :json
       assert_response :unprocessable_entity
       sign_out @owner
       sign_in @peer

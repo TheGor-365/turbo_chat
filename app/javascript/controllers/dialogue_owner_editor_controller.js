@@ -213,7 +213,10 @@ export default class extends Controller {
     if (mode !== this.mode) { this.mode = mode; this.changed() }
   }
 
-  changed() {
+  changed(event) {
+    // Checkbox input bubbles before change. Do not re-render its checked
+    // state from the old Map before its dedicated selection action runs.
+    if (event?.target?.matches?.("[data-knowledge-id], [data-dialogue-owner-editor-target='includeInstruction']")) return
     if (!this.snapshot || this.operation || this.locked) return
     for (const step of this.stepsTarget.children) {
       step.querySelector("[data-step-caption]").textContent = step.querySelector('[data-step-field="id"]').value
@@ -711,6 +714,7 @@ export default class extends Controller {
         throw new Error("request")
       }
       this.clear(copy.saved + " " + copy.revision + " " + result.revision)
+      this.element.dispatchEvent(new CustomEvent("dialogue-policy:updated", {bubbles: true}))
       this.loadTarget.focus()
     } catch (error) {
       if (this.current(op)) {

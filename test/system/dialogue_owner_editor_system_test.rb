@@ -71,6 +71,8 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
       action("chooseDependencies")
       find("[data-dialogue-owner-editor-target='includeInstruction']").set(true)
       find("[data-knowledge-id='#{@shared.id}']").set(true)
+      assert_selector "[data-knowledge-id='#{@shared.id}']:checked"
+      assert_selector "[data-dialogue-owner-editor-target='selectionCount']", text: "1/16"
       assert_selector "[data-dialogue-owner-editor-target='save'][disabled]"
       action("reviewDependencies")
       assert_selector "[data-dialogue-owner-editor-target='dependencyPreview']", text: @shared.body

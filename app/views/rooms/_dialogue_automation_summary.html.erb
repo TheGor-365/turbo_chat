@@ -35,6 +35,7 @@
         <% scope = AiWorkspace::DialogueOfflineConfiguration.new %>
         <% if scope.owner_scope?(actor: current_user, room: room) %>
           <%= render "rooms/dialogue_owner_editor", room: room %>
+          <%= render "rooms/dialogue_owner_observation", room: room %>
         <% elsif scope.peer_scope?(actor: current_user, room: room) %>
           <%= render "rooms/dialogue_peer_review", room: room %>
         <% end %>

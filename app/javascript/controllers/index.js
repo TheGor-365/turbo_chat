@@ -145,3 +145,6 @@ application.register("dialogue-peer-review", DialoguePeerReviewController)
 
 import DialogueOwnerEditorController from "./dialogue_owner_editor_controller"
 application.register("dialogue-owner-editor", DialogueOwnerEditorController)
+
+import DialogueOwnerObservationController from "./dialogue_owner_observation_controller"
+application.register("dialogue-owner-observation", DialogueOwnerObservationController)
