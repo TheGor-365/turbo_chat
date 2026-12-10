@@ -69,8 +69,11 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
       input("question", question)
       find("[data-dialogue-owner-editor-target='dependencyFold'] > summary").click
       action("chooseDependencies")
-      find("[data-dialogue-owner-editor-target='includeInstruction']").set(true)
-      find("[data-knowledge-id='#{@shared.id}']").set(true)
+      # Source loading is asynchronous; setting a disabled checkbox can
+      # be a no-op. Wait for actual readiness, not just visible markup.
+      find("[data-dialogue-owner-editor-target='includeInstruction']:not([disabled])").set(true)
+      assert_selector "[data-dialogue-owner-editor-target='includeInstruction']:checked"
+      find("[data-knowledge-id='#{@shared.id}']:not([disabled])").set(true)
       assert_selector "[data-knowledge-id='#{@shared.id}']:checked"
       assert_selector "[data-dialogue-owner-editor-target='selectionCount']", text: "1/16"
       assert_selector "[data-dialogue-owner-editor-target='save'][disabled]"
