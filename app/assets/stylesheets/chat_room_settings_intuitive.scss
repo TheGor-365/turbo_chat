@@ -662,3 +662,16 @@
   outline: 2px solid var(--sd-accent); outline-offset: -2px;
 }
 .sd-app #ai-room-settings .sd-dialogue-observation dd { white-space: pre-wrap; }
+
+/* DIA5d.2: reuse the owner action rail and fact rows. */
+.sd-app #ai-room-settings .sd-dialogue-control > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__danger { color: var(--sd-danger); }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__run {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  min-width: 0; text-align: start; overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__run[aria-pressed="true"] {
+  outline: 2px solid var(--sd-accent); outline-offset: -2px; color: var(--sd-accent);
+}
+.sd-app #ai-room-settings .sd-dialogue-control dd { white-space: pre-wrap; }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-dependency-choice { padding: 8px; }

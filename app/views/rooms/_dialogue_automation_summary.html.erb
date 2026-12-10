@@ -34,6 +34,7 @@
       <% if Rails.env.test? %>
         <% scope = AiWorkspace::DialogueOfflineConfiguration.new %>
         <% if scope.owner_scope?(actor: current_user, room: room) %>
+          <%= render "rooms/dialogue_owner_control", room: room %>
           <%= render "rooms/dialogue_owner_editor", room: room %>
           <%= render "rooms/dialogue_owner_observation", room: room %>
         <% elsif scope.peer_scope?(actor: current_user, room: room) %>

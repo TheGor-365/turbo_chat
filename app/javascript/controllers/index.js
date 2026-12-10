@@ -148,3 +148,6 @@ application.register("dialogue-owner-editor", DialogueOwnerEditorController)
 
 import DialogueOwnerObservationController from "./dialogue_owner_observation_controller"
 application.register("dialogue-owner-observation", DialogueOwnerObservationController)
+
+import DialogueOwnerControlController from "./dialogue_owner_control_controller"
+application.register("dialogue-owner-control", DialogueOwnerControlController)

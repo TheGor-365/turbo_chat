@@ -37,12 +37,64 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
   end
 
   teardown do
+    ENV[AiWorkspace::DialogueOfflineScope::ENV_KEY] = @prior_worker if defined?(@prior_worker)
     ENV[@key] = @prior
     Warden.test_reset!
   end
 
   def action(target)
     find("button[data-dialogue-owner-observation-target='#{target}']:not([disabled])").click
+  end
+
+  test "owner explicitly takes over and resumes a reviewed new revision without inheriting consent" do
+    worker_key = AiWorkspace::DialogueOfflineScope::ENV_KEY
+    @prior_worker = ENV[worker_key]
+    run = AiWorkspace::DialogueSimulationJournal.new.start!(actor: @owner, room: @room,
+      source_message_id: @source.id, expected_revision: 1, expected_script_sha256: @policy.configuration.script.sha256)
+    ENV[worker_key] = [@owner.id, @room.id, 1, @grant].join(":")
+    visit room_path(@room, ui_locale: :en)
+    draft = "I will investigate staging manually. Please confirm the validation rule; no production change, price or deadline is approved."
+    fill_in "chat-text", with: draft
+    before = [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueConsentEvent.count]
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation summary").click
+    root = "#sd-dialogue-owner-control"
+    find("#{root} > summary").click
+    click_control = ->(target) { find("#{root} button[data-dialogue-owner-control-target='#{target}']:not([disabled])").click }
+    click_control.call("load")
+    assert_selector "#{root} [data-run-id='#{run.id}']"
+    assert_selector "#{root} [data-dialogue-owner-control-target='takeover'][disabled]"
+    find("#{root} [data-run-id='#{run.id}']").click
+    click_control.call("takeover")
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_equal 1, AiWorkspace::DialoguePolicyStore.new.read(actor: @owner, room: @room).revision
+    click_control.call("takeover")
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    assert_selector "#{root} [role='status']", text: "Taken over and stopped."
+    assert_equal :paused, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: run.id).state
+    click_control.call("load")
+    assert_selector "#{root} [data-dialogue-owner-control-target='resume'][disabled]"
+    find("#{root} [data-dialogue-owner-control-target='review'] > summary").click
+    assert_selector "#{root} [data-dialogue-owner-control-target='preview']", text: @question
+    find("#{root} [data-dialogue-owner-control-target='reviewed']").set(true)
+    click_control.call("resume")
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    assert_selector "#{root} [role='status']", text: "peer agreement pending"
+    assert_equal 3, AiWorkspace::DialoguePolicyStore.new.read(actor: @owner, room: @room).revision
+    assert_empty AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 3).ai_dialogue_consent_events
+    click_control.call("load")
+    click_control.call("stop")
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    assert_selector "#{root} [role='status']", text: "Stopped."
+    assert_equal "off", AiWorkspace::DialoguePolicyStore.new.read(actor: @owner, room: @room).mode
+    click_control.call("load")
+    assert_text "Resume unavailable"
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_equal before, [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueConsentEvent.count]
   end
 
   test "owner reviews recorded history and synthetic outcomes without creating events or sending" do

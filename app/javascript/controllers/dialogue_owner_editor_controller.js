@@ -43,6 +43,8 @@ export default class extends Controller {
     document.addEventListener("turbo:before-cache", this.cache)
     this.contextChanged = () => { if (this.dependencyEditing) this.clear(this.copyValue.dependencies_changed) }
     document.addEventListener("ai-room-context:updated", this.contextChanged)
+    this.policyChanged = event => { if (event.target !== this.element && (this.snapshot || this.operation)) this.clear(this.copyValue.stale) }
+    document.addEventListener("dialogue-policy:updated", this.policyChanged)
     this.observer = new MutationObserver(this.invalidate)
     if (this.sheet) this.observer.observe(this.sheet, {attributes: true, attributeFilter: ["open", "data-view"]})
     this.clear()
@@ -54,6 +56,7 @@ export default class extends Controller {
     document.removeEventListener("visibilitychange", this.invalidate)
     document.removeEventListener("turbo:before-cache", this.cache)
     document.removeEventListener("ai-room-context:updated", this.contextChanged)
+    document.removeEventListener("dialogue-policy:updated", this.policyChanged)
     this.observer?.disconnect()
     this.operation?.abort()
   }
