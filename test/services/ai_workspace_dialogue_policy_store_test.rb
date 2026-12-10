@@ -574,7 +574,8 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       ActiveRecord::Base.uncached do
         assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "Notification.count"] do
           ActiveRecord::Base.transaction(requires_new: true) do
-            rolled_back = inbound
+            rolled_back = @room.messages.create!(user: @peer,
+              body: "Withdrawn staging report: the first reproduction was not confirmed.")
             rolled_back_id = rolled_back.id
             run = AiDialogueSimulation.find_by!(source_message_id: rolled_back_id)
             assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
@@ -587,6 +588,8 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       end
       message = inbound
       assert_equal [message.id], ActiveRecord::Base.uncached { AiDialogueSimulation.pluck(:source_message_id) }
+      refute Message.exists?(room_id: @room.id,
+        body: "Withdrawn staging report: the first reproduction was not confirmed.")
       refute AiDialogueSimulation.exists?(source_message_id: excluded.id)
       run = AiDialogueSimulation.find_by!(source_message_id: message.id)
       assert_equal message.id, run.source_message_id

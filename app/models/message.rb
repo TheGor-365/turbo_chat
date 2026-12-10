@@ -70,7 +70,11 @@ class Message < ApplicationRecord
   end
 
   def update_parent_room
-    room.update(last_message_at: Time.current)
+    # A caller's Room association can retain unsaved or rolled-back messages.
+    # Updating that instance may autosave them as a side effect of this
+    # after_commit callback. Refresh only the persisted parent via a fresh
+    # instance, preserving its normal update callbacks for public rooms.
+    Room.find(room_id).update(last_message_at: Time.current)
   end
 
   private
