@@ -927,6 +927,68 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "explicit offline handoff writes exactly one terminal event without claiming facts or spending" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      evidence = observe_evidence(run)
+      payload = JSON.generate("version" => 1, "proposed_action" => "complete", "risk_flags" => ["unapproved_commitment"],
+        "facts" => [{"id" => "staging_reproduced", "state" => "source_reported",
+          "value" => true, "source_ref" => "M#{message.id}"}])
+      handoff = AiWorkspace::DialogueOfflineHandoff.new
+      record = ->(**changes) { handoff.record!(**{actor: @owner, room: @room,
+        evidence: evidence, body: payload, confirmed: true}.merge(changes)) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { record.call(confirmed: false) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { record.call(actor: @peer) }
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count", "AiEvidenceReviewEvent.count"] do
+        result = nil
+        assert_difference "AiDialogueSimulationEvent.count", 1 do
+          result = record.call
+        end
+        assert_equal :escalated, result.state
+        assert_equal "unapproved_commitment", result.stop_reason
+        assert_equal run.sequence + 1, result.sequence
+        assert_no_difference "AiDialogueSimulationEvent.count" do
+          assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call }
+        end
+        assert_equal result, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: run.id)
+      end
+    end
+  end
+
+  test "offline handoff rejects changed evidence and retains existing uncertain accounting" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      hold = AiUsageReservation.find(claim_attempt(run).fetch(:reservation_id))
+      hold.update!(state: "uncertain", uncertain_at: Time.current)
+      evidence = observe_evidence(run)
+      payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+        "facts" => [{"id" => "staging_reproduced", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+      handoff = AiWorkspace::DialogueOfflineHandoff.new
+      record = ->(snapshot) { handoff.record!(actor: @owner, room: @room,
+        evidence: snapshot, body: payload, confirmed: true) }
+      message.update_columns(body: "The staging reproduction was withdrawn; no estimate or production change is approved.")
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(evidence) }
+      end
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+        result = record.call(observe_evidence(run))
+        assert_equal :escalated, result.state
+        assert_equal "missing_required_fact", result.stop_reason
+        assert_equal "uncertain", hold.reload.state
+        assert_equal hold.reserved_ticks, hold.allocated_ticks
+        assert_nil hold.actual_ticks
+      end
+    end
+  end
+
   test "post claim observation never grants dispatch or releases the existing hold" do
     policy = publish(mode: "auto_limited", max_turns: 1)
     grant = consent
