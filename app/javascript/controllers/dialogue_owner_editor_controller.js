@@ -27,8 +27,10 @@ export default class extends Controller {
   static targets = ["status", "editor", "revision", "goal", "decision", "mode", "activeFields",
     "turns", "duration", "budget", "timezone", "windows", "add", "windowTemplate",
     "newScript", "existingScript", "question", "questions", "instruction", "knowledge", "reason", "load", "save",
-    "editGraph", "graph", "facts", "entry", "steps", "addStep", "stepTemplate", "requirementTemplate", "graphError"]
-  static values = { url: String, copy: Object }
+    "editGraph", "graph", "facts", "entry", "steps", "addStep", "stepTemplate", "requirementTemplate", "graphError",
+    "dependencyFold", "chooseDependencies", "dependencyPanel", "includeInstruction", "instructionChoice", "selectionCount",
+    "inventory", "moreKnowledge", "clearKnowledge", "reviewDependencies", "dependencyPreview", "dependencyStatus", "knowledgeTemplate"]
+  static values = { url: String, copy: Object, dependenciesUrl: String, inventoryUrl: String, instructionUrl: String }
 
   connect() {
     this.fold = this.element.closest("details")
@@ -39,6 +41,8 @@ export default class extends Controller {
     this.sheet?.addEventListener("close", this.cache)
     document.addEventListener("visibilitychange", this.invalidate)
     document.addEventListener("turbo:before-cache", this.cache)
+    this.contextChanged = () => { if (this.dependencyEditing) this.clear(this.copyValue.dependencies_changed) }
+    document.addEventListener("ai-room-context:updated", this.contextChanged)
     this.observer = new MutationObserver(this.invalidate)
     if (this.sheet) this.observer.observe(this.sheet, {attributes: true, attributeFilter: ["open", "data-view"]})
     this.clear()
@@ -49,6 +53,7 @@ export default class extends Controller {
     this.sheet?.removeEventListener("close", this.cache)
     document.removeEventListener("visibilitychange", this.invalidate)
     document.removeEventListener("turbo:before-cache", this.cache)
+    document.removeEventListener("ai-room-context:updated", this.contextChanged)
     this.observer?.disconnect()
     this.operation?.abort()
   }
@@ -73,6 +78,7 @@ export default class extends Controller {
     this.windowsTarget.replaceChildren()
     this.questionsTarget.replaceChildren()
     this.resetGraph()
+    this.resetDependencies()
     for (const field of [this.turnsTarget, this.durationTarget, this.budgetTarget, this.timezoneTarget, this.questionTarget]) field.value = ""
     for (const field of [this.revisionTarget, this.goalTarget, this.decisionTarget, this.instructionTarget, this.knowledgeTarget]) field.textContent = ""
     this.statusTarget.textContent = status
@@ -121,12 +127,14 @@ export default class extends Controller {
     this.refresh()
   }
 
-  async request(op, method, payload) {
-    const url = new URL(this.urlValue, window.location.origin)
+  async request(op, method, payload, endpoint = this.urlValue, query = null) {
+    const url = new URL(endpoint, window.location.origin)
     if (url.origin !== window.location.origin) throw new Error("request")
     const headers = {Accept: "application/json"}
-    if (method === "GET") url.searchParams.set("view", "editor")
-    else {
+    if (method === "GET") {
+      if (endpoint === this.urlValue) url.searchParams.set("view", "editor")
+      if (query) for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+    } else {
       const token = document.querySelector('meta[name="csrf-token"]')?.content
       if (!token) throw new Error("request")
       headers["Content-Type"] = "application/json"
@@ -179,6 +187,7 @@ export default class extends Controller {
     for (const w of config?.schedule.windows || []) this.insertWindow(w)
     if (!config) this.insertWindow()
     this.resetGraph()
+    this.resetDependencies()
     this.questionTarget.value = ""
     this.questionsTarget.replaceChildren()
     for (const step of config?.script.steps || []) {
@@ -409,15 +418,186 @@ export default class extends Controller {
     return {script: {version: 1, entry, facts, steps}}
   }
 
+  resetDependencies() {
+    this.dependencyEditing = false
+    this.dependencyReady = false
+    this.dependencyReview = null
+    this.dependencyCursor = null
+    this.currentInstruction = null
+    this.selectedKnowledge = new Map()
+    this.dependencyPanelTarget.hidden = true
+    this.dependencyFoldTarget.open = false
+    this.includeInstructionTarget.checked = false
+    this.instructionChoiceTarget.textContent = ""
+    this.inventoryTarget.replaceChildren()
+    this.selectionCountTarget.textContent = ""
+    this.dependencyPreviewTarget.replaceChildren()
+    this.dependencyPreviewTarget.hidden = true
+    this.dependencyStatusTarget.textContent = ""
+  }
+
+  async chooseDependencies() {
+    if (!this.snapshot || this.operation || this.locked || this.mode === "off") return
+    const op = this.start()
+    if (!op) return
+    this.resetDependencies()
+    this.dependencyFoldTarget.open = true
+    this.dependencyEditing = true
+    this.dependencyPanelTarget.hidden = false
+    const config = this.snapshot.editor.configuration
+    // A previously reviewed receipt stores IDs, not row revisions. Require
+    // explicit re-selection instead of silently adopting a changed row.
+    this.dependencyStatusTarget.textContent = this.copyValue.dependencies_loading
+    try {
+      const instruction = await this.request(op, "GET", null, this.instructionUrlValue)
+      if (!this.current(op)) return
+      if (typeof instruction?.configured !== "boolean" || instruction.ai_answer_available !== false ||
+          !integer(instruction.current_revision, instruction.configured ? 1 : 0)) throw new Error("request")
+      this.currentInstruction = instruction.configured ? instruction.current_revision : null
+      this.instructionChoiceTarget.textContent = this.copyValue.include_instruction + " · " +
+        (this.currentInstruction === null ? this.copyValue.none : this.currentInstruction)
+      this.includeInstructionTarget.checked = config?.instruction_state === "current" &&
+        config.instruction_revision === this.currentInstruction
+      const page = await this.request(op, "GET", null, this.inventoryUrlValue)
+      if (!this.current(op)) return
+      this.appendInventory(page)
+      this.dependencyReady = true
+      this.dependencyStatusTarget.textContent = config?.knowledge_state !== undefined &&
+        config.knowledge_state !== "not_selected" ? this.copyValue.reselect_knowledge : ""
+    } catch (_) {
+      if (this.current(op)) this.dependencyStatusTarget.textContent = this.copyValue.dependencies_error
+    } finally { this.finish(op) }
+  }
+
+  appendInventory(page) {
+    if (!Array.isArray(page?.items) || page.items.length > 20 ||
+        page.provider_called !== false || page.budget_reserved !== false || page.automatic_inclusion !== false ||
+        !(page.next_cursor === null || integer(page.next_cursor, 1, Number.MAX_SAFE_INTEGER)) ||
+        page.items.some(row => !integer(row.id, 1, Number.MAX_SAFE_INTEGER) ||
+          !integer(row.revision, 0) || row.ref !== "K" + row.id ||
+          typeof row.selectable !== "boolean" || typeof row.text !== "string")) throw new Error("request")
+    for (const row of page.items.filter(item => item.selectable)) {
+      if (this.inventoryTarget.querySelector('[data-knowledge-id="' + row.id + '"]')) continue
+      const node = this.knowledgeTemplateTarget.content.firstElementChild.cloneNode(true)
+      const input = node.querySelector("input")
+      input.dataset.knowledgeId = String(row.id)
+      input.dataset.revision = String(row.revision)
+      input.checked = this.selectedKnowledge.get(row.id) === row.revision
+      node.querySelector("[data-knowledge-ref]").textContent = row.ref + " · " + this.copyValue.revision + " " + row.revision
+      node.querySelector("[data-knowledge-excerpt]").textContent = Array.from(row.text).slice(0, 100).join("")
+      this.inventoryTarget.append(node)
+    }
+    this.dependencyCursor = page.next_cursor
+  }
+
+  async moreKnowledge() {
+    if (!this.dependencyReady || !this.dependencyCursor || this.operation) return
+    const op = this.start()
+    if (!op) return
+    try {
+      const page = await this.request(op, "GET", null, this.inventoryUrlValue, {after_id: this.dependencyCursor})
+      if (this.current(op)) this.appendInventory(page)
+    } catch (_) {
+      if (this.current(op)) {
+        this.dependencyReady = false
+        this.dependencyChanged(true)
+        this.dependencyStatusTarget.textContent = this.copyValue.dependencies_error
+      }
+    } finally { this.finish(op) }
+  }
+
+  dependencyChanged(force = false) {
+    if (!this.dependencyEditing || (this.operation && force !== true)) return
+    this.dependencyReview = null
+    this.dependencyPreviewTarget.replaceChildren()
+    this.dependencyPreviewTarget.hidden = true
+    this.dependencyStatusTarget.textContent = this.copyValue.review_required
+    this.dirty = true
+    this.refresh()
+  }
+
+  toggleKnowledge(event) {
+    if (this.operation || !this.dependencyReady) return
+    const input = event.currentTarget
+    const id = Number(input.dataset.knowledgeId)
+    if (input.checked && this.selectedKnowledge.size < 16) this.selectedKnowledge.set(id, Number(input.dataset.revision))
+    else this.selectedKnowledge.delete(id)
+    this.dependencyChanged()
+  }
+
+  clearKnowledge() {
+    if (this.operation || !this.dependencyReady) return
+    this.selectedKnowledge.clear()
+    this.dependencyChanged()
+  }
+
+  dependencySelection() {
+    return {expected_revision: this.snapshot.revision, goal_revision: this.snapshot.editor.current_goal_revision,
+      instruction_revision: this.includeInstructionTarget.checked ? this.currentInstruction : null,
+      knowledge_ids: [...this.selectedKnowledge.keys()]}
+  }
+
+  async reviewDependencies() {
+    if (!this.dependencyReady || this.operation || !this.snapshot?.editor.current_goal_revision) return
+    const op = this.start()
+    if (!op) return
+    this.dependencyChanged(true)
+    const selection = this.dependencySelection()
+    this.dependencyStatusTarget.textContent = this.copyValue.dependencies_loading
+    try {
+      const result = await this.request(op, "POST", {automation: selection}, this.dependenciesUrlValue)
+      if (!this.current(op)) return
+      const rows = result?.knowledge_rows
+      const receipt = result?.knowledge_receipt
+      if (result?.origin !== "offline" || result.runtime_status !== "unavailable" ||
+          result.actual_auto_send_authorized !== false || result.actual_spend_authorized !== false ||
+          result.revision !== selection.expected_revision || result.goal_source !== "personal_dialogue_goal" ||
+          result.goal?.revision !== selection.goal_revision || result.goal.active !== true ||
+          typeof result.goal.purpose !== "string" ||
+          (selection.instruction_revision === null ? result.instruction !== null :
+            result.instruction?.revision !== selection.instruction_revision || typeof result.instruction.text !== "string") ||
+          !Array.isArray(rows) || rows.length !== selection.knowledge_ids.length ||
+          rows.some((row, i) => row.id !== selection.knowledge_ids[i] ||
+            row.revision !== this.selectedKnowledge.get(row.id) || row.ref !== "K" + row.id || typeof row.text !== "string") ||
+          (rows.length ? !receipt || JSON.stringify(receipt.ids) !== JSON.stringify(selection.knowledge_ids) ||
+            !/^[0-9a-f]{64}$/.test(receipt.fingerprint) : receipt !== null)) throw new Error("request")
+      const preview = this.dependencyPreviewTarget
+      const section = (label, value) => {
+        const title = document.createElement("strong")
+        const body = document.createElement("p")
+        title.textContent = label
+        body.textContent = value
+        preview.append(title, body)
+      }
+      section(this.copyValue.goal + " " + result.goal.revision,
+        [result.goal.purpose, result.goal.constraints, result.goal.desired_outcome].filter(Boolean).join("\n\n"))
+      if (result.instruction) section(this.copyValue.instruction + " " + result.instruction.revision, result.instruction.text)
+      else section(this.copyValue.instruction, this.copyValue.state_not_selected)
+      for (const row of rows) section(row.ref + " · " + this.copyValue.revision + " " + row.revision, row.text)
+      if (!rows.length) section(this.copyValue.knowledge, this.copyValue.state_not_selected)
+      this.dependencyReview = {goal_revision: selection.goal_revision,
+        instruction_revision: selection.instruction_revision, knowledge_receipt: receipt}
+      preview.hidden = false
+      this.dependencyStatusTarget.textContent = this.copyValue.dependencies_reviewed
+      this.dirty = true
+    } catch (error) {
+      if (this.current(op)) {
+        if (error.message === "stale") this.locked = true
+        this.dependencyStatusTarget.textContent = error.message === "stale" ? this.copyValue.stale : this.copyValue.dependencies_error
+      }
+    } finally { this.finish(op) }
+  }
+
   payload() {
     if (!this.snapshot || this.locked || !integer(this.snapshot.revision, 0, 2147483646)) return null
     const result = {mode: this.mode, expected_revision: this.snapshot.revision, confirmed: true}
     if (this.mode === "off") return result
     const editor = this.snapshot.editor
     const config = editor.configuration
-    if (this.snapshot.explicit_resume_required || !integer(editor.current_goal_revision, 1) ||
-        (config && this.snapshot.goal_revision !== editor.current_goal_revision) ||
-        config?.instruction_state === "stale" || config?.knowledge_state === "stale") return null
+    if (this.snapshot.explicit_resume_required || !integer(editor.current_goal_revision, 1)) return null
+    if (this.dependencyEditing ? !this.dependencyReview :
+        ((config && this.snapshot.goal_revision !== editor.current_goal_revision) ||
+        config?.instruction_state === "stale" || config?.knowledge_state === "stale")) return null
     const max_turns = number(this.turnsTarget.value)
     const max_duration_seconds = number(this.durationTarget.value)
     const max_spend_ticks = number(this.budgetTarget.value)
@@ -443,8 +623,13 @@ export default class extends Controller {
     }
     return {...result, goal_revision: editor.current_goal_revision, max_turns, max_duration_seconds,
       max_spend_ticks, schedule: {timezone, windows}, script,
-      ...(config?.instruction_state === "current" ? {instruction_revision: config.instruction_revision} : {}),
-      ...(config?.knowledge_state === "current" ? {knowledge_receipt: config.knowledge_receipt} : {})}
+      ...(this.dependencyEditing ? {
+        ...(this.dependencyReview.instruction_revision ? {instruction_revision: this.dependencyReview.instruction_revision} : {}),
+        ...(this.dependencyReview.knowledge_receipt ? {knowledge_receipt: this.dependencyReview.knowledge_receipt} : {})
+      } : {
+        ...(config?.instruction_state === "current" ? {instruction_revision: config.instruction_revision} : {}),
+        ...(config?.knowledge_state === "current" ? {knowledge_receipt: config.knowledge_receipt} : {})
+      })}
   }
 
   refresh() {
@@ -476,13 +661,27 @@ export default class extends Controller {
     }
     const graphError = this.graphEditing ? this.graphResult().error : null
     this.graphErrorTarget.textContent = graphError ? copy[graphError] : ""
+    const dependenciesEnabled = enabled && this.mode !== "off"
+    const canSelect = dependenciesEnabled && this.dependencyReady
+    this.chooseDependenciesTarget.disabled = !dependenciesEnabled
+    this.includeInstructionTarget.disabled = !canSelect || this.currentInstruction === null
+    this.moreKnowledgeTarget.hidden = !this.dependencyCursor
+    this.moreKnowledgeTarget.disabled = !canSelect || !this.dependencyCursor
+    this.clearKnowledgeTarget.disabled = !canSelect || !this.selectedKnowledge.size
+    this.reviewDependenciesTarget.disabled = !canSelect || !this.snapshot?.editor.current_goal_revision
+    for (const input of this.inventoryTarget.querySelectorAll("input")) {
+      input.checked = this.selectedKnowledge.get(Number(input.dataset.knowledgeId)) === Number(input.dataset.revision)
+      input.disabled = !canSelect || (!input.checked && this.selectedKnowledge.size >= 16)
+    }
+    this.selectionCountTarget.textContent = this.copyValue.knowledge + " · " + this.selectedKnowledge.size + "/16"
     let reason = ""
     if (this.snapshot?.explicit_resume_required) reason = copy.resume
     else if (this.locked) reason = copy.reload_required
     else if (this.mode !== "off") {
       if (!this.snapshot?.editor.current_goal_revision) reason = copy.goal_required
-      else if (config && this.snapshot.goal_revision !== this.snapshot.editor.current_goal_revision) reason = copy.goal_changed
-      else if (config?.instruction_state === "stale" || config?.knowledge_state === "stale") reason = copy.dependencies_stale
+      else if (this.dependencyEditing && !this.dependencyReview) reason = copy.review_required
+      else if (!this.dependencyEditing && config && this.snapshot.goal_revision !== this.snapshot.editor.current_goal_revision) reason = copy.goal_changed
+      else if (!this.dependencyEditing && (config?.instruction_state === "stale" || config?.knowledge_state === "stale")) reason = copy.dependencies_stale
       else if (!this.payload()) reason = copy.invalid
     }
     this.reasonTarget.textContent = reason

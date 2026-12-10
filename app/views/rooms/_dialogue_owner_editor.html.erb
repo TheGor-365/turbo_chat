@@ -3,6 +3,9 @@
 <section id="sd-dialogue-owner-editor" class="sd-dialogue-owner-editor"
          data-controller="dialogue-owner-editor"
          data-dialogue-owner-editor-url-value="<%= room_ai_dialogue_configuration_path(room) %>"
+         data-dialogue-owner-editor-dependencies-url-value="<%= room_ai_dialogue_dependencies_path(room) %>"
+         data-dialogue-owner-editor-inventory-url-value="<%= room_ai_knowledge_assets_path(room) %>"
+         data-dialogue-owner-editor-instruction-url-value="<%= room_ai_instruction_goal_path(room) %>"
          data-dialogue-owner-editor-copy-value="<%= t(ns).merge(modes: t("ui.dialogue_automation.modes")).to_json %>"
          data-action="keydown->dialogue-owner-editor#guardEnter"
          aria-labelledby="sd-dialogue-owner-title">
@@ -83,6 +86,29 @@
           </dl>
         </div>
       </details>
+      <details class="sd-room-ai-instructions__current" data-dialogue-owner-editor-target="dependencyFold">
+        <summary class="sd-room-ai-instructions__summary"><%= sd_icon("shield-check", size: 20) %><strong><%= t("#{ns}.dependencies_title") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
+        <div class="sd-dialogue-owner-editor__detail">
+          <p class="sd-room-automation-summary__snapshot"><%= t("#{ns}.dependencies_help") %></p>
+          <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add" data-dialogue-owner-editor-target="chooseDependencies"
+                  data-action="click->dialogue-owner-editor#chooseDependencies" disabled><%= sd_icon("refresh-cw", size: 22) %><span><%= t("#{ns}.choose_dependencies") %></span></button>
+          <div class="sd-dialogue-owner-editor__detail" data-dialogue-owner-editor-target="dependencyPanel" hidden>
+            <label class="sd-dialogue-dependency-choice"><input type="checkbox" data-dialogue-owner-editor-target="includeInstruction" data-action="change->dialogue-owner-editor#dependencyChanged"><span data-dialogue-owner-editor-target="instructionChoice"></span></label>
+            <p data-dialogue-owner-editor-target="selectionCount" class="sd-room-automation-summary__snapshot"></p>
+            <div data-dialogue-owner-editor-target="inventory" class="sd-dialogue-owner-editor__detail"></div>
+            <div class="sd-dialogue-owner-editor__actions">
+              <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-editor-target="moreKnowledge"
+                      data-action="click->dialogue-owner-editor#moreKnowledge" hidden disabled><%= sd_icon("plus", size: 22) %><span><%= t("#{ns}.more_knowledge") %></span></button>
+              <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-editor-target="clearKnowledge"
+                      data-action="click->dialogue-owner-editor#clearKnowledge" disabled><%= sd_icon("x", size: 22) %><span><%= t("#{ns}.clear_knowledge") %></span></button>
+              <button type="button" class="sd-room-ai-instructions__save" data-dialogue-owner-editor-target="reviewDependencies"
+                      data-action="click->dialogue-owner-editor#reviewDependencies" disabled><%= sd_icon("shield-check", size: 22) %><span><%= t("#{ns}.review_dependencies") %></span></button>
+            </div>
+            <div data-dialogue-owner-editor-target="dependencyPreview" class="sd-dialogue-owner-editor__detail" hidden></div>
+            <p role="status" aria-live="polite" data-dialogue-owner-editor-target="dependencyStatus"></p>
+          </div>
+        </div>
+      </details>
     </div>
     <p class="sd-room-automation-summary__note" data-dialogue-owner-editor-target="reason"></p>
   </div>
@@ -144,6 +170,12 @@
                 aria-label="<%= t("#{ns}.remove_requirement") %>"><%= sd_icon("x", size: 22) %><span><%= t("#{ns}.remove_short") %></span></button>
       </div>
     </div>
+  </template>
+  <template data-dialogue-owner-editor-target="knowledgeTemplate">
+    <label class="sd-dialogue-dependency-choice">
+      <input type="checkbox" data-knowledge-id data-action="change->dialogue-owner-editor#toggleKnowledge">
+      <span><strong data-knowledge-ref></strong><small data-knowledge-excerpt></small></span>
+    </label>
   </template>
   <template data-dialogue-owner-editor-target="windowTemplate">
     <div class="sd-dialogue-owner-editor__window">

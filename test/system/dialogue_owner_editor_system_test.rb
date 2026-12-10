@@ -17,6 +17,13 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
     [@owner, @peer].each { |user| AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant! }
     AiConversationGoal.create!(room: @room, user: @owner, revision: 1, active: true,
       purpose: "Investigate staging order validation without committing to an unapproved price.")
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify staging validation only. Do not approve a production change, price or deadline.")
+    assets = AiWorkspace::KnowledgeAssets.new
+    @shared = assets.create!(room: @room, actor: @peer,
+      text: "Staging order validation returns HTTP 422 for zero quantity. Production behavior is unverified.")
+    @shared = assets.share!(room: @room, actor: @peer, id: @shared.id,
+      expected_revision: @shared.lock_version, confirmed: true)
     Warden.test_mode!
     login_as @owner, scope: :user
   end
@@ -60,6 +67,15 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
       find("[data-window-from]").set("00:00")
       find("[data-window-until]").set("24:00")
       input("question", question)
+      find("[data-dialogue-owner-editor-target='dependencyFold'] > summary").click
+      action("chooseDependencies")
+      find("[data-dialogue-owner-editor-target='includeInstruction']").set(true)
+      find("[data-knowledge-id='#{@shared.id}']").set(true)
+      assert_selector "[data-dialogue-owner-editor-target='save'][disabled]"
+      action("reviewDependencies")
+      assert_selector "[data-dialogue-owner-editor-target='dependencyPreview']", text: @shared.body
+      assert_text "Verify staging validation only."
+      assert_text "Investigate staging order validation"
       action("save")
     end
     assert_selector "#sd-confirm-dialog[open]"
@@ -71,6 +87,8 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
     assert_selector "#{root} [role='status']", text: "Test revision saved."
     first = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
     assert_equal "suggest", first.mode
+    assert_equal 1, first.snapshot.configuration.instruction_revision
+    assert_equal [@shared.id], first.snapshot.configuration.knowledge_receipt.fetch("ids")
     assert_equal [[1, 0, 1440]], first.snapshot.configuration.schedule.windows
     assert_equal question, first.snapshot.configuration.script.definition.fetch("steps").find { |s| s["kind"] == "ask" }.fetch("question")
     within root do
@@ -85,6 +103,8 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
     second = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 2)
     assert_equal "auto_limited", second.mode
     assert_equal 3, second.max_turns
+    assert_equal first.snapshot.configuration.knowledge_receipt, second.snapshot.configuration.knowledge_receipt
+    assert_equal first.snapshot.configuration.instruction_revision, second.snapshot.configuration.instruction_revision
     assert_equal first.snapshot.configuration.script.sha256, second.snapshot.configuration.script.sha256
     edited_question = "Can you reproduce HTTP 422 with zero quantity in staging and confirm the validation error? No production change, deadline or price is approved."
     within root do

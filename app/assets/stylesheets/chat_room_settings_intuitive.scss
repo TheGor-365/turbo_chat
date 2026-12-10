@@ -632,3 +632,16 @@
 .sd-app #ai-room-settings .sd-dialogue-owner-editor__step .sd-dialogue-owner-editor__actions .sd-icon {
   width: 22px; height: 22px; flex: 0 0 22px;
 }
+
+/* DIA5b dependency review: existing settings surfaces, explicit checkbox selection. */
+.sd-app #ai-room-settings .sd-dialogue-owner-editor label.sd-dialogue-dependency-choice {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor .sd-dialogue-dependency-choice input[type="checkbox"] {
+  width: 20px; min-height: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--sd-accent);
+}
+.sd-app #ai-room-settings .sd-dialogue-dependency-choice span { min-width: 0; overflow-wrap: anywhere; }
+.sd-app #ai-room-settings .sd-dialogue-dependency-choice small { display: block; color: var(--sd-muted); font-size: 12px; }
+.sd-app #ai-room-settings [data-dialogue-owner-editor-target="dependencyPreview"] p {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
+}
