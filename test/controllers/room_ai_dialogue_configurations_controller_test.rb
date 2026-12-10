@@ -461,6 +461,81 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     end
   end
 
+  # DIA6: verify every HTTP action against the same unauthorized room,
+  # even when an otherwise valid deployment scope is installed elsewhere.
+  def assert_dialogue_endpoints_forbidden(room)
+    config = room_ai_dialogue_configuration_path(room)
+    consent = room_ai_dialogue_consent_path(room)
+    simulation = room_ai_dialogue_simulation_path(room)
+    control = room_ai_dialogue_control_path(room)
+    [config, room_ai_dialogue_configuration_path(room, view: "editor"),
+      consent, simulation, control, room_ai_dialogue_history_path(room)].each do |url|
+      get url, as: :json
+      assert_response :forbidden, "GET #{url}"
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      assert_empty response.body
+    end
+    [
+      [:patch, config, configuration],
+      [:patch, consent, decision],
+      [:post, room_ai_dialogue_dependencies_path(room), {automation: {
+        expected_revision: 0, goal_revision: 1, instruction_revision: nil, knowledge_ids: []}}],
+      [:post, simulation, {automation: {confirmed: true, expected_revision: 1,
+        expected_consent_event_id: 1, expected_script_sha256: "0" * 64,
+        source_message_id: 1, source_version: "2026-12-10T12:00:00.000000Z", facts: {}}}],
+      [:post, control, {automation: {operation: "stop", confirmed: true, expected_revision: 1}}]
+    ].each do |method, url, payload|
+      public_send(method, url, params: payload, as: :json)
+      assert_response :forbidden, "#{method.to_s.upcase} #{url}"
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      assert_empty response.body
+    end
+  end
+
+  test "all synthetic HTTP actions deny joined public and foreign private rooms" do
+    enable_scope
+    sign_in @owner
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    public_room = Room.create!(name: "QA public staging order validation")
+    public_room.joinables.create!(user: @owner)
+    outsider = User.create!(email: "dia6-foreign@example.test", password: "test-password-123")
+    foreign = Room.create_private_room([@owner, outsider],
+      "private_#{[@owner.id, outsider.id].sort.join('_')}")
+    assert foreign.accessible_to?(@owner)
+    assert public_room.accessible_to?(@owner)
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerReceipt.count",
+      "AiDialogueOwnerTransportEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_dialogue_endpoints_forbidden(public_room)
+      assert_dialogue_endpoints_forbidden(foreign)
+    end
+    get @url, as: :json
+    assert_response :success
+    assert_equal 1, response.parsed_body.fetch("revision")
+  end
+
+  test "all synthetic HTTP actions fail closed after exact membership replacement" do
+    enable_scope
+    sign_in @owner
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    original = @room.participants.find_by!(user: @peer)
+    original.destroy!
+    replacement = @room.participants.create!(user: @peer)
+    refute_equal original.id, replacement.id
+    assert @room.reload.accessible_to?(@owner)
+    assert @room.accessible_to?(@peer)
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerReceipt.count",
+      "AiDialogueOwnerTransportEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_dialogue_endpoints_forbidden(@room)
+      sign_out @owner
+      sign_in @peer
+      assert_dialogue_endpoints_forbidden(@room)
+    end
+  end
+
   def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
     {consent: {expected_revision: revision, expected_event_id: event_id,
       granted: granted, confirmed: confirmed}}
