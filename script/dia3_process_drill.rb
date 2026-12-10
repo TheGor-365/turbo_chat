@@ -116,6 +116,7 @@ class Dia3ProcessDrill
         "old grant was rearmed")
       check!(effects == baseline && AiUsageReservation.count.zero?, "unexpected send, notification or spend")
       puts "DIA3_PROCESS_DRILL STALE_SOURCE_GRANT PASS"
+      prove_atomic_claim!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -148,6 +149,25 @@ class Dia3ProcessDrill
         check!(input.gets&.strip == "commit", "worker command invalid")
       end
       report.call(phase: "committed")
+    when "claim_hold", "claim_one"
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      run_id = Integer(input.gets.to_s.strip, 10)
+      check!(run_id.positive?, "invalid run identity")
+      if mode == "claim_hold"
+        Room.transaction do
+          result = claim!(run_id, scope.revision)
+          report.call(phase: "claim_uncommitted", status: result.fetch(:status))
+          check!(input.gets&.strip == "commit", "invalid claim command")
+        end
+        report.call(phase: "committed")
+      else
+        begin
+          result = claim!(run_id, scope.revision)
+          report.call(phase: "claim_done", status: result.fetch(:status))
+        rescue AiWorkspace::Errors::BudgetExceeded
+          report.call(phase: "claim_done", status: "blocked")
+        end
+      end
     when "worker_one", "worker_batch"
       report.call(phase: "contender_ready", backend_pid: backend_pid)
       check!(input.gets&.strip == "run", "worker command invalid")
@@ -196,6 +216,64 @@ class Dia3ProcessDrill
     @grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
       expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
     ENV[SCOPE_KEY] = [@owner.id, @room.id, 1, @grant].join(":")
+  end
+
+  def prove_atomic_claim!
+    store = AiWorkspace::DialoguePolicyStore.new
+    previous = store.read(actor: @owner, room: @room)
+    policy = store.publish!(actor: @owner, room: @room, expected_revision: previous.revision,
+      mode: "auto_limited", confirmed: true, allowed_peer_ids: [@peer.id],
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      goal_revision: 1, channel: "chat", script: previous.configuration.script.definition,
+      schedule: previous.configuration.schedule)
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: policy.revision, expected_event_id: nil, granted: true, confirmed: true)
+    ENV[SCOPE_KEY] = [@owner.id, @room.id, policy.revision, grant].join(":")
+    source = source!("The staging request is confirmed for investigation only; no estimate or production change is approved.")
+    settle_debounce!
+    check!(run_worker == %w[context_planned policy_checked], "claim source not ready")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    baseline = [Message.count, Notification.count, AiDialogueSimulationEvent.count]
+    crashed = spawn_child("claim_hold")
+    check!(receive(crashed).fetch("phase") == "contender_ready", "claim crash process not ready")
+    command(crashed, run.id)
+    frame = receive(crashed)
+    check!(frame.fetch("phase") == "claim_uncommitted" && frame.fetch("status") == "synthetic_reserved",
+      "claim did not reach uncommitted hold")
+    check!(AiUsageReservation.count.zero?, "uncommitted hold visible")
+    terminate(crashed)
+    check!(AiUsageReservation.count.zero?, "crashed claim survived")
+    puts "DIA3_PROCESS_DRILL CLAIM_CRASH_ROLLBACK PASS"
+
+    contenders = []
+    Room.transaction do
+      Room.lock.find(@room.id)
+      contenders = [spawn_child("claim_one"), spawn_child("claim_one")]
+      frames = contenders.map { |child| receive(child) }
+      check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "claim contenders not ready")
+      pids = frames.map { |f| f.fetch("backend_pid") }
+      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "claim sessions not independent")
+      contenders.each { |child| command(child, run.id) }
+      wait_for_locks!(pids)
+    end
+    results = contenders.map do |child|
+      frame = receive(child)
+      check!(frame.fetch("phase") == "claim_done", "claim contender did not finish")
+      finish(child)
+      frame.fetch("status")
+    end
+    check!(results.sort == %w[blocked synthetic_reserved], "duplicate claim or no winner")
+    row = AiUsageReservation.find_by!(dialogue_simulation_id: run.id)
+    check!(AiUsageReservation.count == 1 && row.state == "reserved" && row.actual_ticks.nil? &&
+      row.allocated_ticks == AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, "incorrect canonical hold")
+    check!([Message.count, Notification.count, AiDialogueSimulationEvent.count] == baseline,
+      "accounting affected source or journal")
+    puts "DIA3_PROCESS_DRILL CLAIM_CONCURRENT_SINGLE_HOLD PASS"
+  end
+
+  def claim!(run_id, revision)
+    AiWorkspace::PostgresUsageLedger.new.reserve_dialogue_test_attempt!(actor: @owner, room: @room,
+      id: run_id, expected_revision: revision, expected_sequence: 4, confirmed: true)
   end
 
   def source!(body)

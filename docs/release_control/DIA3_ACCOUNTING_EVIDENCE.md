@@ -25,7 +25,11 @@ and unique, not a cascading foreign key. No second accounting table. Migration
 The new API is test-only, never callable in development or production, and
 returns no settlement/dispatch handle. It does not establish real authorization.
 
-## DIA3c.2b — pending process proof and dependency writer synchronization
+## DIA3c.2b.1 — independent process harness candidate
+
+2026-12-10 — DIA3c.2b.1 independent PG18 claim harness implemented: new auto_limited revision/grant, crash after uncommitted hold and rollback/visibility, two independent contending DB sessions and exactly one reservation, no source/journal/notification changes. NOT_RUN. Remaining DIA3c.2b.2: room-first claim vs ledger-first ordinary reserve INSERT FK lock inversion is a potential hazard, not an observed deadlock. Resolve compatible lock hierarchy and unsynchronized dependency writers before real authorization; mixed manual/automatic concurrency proof required. No provider/Send.
+
+## DIA3c.2b.2 — pending dependency writer synchronization
 
 - Reuse PostgreSQL ledger, no parallel balances. Establish one lock hierarchy:
   room row before global ledger advisory lock for dialogue paths; audit every
