@@ -211,6 +211,19 @@ module AiWorkspace
         .select(:id).lock("FOR SHARE").load
       deny! unless Message.where(room_id: room.id, id: run.source_message_id)
         .select(:id).lock("FOR SHARE").first
+      # Canonical writers already take the room lock. Also protect existing
+      # selected rows from direct updates/deletes before revalidation.
+      config = policy.snapshot.configuration
+      if config&.instruction_revision
+        deny! unless RoomAiInstructionRevision.where(room_id: room.id)
+          .order(revision_number: :desc).select(:id).lock("FOR SHARE").first
+      end
+      if config&.knowledge_receipt
+        ids = config.knowledge_receipt.fetch("ids")
+        rows = AiKnowledgeAsset.where(room_id: room.id, id: ids).order(:id)
+          .select(:id).lock("FOR SHARE").load
+        deny! unless rows.size == ids.size
+      end
     end
 
     def locked_transaction

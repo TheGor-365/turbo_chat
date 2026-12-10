@@ -94,6 +94,27 @@ module AiWorkspace
     # The only persisted-policy eligibility entry point. Raw DIA1a remains
     # an isolated offline simulation; neither path can authorize dispatch.
     def check_current(actor:, room:, source_message_id:, expected_revision:)
+      with_current_candidate(actor: actor, room: room, source_message_id: source_message_id,
+        expected_revision: expected_revision) do |candidate, config, current_room|
+        reason = DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor,
+          room: current_room, source_message_id: candidate.message_id)
+        reason ? blocked(reason, config.revision) : candidate
+      end
+    end
+
+    # A post-claim observation must not ask for a second reservation.
+    # This result deliberately cannot equal the pre-reservation candidate.
+    # Test only: no authority to dispatch, settle, retry or send.
+    def observe_claim_dependencies(actor:, room:, source_message_id:, expected_revision:)
+      return blocked(:offline_scope_required, nil) unless Rails.env.test?
+      with_current_candidate(actor: actor, room: room, source_message_id: source_message_id,
+        expected_revision: expected_revision) do |candidate, config, _current_room|
+        DialogueEligibility::Decision.new(status: :observed, reason: :dependencies_current,
+          policy_revision: config.revision, message_id: candidate.message_id).freeze
+      end
+    end
+
+    private def with_current_candidate(actor:, room:, source_message_id:, expected_revision:)
       ActiveRecord::Base.uncached do
         current_room = authorized_room!(actor, room)
         record = latest(current_room, actor.id)
@@ -117,9 +138,7 @@ module AiWorkspace
           source_message_id: source_message_id, expected_revision: expected_revision)
         return candidate unless candidate.status == :dry_run_candidate
 
-        reason = DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor,
-          room: current_room, source_message_id: candidate.message_id)
-        reason ? blocked(reason, revision) : candidate
+        yield candidate, config, current_room
       end
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
       blocked(:permission_required, nil)

@@ -767,6 +767,74 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "post claim observation never grants dispatch or releases the existing hold" do
+    policy = publish(mode: "auto_limited", max_turns: 1)
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    inspect_claim = -> { AiWorkspace::DialogueAttemptReadiness.new.inspect_claim(actor: @owner,
+      room: @room, id: run.id, expected_revision: run.policy_revision, expected_sequence: run.sequence) }
+    assert_equal :offline_scope_required, inspect_claim.call.reason
+    with_offline_scope(grant: grant) do
+      assert_equal :claim_missing, inspect_claim.call.reason
+      row = AiUsageReservation.find(claim_attempt(run).fetch(:reservation_id))
+      assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count", "AiDialogueSimulationEvent.count"] do
+        observed = inspect_claim.call
+        assert_equal :observed, observed.status
+        assert_equal :dispatch_unproven, observed.reason
+        assert_nil observed.fingerprint
+        refute observed.paid_authorized?
+        refute observed.send_authorized?
+        assert_equal :outstanding_usage, attempt_readiness(run).reason
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+        # Simulate an uncertain provider outcome in accounting only.
+        row.update!(state: "uncertain", uncertain_at: Time.current)
+        assert_equal :billing_uncertain, inspect_claim.call.reason
+        assert_equal row.reserved_ticks, row.reload.allocated_ticks
+        assert_nil row.actual_ticks
+        travel 1.second do
+          message.update!(body: "The staging report was withdrawn; do not treat the reproduction or estimate as approved.")
+          assert_equal :source_changed, inspect_claim.call.reason
+        end
+        assert_equal "uncertain", row.reload.state
+      end
+    end
+  end
+
+  test "claim rejects stale selected knowledge and room instruction without reserving" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Investigate the staging 422 without approving a production release.")
+    knowledge = AiWorkspace::KnowledgeAssets.new
+    asset = knowledge.create!(room: @room, actor: @peer,
+      text: "Quantity zero appears to reproduce HTTP 422 in staging; price remains unapproved.")
+    asset = knowledge.share!(room: @room, actor: @peer, id: asset.id,
+      expected_revision: asset.lock_version, confirmed: true)
+    receipt = knowledge.prepare!(room: @room, actor: @owner, ids: [asset.id]).receipt
+    policy = publish(mode: "auto_limited", instruction_revision: 1, knowledge_receipt: receipt)
+    grant = consent
+    run = start_simulation(policy, inbound)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      assert_equal :offline_candidate, attempt_readiness(run).status
+      knowledge.revoke!(room: @room, actor: @peer, id: asset.id, expected_revision: asset.lock_version)
+      assert_no_difference "AiUsageReservation.count" do
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+      end
+    end
+    policy = publish(expected_revision: 1, mode: "auto_limited", instruction_revision: 1)
+    grant = consent(expected_revision: 2)
+    run = start_simulation(policy, inbound)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(revision: 2, grant: grant) do
+      RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 2,
+        content: "Request new redacted logs; no estimate or implementation is approved.")
+      assert_no_difference "AiUsageReservation.count" do
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+      end
+    end
+  end
+
   test "synthetic atomic claim obeys shared daily cap and rejects edited source" do
     policy = publish(mode: "auto_limited")
     grant = consent
