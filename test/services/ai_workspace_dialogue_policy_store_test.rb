@@ -636,6 +636,69 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def attempt_readiness(run, **changes)
+    AiWorkspace::DialogueAttemptReadiness.new.inspect_attempt(**{actor: @owner, room: @room,
+      id: run.id, expected_revision: run.policy_revision, expected_sequence: run.sequence}.merge(changes))
+  end
+
+  test "offline attempt attribution is stable scoped and never authorizes spend or send" do
+    policy = publish(mode: "auto_limited", max_turns: 2)
+    grant = consent
+    first, second = inbound, inbound
+    runs = [first, second].map do |message|
+      start_simulation(policy, message).then do |run|
+        %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+      end
+    end
+    assert_equal :offline_scope_required, attempt_readiness(runs.first).reason
+    with_offline_scope(grant: grant) do
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+        "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+        result = attempt_readiness(runs.first)
+        assert_equal :offline_candidate, result.status
+        assert_equal :atomic_claim_required, result.reason
+        assert_equal "reply_unattended", result.purpose
+        assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, result.reservation_ticks
+        assert_match(/\\A[0-9a-f]{64}\\z/, result.fingerprint)
+        assert result.frozen?
+        assert result.fingerprint.frozen?
+        refute result.paid_authorized?
+        refute result.send_authorized?
+        assert_equal result, attempt_readiness(runs.first)
+        refute_equal result.fingerprint, attempt_readiness(runs.last).fingerprint
+        assert_equal :stale_sequence, attempt_readiness(runs.first, expected_sequence: 3).reason
+        assert_equal :offline_scope_required, attempt_readiness(runs.first, actor: @peer).reason
+        assert_equal :offline_scope_required, attempt_readiness(runs.first, room: rooms(:one)).reason
+      end
+      travel 1.second do
+        first.update!(body: "The staging reproduction was withdrawn; no price or fix is approved.")
+        assert_equal :source_changed, attempt_readiness(runs.first).reason
+        revoked = consent(granted: false, expected_event_id: grant)
+        consent(expected_event_id: revoked)
+        assert_equal :scope_changed, attempt_readiness(runs.last).reason
+      end
+    end
+  end
+
+  test "suggest mode cannot enter unattended attribution and unchecked runs are refused" do
+    policy = publish
+    grant = consent
+    run = start_simulation(policy, inbound)
+    with_offline_scope(grant: grant) do
+      assert_equal :manual_review_required, attempt_readiness(run).reason
+      refute attempt_readiness(run).paid_authorized?
+    end
+    policy = publish(expected_revision: 1, mode: "auto_limited")
+    grant = consent(expected_revision: 2)
+    run = start_simulation(policy, inbound)
+    with_offline_scope(revision: 2, grant: grant) do
+      assert_equal :not_policy_checked, attempt_readiness(run).reason
+      assert_nil attempt_readiness(run).fingerprint
+      assert_equal :invalid_identity, attempt_readiness(run, expected_sequence: "1").reason
+    end
+    assert_equal 0, AiUsageReservation.count
+  end
+
   test "scoped worker debounces a burst and resumes bounded FIFO planning with no send or spend" do
     travel_to Time.utc(2026, 12, 7, 9) do
       publish
