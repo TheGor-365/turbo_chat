@@ -1600,6 +1600,7 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       body: "I will review the redacted staging reproduction. No price or production change is approved.")
     inbox = AiWorkspace::DialogueOwnerNotificationInbox.new
     args = {actor: @owner, room: @room}
+    first = nil
     assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
       "AiDialoguePolicyRevision.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerTransportEvent.count"] do
       assert_no_difference "AiDialogueOwnerReceipt.count" do
@@ -1613,7 +1614,6 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
         assert_raises(AiWorkspace::Errors::InvalidSelection) { inbox.prepare!(**args, confirmed: false) }
         assert_raises(AiWorkspace::Errors::InvalidSelection) { inbox.read(**args, limit: 21) }
       end
-      first = nil
       assert_difference "AiDialogueOwnerReceipt.count", 2 do
         first = inbox.prepare!(**args, limit: 1, confirmed: true)
       end
