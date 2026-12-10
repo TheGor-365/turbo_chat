@@ -43,6 +43,8 @@ end
 
 group :test do
   gem "capybara"
+  # Security advisory DB 2026-12-10: fixed URI/template issues in Addressable.
+  gem "addressable", ">= 2.10.0", "< 3.0", require: false
   gem "selenium-webdriver"
   # Selenium 4.11+ includes official Selenium Manager; obsolete webdrivers blocks security updates.
 end

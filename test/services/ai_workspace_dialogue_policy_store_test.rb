@@ -568,17 +568,25 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     excluded = inbound
     assert_equal 0, AiDialogueSimulation.count
     with_offline_scope(grant: grant) do
-      # The journal exists inside the source transaction, but both roll back.
-      assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
-        ActiveRecord::Base.transaction(requires_new: true) do
-          rolled_back = inbound
-          run = AiDialogueSimulation.find_by!(source_message_id: rolled_back.id)
-          assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
-          raise ActiveRecord::Rollback
+      # Check exact source identities with the query cache disabled; no
+      # after_commit notification or journal may survive the rollback.
+      rolled_back_id = nil
+      ActiveRecord::Base.uncached do
+        assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "Notification.count"] do
+          ActiveRecord::Base.transaction(requires_new: true) do
+            rolled_back = inbound
+            rolled_back_id = rolled_back.id
+            run = AiDialogueSimulation.find_by!(source_message_id: rolled_back_id)
+            assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+            raise ActiveRecord::Rollback
+          end
         end
+        refute Message.exists?(rolled_back_id)
+        refute AiDialogueSimulation.exists?(source_message_id: rolled_back_id)
+        refute Notification.exists?(message_id: rolled_back_id)
       end
       message = inbound
-      assert_equal 1, AiDialogueSimulation.count
+      assert_equal [message.id], ActiveRecord::Base.uncached { AiDialogueSimulation.pluck(:source_message_id) }
       refute AiDialogueSimulation.exists?(source_message_id: excluded.id)
       run = AiDialogueSimulation.find_by!(source_message_id: message.id)
       assert_equal message.id, run.source_message_id
@@ -616,7 +624,10 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
           assert_equal 0, AiDialogueSimulationEvent.count
         end
       end
-      message = inbound
+      # Also cover the non-bang public persistence entry point.
+      message = @room.messages.build(user: @peer,
+        body: "The staging POST /orders still returns HTTP 422; do not approve the estimate.")
+      assert message.save
       assert_equal [message.id], AiDialogueSimulation.pluck(:source_message_id)
       assert_equal [1, 2], AiDialogueSimulationEvent.order(:sequence).pluck(:sequence)
     end

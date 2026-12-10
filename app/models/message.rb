@@ -32,9 +32,26 @@ class Message < ApplicationRecord
     end
   end
 
-  around_create :capture_dialogue_offline_event
   after_update_commit :broadcast_updated_message, if: :saved_change_to_body?
   after_destroy_commit :broadcast_removed_message
+
+  # Put the scoped savepoint outside Active Record's own save transaction.
+  # Its rollback must also discard the record's after_commit registrations.
+  def save(**options, &block)
+    return super unless AiWorkspace::DialogueTransactionalEventProducer.scoped?(self)
+
+    AiWorkspace::DialogueTransactionalEventProducer.new.persist(message: self) do
+      super(**options, &block)
+    end
+  end
+
+  def save!(**options, &block)
+    return super unless AiWorkspace::DialogueTransactionalEventProducer.scoped?(self)
+
+    AiWorkspace::DialogueTransactionalEventProducer.new.persist(message: self) do
+      super(**options, &block)
+    end
+  end
 
   def chat_attachment(index)
     return unless attachments.attached?
@@ -57,10 +74,6 @@ class Message < ApplicationRecord
   end
 
   private
-
-  def capture_dialogue_offline_event(&create)
-    AiWorkspace::DialogueTransactionalEventProducer.new.around_create(message: self, &create)
-  end
 
   def broadcast_recipients
     users = if room.is_private?

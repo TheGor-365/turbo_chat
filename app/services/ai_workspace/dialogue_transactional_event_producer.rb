@@ -5,19 +5,24 @@ module AiWorkspace
   # planning: the source and its queue entry commit together. No new queue,
   # provider, ledger or Send; production is hard-disabled by OfflineScope.
   class DialogueTransactionalEventProducer
-    def around_create(message:)
-      scope = DialogueOfflineScope.current
-      return yield unless scope && message.room_id == scope.room_id &&
+    def self.scoped?(message, scope = DialogueOfflineScope.current)
+      scope && message.new_record? && message.room_id == scope.room_id &&
         message.user_id != scope.actor_id && !message.ai_assisted? &&
         [nil, "manual"].include?(message.origin)
+    end
 
-      # Acquire the shared room lock BEFORE the source INSERT (and its FK
-      # lock). Hold it through the source and journal writes. A savepoint
-      # also rolls back this source if an outer caller rescues a write error.
+    def persist(message:)
+      scope = DialogueOfflineScope.current
+      return yield unless self.class.scoped?(message, scope)
+
+      # Start BEFORE Active Record enrolls the source in its save
+      # transaction. An around_create savepoint is too late to own all
+      # after_commit registrations (notably the notification callback).
+      # Lock before INSERT to avoid FK lock upgrades against peer writers.
       Message.transaction(requires_new: true) do
         room = Room.lock.find_by(id: scope.room_id)
         result = yield
-        capture!(message, scope, room) if room && message.persisted?
+        capture!(message, scope, room) if result && room && message.persisted?
         result
       end
     end
