@@ -142,3 +142,6 @@ application.register("personal-ai-readiness", PersonalAiReadinessController)
 
 import DialoguePeerReviewController from "./dialogue_peer_review_controller"
 application.register("dialogue-peer-review", DialoguePeerReviewController)
+
+import DialogueOwnerEditorController from "./dialogue_owner_editor_controller"
+application.register("dialogue-owner-editor", DialogueOwnerEditorController)

@@ -31,8 +31,13 @@
       <% if automation[:origin] == :offline_snapshot %>
         <p class="sd-room-automation-summary__snapshot"><%= t("ui.dialogue_automation.offline_snapshot") %></p>
       <% end %>
-      <% if Rails.env.test? && AiWorkspace::DialogueOfflineConfiguration.new.peer_scope?(actor: current_user, room: room) %>
-        <%= render "rooms/dialogue_peer_review", room: room %>
+      <% if Rails.env.test? %>
+        <% scope = AiWorkspace::DialogueOfflineConfiguration.new %>
+        <% if scope.owner_scope?(actor: current_user, room: room) %>
+          <%= render "rooms/dialogue_owner_editor", room: room %>
+        <% elsif scope.peer_scope?(actor: current_user, room: room) %>
+          <%= render "rooms/dialogue_peer_review", room: room %>
+        <% end %>
       <% end %>
     </div>
   </details>

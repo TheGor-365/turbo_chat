@@ -543,3 +543,72 @@
 @media (prefers-reduced-motion: reduce) {
   .sd-app #ai-room-settings .sd-dialogue-peer-review__actions button { transition: none !important; }
 }
+
+/* DIA5b.2b.2b.1: bounded owner editor, same Room Settings surfaces. */
+.sd-app #ai-room-settings .sd-dialogue-owner-editor,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__windows,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [data-dialogue-owner-editor-target="editor"] {
+  display: grid; min-width: 0; gap: 12px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [hidden],
+.sd-app #ai-room-settings .sd-dialogue-owner-editor p:empty { display: none !important; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor h4 {
+  display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor h4 .sd-icon { color: var(--sd-accent); flex: 0 0 20px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [role="status"] {
+  color: var(--sd-muted); font-size: 13px; margin: 0; overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__grid,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__window {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; min-width: 0;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__window {
+  grid-template-columns: repeat(3,minmax(0,1fr)) auto; align-items: end;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor label {
+  display: grid; min-width: 0; gap: 4px; font-size: 14px; color: var(--sd-text);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(input,textarea) {
+  width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box;
+  padding: 8px; font-size: 16px; background: var(--sd-field); color: var(--sd-text);
+  border: 1px solid var(--sd-control-boundary); border-radius: var(--sd-radius-control);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor textarea { resize: vertical; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(input,textarea):focus-visible {
+  outline: 2px solid var(--sd-focus); outline-offset: 2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active > details {
+  min-width: 0; padding: 12px; background: var(--sd-surface-2); border-radius: var(--sd-radius-control);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active > details > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail { padding-top: 8px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail ul { margin: 8px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__modes,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor .sd-dialogue-owner-editor__actions {
+  display: flex; flex-flow: row nowrap; gap: 8px; min-width: 0; max-width: 100%;
+  overflow-x: auto; padding: 4px; justify-content: flex-start;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__modes,.sd-dialogue-owner-editor__actions) button {
+  flex: 0 0 auto; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; gap: 8px;
+  transition: background-color var(--sd-duration-fast,120ms) ease;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__modes button[aria-pressed="true"] {
+  background: var(--sd-surface-3); color: var(--sd-accent);
+  outline: 2px solid var(--sd-accent); outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__window,.sd-dialogue-owner-editor__add) button,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__add { min-height: 44px; min-width: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__add { justify-self: start; }
+@media (max-width: 600px) {
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor__grid { grid-template-columns: minmax(0,1fr); }
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor__window { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__modes,.sd-dialogue-owner-editor__actions) button {
+    flex-direction: column; justify-content: center; gap: 4px; padding: 4px 8px; font-size: 12px; font-weight: 500;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor button { transition: none !important; }
+}
