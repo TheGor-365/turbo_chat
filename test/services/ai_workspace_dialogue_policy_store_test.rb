@@ -1360,4 +1360,78 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       assert_equal stopped, read.call
     end
   end
+
+  test "offline owner receipts are source-bound idempotent and separate from message mute and delivery" do
+    policy = publish(mode: "auto_limited")
+    consent
+    run = advance_simulation(start_simulation(policy, inbound), :escalate, reason: "missing_required_fact")
+    publish(expected_revision: 1, mode: "auto_limited")
+    same_mode = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 2)
+    publish(expected_revision: 2, mode: "off")
+    page = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+    keys = (page.mode_changes + page.simulation_events).map { |e| e.fetch(:event_key) }
+    assert_equal 3, keys.size
+    store = AiWorkspace::DialogueOwnerReceiptStore.new
+    call = ->(method, key, **changes) { store.public_send(method, **{actor: @owner,
+      room: @room, event_key: key}.merge(changes)) }
+    ConversationNotificationPreference.create_or_find_by!(room: @room, user: @owner).update!(muted: true)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialoguePolicyRevision.count", "AiDialogueSimulationEvent.count"] do
+      assert_equal :not_recorded, call.call(:read, keys.first)[:receipt_status]
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { call.call(:acknowledge!, keys.first, confirmed: true) }
+      assert_difference "AiDialogueOwnerReceipt.count", 3 do
+        keys.each do |key|
+          pending = call.call(:record!, key)
+          assert_equal :pending, pending[:receipt_status]
+          assert_equal :not_attempted, pending[:delivery_status]
+          assert_equal pending, call.call(:record!, key)
+        end
+      end
+      assert_raises(AiWorkspace::Errors::Unauthorized) { call.call(:record!, "dialogue-policy:#{same_mode.id}") }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { call.call(:record!, keys.first, actor: @peer) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { call.call(:record!, "message:1") }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { call.call(:acknowledge!, keys.first, confirmed: false) }
+      ack = call.call(:acknowledge!, keys.first, confirmed: true)
+      assert_equal :acknowledged, ack[:receipt_status]
+      assert_equal :not_attempted, ack[:delivery_status]
+      assert ack[:acknowledged_at]
+      travel 1.second do
+        assert_equal ack, call.call(:acknowledge!, keys.first, confirmed: true)
+        assert_equal ack, call.call(:record!, keys.first)
+      end
+      assert_equal :pending, call.call(:read, keys.last)[:receipt_status]
+      assert_equal run.id, call.call(:read, keys.last).fetch(:event).fetch(:simulation_id)
+    end
+    @room.participants.find_by!(user: @owner).destroy!
+    assert_raises(AiWorkspace::Errors::Unauthorized) { call.call(:read, keys.first) }
+    assert_raises(AiWorkspace::Errors::Unauthorized) { call.call(:acknowledge!, keys.last, confirmed: true) }
+  end
+
+  test "offline receipt creation and acknowledgement roll back with canonical source or caller" do
+    publish
+    store = AiWorkspace::DialogueOwnerReceiptStore.new
+    first = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
+    args = {actor: @owner, room: @room, event_key: "dialogue-policy:#{first.id}"}
+    assert_no_difference "AiDialogueOwnerReceipt.count" do
+      Room.transaction(requires_new: true) do
+        publish(expected_revision: 1, mode: "off")
+        off = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 2)
+        store.record!(**args.merge(event_key: "dialogue-policy:#{off.id}"))
+        raise ActiveRecord::Rollback
+      end
+      assert_equal :not_recorded, store.read(**args)[:receipt_status]
+    end
+    store.record!(**args)
+    Room.transaction(requires_new: true) do
+      assert_equal :acknowledged, store.acknowledge!(**args, confirmed: true)[:receipt_status]
+      raise ActiveRecord::Rollback
+    end
+    assert_equal :pending, store.read(**args)[:receipt_status]
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      AiDialogueOwnerReceipt.transaction(requires_new: true) do
+        AiDialogueOwnerReceipt.create!(ai_dialogue_policy_revision: first)
+      end
+    end
+    assert_equal 1, AiDialogueOwnerReceipt.count
+  end
 end
