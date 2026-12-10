@@ -243,6 +243,8 @@ Historical DIA6.3 preparation (superseded by the dated preflight closure below).
 
 ## DIA6.3b.3b — synthetic lifecycle (ACTIVE)
 
+Local runner guard aborted Wrong database; reuse verified live Puma environment/cwd and check exact DB before source insert. See CURRENT/LIVE_STATUS; no gate closed.
+
 ACTIVE DIA6.3b.3b — verify persisted grant and no-effects baseline in isolated QA, insert exactly one post-grant synthetic source, then simulate/withdraw/reject stale snapshot. Peer-confirm visual CLOSED; no repeated Agree. Preserve both drafts and runtime bb8d2bb1. Do not switch assets, Send, apply context, publish policy, or spend. DIA6-UI-02 exact CI 4/6, both Chrome suites fail same selector; local visual pending. DIA6-UI-01 OPEN.
 
 Manual synthetic historical context (fixture spec, not acceptance evidence):
