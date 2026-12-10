@@ -28,6 +28,19 @@ module AiWorkspace
       end
     end
 
+    # Explicit test-only trace against a currently accessible, existing
+    # pending receipt. Do not hold a DB lock across a real transport call.
+    # The result is ephemeral and cannot advance persisted receipt state.
+    def simulate_transport(actor:, room:, event_key:, events:, confirmed:)
+      raise Errors::InvalidSelection unless confirmed == true
+      with_event(actor, room, event_key) do |entry, source|
+        row = AiDialogueOwnerReceipt.lock.find_by(source)
+        raise Errors::InvalidSelection, "Pending receipt required." unless row && row.acknowledged_at.nil?
+        DialogueOwnerTransportSimulation.replay(receipt_id: row.id, events: events)
+          .merge(event_key: entry.fetch(:event_key)).freeze
+      end
+    end
+
     private
 
     def with_event(actor, room, event_key, &block)

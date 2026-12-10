@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_233000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -102,6 +102,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
     t.datetime "updated_at", null: false
     t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_consent_history"
     t.index ["user_id"], name: "index_ai_dialogue_consent_events_on_user_id"
+  end
+
+  create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id"
+    t.bigint "ai_dialogue_simulation_event_id"
+    t.datetime "acknowledged_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id"], name: "idx_dialogue_receipt_policy", unique: true
+    t.index ["ai_dialogue_simulation_event_id"], name: "idx_dialogue_receipt_event", unique: true
+    t.check_constraint "(ai_dialogue_policy_revision_id IS NULL) <> (ai_dialogue_simulation_event_id IS NULL)", name: "dialogue_receipt_exact_source"
   end
 
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
@@ -447,6 +458,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_230000) do
   add_foreign_key "ai_deliverables", "users", column: "owner_id"
   add_foreign_key "ai_dialogue_consent_events", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade

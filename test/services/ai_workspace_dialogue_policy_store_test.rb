@@ -1434,4 +1434,78 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
     assert_equal 1, AiDialogueOwnerReceipt.count
   end
+
+  test "offline transport trace distinguishes pre-dispatch failure and uncertain acceptance without real delivery" do
+    publish
+    key = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+      .mode_changes.first.fetch(:event_key)
+    store = AiWorkspace::DialogueOwnerReceiptStore.new
+    args = {actor: @owner, room: @room, event_key: key}
+    preview = ->(events, **changes) { store.simulate_transport(**args.merge(confirmed: true, events: events).merge(changes)) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call([:simulate_dispatch]) }
+    pending = store.record!(**args)
+    assert_no_difference ["AiDialogueOwnerReceipt.count", "Message.count", "Notification.count",
+      "AiUsageReservation.count", "AiDialogueSimulationEvent.count", "AiDialoguePolicyRevision.count"] do
+      failed = preview.call([:simulate_pre_dispatch_failure])
+      assert_equal :simulated_pre_dispatch_failed, failed[:simulation_state]
+      assert failed[:explicit_retry_possible]
+      refute failed[:automatic_retry]
+      accepted = preview.call([:simulate_pre_dispatch_failure, :explicit_retry, :simulate_dispatch,
+        :simulate_transport_acceptance])
+      assert_equal :simulated_accepted, accepted[:simulation_state]
+      assert_equal 2, accepted[:attempt]
+      assert accepted[:terminal]
+      assert_equal :not_attempted, accepted[:delivery_status]
+      assert_equal pending[:receipt_id], accepted[:receipt_id]
+      assert_equal key, accepted[:event_key]
+      assert_equal accepted, preview.call([:simulate_pre_dispatch_failure, :explicit_retry,
+        :simulate_dispatch, :simulate_transport_acceptance])
+      [:simulate_timeout, :simulate_disconnect].each do |event|
+        uncertain = preview.call([:simulate_dispatch, event])
+        assert_equal :simulated_uncertain, uncertain[:simulation_state]
+        assert uncertain[:terminal]
+        refute uncertain[:explicit_retry_possible]
+        refute uncertain[:automatic_retry]
+        assert_equal :not_attempted, uncertain[:delivery_status]
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          preview.call([:simulate_dispatch, event, :explicit_retry])
+        end
+      end
+      rejected = preview.call([:simulate_dispatch, :simulate_definitive_rejection])
+      assert_equal :simulated_rejected, rejected[:simulation_state]
+      refute rejected[:explicit_retry_possible]
+      exhausted = preview.call([:simulate_pre_dispatch_failure, :explicit_retry, :simulate_pre_dispatch_failure])
+      assert exhausted[:terminal]
+      refute exhausted[:explicit_retry_possible]
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        preview.call([:simulate_pre_dispatch_failure, :explicit_retry, :simulate_pre_dispatch_failure, :explicit_retry])
+      end
+      assert_equal pending, store.read(**args)
+    end
+  end
+
+  test "offline transport simulation requires exact current owner pending receipt and rejects invented delivery evidence" do
+    publish
+    key = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+      .mode_changes.first.fetch(:event_key)
+    store = AiWorkspace::DialogueOwnerReceiptStore.new
+    args = {actor: @owner, room: @room, event_key: key}
+    store.record!(**args)
+    preview = ->(events, **changes) { store.simulate_transport(**args.merge(confirmed: true, events: events).merge(changes)) }
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count", "AiDialogueOwnerReceipt.count"] do
+      [[], [:delivered], ["simulate_dispatch"], [:simulate_transport_acceptance],
+        [:simulate_dispatch, :simulate_transport_acceptance, :simulate_dispatch],
+        [:simulate_dispatch] * 6, {status: "delivered"}].each do |events|
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call(events) }
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call([:simulate_dispatch], confirmed: false) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { preview.call([:simulate_dispatch], actor: @peer) }
+      store.acknowledge!(**args, confirmed: true)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { preview.call([:simulate_dispatch]) }
+      assert_equal :acknowledged, store.read(**args)[:receipt_status]
+      assert_equal :not_attempted, store.read(**args)[:delivery_status]
+      @room.participants.find_by!(user: @owner).destroy!
+      assert_raises(AiWorkspace::Errors::Unauthorized) { preview.call([:simulate_dispatch]) }
+    end
+  end
 end
