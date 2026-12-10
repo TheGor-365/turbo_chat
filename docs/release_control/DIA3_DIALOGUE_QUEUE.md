@@ -243,9 +243,9 @@ Historical DIA6.3 preparation (superseded by the dated preflight closure below).
 
 ## DIA6.3b.3b — synthetic lifecycle (ACTIVE)
 
-Local runner guard aborted Wrong database; reuse verified live Puma environment/cwd and check exact DB before source insert. See CURRENT/LIVE_STATUS; no gate closed.
+2026-12-10 — DIA6.3b.3b-source CLOSED from owner terminal DIA6_POST_GRANT_SOURCE_PASS. Reusing live Puma environment/cwd resolved prior Wrong database guard; verified SQL database turbo_chat_dia6_visual, isolated PostgreSQL identity, Rails test, exact config/membership, autonomous revision1, persisted Eric consent event1, no worker scope. Exactly one callback-free post-grant fixture inserted as message4, total messages4, consent events1; script facts [staging_reproduced]. Notification, AiUsageReservation, AiDialogueSimulation, AiDialogueSimulationEvent, AiDialogueOwnerReceipt, AiDialogueOwnerTransportEvent all0. Do not repeat Agree, Review, runner/source insertion or infrastructure. Exact local runtime remains bb8d2bb1. Next Jack existing History and test simulation: load inputs, choose Source #4, set staging_reproduced=true, run and confirm styled synthetic simulation; expected goal_met, delivery not attempted, no real Send/spend. Preserve both drafts; keep Eric agreement active until Jack result evidenced, then withdraw and reject stale snapshot before reload. UI01 and UI02 remain OPEN; f14b29d exact CI at inspection locale48615216901/security48615217448/Compose48615217156/image48615216949 SUCCESS, focused48615216896 and baseline48615216905 IN_PROGRESS. No runtime switch or deployment.
 
-ACTIVE DIA6.3b.3b — verify persisted grant and no-effects baseline in isolated QA, insert exactly one post-grant synthetic source, then simulate/withdraw/reject stale snapshot. Peer-confirm visual CLOSED; no repeated Agree. Preserve both drafts and runtime bb8d2bb1. Do not switch assets, Send, apply context, publish policy, or spend. DIA6-UI-02 exact CI 4/6, both Chrome suites fail same selector; local visual pending. DIA6-UI-01 OPEN.
+ACTIVE DIA6.3b.3b-simulate — Jack load simulation inputs, select Source #4 and staging_reproduced=true, run/confirm and capture goal_met plus retained draft. Persisted grant and post-grant source CLOSED; no runner repeat. Keep Eric grant active until result evidenced. Then peer withdrawal, stale rejection, reload blocked, drafts and final DB invariants. Preserve bb8d2bb1; no Send, context apply, policy publish, spend, or asset switch. DIA6-UI-01/02 OPEN.
 
 Manual synthetic historical context (fixture spec, not acceptance evidence):
 - Jack: Eric, before estimating the fix, please reproduce the missing quantity issue in QA using a sanitized POST /orders request with quantity=2. Check whether the controller allowlist drops the field, and prepare regression tests for positive, missing, zero and negative quantities.
@@ -265,7 +265,9 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [x] DIA6.3b.3a.2b-owner — Jack pre-grant block, control and history visibility (PASS; history label defect tracked separately).
 - [x] DIA6.3b.3a.2b-peer-review — Eric terms and styled confirmation (PASS).
 - [x] DIA6.3b.3a.2b-peer-confirm — final Agree visual and preserved Eric draft (PASS; persisted grant proof in next gate).
-- [ ] DIA6.3b.3b — persisted grant, synthetic source, simulation, withdrawal/stale rejection, draft/no-effects proof (ACTIVE).
+- [x] DIA6.3b.3b-source — persisted grant and post-grant source #4, zero side effects (PASS).
+- [ ] DIA6.3b.3b-simulate — Jack synthetic preview goal_met and draft preservation (ACTIVE).
+- [ ] DIA6.3b.3b — withdrawal/stale rejection, draft/no-effects proof.
 - [ ] DIA6-UI-02 — redundant Next Beautify strip removed in candidate; CI/local visual proof pending.
 - [ ] DIA6-UI-01 — fix and regress undefined old-mode history label before visual closure.
 - [ ] DIA6.3b.3c — UI01–UI11 visual matrix.
