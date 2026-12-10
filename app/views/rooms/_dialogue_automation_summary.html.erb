@@ -1,4 +1,4 @@
-<%# Read-only snapshot, no form, JS controller, live activation or polling. %>
+<%# Read-only summary plus independently scoped synthetic peer review. %>
 <% automation = AiWorkspace::DialogueRoomAutomationSummary.new.read(actor: current_user, room: room) %>
 <% if automation %>
   <details id="sd-room-dialogue-automation" class="sd-room-settings-fold sd-room-settings-fold--automation"
@@ -30,6 +30,9 @@
       </p>
       <% if automation[:origin] == :offline_snapshot %>
         <p class="sd-room-automation-summary__snapshot"><%= t("ui.dialogue_automation.offline_snapshot") %></p>
+      <% end %>
+      <% if Rails.env.test? && AiWorkspace::DialogueOfflineConfiguration.new.peer_scope?(actor: current_user, room: room) %>
+        <%= render "rooms/dialogue_peer_review", room: room %>
       <% end %>
     </div>
   </details>

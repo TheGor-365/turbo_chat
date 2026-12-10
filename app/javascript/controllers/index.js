@@ -139,3 +139,6 @@ application.register("shared-writing-defaults", SharedWritingDefaultsController)
 
 import PersonalAiReadinessController from "./personal_ai_readiness_controller"
 application.register("personal-ai-readiness", PersonalAiReadinessController)
+
+import DialoguePeerReviewController from "./dialogue_peer_review_controller"
+application.register("dialogue-peer-review", DialoguePeerReviewController)

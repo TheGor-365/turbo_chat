@@ -14,6 +14,13 @@ module AiWorkspace
     MAX_INT = 2_147_483_647
     MAX_BIGINT = 9_223_372_036_854_775_807
 
+    # Presentation eligibility only; each GET/PATCH still revalidates scope.
+    def peer_scope?(actor:, room:)
+      with_scope(actor, room, role: :peer) { true }
+    rescue Errors::Unauthorized
+      false
+    end
+
     def read(actor:, room:)
       with_scope(actor, room) do |current, _peer|
         snapshot(DialoguePolicyStore.new.read(actor: actor, room: current), current, actor)
