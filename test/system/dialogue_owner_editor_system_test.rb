@@ -86,6 +86,31 @@ class DialogueOwnerEditorSystemTest < ApplicationSystemTestCase
     assert_equal "auto_limited", second.mode
     assert_equal 3, second.max_turns
     assert_equal first.snapshot.configuration.script.sha256, second.snapshot.configuration.script.sha256
+    edited_question = "Can you reproduce HTTP 422 with zero quantity in staging and confirm the validation error? No production change, deadline or price is approved."
+    within root do
+      action("load")
+      action("editGraph")
+      ask = find("[data-step-kind='ask']")
+      ask.find("summary").click
+      within ask do
+        find("[data-step-field='next']").set("ask")
+      end
+      assert_text "The graph contains a cycle."
+      assert_selector "[data-dialogue-owner-editor-target='save'][disabled]"
+      within ask do
+        find("[data-step-field='next']").set("decision")
+        find("[data-step-field='question']").set(edited_question)
+      end
+      action("save")
+    end
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    assert_selector "#{root} [role='status']", text: "Test revision saved."
+    third = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 3)
+    assert_equal "auto_limited", third.mode
+    refute_equal second.snapshot.configuration.script.sha256, third.snapshot.configuration.script.sha256
+    assert_equal edited_question, third.snapshot.configuration.script.definition.fetch("steps").find { |s| s["kind"] == "ask" }.fetch("question")
+    assert_equal :goal_met, third.snapshot.configuration.script.evaluate(facts: {"required_fact" => true}).status
+    assert_equal :handoff, third.snapshot.configuration.script.evaluate(facts: {"required_fact" => false}).status
     within root do
       action("load")
       find("[data-mode='off']").click

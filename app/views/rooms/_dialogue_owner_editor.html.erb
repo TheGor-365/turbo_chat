@@ -57,6 +57,26 @@
             <p class="sd-room-automation-summary__snapshot"><%= t("#{ns}.preserve_script") %></p>
             <ul data-dialogue-owner-editor-target="questions"></ul>
           </div>
+          <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add"
+                  data-dialogue-owner-editor-target="editGraph" data-action="click->dialogue-owner-editor#editGraph" disabled>
+            <%= sd_icon("pencil", size: 20) %><span><%= t("#{ns}.edit_graph") %></span>
+          </button>
+          <div class="sd-dialogue-owner-editor__detail" data-dialogue-owner-editor-target="graph" hidden>
+            <label><span><%= t("#{ns}.fact_ids") %></span><input type="text" class="sd-field" maxlength="655" autocomplete="off" data-dialogue-owner-editor-target="facts"></label>
+            <label><span><%= t("#{ns}.entry_step") %></span><input type="text" class="sd-field" maxlength="40" autocomplete="off" data-dialogue-owner-editor-target="entry"></label>
+            <p class="sd-room-automation-summary__snapshot"><%= t("#{ns}.graph_help") %></p>
+            <div class="sd-dialogue-owner-editor__detail" data-dialogue-owner-editor-target="steps"></div>
+            <div class="sd-dialogue-owner-editor__actions" role="group" aria-label="<%= t("#{ns}.add_step") %>">
+              <% {"ask" => "reply", "branch" => "sliders-horizontal", "complete" => "check", "handoff" => "shield-check"}.each do |kind, icon| %>
+                <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-editor-target="addStep"
+                        data-kind="<%= kind %>" data-action="click->dialogue-owner-editor#addStep"
+                        aria-label="<%= t("#{ns}.add_step") %>: <%= t("#{ns}.kind_#{kind}") %>">
+                  <%= sd_icon(icon, size: 22) %><span><%= t("#{ns}.kind_#{kind}") %></span>
+                </button>
+              <% end %>
+            </div>
+            <p class="sd-room-automation-summary__note" data-dialogue-owner-editor-target="graphError" role="status" aria-live="polite"></p>
+          </div>
           <dl class="sd-room-automation-summary__facts">
             <dt><%= t("#{ns}.instruction") %></dt><dd data-dialogue-owner-editor-target="instruction"></dd>
             <dt><%= t("#{ns}.knowledge") %></dt><dd data-dialogue-owner-editor-target="knowledge"></dd>
@@ -76,6 +96,55 @@
       <%= sd_icon("check", size: 22) %><span><%= t("#{ns}.save_short") %></span>
     </button>
   </div>
+  <% {"ask" => ["fact", "next"], "branch" => ["fact", "if_true", "if_false"], "complete" => [], "handoff" => []}.each do |kind, fields| %>
+    <template data-dialogue-owner-editor-target="stepTemplate" data-kind="<%= kind %>">
+      <details class="sd-dialogue-owner-editor__step" data-step-kind="<%= kind %>">
+        <summary class="sd-room-ai-instructions__summary"><%= sd_icon("file-text", size: 20) %><strong><%= t("#{ns}.kind_#{kind}") %></strong><span data-step-caption></span><%= sd_icon("chevron-down", size: 16) %></summary>
+        <div class="sd-dialogue-owner-editor__detail">
+          <label><span><%= t("#{ns}.step_id") %></span><input class="sd-field" data-step-field="id" type="text" maxlength="40" autocomplete="off"></label>
+          <% fields.each do |field| %>
+            <label><span><%= t("#{ns}.field_#{field}") %></span><input class="sd-field" data-step-field="<%= field %>" type="text" maxlength="40" autocomplete="off"></label>
+          <% end %>
+          <% if kind == "ask" %>
+            <label><span><%= t("#{ns}.question") %></span><textarea class="sd-textarea" data-step-field="question" rows="3" maxlength="500"></textarea></label>
+          <% elsif kind == "complete" %>
+            <div data-requirements class="sd-dialogue-owner-editor__detail"></div>
+            <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add" data-action="click->dialogue-owner-editor#addRequirement" data-add-requirement>
+              <%= sd_icon("plus", size: 20) %><span><%= t("#{ns}.add_requirement") %></span>
+            </button>
+          <% elsif kind == "handoff" %>
+            <div class="sd-dialogue-owner-editor__actions" role="group" aria-label="<%= t("#{ns}.handoff_reason") %>">
+              <% AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.each do |reason| %>
+                <button type="button" class="sd-ai-experience-profiles__choice" data-reason="<%= reason %>" aria-pressed="false"
+                        data-action="click->dialogue-owner-editor#chooseReason">
+                  <%= sd_icon("shield-check", size: 22) %><span><%= t("ui.dialogue_automation.peer.escalation_#{reason}") %></span>
+                </button>
+              <% end %>
+            </div>
+          <% end %>
+          <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add"
+                  data-action="click->dialogue-owner-editor#removeStep" data-remove-step>
+            <%= sd_icon("x", size: 22) %><span><%= t("#{ns}.remove_step") %></span>
+          </button>
+        </div>
+      </details>
+    </template>
+  <% end %>
+  <template data-dialogue-owner-editor-target="requirementTemplate">
+    <div class="sd-dialogue-owner-editor__requirement">
+      <label><span><%= t("#{ns}.field_fact") %></span><input class="sd-field" data-requirement-fact type="text" maxlength="40" autocomplete="off"></label>
+      <div class="sd-dialogue-owner-editor__actions" role="group" aria-label="<%= t("#{ns}.required_value") %>">
+        <% {"true" => "check", "false" => "x"}.each do |value, icon| %>
+          <button type="button" class="sd-ai-experience-profiles__choice" data-required-value="<%= value %>" aria-pressed="false"
+                  data-action="click->dialogue-owner-editor#chooseRequiredValue">
+            <%= sd_icon(icon, size: 22) %><span><%= t("#{ns}.value_#{value}") %></span>
+          </button>
+        <% end %>
+        <button type="button" class="sd-room-ai-instructions__history-button" data-action="click->dialogue-owner-editor#removeRequirement"
+                aria-label="<%= t("#{ns}.remove_requirement") %>"><%= sd_icon("x", size: 22) %><span><%= t("#{ns}.remove_short") %></span></button>
+      </div>
+    </div>
+  </template>
   <template data-dialogue-owner-editor-target="windowTemplate">
     <div class="sd-dialogue-owner-editor__window">
       <label><span><%= t("#{ns}.weekday") %></span><input class="sd-field" data-window-day type="number" min="1" max="7" step="1" inputmode="numeric"></label>

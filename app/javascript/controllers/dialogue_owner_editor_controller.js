@@ -4,6 +4,15 @@ import { requestConfirmation } from "../lib/confirmation_dialog"
 const MODES = ["off", "suggest", "auto_limited", "autonomous"]
 const DECISIONS = ["not_required", "pending", "granted", "revoked"]
 const STATES = ["not_selected", "current", "stale"]
+const KINDS = ["ask", "branch", "complete", "handoff"]
+const REASONS = ["unapproved_commitment", "payment_or_refund", "missing_required_fact",
+  "human_takeover", "permission_changed", "limit_exhausted"]
+const identifier = value => typeof value === "string" && /^[a-z][a-z0-9_]{0,39}$/.test(value)
+const guidedScript = question => ({version: 1, entry: "ask", facts: ["required_fact"], steps: [
+  {id: "ask", kind: "ask", fact: "required_fact", question, next: "decision"},
+  {id: "decision", kind: "branch", fact: "required_fact", if_true: "goal", if_false: "handoff"},
+  {id: "goal", kind: "complete", requires: {required_fact: true}},
+  {id: "handoff", kind: "handoff", reason: "missing_required_fact"}]})
 const integer = (n, min, max = 2147483647) => Number.isSafeInteger(n) && n >= min && n <= max
 const number = value => /^[0-9]+$/.test(value) ? Number(value) : NaN
 const clock = n => String(Math.floor(n / 60)).padStart(2, "0") + ":" + String(n % 60).padStart(2, "0")
@@ -17,7 +26,8 @@ const minute = value => {
 export default class extends Controller {
   static targets = ["status", "editor", "revision", "goal", "decision", "mode", "activeFields",
     "turns", "duration", "budget", "timezone", "windows", "add", "windowTemplate",
-    "newScript", "existingScript", "question", "questions", "instruction", "knowledge", "reason", "load", "save"]
+    "newScript", "existingScript", "question", "questions", "instruction", "knowledge", "reason", "load", "save",
+    "editGraph", "graph", "facts", "entry", "steps", "addStep", "stepTemplate", "requirementTemplate", "graphError"]
   static values = { url: String, copy: Object }
 
   connect() {
@@ -62,6 +72,7 @@ export default class extends Controller {
     this.editorTarget.hidden = true
     this.windowsTarget.replaceChildren()
     this.questionsTarget.replaceChildren()
+    this.resetGraph()
     for (const field of [this.turnsTarget, this.durationTarget, this.budgetTarget, this.timezoneTarget, this.questionTarget]) field.value = ""
     for (const field of [this.revisionTarget, this.goalTarget, this.decisionTarget, this.instructionTarget, this.knowledgeTarget]) field.textContent = ""
     this.statusTarget.textContent = status
@@ -167,6 +178,7 @@ export default class extends Controller {
     this.windowsTarget.replaceChildren()
     for (const w of config?.schedule.windows || []) this.insertWindow(w)
     if (!config) this.insertWindow()
+    this.resetGraph()
     this.questionTarget.value = ""
     this.questionsTarget.replaceChildren()
     for (const step of config?.script.steps || []) {
@@ -194,6 +206,9 @@ export default class extends Controller {
 
   changed() {
     if (!this.snapshot || this.operation || this.locked) return
+    for (const step of this.stepsTarget.children) {
+      step.querySelector("[data-step-caption]").textContent = step.querySelector('[data-step-field="id"]').value
+    }
     this.dirty = true
     this.refresh()
   }
@@ -220,6 +235,180 @@ export default class extends Controller {
     this.addTarget.focus()
   }
 
+  resetGraph() {
+    this.graphEditing = false
+    this.graphTarget.hidden = true
+    this.editGraphTarget.hidden = false
+    this.factsTarget.value = ""
+    this.entryTarget.value = ""
+    this.stepsTarget.replaceChildren()
+    this.graphErrorTarget.textContent = ""
+  }
+
+  editGraph() {
+    if (!this.snapshot || this.operation || this.locked || this.graphEditing) return
+    const script = this.snapshot.editor.configuration?.script || guidedScript(this.questionTarget.value.trim())
+    this.graphEditing = true
+    this.factsTarget.value = script.facts.join(", ")
+    this.entryTarget.value = script.entry
+    this.stepsTarget.replaceChildren()
+    for (const step of script.steps) this.insertStep(step)
+    this.newScriptTarget.hidden = true
+    this.existingScriptTarget.hidden = true
+    this.editGraphTarget.hidden = true
+    this.graphTarget.hidden = false
+    // Opening the editor is not a modification or publication.
+    this.refresh()
+    this.factsTarget.focus()
+  }
+
+  insertStep(step, open = false) {
+    const template = this.stepTemplateTargets.find(t => t.dataset.kind === step.kind)
+    if (!template) return
+    const row = template.content.firstElementChild.cloneNode(true)
+    row.open = open
+    for (const field of row.querySelectorAll("[data-step-field]")) {
+      field.value = step[field.dataset.stepField] ?? ""
+    }
+    row.querySelector("[data-step-caption]").textContent = step.id || ""
+    if (step.kind === "handoff") {
+      for (const button of row.querySelectorAll("[data-reason]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.reason === step.reason))
+      }
+    }
+    if (step.kind === "complete") {
+      const requires = Object.entries(step.requires || {})
+      for (const [fact, value] of requires) this.insertRequirement(row, fact, value)
+      if (!requires.length) this.insertRequirement(row)
+    }
+    this.stepsTarget.append(row)
+    return row
+  }
+
+  addStep(event) {
+    const kind = event.currentTarget.dataset.kind
+    if (!this.graphEditing || this.operation || this.locked || this.stepsTarget.children.length >= 16 || !KINDS.includes(kind)) return
+    const row = this.insertStep({kind}, true)
+    this.changed()
+    row.querySelector("input").focus()
+  }
+
+  removeStep(event) {
+    if (this.operation || this.locked || this.stepsTarget.children.length <= 1) return
+    event.currentTarget.closest("[data-step-kind]").remove()
+    this.changed()
+    this.addStepTargets[0].focus()
+  }
+
+  insertRequirement(row, fact = "", value = null) {
+    const item = this.requirementTemplateTarget.content.firstElementChild.cloneNode(true)
+    item.querySelector("[data-requirement-fact]").value = fact
+    for (const button of item.querySelectorAll("[data-required-value]")) {
+      button.setAttribute("aria-pressed", String(value !== null && button.dataset.requiredValue === String(value)))
+    }
+    row.querySelector("[data-requirements]").append(item)
+    return item
+  }
+
+  addRequirement(event) {
+    if (this.operation || this.locked) return
+    const row = event.currentTarget.closest("[data-step-kind]")
+    if (row.querySelector("[data-requirements]").children.length >= 16) return
+    const item = this.insertRequirement(row)
+    this.changed()
+    item.querySelector("input").focus()
+  }
+
+  removeRequirement(event) {
+    if (this.operation || this.locked) return
+    const item = event.currentTarget.closest(".sd-dialogue-owner-editor__requirement")
+    if (item.parentElement.children.length <= 1) return
+    const row = item.closest("[data-step-kind]")
+    item.remove()
+    this.changed()
+    row.querySelector("[data-add-requirement]").focus()
+  }
+
+  chooseReason(event) {
+    if (this.operation || this.locked) return
+    const button = event.currentTarget
+    for (const item of button.closest("[data-step-kind]").querySelectorAll("[data-reason]")) {
+      item.setAttribute("aria-pressed", String(item === button))
+    }
+    this.changed()
+  }
+
+  chooseRequiredValue(event) {
+    if (this.operation || this.locked) return
+    const button = event.currentTarget
+    for (const item of button.closest(".sd-dialogue-owner-editor__requirement").querySelectorAll("[data-required-value]")) {
+      item.setAttribute("aria-pressed", String(item === button))
+    }
+    this.changed()
+  }
+
+  // Advisory local validation only; Rails DialogueScript remains authoritative.
+  graphResult() {
+    const fail = key => ({error: key})
+    const facts = this.factsTarget.value.split(",").map(f => f.trim())
+    const entry = this.entryTarget.value.trim()
+    if (!facts.length || facts.length > 16 || facts.some(f => !identifier(f)) ||
+        new Set(facts).size !== facts.length || !identifier(entry)) return fail("graph_identifiers")
+    const steps = []
+    for (const row of this.stepsTarget.children) {
+      const kind = row.dataset.stepKind
+      const field = key => row.querySelector('[data-step-field="' + key + '"]')?.value.trim()
+      const id = field("id")
+      if (!identifier(id) || !KINDS.includes(kind) || steps.some(s => s.id === id)) return fail("graph_identifiers")
+      const step = {id, kind}
+      if (kind === "ask" || kind === "branch") {
+        step.fact = field("fact")
+        if (!facts.includes(step.fact)) return fail("graph_facts")
+      }
+      if (kind === "ask") {
+        step.question = field("question")
+        step.next = field("next")
+        if (!step.question || Array.from(step.question).length > 500 ||
+            new TextEncoder().encode(step.question).length > 2000) return fail("graph_question")
+      } else if (kind === "branch") {
+        step.if_true = field("if_true")
+        step.if_false = field("if_false")
+      } else if (kind === "complete") {
+        const pairs = new Map()
+        for (const item of row.querySelector("[data-requirements]").children) {
+          const fact = item.querySelector("[data-requirement-fact]").value.trim()
+          const value = item.querySelector('[data-required-value][aria-pressed="true"]')?.dataset.requiredValue
+          if (!facts.includes(fact) || pairs.has(fact) || !["true", "false"].includes(value)) return fail("graph_requirements")
+          pairs.set(fact, value === "true")
+        }
+        if (pairs.size < 1 || pairs.size > 16) return fail("graph_requirements")
+        step.requires = Object.fromEntries(pairs)
+      } else {
+        step.reason = row.querySelector('[data-reason][aria-pressed="true"]')?.dataset.reason
+        if (!REASONS.includes(step.reason)) return fail("graph_reason")
+      }
+      steps.push(step)
+    }
+    if (!steps.length || steps.length > 16) return fail("graph_size")
+    const byId = new Map(steps.map(s => [s.id, s]))
+    const edges = step => step.kind === "ask" ? [step.next] :
+      step.kind === "branch" ? [step.if_true, step.if_false] : []
+    if (!byId.has(entry) || steps.some(s => edges(s).some(id => !byId.has(id)))) return fail("graph_targets")
+    const visiting = new Set(), visited = new Set()
+    const visit = id => {
+      if (visiting.has(id)) return false
+      if (visited.has(id)) return true
+      visiting.add(id)
+      if (!edges(byId.get(id)).every(visit)) return false
+      visiting.delete(id)
+      visited.add(id)
+      return true
+    }
+    if (!visit(entry)) return fail("graph_cycle")
+    if (visited.size !== steps.length) return fail("graph_unreachable")
+    return {script: {version: 1, entry, facts, steps}}
+  }
+
   payload() {
     if (!this.snapshot || this.locked || !integer(this.snapshot.revision, 0, 2147483646)) return null
     const result = {mode: this.mode, expected_revision: this.snapshot.revision, confirmed: true}
@@ -244,14 +433,13 @@ export default class extends Controller {
     windows.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
     if (windows.some((w, i) => i > 0 && windows[i-1][0] === w[0] && windows[i-1][2] > w[1])) return null
     let script = config?.script
-    if (!script) {
+    if (this.graphEditing) {
+      script = this.graphResult().script
+      if (!script) return null
+    } else if (!script) {
       const question = this.questionTarget.value.trim()
       if (!question || Array.from(question).length > 500 || new TextEncoder().encode(question).length > 2000) return null
-      script = {version: 1, entry: "ask", facts: ["required_fact"], steps: [
-        {id: "ask", kind: "ask", fact: "required_fact", question, next: "decision"},
-        {id: "decision", kind: "branch", fact: "required_fact", if_true: "goal", if_false: "handoff"},
-        {id: "goal", kind: "complete", requires: {required_fact: true}},
-        {id: "handoff", kind: "handoff", reason: "missing_required_fact"}]}
+      script = guidedScript(question)
     }
     return {...result, goal_revision: editor.current_goal_revision, max_turns, max_duration_seconds,
       max_spend_ticks, schedule: {timezone, windows}, script,
@@ -273,6 +461,21 @@ export default class extends Controller {
     for (const field of this.activeFieldsTarget.querySelectorAll("input,textarea,button")) field.disabled = !enabled || this.mode === "off"
     this.addTarget.disabled = !enabled || this.mode === "off" || this.windowsTarget.children.length >= 28
     for (const button of this.windowsTarget.querySelectorAll("button")) button.disabled = !enabled || this.windowsTarget.children.length <= 1
+    const graphEnabled = enabled && this.mode !== "off" && this.graphEditing
+    this.editGraphTarget.disabled = !enabled || this.mode === "off"
+    for (const button of this.addStepTargets) button.disabled = !graphEnabled || this.stepsTarget.children.length >= 16
+    for (const row of this.stepsTarget.children) {
+      row.querySelector("[data-remove-step]").disabled = !graphEnabled || this.stepsTarget.children.length <= 1
+      const requirements = row.querySelector("[data-requirements]")
+      if (requirements) {
+        row.querySelector("[data-add-requirement]").disabled = !graphEnabled || requirements.children.length >= 16
+        for (const button of requirements.querySelectorAll('[data-action$="#removeRequirement"]')) {
+          button.disabled = !graphEnabled || requirements.children.length <= 1
+        }
+      }
+    }
+    const graphError = this.graphEditing ? this.graphResult().error : null
+    this.graphErrorTarget.textContent = graphError ? copy[graphError] : ""
     let reason = ""
     if (this.snapshot?.explicit_resume_required) reason = copy.resume
     else if (this.locked) reason = copy.reload_required
