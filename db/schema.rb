@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_233000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_10_234500) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -113,6 +113,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_233000) do
     t.index ["ai_dialogue_policy_revision_id"], name: "idx_dialogue_receipt_policy", unique: true
     t.index ["ai_dialogue_simulation_event_id"], name: "idx_dialogue_receipt_event", unique: true
     t.check_constraint "(ai_dialogue_policy_revision_id IS NULL) <> (ai_dialogue_simulation_event_id IS NULL)", name: "dialogue_receipt_exact_source"
+  end
+
+  create_table "ai_dialogue_owner_transport_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_owner_receipt_id", null: false
+    t.integer "sequence", null: false
+    t.string "event", limit: 40, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_owner_receipt_id", "sequence"], name: "idx_owner_transport_sequence", unique: true
+    t.check_constraint "event::text = ANY (ARRAY['simulate_dispatch'::character varying, 'simulate_pre_dispatch_failure'::character varying, 'explicit_retry'::character varying, 'simulate_transport_acceptance'::character varying, 'simulate_definitive_rejection'::character varying, 'simulate_timeout'::character varying, 'simulate_disconnect'::character varying]::text[])", name: "owner_transport_event_allowed"
+    t.check_constraint "sequence >= 1 AND sequence <= 5", name: "owner_transport_sequence_bound"
   end
 
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
@@ -460,6 +471,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_233000) do
   add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade

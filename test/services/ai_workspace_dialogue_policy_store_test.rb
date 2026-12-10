@@ -1587,4 +1587,89 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
     assert_equal accepted, journal.read(**args)
   end
+
+  test "offline owner inbox reads and prepares bounded pages without inventing auto-send events or delivery" do
+    policy = publish(mode: "auto_limited")
+    consent
+    advance_simulation(start_simulation(policy, inbound), :escalate, reason: "missing_required_fact")
+    publish(expected_revision: 1, mode: "auto_limited")
+    publish(expected_revision: 2, mode: "off")
+    # An AI-assisted message can be deliberately sent by its human owner.
+    # Its origin alone does not establish an unattended committed output.
+    @room.messages.create!(user: @owner, ai_assisted: true, origin: "ai_generated",
+      body: "I will review the redacted staging reproduction. No price or production change is approved.")
+    inbox = AiWorkspace::DialogueOwnerNotificationInbox.new
+    args = {actor: @owner, room: @room}
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialoguePolicyRevision.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_no_difference "AiDialogueOwnerReceipt.count" do
+        initial = inbox.read(**args)
+        assert_equal 2, initial[:mode_changes].size
+        assert_equal 1, initial[:simulation_events].size
+        assert_equal :committed_attribution_required, initial[:auto_send_status]
+        refute initial[:actual_delivery_authorized]
+        refute initial[:actual_auto_send_authorized]
+        assert initial[:mode_changes].all? { |row| row[:receipt][:receipt_status] == :not_recorded && row[:transport].nil? }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { inbox.prepare!(**args, confirmed: false) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { inbox.read(**args, limit: 21) }
+      end
+      first = nil
+      assert_difference "AiDialogueOwnerReceipt.count", 2 do
+        first = inbox.prepare!(**args, limit: 1, confirmed: true)
+      end
+      assert first[:more_revisions]
+      refute first[:more_events]
+      assert_equal :pending, first[:mode_changes].first[:receipt][:receipt_status]
+      assert_equal :ready, first[:mode_changes].first[:transport][:simulation_state]
+      assert_equal :not_attempted, first[:mode_changes].first[:delivery_status]
+      assert_no_difference "AiDialogueOwnerReceipt.count" do
+        assert_equal first, inbox.prepare!(**args, limit: 1, confirmed: true)
+      end
+      second = inbox.prepare!(**args, limit: 1, after_revision: first[:next_revision],
+        after_event_id: first[:next_event_id], confirmed: true)
+      assert_empty second[:mode_changes]
+      assert_equal 2, second[:next_revision]
+      assert second[:more_revisions]
+      assert_empty second[:simulation_events]
+      last = inbox.prepare!(**args, limit: 1, after_revision: second[:next_revision],
+        after_event_id: second[:next_event_id], confirmed: true)
+      assert_equal "off", last[:mode_changes].first[:receipt][:event][:new_mode]
+      refute last[:more_revisions]
+      assert_equal 3, AiDialogueOwnerReceipt.count
+      assert_empty inbox.read(**args.merge(actor: @peer))[:mode_changes]
+      assert_empty inbox.read(**args.merge(actor: @peer))[:simulation_events]
+    end
+    key = first[:mode_changes].first[:receipt][:event][:event_key]
+    journal = AiWorkspace::DialogueOwnerTransportJournal.new
+    journal.append!(**args, event_key: key, expected_sequence: 0, event: :simulate_dispatch, confirmed: true)
+    journal.append!(**args, event_key: key, expected_sequence: 1, event: :simulate_timeout, confirmed: true)
+    AiWorkspace::DialogueOwnerReceiptStore.new.acknowledge!(**args, event_key: key, confirmed: true)
+    row = inbox.read(**args)[:mode_changes].first
+    assert_equal :acknowledged, row[:receipt][:receipt_status]
+    assert_equal :simulated_uncertain, row[:transport][:simulation_state]
+    assert_equal :not_attempted, row[:delivery_status]
+    @room.participants.find_by!(user: @owner).destroy!
+    assert_raises(AiWorkspace::Errors::Unauthorized) { inbox.read(**args) }
+    assert_raises(AiWorkspace::Errors::Unauthorized) { inbox.prepare!(**args, confirmed: true) }
+  end
+
+  test "offline inbox preparation rolls back with source and never writes on read" do
+    publish
+    inbox = AiWorkspace::DialogueOwnerNotificationInbox.new
+    args = {actor: @owner, room: @room}
+    assert_no_difference ["AiDialogueOwnerReceipt.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueOwnerTransportEvent.count", "Message.count", "AiUsageReservation.count", "Notification.count"] do
+      Room.transaction(requires_new: true) do
+        publish(expected_revision: 1, mode: "off")
+        page = inbox.prepare!(**args, confirmed: true)
+        assert_equal 2, page[:mode_changes].size
+        assert page[:mode_changes].all? { |row| row[:receipt][:receipt_status] == :pending }
+        raise ActiveRecord::Rollback
+      end
+      page = inbox.read(**args)
+      assert_equal 1, page[:mode_changes].size
+      assert_equal :not_recorded, page[:mode_changes].first[:receipt][:receipt_status]
+      assert_nil page[:mode_changes].first[:transport]
+    end
+  end
 end
