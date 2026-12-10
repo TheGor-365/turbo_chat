@@ -222,7 +222,9 @@ class AiEditorClaritySystemTest < ApplicationSystemTestCase
 
     assert_selector "#ai-room-settings .sd-room-settings-fold--translation:not([open])"
     assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
-    assert_selector "#ai-room-settings .sd-room-settings-fold__icon .sd-icon", count: 1
+    assert_selector "#ai-room-settings .sd-room-settings-fold--translation > summary .sd-room-settings-fold__icon .sd-icon", count: 1
+    assert_selector "#ai-room-settings .sd-room-settings-fold--automation > summary .sd-room-settings-fold__icon .sd-icon", count: 1
+    assert_selector "#ai-room-settings .sd-room-settings-fold__icon .sd-icon", count: 2
     open_personal_writing_from_room
     assert_selector "#ai-draft-panel [data-ai-draft-target='languageSelect']", count: 1, visible: :all
     assert_selector "#ai-draft-panel [data-ai-draft-target='toneSelect']", count: 1, visible: :all
