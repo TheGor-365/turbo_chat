@@ -7,7 +7,7 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   before_action :private_response
   before_action :authenticate_user!
   before_action :load_room!
-  before_action :limit_writes, only: %i[update decide]
+  before_action :limit_writes, only: %i[update decide review_dependencies]
 
   def show
     configuration = AiWorkspace::DialogueOfflineConfiguration.new
@@ -19,6 +19,24 @@ class RoomAiDialogueConfigurationsController < ApplicationController
     render json: result
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def review_dependencies
+    return head :unsupported_media_type unless request.media_type == "application/json"
+    return head :payload_too_large if request.raw_post.bytesize > 4_000
+    body = request.request_parameters
+    raw = body["automation"]
+    return head :unprocessable_entity unless body.keys == ["automation"] && raw.is_a?(Hash)
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.review_dependencies(
+      actor: current_user, room: @room, payload: raw.to_hash)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::DialoguePolicyStore::Conflict
+    render json: {error: "stale_revision"}, status: :conflict
+  rescue AiWorkspace::Errors::ConsentRequired
+    render json: {error: "prerequisite_consent_required"}, status: :unprocessable_entity
   rescue AiWorkspace::Errors::InvalidSelection
     head :unprocessable_entity
   end

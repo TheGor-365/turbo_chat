@@ -185,6 +185,71 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     end
   end
 
+  test "dependency review is owner scoped, explicit, read only and bound to exact current references" do
+    url = room_ai_dialogue_dependencies_path(@room)
+    instruction = RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify staging validation only. Do not approve any production change, price or deadline.")
+    assets = AiWorkspace::KnowledgeAssets.new
+    shared = assets.create!(room: @room, actor: @peer,
+      text: "Staging order validation returns HTTP 422 for zero quantity. The production behavior has not been verified.")
+    shared = assets.share!(room: @room, actor: @peer, id: shared.id,
+      expected_revision: shared.lock_version, confirmed: true)
+    private_asset = assets.create!(room: @room, actor: @peer,
+      text: "Private investigation notes: the validation rule still needs confirmation.")
+    selection = {automation: {expected_revision: 0, goal_revision: 1,
+      instruction_revision: 1, knowledge_ids: [shared.id]}}
+    post url, params: selection, as: :json
+    assert_response :unauthorized
+    sign_in @owner
+    post url, params: selection, as: :json
+    assert_response :forbidden
+    enable_scope
+    receipt = nil
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiUsageReservation.count", "AiDialogueSimulation.count", "AiDialogueOwnerReceipt.count",
+      "Message.count", "Notification.count", "AiKnowledgeAsset.count", "AiConversationGoal.count"] do
+      post url, params: selection, as: :json
+      assert_response :success
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      result = response.parsed_body
+      assert_equal 0, result.fetch("revision")
+      assert_equal "personal_dialogue_goal", result.fetch("goal_source")
+      assert_equal 1, result.dig("goal", "revision")
+      assert_equal instruction.content, result.dig("instruction", "text")
+      assert_equal [shared.id], result.fetch("knowledge_rows").map { |row| row.fetch("id") }
+      assert_equal shared.body, result.fetch("knowledge_rows").first.fetch("text")
+      assert_equal shared.lock_version, result.fetch("knowledge_rows").first.fetch("revision")
+      assert_equal false, result.fetch("actual_auto_send_authorized")
+      assert_equal false, result.fetch("actual_spend_authorized")
+      receipt = result.fetch("knowledge_receipt")
+      assert_equal [shared.id], receipt.fetch("ids")
+      post url, params: selection.deep_merge(automation: {knowledge_ids: [private_asset.id]}), as: :json
+      assert_response :unprocessable_entity
+      refute_includes response.body, private_asset.body
+      post url, params: selection.deep_merge(automation: {goal_revision: 99}), as: :json
+      assert_response :unprocessable_entity
+      post url, params: selection.deep_merge(automation: {instruction_revision: 99}), as: :json
+      assert_response :unprocessable_entity
+    end
+    publish = configuration.deep_merge(automation: {instruction_revision: 1, knowledge_receipt: receipt})
+    patch @url, params: publish, as: :json
+    assert_response :success
+    first = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
+    assert_equal receipt, first.snapshot.configuration.knowledge_receipt
+    assert_equal 1, first.snapshot.configuration.instruction_revision
+    post url, params: selection, as: :json
+    assert_response :conflict
+    assets.revoke!(room: @room, actor: @peer, id: shared.id, expected_revision: shared.lock_version)
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiUsageReservation.count", "Message.count"] do
+      patch @url, params: publish.deep_merge(automation: {expected_revision: 1}), as: :json
+      assert_response :unprocessable_entity
+    end
+    sign_out @owner
+    sign_in @peer
+    post url, params: selection.deep_merge(automation: {expected_revision: 1}), as: :json
+    assert_response :forbidden
+  end
+
   def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
     {consent: {expected_revision: revision, expected_event_id: event_id,
       granted: granted, confirmed: confirmed}}

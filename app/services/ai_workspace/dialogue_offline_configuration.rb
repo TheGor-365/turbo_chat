@@ -40,15 +40,8 @@ module AiWorkspace
       with_scope(actor, room) do |current, peer|
         policy = DialoguePolicyStore.new.read(actor: actor, room: current)
         configuration = policy.configuration
-        unless policy.off?
-          row = AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: policy.revision)
-          owner = current.participants.find_by!(user_id: actor.id)
-          unless row.actor_membership_id == owner.id && row.peer_id == peer.user_id &&
-              row.peer_membership_id == peer.id
-            raise Errors::Unauthorized
-          end
-          raise Errors::InvalidSelection unless configuration&.script
-        end
+        validate_editor_membership!(policy, current, actor, peer)
+        raise Errors::InvalidSelection unless policy.off? || configuration&.script
         goal = AiConversationGoal.find_by(room: current, user: actor, active: true)
         editor = {current_goal_revision: goal&.revision,
           current_goal_source: :personal_dialogue_goal, configuration: nil}
@@ -85,12 +78,53 @@ module AiWorkspace
       end
     end
 
+    # Explicit, read-only dependency review for the synthetic owner editor.
+    # The existing store revalidates these exact revisions/receipt on publish.
+    # No dependency selection, consent or runtime authorization is persisted.
+    def review_dependencies(actor:, room:, payload:)
+      with_scope(actor, room) do |current, peer|
+        unless payload.instance_of?(Hash) && payload.keys.sort ==
+            %w[expected_revision goal_revision instruction_revision knowledge_ids] &&
+            integer?(payload["expected_revision"], 0, MAX_INT - 1) &&
+            integer?(payload["goal_revision"], 1, MAX_INT) &&
+            (payload["instruction_revision"].nil? || integer?(payload["instruction_revision"], 1, MAX_INT)) &&
+            (payload["knowledge_ids"] == [] || KnowledgeAssets.valid_ids?(payload["knowledge_ids"]))
+          raise Errors::InvalidSelection
+        end
+        policy = DialoguePolicyStore.new.read(actor: actor, room: current)
+        raise DialoguePolicyStore::Conflict unless policy.revision == payload["expected_revision"]
+        validate_editor_membership!(policy, current, actor, peer)
+        raise Errors::InvalidSelection if policy.off? && policy.revision.positive?
+        PersonalEnablement.authorize!(actor: actor)
+        RoomContextAccess.new.authorize!(room: current, actor: actor)
+        goal = AiConversationGoal.find_by(room: current, user: actor,
+          active: true, revision: payload["goal_revision"])
+        raise Errors::InvalidSelection unless goal
+        instruction = if payload["instruction_revision"]
+          RoomInstructionGoal.load!(room: current, actor: actor, expected_revision: payload["instruction_revision"])
+        end
+        knowledge = unless payload["knowledge_ids"].empty?
+          KnowledgeAssets.new.prepare!(room: current, actor: actor, ids: payload["knowledge_ids"])
+        end
+        {revision: policy.revision, goal_source: :personal_dialogue_goal,
+          goal: goal.public_snapshot,
+          instruction: instruction && {revision: instruction.revision, text: instruction.purpose}.freeze,
+          knowledge_rows: knowledge ? knowledge.rows.map { |row|
+            {id: row.id, ref: row.ref, revision: row.revision, text: row.text}.freeze
+          }.freeze : [].freeze,
+          knowledge_receipt: knowledge&.receipt,
+          runtime_status: :unavailable, actual_auto_send_authorized: false,
+          actual_spend_authorized: false, origin: :offline}.freeze
+      end
+    end
+
     def publish!(actor:, room:, payload:)
       with_scope(actor, room) do |current, peer|
         attributes = validated_attributes(payload, peer)
         store = DialoguePolicyStore.new
         previous = store.read(actor: actor, room: current)
         raise DialoguePolicyStore::Conflict unless previous.revision == attributes.fetch(:expected_revision)
+        validate_editor_membership!(previous, current, actor, peer)
         # Repeated OFF is a no-op; a previously stopped policy must use the
         # explicit Resume boundary, not generic configuration publication.
         if previous.off? && attributes[:mode] == "off"
@@ -133,6 +167,16 @@ module AiWorkspace
     end
 
     private
+
+    def validate_editor_membership!(policy, room, actor, peer)
+      return if policy.off?
+      row = AiDialoguePolicyRevision.find_by!(room: room, user: actor, revision: policy.revision)
+      owner = room.participants.find_by!(user_id: actor.id)
+      unless row.actor_membership_id == owner.id && row.peer_id == peer.user_id &&
+          row.peer_membership_id == peer.id
+        raise Errors::Unauthorized
+      end
+    end
 
     def latest_owner_policy(room, owner, peer)
       row = AiDialoguePolicyRevision.where(room: room, user_id: owner.user_id).order(revision: :desc).first

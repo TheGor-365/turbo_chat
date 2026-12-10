@@ -66,6 +66,8 @@ Rails.application.routes.draw do
       as: :room_ai_dialogue_configuration, defaults: {format: :json}
     patch "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#update",
       defaults: {format: :json}
+    post "rooms/:room_id/ai/dialogue-dependencies", to: "room_ai_dialogue_configurations#review_dependencies",
+      as: :room_ai_dialogue_dependencies, defaults: {format: :json}
     get "rooms/:room_id/ai/dialogue-consent", to: "room_ai_dialogue_configurations#review",
       as: :room_ai_dialogue_consent, defaults: {format: :json}
     patch "rooms/:room_id/ai/dialogue-consent", to: "room_ai_dialogue_configurations#decide",
