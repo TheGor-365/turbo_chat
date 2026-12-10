@@ -7,7 +7,7 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   before_action :private_response
   before_action :authenticate_user!
   before_action :load_room!
-  before_action :limit_writes, only: :update
+  before_action :limit_writes, only: %i[update decide]
 
   def show
     render json: AiWorkspace::DialogueOfflineConfiguration.new.read(actor: current_user, room: @room)
@@ -29,6 +29,32 @@ class RoomAiDialogueConfigurationsController < ApplicationController
     head :forbidden
   rescue AiWorkspace::DialoguePolicyStore::Conflict
     render json: {error: "stale_revision"}, status: :conflict
+  rescue AiWorkspace::Errors::ConsentRequired
+    render json: {error: "prerequisite_consent_required"}, status: :unprocessable_entity
+  rescue AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid
+    head :unprocessable_entity
+  end
+
+  def review
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.review(actor: current_user, room: @room)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def decide
+    return head :unsupported_media_type unless request.media_type == "application/json"
+    return head :payload_too_large if request.raw_post.bytesize > 2_000
+    body = request.request_parameters
+    raw = body["consent"]
+    return head :unprocessable_entity unless body.keys == ["consent"] && raw.is_a?(Hash)
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.decide!(
+      actor: current_user, room: @room, payload: raw.to_hash)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::DialoguePolicyStore::Conflict
+    render json: {error: "stale_revision_or_decision"}, status: :conflict
   rescue AiWorkspace::Errors::ConsentRequired
     render json: {error: "prerequisite_consent_required"}, status: :unprocessable_entity
   rescue AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid

@@ -129,4 +129,117 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
       assert_response :forbidden
     end
   end
+
+  def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
+    {consent: {expected_revision: revision, expected_event_id: event_id,
+      granted: granted, confirmed: confirmed}}
+  end
+
+  test "separate peer review and decision CAS never authorize actual automation or disclose private configuration" do
+    peer_url = room_ai_dialogue_consent_path(@room)
+    sign_in @peer
+    get peer_url, as: :json
+    assert_response :forbidden
+    enable_scope
+    get peer_url, as: :json
+    assert_response :success
+    assert_equal "off", response.parsed_body.fetch("configured_mode")
+    assert_equal false, response.parsed_body.fetch("review_available")
+    sign_out @peer
+    sign_in @owner
+    get peer_url, as: :json
+    assert_response :forbidden
+    patch peer_url, params: decision, as: :json
+    assert_response :forbidden
+    patch @url, params: configuration(mode: "auto_limited"), as: :json
+    assert_response :success
+    sign_out @owner
+    sign_in @peer
+    grant = nil
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiRoomContextConsent.count", "Message.count",
+      "Notification.count", "AiUsageReservation.count", "AiDialogueSimulation.count", "AiDialogueOwnerReceipt.count"] do
+      assert_no_difference "AiDialogueConsentEvent.count" do
+        get peer_url, as: :json
+        assert_response :success
+        result = response.parsed_body
+        assert_equal "private, no-store", response.headers["Cache-Control"]
+        assert_equal "auto_limited", result.fetch("configured_mode")
+        assert_equal "pending", result.fetch("peer_decision_at_revision")
+        assert_equal true, result.fetch("review_available")
+        assert_nil result.fetch("expected_event_id")
+        assert_equal "Etc/UTC", result.dig("schedule", "timezone")
+        assert_equal [[1, 0, 1440]], result.dig("schedule", "windows")
+        assert_equal 2, result.fetch("max_turns")
+        assert_equal false, result.fetch("actual_auto_send_authorized")
+        assert_equal false, result.fetch("actual_spend_authorized")
+        %w[script goal_revision instruction_revision knowledge_receipt peer_id owner_id].each do |key|
+          refute result.key?(key)
+        end
+        patch peer_url, params: decision(confirmed: false), as: :json
+        assert_response :unprocessable_entity
+        patch peer_url, params: decision.deep_merge(consent: {owner_id: @owner.id}), as: :json
+        assert_response :unprocessable_entity
+      end
+      assert_difference "AiDialogueConsentEvent.count", 1 do
+        patch peer_url, params: decision, as: :json
+        assert_response :success
+        assert_equal "granted", response.parsed_body.fetch("peer_decision_at_revision")
+        grant = response.parsed_body.fetch("expected_event_id")
+        assert_equal @peer.id, AiDialogueConsentEvent.find(grant).user_id
+        assert_equal "unavailable", response.parsed_body.fetch("runtime_status")
+      end
+      assert_no_difference "AiDialogueConsentEvent.count" do
+        patch peer_url, params: decision, as: :json
+        assert_response :conflict
+      end
+      AiRoomContextConsent.find_by!(room: @room, user: @peer).revoke!
+      assert_difference "AiDialogueConsentEvent.count", 1 do
+        patch peer_url, params: decision(event_id: grant, granted: false), as: :json
+        assert_response :success
+        assert_equal "revoked", response.parsed_body.fetch("peer_decision_at_revision")
+      end
+      revoked = response.parsed_body.fetch("expected_event_id")
+      assert_no_difference "AiDialogueConsentEvent.count" do
+        patch peer_url, params: decision(event_id: revoked), as: :json
+        assert_response :unprocessable_entity
+        assert_equal "prerequisite_consent_required", response.parsed_body.fetch("error")
+      end
+    end
+  end
+
+  test "peer decision does not survive a new policy revision or replaced membership" do
+    enable_scope
+    peer_url = room_ai_dialogue_consent_path(@room)
+    sign_in @owner
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    sign_out @owner
+    sign_in @peer
+    patch peer_url, params: decision, as: :json
+    assert_response :success
+    grant = response.parsed_body.fetch("expected_event_id")
+    sign_out @peer
+    sign_in @owner
+    patch @url, params: configuration(revision: 1, mode: "autonomous"), as: :json
+    assert_response :success
+    sign_out @owner
+    sign_in @peer
+    assert_no_difference ["AiDialogueConsentEvent.count", "AiUsageReservation.count", "Message.count"] do
+      get peer_url, as: :json
+      assert_response :success
+      assert_equal 2, response.parsed_body.fetch("revision")
+      assert_equal "pending", response.parsed_body.fetch("peer_decision_at_revision")
+      assert_nil response.parsed_body.fetch("expected_event_id")
+      patch peer_url, params: decision(event_id: grant), as: :json
+      assert_response :conflict
+      patch peer_url, params: decision(revision: 2, event_id: grant), as: :json
+      assert_response :conflict
+      @room.participants.find_by!(user: @peer).destroy!
+      @room.participants.create!(user: @peer)
+      get peer_url, as: :json
+      assert_response :forbidden
+      patch peer_url, params: decision(revision: 2), as: :json
+      assert_response :forbidden
+    end
+  end
 end

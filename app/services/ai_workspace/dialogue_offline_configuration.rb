@@ -2,8 +2,8 @@
 
 module AiWorkspace
   # DIA5b: explicit synthetic setup authority, distinct from worker scope.
-  # It can publish policy revisions but cannot grant peer consent, schedule
-  # a worker, authorize a provider, reserve funds or send a message.
+  # It can publish policy revisions and record an independent peer decision,
+  # but cannot schedule a worker, authorize a provider, reserve funds or Send.
   # A bootstrap scope must not depend on an existing consent grant.
   class DialogueOfflineConfiguration
     ENV_KEY = "TURBO_CHAT_OFFLINE_DIALOGUE_CONFIG_SCOPE"
@@ -39,30 +39,88 @@ module AiWorkspace
       end
     end
 
+    # Separate authenticated peer view: no owner-private goal, script,
+    # knowledge, instruction text or actor-supplied owner identity.
+    def review(actor:, room:)
+      with_scope(actor, room, role: :peer) do |current, owner|
+        peer_snapshot(latest_owner_policy(current, owner, actor))
+      end
+    end
+
+    def decide!(actor:, room:, payload:)
+      with_scope(actor, room, role: :peer) do |current, owner|
+        unless payload.instance_of?(Hash) &&
+            payload.keys.all? { |key| key.instance_of?(String) } &&
+            payload.keys.sort == %w[confirmed expected_event_id expected_revision granted] &&
+            payload["confirmed"] == true && [true, false].include?(payload["granted"]) &&
+            integer?(payload["expected_revision"], 1, MAX_INT) &&
+            (payload["expected_event_id"].nil? || integer?(payload["expected_event_id"], 1, MAX_BIGINT))
+          raise Errors::InvalidSelection
+        end
+        row = latest_owner_policy(current, owner, actor)
+        raise DialoguePolicyStore::Conflict unless row && row.revision == payload["expected_revision"]
+        raise Errors::InvalidSelection if row.mode == "off"
+        DialoguePolicyStore.new.record_peer_consent!(actor: actor, room: current,
+          owner_id: owner.user_id, expected_revision: payload["expected_revision"],
+          expected_event_id: payload["expected_event_id"], granted: payload["granted"], confirmed: true)
+        peer_snapshot(row)
+      end
+    end
+
     private
 
-    def with_scope(actor, room)
+    def latest_owner_policy(room, owner, peer)
+      row = AiDialoguePolicyRevision.where(room: room, user_id: owner.user_id).order(revision: :desc).first
+      if row && row.mode != "off"
+        unless row.actor_membership_id == owner.id && row.peer_id == peer.id &&
+            row.peer_membership_id == room.participants.find_by!(user_id: peer.id).id
+          raise Errors::Unauthorized
+        end
+      end
+      row
+    end
+
+    def peer_snapshot(row)
+      active = row && row.mode != "off"
+      event = row.ai_dialogue_consent_events.order(id: :desc).first if active
+      config = row.snapshot.configuration if active
+      {configured_mode: row&.mode || "off", revision: row&.revision || 0,
+        peer_decision_at_revision: active ? (event.nil? ? :pending : (event.granted? ? :granted : :revoked)) : :not_required,
+        expected_event_id: event&.id, review_available: !!active && !config.nil?,
+        channel: config && DialogueConfiguration::CHANNEL,
+        schedule: config && {timezone: config.schedule.timezone, windows: config.schedule.windows}.freeze,
+        max_spend_ticks: active ? row.max_spend_ticks : nil,
+        max_turns: active ? row.max_turns : nil,
+        max_duration_seconds: active ? row.max_duration_seconds : nil,
+        mandatory_escalations: config && DialogueConfiguration::REQUIRED_ESCALATIONS,
+        runtime_status: :unavailable, actual_auto_send_authorized: false,
+        actual_spend_authorized: false, origin: :offline}.freeze
+    end
+
+    def with_scope(actor, room, role: :owner)
       raise Errors::Unauthorized unless Rails.env.test? &&
         actor.is_a?(User) && actor.persisted? &&
         room.is_a?(Room) && room.persisted?
       raw = ENV[ENV_KEY]
       match = FORMAT.match(raw) if raw && raw.valid_encoding? && raw.bytesize <= 75
       ids = match&.captures&.map(&:to_i)
-      raise Errors::Unauthorized unless ids && ids[0] == actor.id && ids[1] == room.id
+      raise Errors::Unauthorized unless ids && ids[1] == room.id &&
+        ((role == :owner && ids[0] == actor.id) || (role == :peer && ids[0] != actor.id))
       ActiveRecord::Base.uncached do
         current = Room.find_by(id: room.id)
         raise Errors::Unauthorized unless current&.direct_message?
         Room.transaction(requires_new: true) do
           current.lock!
           members = current.participants.order(:id).lock.to_a
-          own = members.find { |member| member.user_id == actor.id }
-          peer = members.find { |member| member.user_id != actor.id }
-          unless current.direct_message? && User.exists?(actor.id) && members.size == 2 &&
-              own&.id == ids[2] && peer&.id == ids[3] &&
+          owner = members.find { |member| member.user_id == ids[0] && member.id == ids[2] }
+          peer = members.find { |member| member.user_id != ids[0] && member.id == ids[3] }
+          unless current.direct_message? && members.size == 2 && owner && peer &&
+              User.exists?(owner.user_id) && User.exists?(peer.user_id) &&
+              actor.id == (role == :owner ? owner.user_id : peer.user_id) &&
               ENV[ENV_KEY] == raw
             raise Errors::Unauthorized
           end
-          yield current, peer
+          yield current, (role == :owner ? peer : owner)
         end
       end
     end
