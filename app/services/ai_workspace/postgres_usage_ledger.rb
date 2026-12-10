@@ -57,6 +57,7 @@ module AiWorkspace
         # Own an outer savepoint so the room lock and global accounting
         # lock cover revalidation and INSERT, even inside a caller txn.
         with_reservation_scope(actor, current) do |current|
+          lock_dialogue_dependencies!(actor, current, scope, id)
           locked_transaction do
             readiness = DialogueAttemptReadiness.new.inspect_attempt(actor: actor, room: current,
               id: id, expected_revision: expected_revision, expected_sequence: expected_sequence)
@@ -190,6 +191,26 @@ module AiWorkspace
       end
     rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
       deny!
+    end
+
+    # Existing rows can be changed by writers that do not explicitly lock
+    # the room. Protect the actual metadata rows before taking the global
+    # ledger lock, then let canonical readiness re-read every dependency.
+    # The room's FOR UPDATE also conflicts with new FK references to it.
+    # This is still only the synthetic claim, not a complete dispatch gate.
+    def lock_dialogue_dependencies!(actor, room, scope, id)
+      deny! unless id.instance_of?(Integer) && id.positive?
+      policy = DialogueOfflineScope.current_policy(scope, actor, room)
+      deny! unless policy
+      run = AiDialogueSimulation.find_by(id: id, ai_dialogue_policy_revision_id: policy.id)
+      deny! unless run
+
+      Participant.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiRoomContextConsent.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiConversationGoal.where(room_id: room.id, user_id: actor.id).order(:id)
+        .select(:id).lock("FOR SHARE").load
+      deny! unless Message.where(room_id: room.id, id: run.source_message_id)
+        .select(:id).lock("FOR SHARE").first
     end
 
     def locked_transaction

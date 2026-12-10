@@ -235,6 +235,63 @@ class Dia3ProcessDrill
     grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
       expected_revision: policy.revision, expected_event_id: nil, granted: true, confirmed: true)
     ENV[SCOPE_KEY] = [@owner.id, @room.id, policy.revision, grant].join(":")
+    # A source editor that does not acquire the room lock must still
+    # serialize with the claim's metadata row lock. Commit the edit while
+    # the independent claimant waits and require a fresh denial.
+    edited = source!("The zero-quantity staging request appears to return HTTP 422; no fix is approved.")
+    settle_debounce!
+    check!(run_worker == %w[context_planned policy_checked], "edit race source not ready")
+    edited_run = AiDialogueSimulation.find_by!(source_message_id: edited.id)
+    editor_race = nil
+    Message.transaction do
+      edited.update!(body: "The reproduction is withdrawn; investigate again before proposing an estimate.")
+      editor_race = spawn_child("claim_one")
+      frame = receive(editor_race)
+      check!(frame.fetch("phase") == "contender_ready", "edit contender not ready")
+      command(editor_race, edited_run.id)
+      wait_for_locks!([frame.fetch("backend_pid")])
+      check!(AiUsageReservation.count.zero?, "claim reserved before source commit")
+    end
+    frame = receive(editor_race)
+    check!(frame.fetch("phase") == "claim_done" && frame.fetch("status") == "blocked",
+      "edited source claim not blocked")
+    finish(editor_race)
+    check!(AiUsageReservation.count.zero?, "edited source left a hold")
+    puts "DIA3_PROCESS_DRILL SOURCE_EDIT_CLAIM_RACE PASS"
+
+    # Revoke the existing manual context grant in another transaction;
+    # no claim may be persisted using the earlier dependency fingerprint.
+    revoked = source!("Please review the redacted staging request; the estimate remains unapproved.")
+    settle_debounce!
+    check!(run_worker == %w[context_planned policy_checked], "consent race source not ready")
+    revoked_run = AiDialogueSimulation.find_by!(source_message_id: revoked.id)
+    consent_race = nil
+    AiRoomContextConsent.transaction do
+      AiRoomContextConsent.find_by!(room: @room, user: @peer).revoke!
+      consent_race = spawn_child("claim_one")
+      frame = receive(consent_race)
+      check!(frame.fetch("phase") == "contender_ready", "consent contender not ready")
+      command(consent_race, revoked_run.id)
+      wait_for_locks!([frame.fetch("backend_pid")])
+      check!(AiUsageReservation.count.zero?, "claim reserved before consent commit")
+    end
+    frame = receive(consent_race)
+    check!(frame.fetch("phase") == "claim_done" && frame.fetch("status") == "blocked",
+      "revoked context claim not blocked")
+    finish(consent_race)
+    check!(AiUsageReservation.count.zero?, "revoked context left a hold")
+    puts "DIA3_PROCESS_DRILL CONTEXT_REVOKE_CLAIM_RACE PASS"
+
+    # Restoring manual context never revives the invalidated policy.
+    AiRoomContextConsent.find_by!(room: @room, user: @peer).grant!
+    policy = store.publish!(actor: @owner, room: @room, expected_revision: policy.revision,
+      mode: "auto_limited", confirmed: true, allowed_peer_ids: [@peer.id],
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      goal_revision: 1, channel: "chat", script: policy.configuration.script.definition,
+      schedule: policy.configuration.schedule)
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: policy.revision, expected_event_id: nil, granted: true, confirmed: true)
+    ENV[SCOPE_KEY] = [@owner.id, @room.id, policy.revision, grant].join(":")
     source = source!("The staging request is confirmed for investigation only; no estimate or production change is approved.")
     settle_debounce!
     check!(run_worker == %w[context_planned policy_checked], "claim source not ready")
