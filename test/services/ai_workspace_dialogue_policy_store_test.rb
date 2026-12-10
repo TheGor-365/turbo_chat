@@ -767,6 +767,89 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  def observe_evidence(run, **changes)
+    AiWorkspace::DialogueEvidenceObservation.new.observe!(**{
+      actor: @owner, room: @room, id: run.id, expected_revision: run.policy_revision,
+      expected_sequence: run.sequence}.merge(changes))
+  end
+
+  def evidence_recheck(snapshot)
+    AiWorkspace::DialogueEvidenceObservation.new.revalidate!(actor: @owner,
+      room: @room, snapshot: snapshot)
+  end
+
+  test "evidence uses canonical source versions and personal stance but never verifies a fact" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    assert_raises(AiWorkspace::Errors::Unauthorized) { observe_evidence(run) }
+    with_offline_scope(grant: grant) do
+      assert_raises(AiWorkspace::Errors::Unauthorized) { observe_evidence(run, actor: @peer) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { observe_evidence(run, expected_sequence: 3) }
+      original = observe_evidence(run)
+      assert_equal message.id, original.source_message_id
+      assert_equal "not_reviewed", original.personal_stance
+      assert original.frozen?
+      assert original.fingerprint.frozen?
+      assert_equal original, evidence_recheck(original)
+      assert_not_includes original.inspect, message.body
+      refute original.fact_verified?
+      refute original.paid_authorized?
+      refute original.send_authorized?
+
+      coverage = AiWorkspace::ConversationCoverageSnapshotV2.new.build(room: @room, actor: @owner)
+      version = coverage.sources.find { |entry| entry.message_id == message.id }.version_sha256
+      recorder = AiWorkspace::EvidenceReviewRecorderV1.new
+      record = ->(stance) { recorder.call(room: @room, actor: @owner, message_id: message.id,
+        source_version: version, stance: stance, request_key: SecureRandom.uuid) }
+      record.call("acknowledged")
+      acknowledged = observe_evidence(run)
+      assert_equal "acknowledged", acknowledged.personal_stance
+      refute acknowledged.fact_verified?
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { evidence_recheck(original) }
+      record.call("disputed")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { evidence_recheck(acknowledged) }
+      assert_equal "disputed", observe_evidence(run).personal_stance
+      record.call("withdrawn")
+      withdrawn = observe_evidence(run)
+      assert_equal "withdrawn", withdrawn.personal_stance
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+        "AiEvidenceReviewEvent.count", "AiDialogueSimulationEvent.count"] do
+        assert_equal withdrawn, evidence_recheck(withdrawn)
+        refute withdrawn.fact_verified?
+        refute withdrawn.send_authorized?
+      end
+    end
+  end
+
+  test "evidence revalidation rejects same timestamp content changes and revoked scope" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      original = observe_evidence(run)
+      # An administrative write bypasses timestamps. The canonical source
+      # signature must still invalidate an earlier observation.
+      message.update_columns(body: "The staging reproduction is withdrawn; no price or production change is approved.")
+      assert_equal run.id, observe_evidence(run).run_id
+      refute_equal original.fingerprint, observe_evidence(run).fingerprint
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { evidence_recheck(original) }
+      current = observe_evidence(run)
+      travel 1.second do
+        message.update!(body: "Please investigate the redacted staging request again; the estimate remains unapproved.")
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { evidence_recheck(current) }
+      end
+      revoked = consent(granted: false, expected_event_id: grant)
+      consent(expected_event_id: revoked)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { observe_evidence(run) }
+      assert_equal 0, AiUsageReservation.count
+    end
+  end
+
   test "post claim observation never grants dispatch or releases the existing hold" do
     policy = publish(mode: "auto_limited", max_turns: 1)
     grant = consent
