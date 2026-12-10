@@ -502,7 +502,7 @@ export default class extends Controller {
     if (!this.planOpen || !this.hasPlanPanelTarget) return
     if (this.planPanelTarget.contains(event.target) ||
         this.planButtonTarget.contains(event.target) ||
-        event.target.closest?.('.sd-ai-context-launch, .sd-next-generation-options, [data-quick-beautify-target="settingsToggle"]')) return
+        event.target.closest?.('.sd-ai-context-launch, .sd-g1-workspace-launch, [data-quick-beautify-target="settingsToggle"]')) return
     this.hidePlan()
   }
 
@@ -512,7 +512,7 @@ export default class extends Controller {
     event.preventDefault()
     const trigger = this.planKind === "beautify_receipt"
       ? this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
-      : this.planButtonTarget
+      : this.element.querySelector('.sd-g1-workspace-launch') || this.planButtonTarget
     this.hidePlan()
     trigger?.focus({preventScroll: true})
   }

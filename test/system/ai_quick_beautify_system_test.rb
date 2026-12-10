@@ -52,6 +52,14 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     JS
   end
 
+  def open_plan_from_composer
+    assert_no_selector ".sd-next-generation-options", visible: :all
+    assert_selector ".composer-controls .sd-g1-workspace-launch", count: 1, visible: true
+    find(".sd-g1-workspace-launch", visible: true).click
+    find("#sd-mobile-workspace [data-workspace-tab='plan']").click
+    assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
+  end
+
   def beautify(confirm_own: true)
     click_button "Beautify with AI — one paid request per click ($0.10 local reserve; actual cost may vary)"
     if confirm_own
@@ -74,7 +82,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         visit room_path(room, ui_locale: :en)
         fill_in "chat-text", with: "Review the order before agreeing."
         mock_beautify("Review the order first.")
-        find(".sd-next-generation-options").click
+        open_plan_from_composer
         assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
         find(".sd-ai-plan-one-shot > summary").click
         page.current_window.resize_to(400, 793)
@@ -115,7 +123,12 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         assert_equal ["concise", "ru", "warm"], payload.values_at("preset_id", "writing_language", "writing_tone")
         assert_equal before, [saved.reload.attributes, custom.reload.attributes]
         find(".sd-quick-beautify-close").click
-        assert_selector ".sd-next-generation-label", text: "Next Beautify", exact_text: true
+        open_plan_from_composer
+        assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional Client Reply"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "English"
+        assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional", exact_text: true
+        find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
         assert_equal before, [saved.reload.attributes, custom.reload.attributes]
         assert_field "chat-text", with: "Review the order before agreeing."
         assert_equal 0, room.messages.count
@@ -703,17 +716,18 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "next Beautify shows canonical choices before paid request" do
+  test "single composer settings icon shows canonical Beautify choices in Plan before paid request" do
     AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
       sign_in(users(:one))
       visit room_path(room, ui_locale: :en)
       fill_in "chat-text", with: "Please review the order."
-      assert_selector ".sd-next-generation-options:not([hidden])", text: "Polish / Clarity"
+      assert_no_selector ".sd-next-generation-options", visible: :all
       mock_beautify("Please review the order details.")
-      find(".sd-next-generation-options").click
+      open_plan_from_composer
       assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
       assert_selector "#sd-ai-effective-plan .sd-workspace-tabs [data-workspace-tab='plan'][aria-current='page']"
       assert_no_selector "#ai-room-settings[open]"
+      assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Polish / Clarity"
       assert_field "chat-text", with: "Please review the order."
       assert_equal 0, page.evaluate_script("window.__grokCalls")
       assert_equal 0, AiUsageReservation.count
@@ -722,7 +736,10 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
       open_personal_writing_from_room
       find("#ai-draft-panel [data-preset-id='professional_client_reply']").click
-      assert_selector ".sd-next-generation-options", text: "Professional Client Reply", visible: :all
+      click_button "Close writing settings"
+      open_plan_from_composer
+      assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
+      assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional Client Reply"
       assert_equal 0, page.evaluate_script("window.__grokCalls")
       assert_equal 0, room.messages.count
     end
@@ -819,7 +836,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           end
           assert_equal 0, page.evaluate_script("window.__knowledgePaid.length")
           find(".sd-ai-context-studio__close").click
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
           within "#sd-ai-effective-plan [data-plan-reviewed-knowledge]" do
             assert_selector "[data-source-ref='K#{selected.id}'][open] .sd-ai-plan-source__exact",
@@ -920,7 +937,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
           assert_equal 0, page.evaluate_script("window.__historyPaid.length")
           find(".sd-ai-context-studio__close").click
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
           within "#sd-ai-effective-plan [data-plan-reviewed-sources]" do
             assert_selector "[data-source-ref='M#{older.id}'][open] .sd-ai-plan-source__exact", text: older.body, exact_text: true
@@ -996,7 +1013,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           }
         JS
         assert_no_difference ["Message.count", "AiUsageReservation.count"] do
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
           assert_no_selector "[data-plan-reviewed-instruction]", visible: :all
           click_button "Include this revision in Beautify"
@@ -1063,7 +1080,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           click_button "Apply selection"
           assert_selector "[data-ai-context-studio-target='notice']", text: "Applied to Beautify", wait: 10
           find(".sd-ai-context-studio__close").click
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector "#sd-ai-effective-plan [data-plan-reviewed-sources]", wait: 10
           within "#sd-ai-effective-plan [data-plan-reviewed-sources]" do
             assert_selector "[data-source-ref='M#{older.id}']"
@@ -1129,7 +1146,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
           find(".sd-ai-context-studio__close").click
           assert_selector "[data-ai-context-studio-target='instructionText'][hidden]", visible: :all
           assert_equal "", page.evaluate_script("document.querySelector('[data-ai-context-studio-target=instructionText]').textContent")
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector "[data-plan-reviewed-instruction]", text: first.content, wait: 10
           find("#sd-ai-effective-plan .sd-ai-effective-plan__close").click
           find(".sd-g1-workspace-launch", visible: true).click
@@ -1183,7 +1200,7 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
         fill_in "chat-text", with: original
         mock_beautify(improved)
         assert_no_difference ["Message.count", "AiUsageReservation.count"] do
-          find(".sd-next-generation-options").click
+          open_plan_from_composer
           assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
           assert_selector "[data-plan-reviewed-sources] [data-source-ref='M#{source.id}'] .sd-ai-plan-source__exact",
             text: source.body, exact_text: true

@@ -15,7 +15,7 @@ const PRESETS = ["polish_clarity", "professional_client_reply", "friendly", "con
 export default class extends Controller {
   static targets = ["body", "panel", "candidate", "status", "cost",
     "generate", "sendAi", "aiRow", "settingsToggle", "settingsPanel",
-    "contextReview", "contextSummary", "contextConfirm", "contextIndicator", "nextOptions", "nextOptionsText", "nextOptionsLabel"]
+    "contextReview", "contextSummary", "contextConfirm", "contextIndicator"]
   static values = { copy: Object }
 
   connect() {
@@ -207,28 +207,8 @@ export default class extends Controller {
       this.candidateTarget.value !== this.bodyTarget.value
   }
 
-  renderNextOptions() {
-    if (!this.hasNextOptionsTarget || !this.hasNextOptionsTextTarget) return
-    const editor = this.editor()
-    const options = this.currentOptions()
-    const labels = this.copyValue.inspectorValues || {}
-    this.nextOptionsTarget.hidden = !editor || !this.bodyTarget.value.trim() ||
-      this.element.dataset.personalAiEnabled !== "true"
-    const language = document.createElement("span")
-    language.textContent = labels[options.language] || options.language
-    prependLanguageFlag(language, options.language)
-    this.nextOptionsTextTarget.replaceChildren(
-      (labels[options.preset] || options.preset) + " · ", language,
-      " · " + (labels[options.tone] || options.tone))
-    if (this.hasNextOptionsLabelTarget) {
-      this.nextOptionsLabelTarget.textContent = Object.keys(this.requestOverrides).length ?
-        this.copyValue.oneShotActive : this.copyValue.nextOptions
-    }
-  }
-
   refresh() {
     if (!this.hasGenerateTarget) return
-    this.renderNextOptions()
     const personalOff = this.element.dataset.personalAiEnabled !== "true"
     if (personalOff && this.contextApproval) this.clearContextApproval()
     this.renderContextIndicator()

@@ -18,7 +18,6 @@ export default class extends Controller {
     this.statusDialogTarget.append(this.inspectors)
     this.liveStatus = this.element.querySelector(".sd-composer-live-status")
     this.composerControls = this.element.querySelector(".composer-controls")
-    this.nextOptions = this.element.querySelector(".sd-next-generation-options")
     this.mobileQuery = window.matchMedia("(max-width:620px)")
     this.onBreakpoint = () => this.relocate()
     this.mobileQuery.addEventListener("change", this.onBreakpoint)
@@ -210,18 +209,18 @@ export default class extends Controller {
   }
 
   // Move only the live indicator DOM within its existing controller root.
-  // The permanent next-options sibling is the desktop restore anchor, also
+  // The canonical controls row is the desktop restore anchor, including
   // after a Turbo cache/restore. No cloned button or new state owner.
   relocateLiveStatus(mobile) {
     const status = this.liveStatus
-    if (!status || !this.composerControls || !this.nextOptions?.parentNode) return
+    if (!status || !this.composerControls || !this.composerControls.parentNode) return
     const focused = status.contains(document.activeElement) ? document.activeElement : null
     if (mobile) {
       if (status.parentNode === this.composerControls) return
       this.composerControls.prepend(status)
     } else {
-      if (status.nextElementSibling === this.nextOptions) return
-      this.nextOptions.before(status)
+      if (status.nextElementSibling === this.composerControls) return
+      this.composerControls.before(status)
     }
     if (focused?.isConnected) focused.focus({preventScroll: true})
   }
@@ -316,27 +315,6 @@ export default class extends Controller {
     document.body.classList.remove("sd-ai-sheet-open")
     const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
     if (plan?.planOpen) plan.hidePlan()
-  }
-
-  // The draft-specific settings chip opens the actual free request preview.
-  // Keep the general Status launcher and explicit Room tab independent.
-  openDraftPlan(event) {
-    event?.preventDefault()
-    const plan = this.application.getControllerForElementAndIdentifier(
-      this.element, "ai-answer-entry")
-    if (!plan?.hasPlanPanelTarget || !plan.hasPlanButtonTarget) {
-      this.application.getControllerForElementAndIdentifier(
-        this.element, "ai-draft")?.openComposerRoom(event)
-      return
-    }
-    if (plan.pending || plan.planSaving) return
-    if (plan.planOpen && plan.planKind !== "beautify_receipt") {
-      plan.hidePlan()
-      return
-    }
-    this.closeExisting()
-    this.markActive("plan")
-    plan.inspectPlan()
   }
 
   openStatus(event) { this.openInspector(event, "status") }

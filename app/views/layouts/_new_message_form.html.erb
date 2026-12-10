@@ -497,15 +497,6 @@
         <small class="sd-account-hint sd-composer-context-notice" role="status" aria-live="polite"
                data-quick-beautify-target="contextIndicator" data-state="unchecked"></small>
       </div>
-    <button type="button" class="sd-next-generation-options"
-            data-quick-beautify-target="nextOptions"
-            data-action="click->mobile-composer-hub#openDraftPlan"
-            aria-controls="<%= @single_room.is_private? ? 'sd-ai-effective-plan' : 'ai-room-settings' %>" hidden>
-      <%= sd_icon("sliders-horizontal", size: 15) %>
-      <span class="sd-next-generation-label" data-quick-beautify-target="nextOptionsLabel"><%= t("ui.chat_compose.quick.nextOptions") %></span>
-      <strong data-quick-beautify-target="nextOptionsText" aria-live="polite"></strong>
-      <%= sd_icon("chevron-down", size: 14) %>
-    </button>
     <div class="composer-controls">
       <div class="sd-adaptive-ai-action">
       <% if @single_room.is_private? %>
