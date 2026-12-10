@@ -10,7 +10,13 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   before_action :limit_writes, only: %i[update decide]
 
   def show
-    render json: AiWorkspace::DialogueOfflineConfiguration.new.read(actor: current_user, room: @room)
+    configuration = AiWorkspace::DialogueOfflineConfiguration.new
+    result = if params[:view] == "editor"
+      configuration.read_editor(actor: current_user, room: @room)
+    else
+      configuration.read(actor: current_user, room: @room)
+    end
+    render json: result
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
   rescue AiWorkspace::Errors::InvalidSelection

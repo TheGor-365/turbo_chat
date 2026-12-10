@@ -130,6 +130,61 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     end
   end
 
+  test "explicit owner editor projection preserves exact current configuration without exposing it to peer" do
+    editor_url = room_ai_dialogue_configuration_path(@room, view: "editor")
+    sign_in @owner
+    get editor_url, as: :json
+    assert_response :forbidden
+    enable_scope
+    get editor_url, as: :json
+    assert_response :success
+    assert_equal "off", response.parsed_body.fetch("configured_mode")
+    assert_equal({"current_goal_revision" => 1, "current_goal_source" => "personal_dialogue_goal",
+      "configuration" => nil}, response.parsed_body.fetch("editor"))
+    assert_equal "private, no-store", response.headers["Cache-Control"]
+
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    refute response.parsed_body.key?("editor")
+
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiUsageReservation.count", "Message.count", "AiDialogueSimulation.count", "AiDialogueOwnerReceipt.count"] do
+      get @url, as: :json
+      assert_response :success
+      refute response.parsed_body.key?("editor")
+      get editor_url, as: :json
+      assert_response :success
+      result = response.parsed_body
+      config = result.dig("editor", "configuration")
+      expected = AiWorkspace::DialogueScript.new(configuration[:automation][:script].deep_stringify_keys)
+      assert_equal expected.definition, config.fetch("script")
+      assert_equal({"timezone" => "Etc/UTC", "windows" => [[1, 0, 1440]]}, config.fetch("schedule"))
+      assert_equal "not_selected", config.fetch("instruction_state")
+      assert_equal "not_selected", config.fetch("knowledge_state")
+      assert_nil config.fetch("knowledge_receipt")
+      assert_equal 1, result.fetch("revision")
+      assert_equal false, result.fetch("actual_auto_send_authorized")
+      assert_equal false, result.fetch("actual_spend_authorized")
+
+      sign_out @owner
+      sign_in @peer
+      get editor_url, as: :json
+      assert_response :forbidden
+      get room_ai_dialogue_consent_path(@room, view: "editor"), as: :json
+      assert_response :success
+      refute response.parsed_body.key?("editor")
+      refute response.parsed_body.key?("script")
+
+      sign_out @peer
+      sign_in @owner
+      @room.participants.find_by!(user: @peer).destroy!
+      @room.participants.create!(user: @peer)
+      enable_scope # even a newly scoped membership must not see the old revision
+      get editor_url, as: :json
+      assert_response :forbidden
+    end
+  end
+
   def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
     {consent: {expected_revision: revision, expected_event_id: event_id,
       granted: granted, confirmed: confirmed}}

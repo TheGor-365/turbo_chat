@@ -15,6 +15,12 @@ module AiWorkspace
     MAX_BIGINT = 9_223_372_036_854_775_807
 
     # Presentation eligibility only; each GET/PATCH still revalidates scope.
+    def owner_scope?(actor:, room:)
+      with_scope(actor, room) { true }
+    rescue Errors::Unauthorized
+      false
+    end
+
     def peer_scope?(actor:, room:)
       with_scope(actor, room, role: :peer) { true }
     rescue Errors::Unauthorized
@@ -24,6 +30,58 @@ module AiWorkspace
     def read(actor:, room:)
       with_scope(actor, room) do |current, _peer|
         snapshot(DialoguePolicyStore.new.read(actor: actor, room: current), current, actor)
+      end
+    end
+
+    # Explicit owner-only editor projection. Ordinary GET/PATCH snapshots
+    # remain metadata-only; no private script or source reference is exposed
+    # to the peer or to a replaced membership.
+    def read_editor(actor:, room:)
+      with_scope(actor, room) do |current, peer|
+        policy = DialoguePolicyStore.new.read(actor: actor, room: current)
+        configuration = policy.configuration
+        unless policy.off?
+          row = AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: policy.revision)
+          owner = current.participants.find_by!(user_id: actor.id)
+          unless row.actor_membership_id == owner.id && row.peer_id == peer.user_id &&
+              row.peer_membership_id == peer.id
+            raise Errors::Unauthorized
+          end
+          raise Errors::InvalidSelection unless configuration&.script
+        end
+        goal = AiConversationGoal.find_by(room: current, user: actor, active: true)
+        editor = {current_goal_revision: goal&.revision,
+          current_goal_source: :personal_dialogue_goal, configuration: nil}
+        if configuration
+          knowledge = configuration.knowledge_receipt
+          knowledge_state = knowledge ? :current : :not_selected
+          if knowledge
+            begin
+              KnowledgeAssets.new.revalidate!(room: current, actor: actor, receipt: knowledge)
+            rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+              knowledge = nil
+              knowledge_state = :stale
+            end
+          end
+          instruction_state = :not_selected
+          if configuration.instruction_revision
+            begin
+              instruction = RoomInstructionGoal.load!(room: current, actor: actor,
+                expected_revision: configuration.instruction_revision)
+              instruction_state = instruction.sha256 == configuration.instruction_sha256 ? :current : :stale
+            rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+              instruction_state = :stale
+            end
+          end
+          editor[:configuration] = {
+            schedule: {timezone: configuration.schedule.timezone, windows: configuration.schedule.windows},
+            script: configuration.script.definition,
+            instruction_revision: configuration.instruction_revision,
+            instruction_state: instruction_state,
+            knowledge_receipt: knowledge, knowledge_state: knowledge_state
+          }.freeze
+        end
+        snapshot(policy, current, actor).merge(editor: editor.freeze).freeze
       end
     end
 
