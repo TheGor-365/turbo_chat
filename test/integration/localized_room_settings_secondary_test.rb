@@ -17,6 +17,14 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
       assert_select ".sd-chat-translation-settings select[data-incoming-translation-target=locale]", count: 1
       assert_select "input[data-incoming-translation-target=toggle][type=checkbox]", count: 1
       assert_select "#chat-text", count: 1
+      assert_select "#sd-room-dialogue-automation[data-runtime-status=unavailable]", count: 1 do
+        assert_select "summary strong", text: I18n.t("ui.dialogue_automation.title", locale: locale)
+        assert_select "summary small", text: I18n.t("ui.dialogue_automation.unavailable", locale: locale)
+        assert_select "dd[data-automation-mode=unavailable]", text: I18n.t("ui.dialogue_automation.modes.unavailable", locale: locale)
+        assert_select "p.sd-room-automation-summary__note", text: /#{Regexp.escape(I18n.t("ui.dialogue_automation.release_blocked", locale: locale))}/
+        assert_select "form, button, input, select, [data-controller]", count: 0
+      end
+      assert_select ".sd-ai-room-option--auto", count: 1
     end
     assert_equal count, Message.count
   end

@@ -1,0 +1,17 @@
+es:
+  ui:
+    dialogue_automation:
+      title: "Automatización del diálogo"
+      unavailable: "No disponible"
+      configured_mode: "Modo configurado"
+      revision: "Versión"
+      automatic_send: "Envío automático"
+      disabled: "Desactivado"
+      release_blocked: "Las respuestas automáticas y las solicitudes de pago no están habilitadas. Faltan comprobaciones de lanzamiento."
+      offline_snapshot: "Configuración de prueba al cargar la página, no disponibilidad real."
+      modes:
+        off: "Desactivado"
+        suggest: "Sugerencias"
+        auto_limited: "Automatización limitada"
+        autonomous: "Autónomo"
+        unavailable: "No disponible"

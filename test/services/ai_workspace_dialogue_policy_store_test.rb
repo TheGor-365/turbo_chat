@@ -1672,4 +1672,34 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       assert_nil page[:mode_changes].first[:transport]
     end
   end
+
+  test "room automation presentation is unavailable by default and only shows exact synthetic owner configuration" do
+    summary = AiWorkspace::DialogueRoomAutomationSummary.new
+    args = {actor: @owner, room: @room}
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueOwnerReceipt.count",
+      "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      baseline = summary.read(**args)
+      assert_equal :unavailable, baseline[:runtime_status]
+      assert_nil baseline[:configured_mode]
+      assert_nil summary.read(**args.merge(room: rooms(:one)))
+    end
+    publish(mode: "auto_limited")
+    grant = consent
+    assert_nil summary.read(**args)[:configured_mode]
+    with_offline_scope(grant: grant) do
+      assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueOwnerReceipt.count",
+        "AiDialogueOwnerTransportEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+        observed = summary.read(**args)
+        assert_equal({runtime_status: :unavailable, configured_mode: "auto_limited",
+          revision: 1, origin: :offline_snapshot}, observed)
+        assert_nil summary.read(**args.merge(actor: @peer))[:configured_mode]
+        refute observed.key?(:script)
+        refute observed.key?(:peer_id)
+      end
+      consent(granted: false, expected_event_id: grant)
+      assert_nil summary.read(**args)[:configured_mode]
+      @room.participants.find_by!(user: @owner).destroy!
+      assert_nil summary.read(**args)
+    end
+  end
 end

@@ -1,0 +1,17 @@
+ru:
+  ui:
+    dialogue_automation:
+      title: "Автоматизация диалога"
+      unavailable: "Недоступна"
+      configured_mode: "Настроенный режим"
+      revision: "Версия"
+      automatic_send: "Автоматическая отправка"
+      disabled: "Отключена"
+      release_blocked: "Автоответы и платные запросы не включены. Требуются релизные проверки."
+      offline_snapshot: "Тестовая конфигурация на момент загрузки, не готовность к запуску."
+      modes:
+        off: "Выключено"
+        suggest: "Предложения"
+        auto_limited: "Ограниченная автоматизация"
+        autonomous: "Автономный режим"
+        unavailable: "Недоступен"

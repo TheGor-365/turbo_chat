@@ -912,6 +912,7 @@
 
         <h4 class="sd-room-settings-more-heading"><%= t("ui.chat_compose.room_more_title") %></h4>
         <div class="sd-room-settings-more" aria-label="<%= t("ui.chat_compose.additional_preferences") %>">
+          <%= render "rooms/dialogue_automation_summary", room: @single_room %>
           <details class="sd-room-settings-fold sd-room-settings-fold--translation">
             <summary class="sd-room-settings-fold__summary">
               <span class="sd-room-settings-fold__icon" aria-hidden="true"><%= sd_icon("globe", size: 21) %></span>

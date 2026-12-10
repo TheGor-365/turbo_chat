@@ -444,3 +444,65 @@
     transition:none!important;
   }
 }
+
+/* DIA5a: reuse the existing Room Settings disclosure and theme tokens.
+   Facts, not a second navigation/action rail; no fixed width or new theme. */
+.sd-app #ai-room-settings .sd-room-settings-fold--automation .sd-room-settings-fold__copy strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-settings-fold--automation .sd-room-settings-fold__copy small {
+  font-size: 12px;
+  color: var(--sd-muted);
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary {
+  margin: 0 12px 12px;
+  padding: 12px;
+  min-width: 0;
+  border-radius: var(--sd-radius-control);
+  background: var(--sd-surface-3);
+  color: var(--sd-text);
+  display: grid;
+  gap: 12px;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 14px;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts dt {
+  font-weight: 400;
+  color: var(--sd-muted);
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sd-muted);
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__note .sd-icon {
+  flex: 0 0 16px;
+  color: var(--sd-muted);
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__snapshot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sd-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-room-settings-fold--automation::details-content {
+    transition: none !important;
+  }
+}

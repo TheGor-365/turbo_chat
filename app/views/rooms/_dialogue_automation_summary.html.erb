@@ -1,0 +1,36 @@
+<%# Read-only snapshot, no form, JS controller, live activation or polling. %>
+<% automation = AiWorkspace::DialogueRoomAutomationSummary.new.read(actor: current_user, room: room) %>
+<% if automation %>
+  <details id="sd-room-dialogue-automation" class="sd-room-settings-fold sd-room-settings-fold--automation"
+           data-runtime-status="<%= automation.fetch(:runtime_status) %>">
+    <summary class="sd-room-settings-fold__summary">
+      <span class="sd-room-settings-fold__icon" aria-hidden="true"><%= sd_icon("zap", size: 21) %></span>
+      <span class="sd-room-settings-fold__copy">
+        <strong><%= t("ui.dialogue_automation.title") %></strong>
+        <small><%= t("ui.dialogue_automation.unavailable") %></small>
+      </span>
+      <%= sd_icon("chevron-down", size: 17) %>
+    </summary>
+    <div class="sd-room-automation-summary">
+      <dl class="sd-room-automation-summary__facts">
+        <dt><%= t("ui.dialogue_automation.configured_mode") %></dt>
+        <dd data-automation-mode="<%= automation[:configured_mode] || "unavailable" %>">
+          <%= t("ui.dialogue_automation.modes.#{automation[:configured_mode] || "unavailable"}") %>
+        </dd>
+        <% if automation[:revision] %>
+          <dt><%= t("ui.dialogue_automation.revision") %></dt>
+          <dd><%= automation[:revision] %></dd>
+        <% end %>
+        <dt><%= t("ui.dialogue_automation.automatic_send") %></dt>
+        <dd><%= t("ui.dialogue_automation.disabled") %></dd>
+      </dl>
+      <p class="sd-room-automation-summary__note">
+        <%= sd_icon("lock", size: 16) %>
+        <span><%= t("ui.dialogue_automation.release_blocked") %></span>
+      </p>
+      <% if automation[:origin] == :offline_snapshot %>
+        <p class="sd-room-automation-summary__snapshot"><%= t("ui.dialogue_automation.offline_snapshot") %></p>
+      <% end %>
+    </div>
+  </details>
+<% end %>

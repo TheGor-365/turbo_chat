@@ -1,0 +1,17 @@
+en:
+  ui:
+    dialogue_automation:
+      title: "Dialogue automation"
+      unavailable: "Unavailable"
+      configured_mode: "Configured mode"
+      revision: "Revision"
+      automatic_send: "Automatic sending"
+      disabled: "Disabled"
+      release_blocked: "Automatic replies and paid requests are not enabled. Release checks are still required."
+      offline_snapshot: "Test configuration at page load, not live readiness."
+      modes:
+        off: "Off"
+        suggest: "Suggest"
+        auto_limited: "Limited automation"
+        autonomous: "Autonomous"
+        unavailable: "Not available"
