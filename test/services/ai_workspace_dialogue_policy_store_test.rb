@@ -989,6 +989,67 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "explicit takeover atomically stops a selected run and invalidates the whole old revision" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    pending = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    queued = advance_simulation(start_simulation(policy, pending), :plan_queue)
+    with_offline_scope(grant: grant) do
+      hold = AiUsageReservation.find(claim_attempt(run).fetch(:reservation_id))
+      hold.update!(state: "uncertain", uncertain_at: Time.current)
+      evidence = observe_evidence(run)
+      control = AiWorkspace::DialogueOfflineControl.new
+      takeover = ->(**changes) { control.takeover!(**{actor: @owner, room: @room, id: run.id,
+        expected_revision: 1, expected_sequence: run.sequence, confirmed: true}.merge(changes)) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { takeover.call(actor: @peer) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { takeover.call(confirmed: false) }
+      assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueSimulationEvent.count"] do
+        assert_raises(AiWorkspace::DialogueSimulationJournal::Conflict) { takeover.call(expected_sequence: 3) }
+        Room.transaction(requires_new: true) do
+          assert_equal 2, takeover.call.policy_revision
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal 1, @store.read(actor: @owner, room: @room).revision
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+        result = takeover.call
+        assert_equal 2, result.policy_revision
+        assert_equal :paused, result.run.state
+        assert_equal "human_takeover", result.run.stop_reason
+        assert_equal "off", @store.read(actor: @owner, room: @room).mode
+        assert AiWorkspace::DialogueOfflineWorker.new.run_batch!.empty?
+        assert_equal queued, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: queued.id)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { evidence_recheck(evidence) }
+        assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { takeover.call }
+        assert_equal "uncertain", hold.reload.state
+        assert_equal hold.reserved_ticks, hold.allocated_ticks
+      end
+      # OFF scope cannot create any more journal entries.
+      assert_no_difference "AiDialogueSimulation.count" do
+        @room.messages.create!(user: @peer,
+          body: "Please wait for the manual investigation before proposing a production change.")
+      end
+    end
+  end
+
+  test "takeover does not require peer automation consent to remain granted" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    run = advance_simulation(start_simulation(policy, inbound), :plan_queue)
+    consent(granted: false, expected_event_id: grant)
+    with_offline_scope(grant: grant) do
+      result = AiWorkspace::DialogueOfflineControl.new.takeover!(actor: @owner, room: @room,
+        id: run.id, expected_revision: 1, expected_sequence: run.sequence, confirmed: true)
+      assert_equal :paused, result.run.state
+      assert_equal "off", @store.read(actor: @owner, room: @room).mode
+    end
+    publish(expected_revision: 2, mode: "auto_limited")
+    assert_equal :automation_consent_required, check(inbound, revision: 3).reason
+  end
+
   test "post claim observation never grants dispatch or releases the existing hold" do
     policy = publish(mode: "auto_limited", max_turns: 1)
     grant = consent
