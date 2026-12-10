@@ -29,7 +29,11 @@ returns no settlement/dispatch handle. It does not establish real authorization.
 
 2026-12-10 — DIA3c.2b.1 independent PG18 claim harness implemented: new auto_limited revision/grant, crash after uncommitted hold and rollback/visibility, two independent contending DB sessions and exactly one reservation, no source/journal/notification changes. NOT_RUN. Remaining DIA3c.2b.2: room-first claim vs ledger-first ordinary reserve INSERT FK lock inversion is a potential hazard, not an observed deadlock. Resolve compatible lock hierarchy and unsynchronized dependency writers before real authorization; mixed manual/automatic concurrency proof required. No provider/Send.
 
-## DIA3c.2b.2 — pending dependency writer synchronization
+## DIA3c.2b.2a — shared reservation lock order candidate
+
+2026-12-10 — DIA3c.2b.2a shared reservation lock hierarchy implemented: both ordinary reserve! and test-only claim acquire fresh room FOR UPDATE, actor FOR NO KEY UPDATE, then canonical global advisory lock; parent FK checks no longer first acquire room/user while holding global lock. PersonalEnablement canonical user lock conflicts with claim lock. Settlement remains ledger-only, immutable scope. Mixed PG18 drill now requires two claimants and one manual reservation waiting on parent room, parent can still acquire advisory lock, then one attributed hold + one ordinary hold; added ordinary rollback test. NOT_RUN. Potential inversion addressed in these entry points; broader writer/caller and delete-order proof still open. Exact b0828b25 job149070003303 PASS eleven-version migration roundtrip and all seven process markers incl CLAIM_CRASH_ROLLBACK and CLAIM_CONCURRENT_SINGLE_HOLD; Rails step job149070003480 SUCCESS, six migration jobs SUCCESS, security/locale/Compose SUCCESS, full Chrome/image/focused pending at inspection. Close exact claim process proof; schema dump still pending. Next DIA3c.2b.2b consent/source/membership dependency synchronization and pre-dispatch gates; no production claim, provider or Send.
+
+## DIA3c.2b.2b — pending dependency writer synchronization
 
 - Reuse PostgreSQL ledger, no parallel balances. Establish one lock hierarchy:
   room row before global ledger advisory lock for dialogue paths; audit every

@@ -32,8 +32,11 @@ module AiWorkspace
     end
 
     def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
-      reserve_accounting!(actor: actor, room: room, request_id: request_id,
-        purpose: purpose, operation_fingerprint: operation_fingerprint)
+      validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
+      with_reservation_scope(actor, room) do |current|
+        reserve_accounting!(actor: actor, room: current, request_id: request_id,
+          purpose: purpose, operation_fingerprint: operation_fingerprint)
+      end
     end
 
     # Synthetic DIA3c.2 accounting rehearsal only. A ledger row is the
@@ -53,8 +56,7 @@ module AiWorkspace
 
         # Own an outer savepoint so the room lock and global accounting
         # lock cover revalidation and INSERT, even inside a caller txn.
-        ActiveRecord::Base.transaction(requires_new: true) do
-          current.lock!
+        with_reservation_scope(actor, current) do |current|
           locked_transaction do
             readiness = DialogueAttemptReadiness.new.inspect_attempt(actor: actor, room: current,
               id: id, expected_revision: expected_revision, expected_sequence: expected_sequence)
@@ -170,6 +172,25 @@ module AiWorkspace
     end
 
     private
+
+    # Both reservation entry points acquire the referenced room and user
+    # BEFORE the global advisory lock. Otherwise INSERT's FK key-share
+    # can wait on a room held by a claimant waiting on that advisory lock.
+    # User NO KEY UPDATE also serializes the canonical PersonalEnablement
+    # writer; compatible with FK key-share checks. Settlement never takes
+    # these parent locks or changes the reservation's scope.
+    def with_reservation_scope(actor, room)
+      ActiveRecord::Base.uncached do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current = Room.lock.find_by(id: room.id)
+          deny! unless current && current.accessible_to?(actor)
+          deny! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          yield current
+        end
+      end
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      deny!
+    end
 
     def locked_transaction
       ActiveRecord::Base.transaction(requires_new: true) do

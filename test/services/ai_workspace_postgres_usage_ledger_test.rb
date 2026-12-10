@@ -15,6 +15,16 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
     @ledger.reserve!(actor: actor, room: room, request_id: id, purpose: purpose)
   end
 
+  test "ordinary reservations retain no accounting row when outer scope rolls back" do
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_equal "reserved", AiUsageReservation.find(reserve.id).state
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_equal "reserved", AiUsageReservation.find(reserve.id).state
+  end
+
   test "database reservation and UUID uniqueness reject duplicate spending" do
     request_id = SecureRandom.uuid
     first = reserve(id: request_id)

@@ -149,6 +149,12 @@ class Dia3ProcessDrill
         check!(input.gets&.strip == "commit", "worker command invalid")
       end
       report.call(phase: "committed")
+    when "manual_reserve"
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      check!(input.gets&.strip == "run", "manual command invalid")
+      result = AiWorkspace::PostgresUsageLedger.new.reserve!(actor: @owner, room: @room,
+        request_id: SecureRandom.uuid, purpose: "beautify")
+      report.call(phase: "manual_done", reservation_id: result.id)
     when "claim_hold", "claim_one"
       report.call(phase: "contender_ready", backend_pid: backend_pid)
       run_id = Integer(input.gets.to_s.strip, 10)
@@ -246,15 +252,24 @@ class Dia3ProcessDrill
     puts "DIA3_PROCESS_DRILL CLAIM_CRASH_ROLLBACK PASS"
 
     contenders = []
+    manual = nil
     Room.transaction do
       Room.lock.find(@room.id)
       contenders = [spawn_child("claim_one"), spawn_child("claim_one")]
-      frames = contenders.map { |child| receive(child) }
+      manual = spawn_child("manual_reserve")
+      frames = (contenders + [manual]).map { |child| receive(child) }
       check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "claim contenders not ready")
       pids = frames.map { |f| f.fetch("backend_pid") }
-      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "claim sessions not independent")
+      check!(pids.uniq.size == 3 && !pids.include?(backend_pid), "claim sessions not independent")
       contenders.each { |child| command(child, run.id) }
+      command(manual, "run")
       wait_for_locks!(pids)
+      # With the old inversion the manual process would hold the ledger
+      # advisory lock while blocked by our room FK/row lock.
+      bind = ActiveRecord::Relation::QueryAttribute.new("ledger_key",
+        AiWorkspace::PostgresUsageLedger::PG_LOCK_KEY, ActiveRecord::Type::Integer.new(limit: 8))
+      check!(@db.select_value("SELECT pg_try_advisory_xact_lock($1)", "ledger lock order proof", [bind]) == true,
+        "ledger acquired before room lock")
     end
     results = contenders.map do |child|
       frame = receive(child)
@@ -263,12 +278,19 @@ class Dia3ProcessDrill
       frame.fetch("status")
     end
     check!(results.sort == %w[blocked synthetic_reserved], "duplicate claim or no winner")
+    manual_frame = receive(manual)
+    check!(manual_frame.fetch("phase") == "manual_done", "manual reservation did not finish")
+    finish(manual)
+    manual_row = AiUsageReservation.find(manual_frame.fetch("reservation_id"))
+    check!(manual_row.purpose == "beautify" && manual_row.dialogue_simulation_id.nil? &&
+      manual_row.state == "reserved", "manual attribution changed")
     row = AiUsageReservation.find_by!(dialogue_simulation_id: run.id)
-    check!(AiUsageReservation.count == 1 && row.state == "reserved" && row.actual_ticks.nil? &&
+    check!(AiUsageReservation.count == 2 && row.state == "reserved" && row.actual_ticks.nil? &&
       row.allocated_ticks == AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, "incorrect canonical hold")
     check!([Message.count, Notification.count, AiDialogueSimulationEvent.count] == baseline,
       "accounting affected source or journal")
     puts "DIA3_PROCESS_DRILL CLAIM_CONCURRENT_SINGLE_HOLD PASS"
+    puts "DIA3_PROCESS_DRILL MIXED_LEDGER_LOCK_ORDER PASS"
   end
 
   def claim!(run_id, revision)
@@ -310,11 +332,8 @@ class Dia3ProcessDrill
     Timeout.timeout(15) do
       loop do
         @db.execute("SELECT pg_stat_clear_snapshot()")
-        count = @db.raw_connection.exec_params(
-          "SELECT COUNT(*) FROM pg_stat_activity WHERE pid IN ($1, $2) AND wait_event_type = 'Lock'", pids)
-        waiting = count.getvalue(0, 0).to_i
-        count.clear
-        break if waiting == 2
+        waiting = @db.select_values("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock'").map(&:to_i)
+        break if (pids - waiting).empty?
         sleep 0.05
       end
     end
