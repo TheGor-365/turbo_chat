@@ -3,6 +3,10 @@
 > **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
 
 
+### 2026-12-10 — DIA3c.1 permanent-attribution regression
+
+2026-12-10 — DIA3c.1 follow-up: correct Ruby test regexp anchors and explicit identity predicate; add synthetic settled zero-cost reservation regression proving permanent fingerprint collision remains blocked after 61s cooldown with no new effects. Three readiness tests total; exact CI NOT_RUN.
+
 ### 2026-12-10 — DIA3c.1 read-only attempt attribution candidate
 
 2026-12-10 — DIA3c.1 read-only attempt readiness implementation: exact non-production scope, canonical journal replay, policy_checked sequence/revision, automatic modes only, current grant/source version and policy eligibility/limits, stable domain-versioned server-derived fingerprint per accepted run and existing ledger fingerprint check across time. Snapshot explicitly denies paid/Send authorization; no reservation or trusted-fact claim. Two regression tests written NOT_RUN. Added DIA3_ACCOUNTING_EVIDENCE.md with pending atomic claim/lock hierarchy/durable ledger attribution and trusted evidence contract. Next DIA3c.2 writer synchronization and atomic claim implementation, dependent on exact runtime and process CI; no provider/Send or production. Global quota, legacy budget and trusted evidence not yet established.

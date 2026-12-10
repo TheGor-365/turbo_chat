@@ -12,7 +12,7 @@ tuple (actor, room, policy row/revision, run, source/version, grant, script, pur
 is stable for this run, different for different runs. Sequence is an observed CAS
 value, not part of the attempt identity. Existing ledger fingerprint is checked
 without a time window. Snapshot has paid_authorized? and send_authorized? false.
-No actual dispatch, token, provider, facts, write or permit. Global quota and legacy
+Synthetic settled zero-cost reservation regression checks that the same attempt remains blocked after the ordinary 60-second cooldown; no new reservation. No actual dispatch, token, provider, facts, write or permit. Global quota and legacy
 budget gate are NOT established by this read-only check.
 
 ## DIA3c.2 — pending atomic claim / durable attribution

@@ -27,9 +27,8 @@ module AiWorkspace
       return blocked(:offline_scope_required) unless scope &&
         actor.is_a?(User) && actor.persisted? && scope.actor_id == actor.id &&
         room.is_a?(Room) && room.persisted? && scope.room_id == room.id
-      return blocked(:invalid_identity) unless [id, expected_revision, expected_sequence].all? do |value|
-        value.instance_of?(Integer) && value.positive?
-      end
+      identities = [id, expected_revision, expected_sequence]
+      return blocked(:invalid_identity) unless identities.all? { |value| value.instance_of?(Integer) && value.positive? }
 
       ActiveRecord::Base.uncached do
         current = Room.find_by(id: room.id)

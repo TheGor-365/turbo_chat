@@ -659,7 +659,7 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
         assert_equal :atomic_claim_required, result.reason
         assert_equal "reply_unattended", result.purpose
         assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, result.reservation_ticks
-        assert_match(/\\A[0-9a-f]{64}\\z/, result.fingerprint)
+        assert_match(/\A[0-9a-f]{64}\z/, result.fingerprint)
         assert result.frozen?
         assert result.fingerprint.frozen?
         refute result.paid_authorized?
@@ -676,6 +676,32 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
         revoked = consent(granted: false, expected_event_id: grant)
         consent(expected_event_id: revoked)
         assert_equal :scope_changed, attempt_readiness(runs.last).reason
+      end
+    end
+  end
+
+  test "settled attempt attribution remains unavailable after the ordinary cooldown" do
+    policy = publish(mode: "auto_limited", max_turns: 2)
+    grant = consent
+    run = start_simulation(policy, inbound)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      result = attempt_readiness(run)
+      assert_equal :offline_candidate, result.status
+      # Synthetic settled accounting row, no actual provider or charge.
+      AiUsageReservation.create!(user: @owner, room: @room, purpose: result.purpose,
+        operation_fingerprint: result.fingerprint, request_key_hash: Digest::SHA256.hexdigest("dia3-synthetic-settled"),
+        day_utc: Time.current.utc.to_date, month_utc: Time.current.utc.to_date.beginning_of_month,
+        state: "settled", reserved_ticks: result.reservation_ticks, allocated_ticks: 0,
+        actual_ticks: 0, settled_at: Time.current)
+      travel 61.seconds do
+        assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count", "AiDialogueSimulationEvent.count"] do
+          blocked = attempt_readiness(run)
+          assert_equal :already_attributed, blocked.reason
+          assert_nil blocked.fingerprint
+          refute blocked.paid_authorized?
+          refute blocked.send_authorized?
+        end
       end
     end
   end
