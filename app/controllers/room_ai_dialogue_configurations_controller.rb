@@ -7,8 +7,8 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   before_action :private_response
   before_action :authenticate_user!
   before_action :load_room!
-  before_action :limit_writes, only: %i[update decide review_dependencies simulate]
-  before_action :limit_reads, only: %i[history simulation_inputs]
+  before_action :limit_writes, only: %i[update decide review_dependencies simulate control]
+  before_action :limit_reads, only: %i[history simulation_inputs control_state]
 
   def show
     configuration = AiWorkspace::DialogueOfflineConfiguration.new
@@ -21,6 +21,30 @@ class RoomAiDialogueConfigurationsController < ApplicationController
   rescue AiWorkspace::Errors::Unauthorized
     head :forbidden
   rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def control_state
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.read_control(actor: current_user, room: @room)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def control
+    return head :unsupported_media_type unless request.media_type == "application/json"
+    return head :payload_too_large if request.raw_post.bytesize > 48_000
+    body = request.request_parameters
+    raw = body["automation"]
+    return head :unprocessable_entity unless body.keys == ["automation"] && raw.is_a?(Hash)
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.control!(
+      actor: current_user, room: @room, payload: raw.to_hash)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::DialoguePolicyStore::Conflict, AiWorkspace::DialogueSimulationJournal::Conflict
+    render json: {error: "stale_control_state"}, status: :conflict
+  rescue AiWorkspace::Errors::ConsentRequired, AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid
     head :unprocessable_entity
   end
 

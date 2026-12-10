@@ -209,6 +209,95 @@ module AiWorkspace
       end
     end
 
+    # Read-only controls, separately gated from setup authority. Never
+    # derive worker scope from browser input or install a new scope here.
+    def read_control(actor:, room:)
+      with_scope(actor, room) do |current, peer|
+        policy = DialoguePolicyStore.new.read(actor: actor, room: current)
+        validate_editor_membership!(policy, current, actor, peer)
+        scope, prior = historical_control_scope(actor, current, peer,
+          policy.off? ? policy.revision - 1 : policy.revision)
+        candidates = []
+        resume_configuration = nil
+        if scope && !policy.off?
+          terminal_runs = AiDialogueSimulationEvent.where(state: DialogueStateMachine::TERMINAL_STATES.map(&:to_s))
+            .select(:ai_dialogue_simulation_id)
+          ids = AiDialogueSimulation.where(ai_dialogue_policy_revision: prior, consent_event_id: scope.consent_event_id)
+            .where.not(id: terminal_runs).order(id: :desc).limit(20).pluck(:id)
+          candidates = ids.map do |id|
+            run = DialogueSimulationJournal.new.read(actor: actor, room: current, id: id)
+            {id: run.id, sequence: run.sequence, state: run.state}.freeze
+          end
+        elsif scope && policy.off?
+          previous = prior.snapshot
+          config = previous.configuration
+          if config&.script
+            resume_configuration = {
+              expected_revision: policy.revision, mode: previous.mode,
+              goal_revision: previous.goal_revision, max_turns: previous.max_turns,
+              max_duration_seconds: previous.max_duration_seconds, max_spend_ticks: previous.max_spend_ticks,
+              schedule: {timezone: config.schedule.timezone, windows: config.schedule.windows}.freeze,
+              script: config.script.definition, instruction_revision: config.instruction_revision,
+              knowledge_receipt: config.knowledge_receipt
+            }.freeze
+          end
+        end
+        snapshot(policy, current, actor).merge(stop_available: !policy.off?,
+          takeover_candidates: candidates.freeze,
+          resume_configuration: resume_configuration,
+          historical_scope_available: !scope.nil?).freeze
+      end
+    end
+
+    def control!(actor:, room:, payload:)
+      with_scope(actor, room) do |current, peer|
+        raise Errors::InvalidSelection unless payload.instance_of?(Hash)
+        store = DialoguePolicyStore.new
+        policy = store.read(actor: actor, room: current)
+        validate_editor_membership!(policy, current, actor, peer)
+        case payload["operation"]
+        when "stop"
+          unless payload.keys.sort == %w[confirmed expected_revision operation] &&
+              payload["confirmed"] == true && integer?(payload["expected_revision"], 1, MAX_INT - 1)
+            raise Errors::InvalidSelection
+          end
+          raise DialoguePolicyStore::Conflict unless policy.revision == payload["expected_revision"] && !policy.off?
+          stopped = store.publish!(actor: actor, room: current, expected_revision: policy.revision,
+            mode: "off", confirmed: true)
+          snapshot(stopped, current, actor)
+        when "takeover"
+          unless payload.keys.sort == %w[confirmed expected_revision expected_sequence operation run_id] &&
+              payload["confirmed"] == true && integer?(payload["expected_revision"], 1, MAX_INT - 1) &&
+              integer?(payload["expected_sequence"], 1, 8) && integer?(payload["run_id"], 1, MAX_BIGINT)
+            raise Errors::InvalidSelection
+          end
+          raise DialoguePolicyStore::Conflict unless policy.revision == payload["expected_revision"] && !policy.off?
+          scope, prior = historical_control_scope(actor, current, peer, policy.revision)
+          raise Errors::Unauthorized unless scope && AiDialogueSimulation.exists?(id: payload["run_id"],
+            ai_dialogue_policy_revision: prior, consent_event_id: scope.consent_event_id)
+          result = DialogueOfflineControl.new.takeover!(actor: actor, room: current, id: payload["run_id"],
+            expected_revision: policy.revision, expected_sequence: payload["expected_sequence"], confirmed: true)
+          snapshot(store.read(actor: actor, room: current), current, actor).merge(
+            paused_run: {id: result.run.id, sequence: result.run.sequence, state: result.run.state,
+              stop_reason: result.run.stop_reason}.freeze).freeze
+        when "resume"
+          unless payload.keys.sort == %w[configuration operation] && payload["configuration"].instance_of?(Hash)
+            raise Errors::InvalidSelection
+          end
+          attrs = validated_attributes(payload["configuration"], peer)
+          raise Errors::InvalidSelection if attrs[:mode] == "off"
+          raise DialoguePolicyStore::Conflict unless policy.off? && policy.revision == attrs[:expected_revision]
+          scope, prior = historical_control_scope(actor, current, peer, policy.revision - 1)
+          raise Errors::Unauthorized unless scope && prior.snapshot.configuration&.script
+          resumed = DialogueOfflineControl.new.resume!(actor: actor, room: current,
+            expected_off_revision: attrs.delete(:expected_revision), **attrs)
+          snapshot(resumed, current, actor)
+        else
+          raise Errors::InvalidSelection
+        end
+      end
+    end
+
     def publish!(actor:, room:, payload:)
       with_scope(actor, room) do |current, peer|
         attributes = validated_attributes(payload, peer)
@@ -258,6 +347,21 @@ module AiWorkspace
     end
 
     private
+
+    def historical_control_scope(actor, room, peer, revision)
+      scope = DialogueOfflineScope.current
+      return [nil, nil] unless revision.positive? && scope && scope.actor_id == actor.id &&
+        scope.room_id == room.id && scope.revision == revision
+      prior = AiDialoguePolicyRevision.find_by(room: room, user: actor, revision: revision)
+      owner = room.participants.find_by!(user_id: actor.id)
+      unless prior && prior.mode != "off" && prior.actor_membership_id == owner.id &&
+          prior.peer_id == peer.user_id && prior.peer_membership_id == peer.id &&
+          prior.ai_dialogue_consent_events.exists?(id: scope.consent_event_id, granted: true,
+            user_id: peer.user_id, membership_id: peer.id)
+        return [nil, nil]
+      end
+      [scope, prior]
+    end
 
     def validate_editor_membership!(policy, room, actor, peer)
       return if policy.off?

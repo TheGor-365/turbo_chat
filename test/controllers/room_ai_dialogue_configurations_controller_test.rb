@@ -359,6 +359,108 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     end
   end
 
+  test "explicit stop works without peer agreement or worker scope and denies generic restart" do
+    url = room_ai_dialogue_control_path(@room)
+    enable_scope
+    sign_in @owner
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    get url, as: :json
+    assert_response :success
+    assert_equal true, response.parsed_body.fetch("stop_available")
+    assert_empty response.parsed_body.fetch("takeover_candidates")
+    assert_nil response.parsed_body.fetch("resume_configuration")
+    assert_equal "private, no-store", response.headers["Cache-Control"]
+    payload = {automation: {operation: "stop", confirmed: true, expected_revision: 1}}
+    assert_no_difference ["AiDialogueConsentEvent.count", "AiDialogueSimulation.count",
+      "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      post url, params: payload.deep_merge(automation: {confirmed: false}), as: :json
+      assert_response :unprocessable_entity
+      assert_difference "AiDialoguePolicyRevision.count", 1 do
+        post url, params: payload, as: :json
+        assert_response :success
+        assert_equal "off", response.parsed_body.fetch("configured_mode")
+        assert_equal 2, response.parsed_body.fetch("revision")
+        assert_equal true, response.parsed_body.fetch("explicit_resume_required")
+      end
+      post url, params: payload, as: :json
+      assert_response :conflict
+      get url, as: :json
+      assert_response :success
+      assert_nil response.parsed_body.fetch("resume_configuration")
+      post url, params: {automation: {operation: "resume", configuration: configuration(revision: 2).fetch(:automation)}}, as: :json
+      assert_response :forbidden
+    end
+  end
+
+  test "scoped takeover pauses exact run after revoke and resume requires new consent" do
+    url = room_ai_dialogue_control_path(@room)
+    enable_scope
+    sign_in @owner
+    body = configuration.deep_merge(automation: {schedule: {timezone: "Etc/UTC",
+      windows: (1..7).map { |day| [day, 0, 1440] }}})
+    patch @url, params: body, as: :json
+    assert_response :success
+    store = AiWorkspace::DialoguePolicyStore.new
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    source = @room.messages.create!(user: @peer,
+      body: "The staging POST /orders returns HTTP 422 for zero quantity. No production change or price is approved.")
+    policy = store.read(actor: @owner, room: @room)
+    run = AiWorkspace::DialogueSimulationJournal.new.start!(actor: @owner, room: @room, source_message_id: source.id,
+      expected_revision: 1, expected_script_sha256: policy.configuration.script.sha256)
+    worker_key = AiWorkspace::DialogueOfflineScope::ENV_KEY
+    original = ENV[worker_key]
+    begin
+      ENV[worker_key] = [@owner.id, @room.id, 1, grant].join(":")
+      store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+        expected_revision: 1, expected_event_id: grant, granted: false, confirmed: true)
+      get url, as: :json
+      assert_response :success
+      assert_equal [{"id" => run.id, "sequence" => run.sequence, "state" => "eligible"}],
+        response.parsed_body.fetch("takeover_candidates")
+      payload = {automation: {operation: "takeover", confirmed: true, expected_revision: 1,
+        expected_sequence: run.sequence, run_id: run.id}}
+      assert_no_difference ["AiDialogueConsentEvent.count", "AiDialogueSimulation.count",
+        "AiUsageReservation.count", "Message.count", "Notification.count"] do
+        post url, params: payload.deep_merge(automation: {expected_sequence: 2}), as: :json
+        assert_response :conflict
+        assert_difference({"AiDialoguePolicyRevision.count" => 1, "AiDialogueSimulationEvent.count" => 1}) do
+          post url, params: payload, as: :json
+          assert_response :success
+          assert_equal "off", response.parsed_body.fetch("configured_mode")
+          assert_equal "paused", response.parsed_body.dig("paused_run", "state")
+          assert_equal "human_takeover", response.parsed_body.dig("paused_run", "stop_reason")
+        end
+        get url, as: :json
+        assert_response :success
+        reviewed = response.parsed_body.fetch("resume_configuration")
+        assert_equal 2, reviewed.fetch("expected_revision")
+        assert_equal policy.configuration.script.definition, reviewed.fetch("script")
+        resume_payload = {automation: {operation: "resume", configuration: reviewed.merge("confirmed" => true)}}
+        assert_difference "AiDialoguePolicyRevision.count", 1 do
+          post url, params: resume_payload, as: :json
+          assert_response :success
+          assert_equal 3, response.parsed_body.fetch("revision")
+          assert_equal "pending", response.parsed_body.fetch("peer_decision_at_revision")
+          assert_equal false, response.parsed_body.fetch("actual_auto_send_authorized")
+          assert_equal false, response.parsed_body.fetch("actual_spend_authorized")
+        end
+        post url, params: resume_payload, as: :json
+        assert_response :conflict
+        assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        sign_out @owner
+        sign_in @peer
+        get url, as: :json
+        assert_response :forbidden
+        post url, params: resume_payload, as: :json
+        assert_response :forbidden
+      end
+    ensure
+      ENV[worker_key] = original
+    end
+  end
+
   def decision(revision: 1, event_id: nil, granted: true, confirmed: true)
     {consent: {expected_revision: revision, expected_event_id: event_id,
       granted: granted, confirmed: confirmed}}
