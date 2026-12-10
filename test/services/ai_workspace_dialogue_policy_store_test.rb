@@ -1285,4 +1285,79 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
     assert_equal "off", @store.read(actor: @owner, room: @room).mode
   end
+
+  test "owner event history replays durable offline mode changes and terminal events without delivery" do
+    policy = publish(mode: "auto_limited")
+    consent
+    escalation = advance_simulation(start_simulation(policy, inbound), :escalate, reason: "missing_required_fact")
+    failure = advance_simulation(start_simulation(policy, inbound), :fail, reason: "permission_changed")
+    publish(expected_revision: 1, mode: "auto_limited")
+    publish(expected_revision: 2, mode: "off")
+    publish(expected_revision: 3, mode: "suggest")
+    history = AiWorkspace::DialogueOwnerEventHistory.new
+    read = ->(**changes) { history.read(**{actor: @owner, room: @room}.merge(changes)) }
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialoguePolicyRevision.count", "AiDialogueSimulationEvent.count", "AiDialogueConsentEvent.count"] do
+      page = read.call
+      assert_equal [1, 3, 4], page.mode_changes.map { |entry| entry.fetch(:policy_revision) }
+      assert_equal [%w[off auto_limited], %w[auto_limited off], %w[off suggest]],
+        page.mode_changes.map { |entry| entry.values_at(:old_mode, :new_mode) }
+      assert_equal [true, false, true], page.mode_changes.map { |entry| entry.fetch(:new_consent_required_at_publication) }
+      assert_equal [escalation.id, failure.id], page.simulation_events.map { |entry| entry.fetch(:simulation_id) }
+      assert_equal [:simulation_escalation, :simulation_failure], page.simulation_events.map { |entry| entry.fetch(:kind) }
+      assert_equal %w[missing_required_fact permission_changed], page.simulation_events.map { |entry| entry.fetch(:reason) }
+      entries = page.mode_changes + page.simulation_events
+      assert_equal entries.length, entries.map { |entry| entry.fetch(:event_key) }.uniq.length
+      assert entries.all? { |entry| entry[:status] == :recorded && entry[:origin] == :offline && entry.frozen? }
+      assert_equal page, read.call
+      assert_equal 4, page.next_revision
+      refute page.more_revisions
+      refute page.more_events
+      first = read.call(limit: 1)
+      assert first.more_revisions
+      assert first.more_events
+      second = read.call(limit: 1, after_revision: first.next_revision, after_event_id: first.next_event_id)
+      assert_empty second.mode_changes # Same-mode revision still advances the cursor.
+      assert_equal 2, second.next_revision
+      assert_equal [failure.id], second.simulation_events.map { |entry| entry.fetch(:simulation_id) }
+      refute second.more_events
+      last = read.call(after_revision: second.next_revision, after_event_id: second.next_event_id)
+      assert_equal page.mode_changes.drop(1), last.mode_changes
+      assert_empty last.simulation_events
+      assert_empty read.call(actor: @peer).mode_changes
+      assert_empty read.call(actor: @peer).simulation_events
+      assert_raises(AiWorkspace::Errors::Unauthorized) { read.call(room: rooms(:one)) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { read.call(limit: 101) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { read.call(after_event_id: -1) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { read.call(after_revision: "1") }
+    end
+    assert_equal :automation_consent_required, check(inbound, revision: 4).reason
+    @room.participants.find_by!(user: @owner).destroy!
+    assert_raises(AiWorkspace::Errors::Unauthorized) { read.call }
+  end
+
+  test "owner event history excludes rolled back stops and OFF and never creates synthetic notifications" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    run = start_simulation(policy, inbound)
+    history = AiWorkspace::DialogueOwnerEventHistory.new
+    read = -> { history.read(actor: @owner, room: @room) }
+    original = read.call
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      Room.transaction(requires_new: true) do
+        advance_simulation(run, :fail, reason: "permission_changed")
+        publish(expected_revision: 1, mode: "off")
+        raise ActiveRecord::Rollback
+      end
+      assert_equal original, read.call
+      with_offline_scope(grant: grant) do
+        AiWorkspace::DialogueOfflineControl.new.takeover!(actor: @owner, room: @room,
+          id: run.id, expected_revision: 1, expected_sequence: run.sequence, confirmed: true)
+      end
+      stopped = read.call
+      assert_equal %w[auto_limited off], stopped.mode_changes.map { |entry| entry.fetch(:new_mode) }
+      assert_empty stopped.simulation_events # A human pause is not a provider failure.
+      assert_equal stopped, read.call
+    end
+  end
 end
