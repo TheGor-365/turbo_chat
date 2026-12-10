@@ -32,6 +32,50 @@ module AiWorkspace
     end
 
     def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
+      reserve_accounting!(actor: actor, room: room, request_id: request_id,
+        purpose: purpose, operation_fingerprint: operation_fingerprint)
+    end
+
+    # Synthetic DIA3c.2 accounting rehearsal only. A ledger row is the
+    # durable claim, with a unique historical simulation identity. This
+    # never returns a provider reservation handle or authorizes dispatch.
+    # Some dependency writers still do not take the room lock; real
+    # production authorization is intentionally unavailable.
+    def reserve_dialogue_test_attempt!(actor:, room:, id:, expected_revision:, expected_sequence:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.test? && confirmed == true
+      scope = DialogueOfflineScope.current
+      raise Errors::Unauthorized unless scope && actor.is_a?(User) && actor.persisted? &&
+        actor.id == scope.actor_id && room.is_a?(Room) && room.persisted? && room.id == scope.room_id
+
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+
+        # Own an outer savepoint so the room lock and global accounting
+        # lock cover revalidation and INSERT, even inside a caller txn.
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current.lock!
+          locked_transaction do
+            readiness = DialogueAttemptReadiness.new.inspect_attempt(actor: actor, room: current,
+              id: id, expected_revision: expected_revision, expected_sequence: expected_sequence)
+            deny! unless readiness.status == :offline_candidate
+            # Stable UUID-shaped internal request key, never caller input.
+            key = readiness.fingerprint[0, 32]
+            request_id = [key[0, 8], key[8, 4], key[12, 4], key[16, 4], key[20, 12]].join("-")
+            reservation = reserve_accounting!(actor: actor, room: current, request_id: request_id,
+              purpose: readiness.purpose, operation_fingerprint: readiness.fingerprint,
+              dialogue_simulation_id: id)
+            # Deliberately not a Reservation; cannot be passed to settle!,
+            # mark_uncertain! or the generation gateway.
+            {status: :synthetic_reserved, reservation_id: reservation.id,
+              paid_authorized: false, send_authorized: false}.freeze
+          end
+        end
+      end
+    end
+
+    private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
+        dialogue_simulation_id: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
       at = @clock.call.utc
@@ -68,10 +112,17 @@ module AiWorkspace
         ]
         deny! if amounts.any? { |used, ceiling| used + REQUEST_TICKS > ceiling }
 
-        row = AiUsageReservation.create!(user: actor, room: room, purpose: purpose,
+        attributes = {user: actor, room: room, purpose: purpose,
           request_key_hash: key, state: "reserved", day_utc: today, month_utc: month,
           reserved_ticks: REQUEST_TICKS, allocated_ticks: REQUEST_TICKS,
-          operation_fingerprint: operation_fingerprint, created_at: at)
+          operation_fingerprint: operation_fingerprint, created_at: at}
+        if dialogue_simulation_id
+          deny! unless Rails.env.test? && purpose == DialogueRuntimeLimits::PURPOSE &&
+            !AiUsageReservation.exists?(dialogue_simulation_id: dialogue_simulation_id) &&
+            !AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: operation_fingerprint)
+          attributes[:dialogue_simulation_id] = dialogue_simulation_id
+        end
+        row = AiUsageReservation.create!(attributes)
         result = Reservation.new(id: row.id, request_key_hash: key,
           reserved_ticks: REQUEST_TICKS, state: "reserved").freeze
       end

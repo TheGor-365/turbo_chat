@@ -725,6 +725,72 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_equal 0, AiUsageReservation.count
   end
 
+  def claim_attempt(run, **changes)
+    AiWorkspace::PostgresUsageLedger.new.reserve_dialogue_test_attempt!(**{
+      actor: @owner, room: @room, id: run.id, expected_revision: run.policy_revision,
+      expected_sequence: run.sequence, confirmed: true}.merge(changes))
+  end
+
+  test "synthetic atomic claim persists exactly one canonical hold and rolls back with caller" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    run = start_simulation(policy, inbound)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    assert_raises(AiWorkspace::Errors::Unauthorized) { claim_attempt(run) }
+    with_offline_scope(grant: grant) do
+      assert_raises(AiWorkspace::Errors::Unauthorized) { claim_attempt(run, confirmed: false) }
+      assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run, expected_sequence: 3) }
+      assert_no_difference ["Message.count", "Notification.count", "AiDialogueSimulationEvent.count"] do
+        assert_no_difference "AiUsageReservation.count" do
+          ActiveRecord::Base.transaction(requires_new: true) do
+            result = claim_attempt(run)
+            assert_equal :synthetic_reserved, result.fetch(:status)
+            assert AiUsageReservation.exists?(dialogue_simulation_id: run.id)
+            raise ActiveRecord::Rollback
+          end
+        end
+        result = nil
+        assert_difference "AiUsageReservation.count", 1 do
+          result = claim_attempt(run)
+        end
+        row = AiUsageReservation.find(result.fetch(:reservation_id))
+        assert_equal run.id, row.dialogue_simulation_id
+        assert_equal "reply_unattended", row.purpose
+        assert_equal "reserved", row.state
+        assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, row.allocated_ticks
+        assert_nil row.actual_ticks
+        assert_equal false, result.fetch(:paid_authorized)
+        assert_equal false, result.fetch(:send_authorized)
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+        assert_equal 1, AiUsageReservation.count
+      end
+    end
+  end
+
+  test "synthetic atomic claim obeys shared daily cap and rejects edited source" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      3.times do
+        ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid, purpose: "beautify")
+      end
+      assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+        assert_nil AiUsageReservation.find_by(dialogue_simulation_id: run.id)
+      end
+      travel 1.second do
+        message.update!(body: "The staging reproduction was withdrawn; no implementation or price is approved.")
+        assert_no_difference "AiUsageReservation.count" do
+          assert_raises(AiWorkspace::Errors::BudgetExceeded) { claim_attempt(run) }
+        end
+      end
+    end
+  end
+
   test "scoped worker debounces a burst and resumes bounded FIFO planning with no send or spend" do
     travel_to Time.utc(2026, 12, 7, 9) do
       publish

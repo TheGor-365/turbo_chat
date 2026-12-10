@@ -15,7 +15,17 @@ without a time window. Snapshot has paid_authorized? and send_authorized? false.
 Synthetic settled zero-cost reservation regression checks that the same attempt remains blocked after the ordinary 60-second cooldown; no new reservation. No actual dispatch, token, provider, facts, write or permit. Global quota and legacy
 budget gate are NOT established by this read-only check.
 
-## DIA3c.2 — pending atomic claim / durable attribution
+## DIA3c.2a — synthetic atomic claim / durable attribution candidate
+
+2026-12-10 — DIA3c.2a synthetic atomic accounting claim implemented: additive nullable historical dialogue_simulation_id on canonical ai_usage_reservations (unique partial index, purpose/identity constraint, no FK/cascade/backfill); one INSERT is claim + reservation. Test-only explicit scope/confirmed entry, room lock then existing global ledger advisory lock, canonical readiness rederived inside locks, stable server-derived request key, permanent collision refusal, existing legacy/global/daily/room/outstanding limits; no provider handle or paid/Send permit. Two service regressions written for rollback, duplicate, cap, edit; R1 PG18 eleven-version roundtrip extended. New migration/schema dump and exact CI NOT_RUN. Writer audit confirms policy/consent-event/journal, goal/instruction controller and KnowledgeAssets use room lock; PersonalEnablement uses user lock; manual context consent and message update/delete lack common room lock; Participant callbacks are not synchronization. Manual generation uses canonical ledger, no comprehensive inverse-order proof. Thus real dispatch remains BLOCKED. Next DIA3c.2b independent PG18 claim contention/rollback proof and complete dependency writer synchronization; no production/development accounting claim. Previous ecf0c8c7 process proof closed; e6854349 Rails + six drills + five workflows PASS at previous inspection, full Chrome still pending, latest 67ee01da security/locale/Compose PASS, remaining CI pending.
+
+The reservation row itself is the durable claim; the historical run ID is immutable
+and unique, not a cascading foreign key. No second accounting table. Migration
+20261210230000 is additive and leaves old balances/holds untouched.
+The new API is test-only, never callable in development or production, and
+returns no settlement/dispatch handle. It does not establish real authorization.
+
+## DIA3c.2b — pending process proof and dependency writer synchronization
 
 - Reuse PostgreSQL ledger, no parallel balances. Establish one lock hierarchy:
   room row before global ledger advisory lock for dialogue paths; audit every

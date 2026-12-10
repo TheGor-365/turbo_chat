@@ -63,7 +63,8 @@ module AiWorkspace
             policy_row.id, expected_revision, run.id, run.source_message_id,
             run.source_version, run.consent_event_id, run.script_sha256, PURPOSE
           ]))
-          if AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: fingerprint)
+          if AiUsageReservation.exists?(dialogue_simulation_id: run.id) ||
+              AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: fingerprint)
             return blocked(:already_attributed)
           end
 
