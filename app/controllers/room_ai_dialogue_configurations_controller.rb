@@ -1,0 +1,55 @@
+# frozen_string_literal: true
+
+# Synthetic configuration only. Routes are absent outside Rails test.
+# Do not use this endpoint as production enablement or a worker capability.
+class RoomAiDialogueConfigurationsController < ApplicationController
+  wrap_parameters false
+  before_action :private_response
+  before_action :authenticate_user!
+  before_action :load_room!
+  before_action :limit_writes, only: :update
+
+  def show
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.read(actor: current_user, room: @room)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::Errors::InvalidSelection
+    head :unprocessable_entity
+  end
+
+  def update
+    return head :unsupported_media_type unless request.media_type == "application/json"
+    return head :payload_too_large if request.raw_post.bytesize > 48_000
+    body = request.request_parameters
+    raw = body["automation"]
+    return head :unprocessable_entity unless body.keys == ["automation"] && raw.is_a?(Hash)
+    render json: AiWorkspace::DialogueOfflineConfiguration.new.publish!(
+      actor: current_user, room: @room, payload: raw.to_hash)
+  rescue AiWorkspace::Errors::Unauthorized
+    head :forbidden
+  rescue AiWorkspace::DialoguePolicyStore::Conflict
+    render json: {error: "stale_revision"}, status: :conflict
+  rescue AiWorkspace::Errors::ConsentRequired
+    render json: {error: "prerequisite_consent_required"}, status: :unprocessable_entity
+  rescue AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid
+    head :unprocessable_entity
+  end
+
+  private
+
+  def private_response
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+  end
+
+  def load_room!
+    return head :not_found unless Rails.env.test?
+    @room = Room.find_by(id: params[:room_id])
+    return head :not_found unless @room
+    return head :forbidden unless @room.direct_message? && @room.accessible_to?(current_user)
+  end
+
+  def limit_writes
+    enforce_request_limit(scope: "offline-dialogue-configuration", limit: 12, period: 60.seconds)
+  end
+end

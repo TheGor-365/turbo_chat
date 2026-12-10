@@ -60,6 +60,13 @@ Rails.application.routes.draw do
   # H3g explicit room-by-room member consent; contextual provider calls are
   # independently disabled until XAI_CONTEXT_REPLIES_ENABLED=1 in development.
   # Per-member goal does not imply consent or authorize AI spending.
+  # Synthetic setup cannot be routed in development or production.
+  if Rails.env.test?
+    get "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#show",
+      as: :room_ai_dialogue_configuration, defaults: {format: :json}
+    patch "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#update",
+      defaults: {format: :json}
+  end
   get "rooms/:room_id/ai/conversation-goal",
     to: "room_ai_conversation_goals#show", as: :room_ai_conversation_goal
   patch "rooms/:room_id/ai/conversation-goal",

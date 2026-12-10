@@ -1,0 +1,132 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTest
+  include Devise::Test::IntegrationHelpers
+
+  def setup
+    @owner, @peer = users(:one), users(:two)
+    @room = Room.create_private_room([@owner, @peer],
+      "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    @url = room_ai_dialogue_configuration_path(@room)
+    @key = AiWorkspace::DialogueOfflineConfiguration::ENV_KEY
+    @prior = ENV[@key]
+    ENV.delete(@key)
+    [@owner, @peer].each do |user|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
+    end
+    AiConversationGoal.create!(room: @room, user: @owner, revision: 1, active: true,
+      purpose: "Investigate staging order validation without committing to an unapproved price.")
+  end
+
+  def teardown
+    ENV[@key] = @prior
+  end
+
+  def enable_scope
+    ENV[@key] = [@owner.id, @room.id, @room.participants.find_by!(user: @owner).id,
+      @room.participants.find_by!(user: @peer).id].join(":")
+  end
+
+  def configuration(revision: 0, mode: "suggest")
+    {automation: {expected_revision: revision, mode: mode, confirmed: true,
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      goal_revision: 1, schedule: {timezone: "Etc/UTC", windows: [[1, 0, 1440]]},
+      script: {version: 1, entry: "reproduction", facts: ["staging_reproduced"], steps: [
+        {id: "reproduction", kind: "ask", fact: "staging_reproduced",
+          question: "Does a zero-quantity POST /orders reproduce HTTP 422 in staging? No production change or price is approved.",
+          next: "decision"},
+        {id: "decision", kind: "branch", fact: "staging_reproduced", if_true: "goal", if_false: "handoff"},
+        {id: "goal", kind: "complete", requires: {staging_reproduced: true}},
+        {id: "handoff", kind: "handoff", reason: "missing_required_fact"}]}}}
+  end
+
+  test "exact synthetic owner can configure all active modes without inheriting consent or enabling runtime" do
+    get @url, as: :json
+    assert_response :unauthorized
+    sign_in @owner
+    get @url, as: :json
+    assert_response :forbidden
+    enable_scope
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "Message.count",
+      "Notification.count", "AiUsageReservation.count", "AiDialogueSimulation.count"] do
+      get @url, as: :json
+      assert_response :success
+      assert_equal "off", response.parsed_body.fetch("configured_mode")
+      assert_equal 0, response.parsed_body.fetch("revision")
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      patch @url, params: {automation: {expected_revision: 0, mode: "off", confirmed: true}}, as: :json
+      assert_response :success
+      assert_equal 0, response.parsed_body.fetch("revision")
+    end
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueSimulation.count", "AiDialogueOwnerReceipt.count"] do
+      assert_difference "AiDialoguePolicyRevision.count", 4 do
+        %w[suggest auto_limited autonomous].each_with_index do |mode, revision|
+          patch @url, params: configuration(revision: revision, mode: mode), as: :json
+          assert_response :success
+          result = response.parsed_body
+          assert_equal mode, result.fetch("configured_mode")
+          assert_equal revision + 1, result.fetch("revision")
+          assert_equal "pending", result.fetch("peer_decision_at_revision")
+          assert_equal "unavailable", result.fetch("runtime_status")
+          assert_equal false, result.fetch("actual_auto_send_authorized")
+          assert_equal false, result.fetch("actual_spend_authorized")
+          refute result.key?("script")
+          refute result.key?("peer_id")
+          if revision.zero?
+            AiWorkspace::DialoguePolicyStore.new.record_peer_consent!(actor: @peer, room: @room,
+              owner_id: @owner.id, expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+          end
+        end
+        patch @url, params: {automation: {expected_revision: 3, mode: "off", confirmed: true}}, as: :json
+        assert_response :success
+        assert_equal true, response.parsed_body.fetch("explicit_resume_required")
+      end
+      assert_equal 1, AiDialogueConsentEvent.count
+      assert_no_difference "AiDialoguePolicyRevision.count" do
+        patch @url, params: configuration(revision: 4), as: :json
+        assert_response :unprocessable_entity
+      end
+    end
+  end
+
+  test "configuration denies forged scope and stale writes and validates full explicit inputs" do
+    enable_scope
+    sign_in @owner
+    assert_no_difference ["AiDialoguePolicyRevision.count", "Message.count", "AiUsageReservation.count",
+      "AiDialogueConsentEvent.count"] do
+      [{confirmed: false}, {max_turns: 0}, {max_spend_ticks: "1000"},
+        {max_duration_seconds: 2_147_483_648}, {goal_revision: 99}, {owner_id: @peer.id},
+        {schedule: {timezone: "Etc/UTC", windows: [[1, 60, 30]]}}, {script: {}}].each do |change|
+        body = configuration
+        body[:automation].merge!(change)
+        patch @url, params: body, as: :json
+        assert_response :unprocessable_entity
+      end
+    end
+    # Use a fresh throttle identity in the separate test case; no blind retries.
+    patch @url, params: configuration, as: :json
+    assert_response :success
+    assert_no_difference "AiDialoguePolicyRevision.count" do
+      patch @url, params: configuration, as: :json
+      assert_response :conflict
+      assert_equal "stale_revision", response.parsed_body.fetch("error")
+      sign_out @owner
+      sign_in @peer
+      get @url, as: :json
+      assert_response :forbidden
+      patch @url, params: configuration(revision: 1), as: :json
+      assert_response :forbidden
+      sign_out @peer
+      sign_in @owner
+      @room.participants.find_by!(user: @peer).destroy!
+      @room.participants.create!(user: @peer)
+      get @url, as: :json
+      assert_response :forbidden
+      patch @url, params: configuration(revision: 1), as: :json
+      assert_response :forbidden
+    end
+  end
+end
