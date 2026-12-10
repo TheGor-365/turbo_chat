@@ -1200,4 +1200,89 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_raises(AiWorkspace::Errors::Unauthorized) { publish(allowed_peer_ids: [@peer.id + @owner.id + 1]) }
     assert_equal 0, AiDialoguePolicyRevision.count
   end
+  test "explicit resume publishes a new configuration without inheriting consent or historical work" do
+    travel_to Time.utc(2026, 12, 7, 9) do
+      policy = publish(mode: "auto_limited")
+      grant = consent
+      old_source = inbound
+      run = advance_simulation(start_simulation(policy, old_source), :plan_queue)
+      control = AiWorkspace::DialogueOfflineControl.new
+      options = {actor: @owner, room: @room, expected_off_revision: 2,
+        confirmed: true, mode: "auto_limited", allowed_peer_ids: [@peer.id],
+        max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+        goal_revision: 1, schedule: policy.configuration.schedule,
+        channel: "chat", script: dialogue_script}
+      resume = ->(**changes) { control.resume!(**options.merge(changes)) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { resume.call }
+      with_offline_scope(grant: grant) do
+        assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { resume.call }
+        control.takeover!(actor: @owner, room: @room, id: run.id,
+          expected_revision: 1, expected_sequence: run.sequence, confirmed: true)
+        assert_raises(AiWorkspace::Errors::Unauthorized) { resume.call(actor: @peer) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) { resume.call(confirmed: false) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { resume.call(mode: "off") }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { resume.call(expected_off_revision: 1) }
+        assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count"] do
+          Room.transaction(requires_new: true) do
+            assert_equal 3, resume.call.revision
+            raise ActiveRecord::Rollback
+          end
+        end
+        assert_equal "off", @store.read(actor: @owner, room: @room).mode
+        travel 1.second
+        assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+          "AiDialogueConsentEvent.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+          assert_difference "AiDialoguePolicyRevision.count", 1 do
+            assert_equal 3, resume.call.revision
+          end
+          assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { resume.call }
+          assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+          assert_equal :automation_consent_required, check(old_source, revision: 3).reason
+        end
+      end
+      travel 1.second
+      before_grant = inbound
+      travel 1.second
+      fresh_grant = consent(expected_revision: 3)
+      with_offline_scope(revision: 3, grant: fresh_grant) do
+        assert_empty AiWorkspace::DialogueOfflineWorker.new.run_batch!
+        [old_source, before_grant].each do |message|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) do
+            AiWorkspace::DialogueInboundIntake.new.capture(actor: @owner, room: @room,
+              source_message_id: message.id, expected_revision: 3, confirmed: true)
+          end
+        end
+        travel 1.second
+        assert_difference "AiDialogueSimulation.count", 1 do
+          inbound
+        end
+      end
+      assert_equal :paused, AiWorkspace::DialogueSimulationJournal.new.read(actor: @owner, room: @room, id: run.id).state
+    end
+  end
+
+  test "resume rejects a fabricated historical grant and stale goal without publishing" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    run = advance_simulation(start_simulation(policy, inbound), :plan_queue)
+    control = AiWorkspace::DialogueOfflineControl.new
+    with_offline_scope(grant: grant) do
+      control.takeover!(actor: @owner, room: @room, id: run.id,
+        expected_revision: 1, expected_sequence: run.sequence, confirmed: true)
+    end
+    options = {actor: @owner, room: @room, expected_off_revision: 2, confirmed: true,
+      mode: "auto_limited", allowed_peer_ids: [@peer.id], max_spend_ticks: 1_000_000_000,
+      max_turns: 2, max_duration_seconds: 300, goal_revision: 1,
+      schedule: policy.configuration.schedule, channel: "chat", script: dialogue_script}
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "Message.count",
+      "Notification.count", "AiUsageReservation.count", "AiDialogueSimulationEvent.count"] do
+      with_offline_scope(grant: grant + 1000000) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { control.resume!(**options) }
+      end
+      with_offline_scope(grant: grant) do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { control.resume!(**options.merge(goal_revision: 2)) }
+      end
+    end
+    assert_equal "off", @store.read(actor: @owner, room: @room).mode
+  end
 end
