@@ -117,6 +117,7 @@ class Dia3ProcessDrill
       check!(effects == baseline && AiUsageReservation.count.zero?, "unexpected send, notification or spend")
       puts "DIA3_PROCESS_DRILL STALE_SOURCE_GRANT PASS"
       prove_atomic_claim!
+      prove_owner_receipts!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -172,6 +173,30 @@ class Dia3ProcessDrill
           report.call(phase: "claim_done", status: result.fetch(:status))
         rescue AiWorkspace::Errors::BudgetExceeded
           report.call(phase: "claim_done", status: "blocked")
+        end
+      end
+    when "receipt_hold", "receipt_record", "receipt_ack"
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      event_key = input.gets.to_s.strip
+      receipt_store = AiWorkspace::DialogueOwnerReceiptStore.new
+      args = {actor: @owner, room: @room, event_key: event_key}
+      if mode == "receipt_hold"
+        Room.transaction do
+          result = receipt_store.record!(**args)
+          report.call(phase: "receipt_uncommitted", receipt_id: result.fetch(:receipt_id),
+            status: result.fetch(:receipt_status))
+          check!(input.gets&.strip == "commit", "receipt command invalid")
+        end
+        report.call(phase: "committed")
+      else
+        begin
+          result = mode == "receipt_record" ? receipt_store.record!(**args) :
+            receipt_store.acknowledge!(**args, confirmed: true)
+          report.call(phase: "receipt_done", receipt_id: result.fetch(:receipt_id),
+            status: result.fetch(:receipt_status), delivery: result.fetch(:delivery_status),
+            acknowledged_at: result.fetch(:acknowledged_at)&.iso8601(6))
+        rescue AiWorkspace::Errors::Unauthorized
+          report.call(phase: "receipt_done", status: "blocked")
         end
       end
     when "worker_one", "worker_batch"
@@ -350,6 +375,97 @@ class Dia3ProcessDrill
       "accounting affected source or journal")
     puts "DIA3_PROCESS_DRILL CLAIM_CONCURRENT_SINGLE_HOLD PASS"
     puts "DIA3_PROCESS_DRILL MIXED_LEDGER_LOCK_ORDER PASS"
+  end
+
+  def prove_owner_receipts!
+    # Historical mode and stop events are still recorded audit, not Send
+    # authorization. Use the canonical projection, not fabricated sources.
+    page = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+    policy_key = page.mode_changes.first.fetch(:event_key)
+    stop_key = page.simulation_events.first.fetch(:event_key)
+    other_key = page.mode_changes.last.fetch(:event_key)
+    check!(policy_key != other_key && AiDialogueOwnerReceipt.count.zero?, "receipt setup invalid")
+    store = AiWorkspace::DialogueOwnerReceiptStore.new
+    args = {actor: @owner, room: @room}
+    baseline = effects + [AiDialoguePolicyRevision.count, AiDialogueSimulationEvent.count, AiDialogueConsentEvent.count]
+    ledger = AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks)
+    # A crash after materialization but before COMMIT must leave no receipt.
+    crashed = spawn_child("receipt_hold")
+    check!(receive(crashed).fetch("phase") == "contender_ready", "receipt crash contender not ready")
+    command(crashed, policy_key)
+    frame = receive(crashed)
+    check!(frame.fetch("phase") == "receipt_uncommitted" && frame.fetch("status") == "pending",
+      "receipt did not reach uncommitted state")
+    check!(!AiDialogueOwnerReceipt.exists?(frame.fetch("receipt_id")), "uncommitted receipt visible")
+    terminate(crashed)
+    check!(AiDialogueOwnerReceipt.count.zero?, "crashed receipt survived")
+    puts "DIA3_PROCESS_DRILL OWNER_RECEIPT_CRASH_ROLLBACK PASS"
+
+    # Both independent workers demonstrably wait on the same room lock.
+    # Replay one source twice concurrently; then acknowledge it twice.
+    frames = receipt_contenders!("receipt_record", policy_key)
+    check!(frames.all? { |f| f.fetch("status") == "pending" && f.fetch("delivery") == "not_attempted" } &&
+      frames.map { |f| f.fetch("receipt_id") }.uniq.size == 1 && AiDialogueOwnerReceipt.count == 1,
+      "duplicate receipt or false delivery")
+    id = frames.first.fetch("receipt_id")
+    frames = receipt_contenders!("receipt_ack", policy_key)
+    check!(frames.all? { |f| f.fetch("status") == "acknowledged" && f.fetch("delivery") == "not_attempted" &&
+      f.fetch("receipt_id") == id && f.fetch("acknowledged_at").present? } &&
+      frames.map { |f| f.fetch("acknowledged_at") }.uniq.size == 1 &&
+      AiDialogueOwnerReceipt.count == 1, "duplicate or changed acknowledgement")
+    check!(AiDialogueOwnerReceipt.find(id).acknowledged_at.utc.iso8601(6) == frames.first.fetch("acknowledged_at"),
+      "acknowledgement not durable")
+    puts "DIA3_PROCESS_DRILL OWNER_RECEIPT_CONCURRENT_RECORD_ACK PASS"
+
+    stop = store.record!(**args, event_key: stop_key)
+    check!(stop.fetch(:receipt_status) == :pending && AiDialogueOwnerReceipt.count == 2,
+      "stop receipt not pending")
+    contenders = []
+    # Delete the membership without acquiring the room lock; both receipt
+    # paths must check the actual current membership row after waiting.
+    Participant.transaction do
+      @room.participants.find_by!(user: @owner).destroy!
+      contenders = [spawn_child("receipt_record"), spawn_child("receipt_ack")]
+      ready = contenders.map { |child| receive(child) }
+      pids = ready.map { |f| f.fetch("backend_pid") }
+      check!(ready.all? { |f| f.fetch("phase") == "contender_ready" } &&
+        pids.uniq.size == 2 && !pids.include?(backend_pid), "receipt revoke sessions not independent")
+      command(contenders.first, other_key)
+      command(contenders.last, stop_key)
+      wait_for_locks!(pids)
+    end
+    contenders.each do |child|
+      result = receive(child)
+      check!(result.fetch("phase") == "receipt_done" && result.fetch("status") == "blocked",
+        "removed membership allowed receipt mutation")
+      finish(child)
+    end
+    check!(AiDialogueOwnerReceipt.count == 2 &&
+      AiDialogueOwnerReceipt.find(stop.fetch(:receipt_id)).acknowledged_at.nil? &&
+      effects + [AiDialoguePolicyRevision.count, AiDialogueSimulationEvent.count, AiDialogueConsentEvent.count] == baseline &&
+      AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks) == ledger,
+      "receipt changed audit, messages, notification or ledger")
+    puts "DIA3_PROCESS_DRILL OWNER_RECEIPT_MEMBERSHIP_REVOKE_RACE PASS"
+  end
+
+  def receipt_contenders!(mode, event_key)
+    contenders = []
+    Room.transaction do
+      Room.lock.find(@room.id)
+      contenders = [spawn_child(mode), spawn_child(mode)]
+      ready = contenders.map { |child| receive(child) }
+      pids = ready.map { |f| f.fetch("backend_pid") }
+      check!(ready.all? { |f| f.fetch("phase") == "contender_ready" } &&
+        pids.uniq.size == 2 && !pids.include?(backend_pid), "receipt sessions not independent")
+      contenders.each { |child| command(child, event_key) }
+      wait_for_locks!(pids)
+    end
+    contenders.map do |child|
+      frame = receive(child)
+      check!(frame.fetch("phase") == "receipt_done", "receipt contender did not finish")
+      finish(child)
+      frame
+    end
   end
 
   def prove_cancellation_race!(store, policy, explicit:)
