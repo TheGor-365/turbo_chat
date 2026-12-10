@@ -1508,4 +1508,83 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       assert_raises(AiWorkspace::Errors::Unauthorized) { preview.call([:simulate_dispatch]) }
     end
   end
+
+  test "durable offline transport journal resumes exact sequence and retains uncertainty without automatic retry" do
+    publish
+    key = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+      .mode_changes.first.fetch(:event_key)
+    args = {actor: @owner, room: @room, event_key: key}
+    receipts = AiWorkspace::DialogueOwnerReceiptStore.new
+    journal = AiWorkspace::DialogueOwnerTransportJournal.new
+    append = ->(sequence, event, **changes) { journal.append!(**args.merge(expected_sequence: sequence,
+      event: event, confirmed: true).merge(changes)) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { journal.read(**args) }
+    original = receipts.record!(**args)
+    assert_equal :ready, journal.read(**args)[:simulation_state]
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueSimulationEvent.count"] do
+      assert_difference "AiDialogueOwnerTransportEvent.count", 2 do
+        first = append.call(0, :simulate_dispatch)
+        assert_equal :simulated_in_flight, first[:simulation_state]
+        assert_equal first, AiWorkspace::DialogueOwnerTransportJournal.new.read(**args)
+        assert_raises(AiWorkspace::DialogueOwnerTransportJournal::Conflict) { append.call(0, :simulate_dispatch) }
+        # Recovery is explicit synthetic disconnect classification, not a
+        # claim about actual network behavior or proof of non-delivery.
+        uncertain = append.call(1, :simulate_disconnect)
+        assert_equal :simulated_uncertain, uncertain[:simulation_state]
+        assert_equal 2, uncertain[:sequence]
+        assert_equal :not_attempted, uncertain[:delivery_status]
+        assert uncertain[:terminal]
+        refute uncertain[:automatic_retry]
+        refute uncertain[:explicit_retry_possible]
+        assert_equal uncertain, AiWorkspace::DialogueOwnerTransportJournal.new.read(**args)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { append.call(2, :explicit_retry) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { append.call(2, :simulate_transport_acceptance) }
+      end
+      assert_equal original, receipts.read(**args)
+      receipts.acknowledge!(**args, confirmed: true)
+      assert_equal :simulated_uncertain, journal.read(**args)[:simulation_state]
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { append.call(2, :simulate_dispatch) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { journal.read(**args.merge(actor: @peer)) }
+      @room.participants.find_by!(user: @owner).destroy!
+      assert_raises(AiWorkspace::Errors::Unauthorized) { journal.read(**args) }
+    end
+  end
+
+  test "durable offline transport retry is explicit bounded and transactional" do
+    publish
+    key = AiWorkspace::DialogueOwnerEventHistory.new.read(actor: @owner, room: @room)
+      .mode_changes.first.fetch(:event_key)
+    args = {actor: @owner, room: @room, event_key: key}
+    receipt = AiWorkspace::DialogueOwnerReceiptStore.new.record!(**args)
+    journal = AiWorkspace::DialogueOwnerTransportJournal.new
+    append = ->(sequence, event, **changes) { journal.append!(**args.merge(expected_sequence: sequence,
+      event: event, confirmed: true).merge(changes)) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { append.call(0, :simulate_dispatch, confirmed: false) }
+    assert_no_difference "AiDialogueOwnerTransportEvent.count" do
+      Room.transaction(requires_new: true) do
+        append.call(0, :simulate_pre_dispatch_failure)
+        raise ActiveRecord::Rollback
+      end
+      assert_equal 0, journal.read(**args)[:sequence]
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { append.call(0, :delivered) }
+    end
+    failed = append.call(0, :simulate_pre_dispatch_failure)
+    assert failed[:explicit_retry_possible]
+    assert_equal 2, append.call(1, :explicit_retry)[:attempt]
+    append.call(2, :simulate_dispatch)
+    accepted = append.call(3, :simulate_transport_acceptance)
+    assert_equal :simulated_accepted, accepted[:simulation_state]
+    assert_equal :not_attempted, accepted[:delivery_status]
+    assert accepted[:terminal]
+    assert_equal 4, AiDialogueOwnerTransportEvent.count
+    assert_raises(ActiveRecord::ReadOnlyRecord) { AiDialogueOwnerTransportEvent.first.update!(event: "simulate_timeout") }
+    assert_raises(ActiveRecord::RecordNotUnique) do
+      AiDialogueOwnerTransportEvent.transaction(requires_new: true) do
+        AiDialogueOwnerTransportEvent.create!(ai_dialogue_owner_receipt_id: receipt.fetch(:receipt_id),
+          sequence: 1, event: "simulate_dispatch")
+      end
+    end
+    assert_equal accepted, journal.read(**args)
+  end
 end

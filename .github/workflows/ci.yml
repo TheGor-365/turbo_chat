@@ -388,6 +388,8 @@ jobs:
           # Roundtrip the new dialogue tables only. Keep all earlier migrations
           # and historical rows intact. This is a disposable CI database.
           bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_transport_down
+          bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_receipt_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_attribution_down
@@ -399,7 +401,7 @@ jobs:
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_configuration_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
-          bin/rails db:migrate VERSION=20261210233000
+          bin/rails db:migrate VERSION=20261210234500
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
       - name: DIA3 independent PostgreSQL process recovery and contention
         timeout-minutes: 5
