@@ -850,6 +850,83 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "structured output never promotes a model boolean or source citation into verified facts" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      evidence = observe_evidence(run)
+      service = AiWorkspace::DialogueStructuredOutput.new
+      payload = {"version" => 1, "proposed_action" => "complete", "risk_flags" => [],
+        "facts" => [{"id" => "staging_reproduced", "state" => "source_reported",
+          "value" => true, "source_ref" => "M#{message.id}"}]}
+      validate = ->(data) { service.validate!(actor: @owner, room: @room,
+        evidence: evidence, body: JSON.generate(data)) }
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+        "AiDialogueSimulationEvent.count", "AiEvidenceReviewEvent.count"] do
+        result = validate.call(payload)
+        assert_equal :handoff, result.status
+        assert_equal :missing_required_fact, result.reason
+        assert_equal ["staging_reproduced"], result.unverified_fact_ids
+        refute result.fact_verified?
+        refute result.paid_authorized?
+        refute result.send_authorized?
+        ask = validate.call(payload.merge("proposed_action" => "ask"))
+        assert_equal :ask_planned, ask.status
+        assert_equal "reproduction", ask.step_id
+        assert_equal "staging_reproduced", ask.fact_id
+        refute ask.send_authorized?
+        risk = validate.call(payload.merge("risk_flags" => ["unapproved_commitment", "payment_or_refund"]))
+        assert_equal :handoff, risk.status
+        assert_equal :payment_or_refund, risk.reason
+        assert_equal :human_takeover, validate.call(payload.merge("risk_flags" => ["human_takeover"])).reason
+      end
+    end
+  end
+
+  test "structured dialogue output rejects malformed fabricated foreign and stale evidence" do
+    policy = publish(mode: "auto_limited")
+    grant = consent
+    message = inbound
+    run = start_simulation(policy, message)
+    run = %i[plan_queue plan_context policy_checked].reduce(run) { |state, event| advance_simulation(state, event) }
+    with_offline_scope(grant: grant) do
+      evidence = observe_evidence(run)
+      service = AiWorkspace::DialogueStructuredOutput.new
+      fact = {"id" => "staging_reproduced", "state" => "unknown", "value" => nil, "source_ref" => nil}
+      payload = {"version" => 1, "proposed_action" => "ask", "risk_flags" => [], "facts" => [fact]}
+      validate = ->(body) { service.validate!(actor: @owner, room: @room, evidence: evidence, body: body) }
+      invalid = [
+        payload.merge("facts" => []),
+        payload.merge("facts" => [fact, fact]),
+        payload.merge("facts" => [fact.merge("id" => "approved_price")]),
+        payload.merge("facts" => [fact.merge("state" => "verified", "value" => true)]),
+        payload.merge("facts" => [fact.merge("state" => "inferred", "value" => "true")]),
+        payload.merge("facts" => [fact.merge("state" => "source_reported", "value" => true, "source_ref" => "M#{message.id + 1}")]),
+        payload.merge("facts" => [fact.merge("value" => false)]),
+        payload.merge("proposed_action" => "send"),
+        payload.merge("risk_flags" => ["safe"]),
+        payload.merge("text" => "Approve the USD 1,200 estimate.")
+      ]
+      assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+        "AiDialogueSimulationEvent.count", "AiEvidenceReviewEvent.count"] do
+        invalid.each do |item|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(JSON.generate(item)) }
+        end
+        duplicate = JSON.generate(payload).sub('{"version":1', '{"version":1,"version":1')
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(duplicate) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call("[") }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(" " * 4097) }
+        assert_equal :ask_planned, validate.call(JSON.generate(payload)).status
+      end
+      message.update_columns(body: "The staging validation report was withdrawn; no estimate was approved.")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(JSON.generate(payload)) }
+      assert_equal 0, AiUsageReservation.count
+    end
+  end
+
   test "post claim observation never grants dispatch or releases the existing hold" do
     policy = publish(mode: "auto_limited", max_turns: 1)
     grant = consent
