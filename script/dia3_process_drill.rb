@@ -292,47 +292,8 @@ class Dia3ProcessDrill
     grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
       expected_revision: policy.revision, expected_event_id: nil, granted: true, confirmed: true)
     ENV[SCOPE_KEY] = [@owner.id, @room.id, policy.revision, grant].join(":")
-    # A manual reply wins the room lock before an independent claim and
-    # worker. No prior holds exist here, so denial is not a quota artifact.
-    target = source!("The staging request returns HTTP 422; the proposed estimate is not approved.")
-    settle_debounce!
-    check!(run_worker == %w[context_planned policy_checked], "manual race source not ready")
-    target_run = AiDialogueSimulation.find_by!(source_message_id: target.id)
-    pending = source!("Please check the redacted request before proposing a fix.")
-    settle_debounce!
-    check!(AiUsageReservation.count.zero?, "manual race requires no earlier hold")
-    claim = worker = nil
-    Room.transaction do
-      Message.create!(room: @room, user: @owner,
-        body: "I am taking over the staging investigation manually. No estimate is approved.")
-      check!(store.read(actor: @owner, room: @room).off?, "manual reply did not publish OFF")
-      claim = spawn_child("claim_one")
-      worker = spawn_child("worker_one")
-      frames = [claim, worker].map { |child| receive(child) }
-      check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "manual race not ready")
-      pids = frames.map { |f| f.fetch("backend_pid") }
-      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "manual race sessions not independent")
-      command(claim, target_run.id)
-      command(worker, "run")
-      wait_for_locks!(pids)
-    end
-    check!(receive(claim).fetch("status") == "blocked", "manual reply did not stop claim")
-    finish(claim)
-    check!(receive(worker).fetch("states").empty?, "manual reply did not stop worker")
-    finish(worker)
-    check!(AiUsageReservation.count.zero? && states(pending.id) == %w[eligible queue_planned] &&
-      states(target.id) == %w[eligible queue_planned context_planned policy_checked],
-      "manual reply revived old work or reserved")
-    puts "DIA3_PROCESS_DRILL HUMAN_OUTBOUND_CLAIM_WORKER_RACE PASS"
-
-    policy = store.publish!(actor: @owner, room: @room, expected_revision: policy.revision + 1,
-      mode: "auto_limited", confirmed: true, allowed_peer_ids: [@peer.id],
-      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
-      goal_revision: 1, channel: "chat", script: policy.configuration.script.definition,
-      schedule: policy.configuration.schedule)
-    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
-      expected_revision: policy.revision, expected_event_id: nil, granted: true, confirmed: true)
-    ENV[SCOPE_KEY] = [@owner.id, @room.id, policy.revision, grant].join(":")
+    policy = prove_cancellation_race!(store, policy, explicit: false)
+    policy = prove_cancellation_race!(store, policy, explicit: true)
     source = source!("The staging request is confirmed for investigation only; no estimate or production change is approved.")
     settle_debounce!
     check!(run_worker == %w[context_planned policy_checked], "claim source not ready")
@@ -389,6 +350,65 @@ class Dia3ProcessDrill
       "accounting affected source or journal")
     puts "DIA3_PROCESS_DRILL CLAIM_CONCURRENT_SINGLE_HOLD PASS"
     puts "DIA3_PROCESS_DRILL MIXED_LEDGER_LOCK_ORDER PASS"
+  end
+
+  def prove_cancellation_race!(store, policy, explicit:)
+    # Exercise both cancellation entry points against independent
+    # waiting sessions. No earlier holds: denial is not a quota artifact.
+    target = source!("The staging request returns HTTP 422; the proposed estimate is not approved.")
+    settle_debounce!
+    check!(run_worker == %w[context_planned policy_checked], "cancellation source not ready")
+    target_run = AiDialogueSimulation.find_by!(source_message_id: target.id)
+    pending = source!("Please check the redacted request before proposing a fix.")
+    settle_debounce!
+    check!(AiUsageReservation.count.zero?, "cancellation race requires no earlier hold")
+    claim = worker = nil
+    message_count = Message.count
+    event_count = AiDialogueSimulationEvent.count
+    Room.transaction do
+      if explicit
+        result = AiWorkspace::DialogueOfflineControl.new.takeover!(actor: @owner, room: @room,
+          id: target_run.id, expected_revision: policy.revision, expected_sequence: 4, confirmed: true)
+        check!(result.run.state == :paused && result.run.stop_reason == "human_takeover", "takeover did not pause")
+      else
+        Message.create!(room: @room, user: @owner,
+          body: "I am taking over the staging investigation manually. No estimate is approved.")
+      end
+      check!(store.read(actor: @owner, room: @room).off?, "cancellation did not publish OFF")
+      claim = spawn_child("claim_one")
+      worker = spawn_child("worker_one")
+      frames = [claim, worker].map { |child| receive(child) }
+      check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "cancellation race not ready")
+      pids = frames.map { |f| f.fetch("backend_pid") }
+      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "cancellation sessions not independent")
+      command(claim, target_run.id)
+      command(worker, "run")
+      wait_for_locks!(pids)
+    end
+    check!(receive(claim).fetch("status") == "blocked", "cancellation did not stop claim")
+    finish(claim)
+    check!(receive(worker).fetch("states").empty?, "cancellation did not stop worker")
+    finish(worker)
+    expected = %w[eligible queue_planned context_planned policy_checked]
+    expected << "paused" if explicit
+    check!(AiUsageReservation.count.zero? && states(pending.id) == %w[eligible queue_planned] &&
+      states(target.id) == expected && Message.count == message_count + (explicit ? 0 : 1) &&
+      AiDialogueSimulationEvent.count == event_count + (explicit ? 1 : 0),
+      "cancellation revived old work or reserved")
+    puts(explicit ? "DIA3_PROCESS_DRILL EXPLICIT_TAKEOVER_CLAIM_WORKER_RACE PASS" :
+      "DIA3_PROCESS_DRILL HUMAN_OUTBOUND_CLAIM_WORKER_RACE PASS")
+
+    resumed = store.publish!(actor: @owner, room: @room, expected_revision: policy.revision + 1,
+      mode: "auto_limited", confirmed: true, allowed_peer_ids: [@peer.id],
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      goal_revision: 1, channel: "chat", script: policy.configuration.script.definition,
+      schedule: policy.configuration.schedule)
+    check!(run_worker.empty?, "old scope rearmed after new policy")
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: resumed.revision, expected_event_id: nil, granted: true, confirmed: true)
+    ENV[SCOPE_KEY] = [@owner.id, @room.id, resumed.revision, grant].join(":")
+    check!(run_worker.empty?, "new grant rearmed historical queue")
+    resumed
   end
 
   def claim!(run_id, revision)
