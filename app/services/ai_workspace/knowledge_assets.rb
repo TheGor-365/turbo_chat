@@ -72,6 +72,31 @@ module AiWorkspace
       end
     end
 
+    # Product setup only: discover the complete explicitly shared eligible
+    # set, not a relevance ranking. No client IDs, private text, automatic
+    # sharing or silent truncation. The caller must review the resulting
+    # exact receipt before publication; this is not a provider input.
+    def discover_product_setup!(room:, actor:)
+      raise Errors::Unauthorized unless actor.is_a?(User) && actor.persisted? &&
+        room.is_a?(Room) && room.persisted?
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message?
+        current.with_lock do
+          raise Errors::Unauthorized unless current.direct_message? && User.exists?(actor.id)
+          members = current.participants.order(:id).lock.to_a
+          raise Errors::Unauthorized unless members.size == 2 && members.any? { |member| member.user_id == actor.id }
+          first = product_discovery_scope!(current, actor)
+          ids = first.fetch(:ids)
+          raise Errors::ContextCapacityExceeded, "Knowledge selection exceeds local capacity." if ids.size > MAX_SELECTED
+          prepared = prepare!(room: current, actor: actor, ids: ids) if ids.any?
+          raise Errors::InvalidSelection, "Knowledge changed." unless first == product_discovery_scope!(current, actor)
+          {knowledge_count: ids.size, receipt: prepared&.receipt,
+            provider_called: false, budget_reserved: false, send_authorized: false}.freeze
+        end
+      end
+    end
+
     def revalidate!(room:, actor:, receipt:)
       unless receipt.is_a?(Hash) && receipt.keys.sort == %w[fingerprint ids] &&
           valid_ids?(receipt["ids"]) && receipt["fingerprint"].is_a?(String) &&
@@ -87,6 +112,21 @@ module AiWorkspace
     end
 
     private
+
+    def product_discovery_scope!(room, actor)
+      personal = PersonalEnablement.authorize!(actor: actor)
+      RoomContextAccess.new.authorize!(room: room, actor: actor)
+      policy = ContextAuthorPolicy.new
+      allowed = policy.resolve(room: room, actor: actor).allowed_author_ids
+      # Filter exact author share membership in SQL before reading any body.
+      ids = AiKnowledgeAsset.where(room_id: room.id, owner_id: allowed)
+        .where("EXISTS (SELECT 1 FROM participants WHERE participants.id = ai_knowledge_assets.shared_membership_id " \
+          "AND participants.room_id = ai_knowledge_assets.room_id AND participants.user_id = ai_knowledge_assets.owner_id)")
+        .order(:id).limit(MAX_SELECTED + 1).pluck(:id)
+      {ids: ids, personal_revision: personal.revision,
+        grants: policy.fingerprint(room: room, actor: actor),
+        members: room.participants.order(:id).pluck(:id, :user_id, :created_at)}
+    end
 
     def membership!(room, actor)
       raise Errors::Unauthorized unless actor&.persisted? && room.reload.is_private?
