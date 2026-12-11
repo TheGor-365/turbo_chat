@@ -59,6 +59,32 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     page.evaluate_script("Object.keys(sessionStorage).filter(key => key.startsWith('turbo-chat:composer-draft:v1:'))")
   end
 
+  # Observe real Chromium network transport without replacing the response.
+  # These markers contain only test status, never the draft or credentials.
+  def observe_composer_network
+    page.execute_script(<<~JS)
+      const root = document.documentElement
+      const markNetwork = () => { root.dataset.draftNetwork = navigator.onLine ? "online" : "offline" }
+      markNetwork()
+      window.addEventListener("online", markNetwork)
+      window.addEventListener("offline", markNetwork)
+      const originalFetch = window.fetch
+      window.fetch = function(...args) {
+        const result = originalFetch.apply(this, args)
+        if (typeof args[0] === "string" && args[0].endsWith("/composer_draft_context")) {
+          result.then(response => { root.dataset.draftProbe = String(response.status) },
+            () => { root.dataset.draftProbe = "transport-error" })
+        }
+        return result
+      }
+    JS
+  end
+
+  def emulate_composer_network(browser, offline:)
+    browser.execute_cdp("Network.emulateNetworkConditions", offline: offline,
+      latency: 0, downloadThroughput: -1, uploadThroughput: -1)
+  end
+
   def dm_for(alice, bob)
     Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
   end
@@ -584,6 +610,85 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
         end
       ensure
         other_window.close unless other_window.closed?
+      end
+    end
+  end
+
+  test "real offline composer probe retains authorized text and reconnect revalidates without a visit" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, the staging zero-quantity HTTP 422 is reproducible. Please verify quantity=2 separately; the delivery date and price remain unapproved."
+    edited = "Eric, while the network is unavailable, record the missing-field case separately from zero quantity. Do not send or estimate until the connection and evidence are restored."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      old_key = composer_draft_keys.fetch(0)
+      observe_composer_network
+      browser = page.driver.browser
+      browser.execute_cdp("Network.enable")
+      begin
+        emulate_composer_network(browser, offline: true)
+        assert_selector "html[data-draft-network='offline']", visible: :all, wait: 15
+        # Exercise the real focus handler deterministically while offline.
+        page.execute_script("window.dispatchEvent(new Event('focus'))")
+        assert_selector "html[data-draft-probe='transport-error']", visible: :all, wait: 15
+        assert_field "chat-text", with: original
+        fill_in "chat-text", with: edited
+        assert_equal [old_key], composer_draft_keys
+        assert_field "chat-text", with: edited
+        emulate_composer_network(browser, offline: false)
+        # The real online event must initiate a new successful probe without
+        # manual reload/navigation or a second synthetic focus event.
+        assert_selector "html[data-draft-network='online'][data-draft-probe='200']", visible: :all, wait: 15
+        assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+        assert_current_path room_path(room), ignore_query: true
+        assert_field "chat-text", with: edited
+        assert_equal [old_key], composer_draft_keys
+      ensure
+        emulate_composer_network(browser, offline: false)
+        browser.execute_cdp("Network.disable")
+      end
+      visit room_path(room)
+      assert_field "chat-text", with: edited
+    end
+  end
+
+  test "reconnect rejects a membership replaced while the composer is offline" do
+    jack = users(:one)
+    room = Room.create!(name: "Staging validation offline membership")
+    membership = room.joinables.create!(user: jack)
+    original = "The staging HTTP 422 evidence belongs to the current membership only. Production, delivery date and price remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      old_key = composer_draft_keys.fetch(0)
+      observe_composer_network
+      browser = page.driver.browser
+      browser.execute_cdp("Network.enable")
+      begin
+        emulate_composer_network(browser, offline: true)
+        assert_selector "html[data-draft-network='offline']", visible: :all, wait: 15
+        page.execute_script("window.dispatchEvent(new Event('focus'))")
+        assert_selector "html[data-draft-probe='transport-error']", visible: :all, wait: 15
+        membership.destroy!
+        room.joinables.create!(user: jack)
+        # Unknown network state cannot establish a denial or destroy a draft.
+        assert_field "chat-text", with: original
+        assert_equal [old_key], composer_draft_keys
+        emulate_composer_network(browser, offline: false)
+        # A real online event, no manual visit, must reenter the room with
+        # its new server-authorized membership and no previous draft.
+        assert_no_selector "html[data-draft-network]", visible: :all, wait: 15
+        assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+        assert_current_path room_path(room), ignore_query: true
+        assert_field "chat-text", with: ""
+        assert_not_includes composer_draft_keys, old_key
+        assert_empty composer_draft_keys
+      ensure
+        emulate_composer_network(browser, offline: false)
+        browser.execute_cdp("Network.disable")
       end
     end
   end

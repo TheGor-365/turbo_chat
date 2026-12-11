@@ -32,6 +32,9 @@ window.addEventListener("pageshow", event => {
 
 // Revalidate on return to a live tab even if BroadcastChannel is unavailable.
 window.addEventListener("focus", () => void revalidateComposerDraftDocument())
+// A failed offline check is not a denial. Retry the same read-only server
+// boundary when transport returns, even if the user never changes tabs.
+window.addEventListener("online", () => void revalidateComposerDraftDocument())
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void revalidateComposerDraftDocument()
 })
