@@ -359,6 +359,63 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
     end
   end
 
+  test "simulation source list excludes exactly expired and future events without relaxing execution recheck" do
+    url = room_ai_dialogue_simulation_path(@room)
+    enable_scope
+    sign_in @owner
+    start = Time.utc(2026, 12, 7, 12, 0, 0)
+    travel_to start
+    body = configuration.deep_merge(automation: {schedule: {timezone: "Etc/UTC",
+      windows: (1..7).map { |day| [day, 0, 1440] }}})
+    patch @url, params: body, as: :json
+    assert_response :success
+    store = AiWorkspace::DialoguePolicyStore.new
+    grant = store.record_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    expiring = @room.messages.create!(user: @peer,
+      body: "Zero quantity returns HTTP 422 in staging. Production, delivery date and price remain unapproved.")
+    get url, as: :json
+    assert_response :success
+    loaded = response.parsed_body
+    assert_equal [expiring.id], loaded.fetch("source_candidates").map { |row| row.fetch("id") }
+    selection = {automation: {confirmed: true, expected_revision: 1,
+      expected_consent_event_id: grant, expected_script_sha256: loaded.fetch("script_sha256"),
+      source_message_id: expiring.id, source_version: loaded.fetch("source_candidates").first.fetch("source_version"),
+      facts: {staging_reproduced: true}}}
+    travel_to start + 1.second
+    fresh = @room.messages.create!(user: @peer,
+      body: "The separate quantity=2 test still needs evidence; do not infer the production result.")
+    travel_to start + 300.seconds
+    future = @room.messages.create!(user: @peer, created_at: Time.current + 1.second,
+      body: "A future-dated test record must not be treated as a current inbound event.")
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueOwnerReceipt.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      get url, as: :json
+      assert_response :success
+      result = response.parsed_body
+      assert_equal true, result.fetch("review_available")
+      assert_equal [fresh.id], result.fetch("source_candidates").map { |row| row.fetch("id") }
+      refute_includes response.body, fresh.body
+      assert_equal false, result.fetch("actual_auto_send_authorized")
+      assert_equal false, result.fetch("actual_spend_authorized")
+      expired_decision = store.check_current(actor: @owner, room: @room,
+        source_message_id: expiring.id, expected_revision: 1)
+      assert_equal :event_expired, expired_decision.reason
+      assert_equal :invalid_event, store.check_current(actor: @owner, room: @room,
+        source_message_id: future.id, expected_revision: 1).reason
+      post url, params: selection, as: :json
+      assert_response :unprocessable_entity
+      fresh_selection = selection.deep_merge(automation: {source_message_id: fresh.id,
+        source_version: result.fetch("source_candidates").first.fetch("source_version")})
+      post url, params: fresh_selection, as: :json
+      assert_response :success
+      assert_equal "goal_met", response.parsed_body.fetch("status")
+      assert_equal false, response.parsed_body.fetch("persisted")
+    end
+  ensure
+    travel_back
+  end
+
   test "explicit stop works without peer agreement or worker scope and denies generic restart" do
     url = room_ai_dialogue_control_path(@room)
     enable_scope

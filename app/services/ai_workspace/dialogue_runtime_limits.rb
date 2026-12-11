@@ -12,6 +12,12 @@ module AiWorkspace
     PURPOSE = "reply_unattended"
     COOLDOWN_SECONDS = 60
 
+    # The lower bound is exclusive: an event exactly max_duration_seconds
+    # old is already expired. Observation lists and runtime share this cutoff.
+    def self.event_cutoff(policy:, now:)
+      now - policy.max_duration_seconds
+    end
+
     def blocked_reason(policy:, actor:, room:, source_message_id:)
       return :scope_mismatch unless policy.is_a?(DialoguePolicy) && !policy.off? &&
         actor.is_a?(User) && actor.persisted? && actor.id == policy.actor_id &&
@@ -24,7 +30,7 @@ module AiWorkspace
         now = Time.current
         created_at = current.messages.where(id: source_message_id).pick(:created_at)
         return :invalid_event unless created_at && created_at >= policy.enabled_at && created_at <= now
-        return :event_expired if now - created_at >= policy.max_duration_seconds
+        return :event_expired if created_at <= self.class.event_cutoff(policy: policy, now: now)
 
         scope = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: PURPOSE)
         # A prior unresolved call must be reconciled before another attempt,

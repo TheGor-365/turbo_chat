@@ -155,8 +155,13 @@ module AiWorkspace
         end
         available = !!(script && consent&.granted?)
         sources = if available
+          now = Time.current
+          # Apply the canonical exclusive expiry cutoff before LIMIT so
+          # expired/future rows cannot crowd out fresh inbound candidates.
+          # This list is still metadata only, never a dispatch authorization.
           current.messages.where(user_id: peer.user_id, ai_assisted: false, origin: [nil, "manual"])
             .where("created_at >= ?", [policy.enabled_at, consent.created_at].max)
+            .where("created_at > ? AND created_at <= ?", DialogueRuntimeLimits.event_cutoff(policy: policy, now: now), now)
             .order(id: :desc).limit(20).pluck(:id, :created_at, :updated_at).map do |id, created, updated|
               {id: id, created_at: created.utc.iso8601(6), source_version: updated.utc.iso8601(6)}.freeze
             end
