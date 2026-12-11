@@ -111,6 +111,11 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
     within root do
       action("historyLoad")
       assert_text "Mode changed"
+      assert_text "Off → Suggest"
+      assert_no_text "undefined"
+      { en: "Off", ru: "Выключено", hy: "Անջատված", es: "Desactivado" }.each do |locale, label|
+        assert_equal label, I18n.t("ui.dialogue_automation.modes", locale: locale).fetch(:off)
+      end
       assert_text "Not attempted"
       action("simulationLoad")
       find("[data-source-id='#{@source.id}']").set(true)

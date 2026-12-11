@@ -10,7 +10,7 @@ en:
       release_blocked: "Automatic replies and paid requests are not enabled. Release checks are still required."
       offline_snapshot: "Test configuration at page load, not live readiness."
       modes:
-        off: "Off"
+        "off": "Off"
         suggest: "Suggest"
         auto_limited: "Limited automation"
         autonomous: "Autonomous"
