@@ -71,12 +71,44 @@ module AiWorkspace
     def read(actor:, room:)
       ActiveRecord::Base.uncached do
         current_room = authorized_room!(actor, room)
-        latest(current_room, actor.id)&.snapshot ||
-          DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)
+        row = latest(current_room, actor.id)
+        # This is the existing offline read contract, not a product reader.
+        raise Errors::Unauthorized if row&.product_setup?
+        row&.snapshot || DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)
       end
     end
 
-    def publish!(actor:, room:, expected_revision:, mode:, confirmed:,
+    # Product setup is an explicit new publication, never a promotion of
+    # an offline or historical revision. A zero expected product revision
+    # means no product configuration, not the global revision counter.
+    # No HTTP caller or runtime activation is enabled by these methods.
+    def publish_product_setup!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:publication_origin)
+      publish_revision!(**attributes, publication_origin: "product_setup")
+    end
+
+    def publish!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:publication_origin)
+      publish_revision!(**attributes, publication_origin: "offline")
+    end
+
+    def observe_product_financial_readiness(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          row = latest(current, actor.id)
+          next configuration_readiness(:blocked, :product_setup_required, nil) unless row&.product_setup?
+
+          observe_financial_readiness(actor: actor, room: current)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      configuration_readiness(:blocked, :permission_required, nil)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      configuration_readiness(:blocked, :configuration_unavailable, nil)
+    end
+
+    private def publish_revision!(publication_origin:, actor:, room:, expected_revision:, mode:, confirmed:,
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
         max_duration_seconds: nil, goal_revision: nil, schedule: nil,
         channel: nil, instruction_revision: nil, knowledge_receipt: nil, script: nil)
@@ -87,8 +119,12 @@ module AiWorkspace
         authorized_room!(actor, room).with_lock do
           current_room = authorized_room!(actor, room)
           current = latest(current_room, actor.id)
-          raise Conflict unless (current&.revision || 0) == expected_revision
-          attributes = {room: current_room, user: actor, revision: expected_revision + 1, mode: mode}
+          product = publication_origin == "product_setup"
+          raise Errors::Unauthorized if !product && current&.product_setup?
+          visible_revision = product && !current&.product_setup? ? 0 : (current&.revision || 0)
+          raise Conflict unless visible_revision == expected_revision
+          attributes = {room: current_room, user: actor, revision: (current&.revision || 0) + 1,
+            mode: mode, publication_origin: publication_origin}
           config = DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id,
             revision: attributes[:revision], mode: mode, enabled_at: Time.current,
             allowed_peer_ids: allowed_peer_ids, max_spend_ticks: max_spend_ticks,
@@ -116,7 +152,17 @@ module AiWorkspace
 
     # Only the actual peer can record a decision for the current owner's
     # exact revision. A revoke does not require AI readiness.
-    def record_peer_consent!(actor:, room:, owner_id:, expected_revision:,
+    def record_peer_consent!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:product)
+      record_peer_consent_for!(**attributes, product: false)
+    end
+
+    def record_product_peer_consent!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:product)
+      record_peer_consent_for!(**attributes, product: true)
+    end
+
+    private def record_peer_consent_for!(product:, actor:, room:, owner_id:, expected_revision:,
         expected_event_id:, granted:, confirmed:)
       unless confirmed == true && [true, false].include?(granted) &&
           owner_id.instance_of?(Integer) && owner_id != actor&.id &&
@@ -130,6 +176,7 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           record = latest(current_room, owner_id)
           raise Conflict unless record && record.revision == expected_revision
+          raise Errors::Unauthorized unless record.product_setup? == product
           unless record.mode != "off" && record.peer_id == actor.id
             raise Errors::Unauthorized
           end
@@ -177,6 +224,8 @@ module AiWorkspace
       ActiveRecord::Base.uncached do
         current_room = authorized_room!(actor, room)
         record = latest(current_room, actor.id)
+        # Product setup may not enter the existing synthetic execution path.
+        return blocked(:product_runtime_unavailable, nil) if record&.product_setup?
         revision = record&.revision || 0
         return blocked(:stale_policy, revision) unless expected_revision.eql?(revision)
         config = record&.snapshot || DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)

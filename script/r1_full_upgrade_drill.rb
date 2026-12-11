@@ -18,7 +18,8 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000].freeze
+  PUBLICATION_VERSION = "20261211150000"
   REVOCATION_VERSION = "20261211130000"
   REVOCATION_TABLE = "revoked_login_sessions"
   TRANSPORT_VERSION = "20261210234500"
@@ -51,6 +52,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_publication_down" then verify_up!(publication: false)
     when "verify_revocation_down" then verify_up!(revocation: false)
     when "verify_transport_down" then verify_up!(transport: false, revocation: false)
     when "verify_receipt_down" then verify_up!(receipts: false, transport: false, revocation: false)
@@ -140,11 +142,11 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
@@ -202,6 +204,15 @@ class R1FullUpgradeDrill
     end
     if dialogue
       verify_dialogue_constraints!
+      check!(columns(DIALOGUE_TABLES.first).include?("publication_origin") == publication,
+        "unexpected dialogue publication origin column")
+      if publication
+        origin = @db.columns(DIALOGUE_TABLES.first).find { |column| column.name == "publication_origin" }
+        check!(origin.default == "unclassified" && !origin.null, "unsafe publication default")
+        check!(@db.check_constraints(DIALOGUE_TABLES.first).any? { |constraint|
+          constraint.name == "dialogue_policy_publication_origin"
+        }, "publication constraint missing")
+      end
       check!(columns(DIALOGUE_TABLES.first).include?("configuration") == configuration,
         "unexpected dialogue configuration column")
       if configuration

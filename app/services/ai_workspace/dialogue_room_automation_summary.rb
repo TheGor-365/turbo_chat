@@ -26,7 +26,16 @@ module AiWorkspace
     # Observe once: financial readiness already rechecks configuration.
     # These are explanatory codes, not commands, grants or activation tokens.
     def observe_readiness(actor:, room:)
-      observation = DialoguePolicyStore.new.observe_financial_readiness(actor: actor, room: room)
+      project_observation(DialoguePolicyStore.new.observe_financial_readiness(actor: actor, room: room))
+    end
+
+    # Future normal-product caller must use this provenance-filtered read.
+    # Existing synthetic observation is intentionally kept separate.
+    def observe_product_readiness(actor:, room:)
+      project_observation(DialoguePolicyStore.new.observe_product_financial_readiness(actor: actor, room: room))
+    end
+
+    private def project_observation(observation)
       case observation.status
       when :off
         if observation.reason == :policy_off && observation.mode == "off" &&
@@ -79,6 +88,9 @@ module AiWorkspace
 
     def project_blocker(observation)
       reason = observation.reason
+      if reason == :product_setup_required
+        return projection(:blocked, :product_setup_required, :configure_policy, :unknown, :not_checked)
+      end
       if [:permission_required, :scope_mismatch].include?(reason)
         return projection(:blocked, :permission_required, :none, :unknown, :not_checked)
       end

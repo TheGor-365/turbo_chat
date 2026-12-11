@@ -30,13 +30,17 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       ]}
   end
 
-  def publish(**changes)
-    @store.publish!(**{actor: @owner, room: @room, expected_revision: 0,
+  def policy_attributes
+    {actor: @owner, room: @room, expected_revision: 0,
       mode: "suggest", confirmed: true, allowed_peer_ids: [@peer.id],
       max_spend_ticks: 1_000_000_000, max_turns: 2,
       max_duration_seconds: 300, goal_revision: 1, channel: "chat", script: dialogue_script,
       schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
-        windows: (1..7).map { |day| [day, 0, 1440] })}.merge(changes))
+        windows: (1..7).map { |day| [day, 0, 1440] })}
+  end
+
+  def publish(**changes)
+    @store.publish!(**policy_attributes.merge(changes))
   end
 
   def consent(**changes)
@@ -1891,6 +1895,86 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       assert_nil result[:revision]
       assert_equal [false, false, false], result.values_at(:activation_available, :paid_authorized, :send_authorized)
     end
+  end
+
+  test "product publication never promotes a legacy or offline revision or reuses its peer grant" do
+    summary = AiWorkspace::DialogueRoomAutomationSummary.new
+    args = {actor: @owner, room: @room}
+    observe = -> { summary.observe_product_readiness(**args) }
+    initial = observe.call
+    assert_equal :product_setup_required, initial[:blocker]
+    assert_nil initial[:revision]
+    legacy = AiDialoguePolicyRevision.create!(room: @room, user: @owner, revision: 1, mode: "off")
+    assert_equal "unclassified", legacy.publication_origin
+    assert_equal initial, observe.call
+    publish(expected_revision: 1, mode: "autonomous")
+    old_row = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 2)
+    assert_equal "offline", old_row.publication_origin
+    old_grant = consent(expected_revision: 2)
+    assert_equal initial, observe.call
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      @store.publish_product_setup!(**policy_attributes.merge(confirmed: false))
+    end
+    assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) do
+      @store.publish_product_setup!(**policy_attributes.merge(expected_revision: 2))
+    end
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueSimulation.count", "AiDialogueConsentEvent.count"] do
+      product = @store.publish_product_setup!(**policy_attributes.merge(mode: "auto_limited"))
+      assert_equal 3, product.revision
+      row = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 3)
+      assert_equal "product_setup", row.publication_origin
+      assert row.readonly?
+      assert_equal "unclassified", legacy.reload.publication_origin
+      assert_equal "offline", old_row.reload.publication_origin
+      assert_equal old_grant, old_row.ai_dialogue_consent_events.last.id
+      assert_empty row.ai_dialogue_consent_events
+      assert_equal :automation_consent_required, observe.call[:blocker]
+      assert_equal 3, observe.call[:revision]
+      assert_equal [false, false, false], observe.call.values_at(:activation_available, :paid_authorized, :send_authorized)
+      assert_raises(AiWorkspace::Errors::Unauthorized) { publish(expected_revision: 3, mode: "off") }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { consent(expected_revision: 3) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) { @store.read(**args) }
+      denied = @store.check_current(**args, source_message_id: 1, expected_revision: 3)
+      assert_equal :product_runtime_unavailable, denied.reason
+      assert_nil denied.policy_revision
+      assert_nil summary.read(**args)[:configured_mode]
+      assert_equal initial, summary.observe_product_readiness(**args.merge(actor: @peer))
+    end
+    assert_equal 3, AiDialoguePolicyRevision.where(room: @room, user: @owner).count
+  end
+
+  test "product peer decision is exact and separate from offline execution and future activation" do
+    summary = AiWorkspace::DialogueRoomAutomationSummary.new
+    args = {actor: @owner, room: @room}
+    @store.publish_product_setup!(**policy_attributes.merge(max_spend_ticks: 3_000_000_000))
+    peer_args = {actor: @peer, room: @room, owner_id: @owner.id, expected_revision: 1,
+      expected_event_id: nil, granted: true, confirmed: true}
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      @store.record_product_peer_consent!(**peer_args.merge(actor: @owner))
+    end
+    assert_raises(AiWorkspace::Errors::Unauthorized) { consent }
+    grant = @store.record_product_peer_consent!(**peer_args)
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueSimulation.count", "AiDialogueConsentEvent.count", "AiDialoguePolicyRevision.count"] do
+      result = summary.observe_product_readiness(**args)
+      assert_equal :checks_observed, result[:status]
+      assert_equal :runtime_unavailable, result[:blocker]
+      assert_equal [false, false, false], result.values_at(:activation_available, :paid_authorized, :send_authorized)
+      with_offline_scope(grant: grant) do
+        assert_nil AiWorkspace::DialogueOfflineScope.current_policy(AiWorkspace::DialogueOfflineScope.current, @owner, @room)
+        assert_nil summary.read(**args)[:configured_mode]
+      end
+    end
+    @store.record_product_peer_consent!(**peer_args.merge(expected_event_id: grant, granted: false))
+    assert_equal :automation_consent_required, summary.observe_product_readiness(**args)[:blocker]
+    @store.publish_product_setup!(**policy_attributes.merge(expected_revision: 1, mode: "off"))
+    assert_equal :off, summary.observe_product_readiness(**args)[:status]
+    assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { @store.record_product_peer_consent!(**peer_args) }
+    @room.participants.find_by!(user: @owner).destroy!
+    denied = summary.observe_product_readiness(**args)
+    assert_equal :permission_required, denied[:blocker]
+    assert_nil denied[:revision]
   end
 
   test "room automation presentation is unavailable by default and only shows exact synthetic owner configuration" do

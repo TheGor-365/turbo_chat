@@ -10,6 +10,11 @@ class AiDialoguePolicyRevision < ApplicationRecord
   validates :revision, numericality: { only_integer: true, greater_than: 0 },
     uniqueness: { scope: [:room_id, :user_id] }
   validates :mode, inclusion: { in: AiWorkspace::DialoguePolicy::MODES }
+  validates :publication_origin, inclusion: { in: %w[unclassified offline product_setup] }
+
+  def product_setup?
+    publication_origin == "product_setup"
+  end
 
   def readonly?
     persisted? || super

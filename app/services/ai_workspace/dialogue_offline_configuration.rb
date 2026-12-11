@@ -429,6 +429,8 @@ module AiWorkspace
               ENV[ENV_KEY] == raw
             raise Errors::Unauthorized
           end
+          latest = AiDialoguePolicyRevision.where(room: current, user_id: owner.user_id).order(revision: :desc).first
+          raise Errors::Unauthorized if latest&.product_setup?
           yield current, (role == :owner ? peer : owner)
         end
       end

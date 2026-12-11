@@ -20,7 +20,7 @@ module AiWorkspace
     def self.current_policy(scope, actor, room)
       return unless scope == current && scope.actor_id == actor.id && scope.room_id == room.id
       policy = AiDialoguePolicyRevision.where(room: room, user: actor).order(revision: :desc).first
-      return unless policy && policy.revision == scope.revision && policy.mode != "off"
+      return unless policy && !policy.product_setup? && policy.revision == scope.revision && policy.mode != "off"
       consent = policy.ai_dialogue_consent_events.order(id: :desc).first
       policy if consent&.granted? && consent.id == scope.consent_event_id
     end
