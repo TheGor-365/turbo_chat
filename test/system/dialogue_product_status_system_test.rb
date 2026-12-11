@@ -181,6 +181,152 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_no_selector "#{root} dl dt", visible: :all
   end
 
+  # Measure real product state, not artificially unhidden controls. Reuse the
+  # existing responsive matrix and theme measurement approach, and don't
+  # publish/agree/stop through the UI during this geometry-only scenario.
+  def assert_product_rail_geometry(description)
+    geometry = page.evaluate_script(<<~JS)
+      (() => {
+        const root = document.querySelector("#sd-dialogue-product-status")
+        const sheet = root.closest("dialog")
+        const visible = el => el.getClientRects().length > 0 &&
+          !el.closest("[hidden],[inert]") && getComputedStyle(el).visibility !== "hidden"
+        const rect = el => el.getBoundingClientRect()
+        const rails = [...root.querySelectorAll(".sd-dialogue-peer-review__actions")].filter(visible)
+          .map(rail => {
+            const style = getComputedStyle(rail)
+            const buttons = [...rail.querySelectorAll("button")].filter(visible)
+            return {count: buttons.length, wrap: style.flexWrap, direction: style.flexDirection,
+              local: ["auto","scroll"].includes(style.overflowX),
+              rows: new Set(buttons.map(b => Math.round(rect(b).top))).size,
+              targets: buttons.every(b => rect(b).width >= 43.5 && rect(b).height >= 43.5),
+              icons: buttons.every(b => {
+                const icon = b.querySelector(".sd-icon")
+                const caption = b.querySelector("span")
+                return icon && caption && rect(icon).height > parseFloat(getComputedStyle(caption).fontSize)
+              }),
+              names: buttons.every(b => (b.getAttribute("aria-label") || "").trim().length > 0),
+              contained: rect(rail).width <= root.clientWidth + 1}
+          })
+        return {viewport: innerWidth, document: document.documentElement.scrollWidth,
+          root: root.clientWidth, rootScroll: root.scrollWidth,
+          sheet: sheet.clientWidth, rails,
+          hiddenActive: [...root.querySelectorAll("button:not([disabled]),input:not([disabled]),select:not([disabled])")]
+            .filter(el => el.closest("[hidden],[inert]")).filter(el => {
+              const previous = document.activeElement
+              el.focus({preventScroll:true})
+              const entered = document.activeElement === el
+              if (entered) previous?.focus({preventScroll:true})
+              return entered
+            }).length}
+      })()
+    JS
+    assert_operator geometry.fetch("document"), :<=, geometry.fetch("viewport") + 1, "#{description}: #{geometry.inspect}"
+    assert_operator geometry.fetch("rootScroll"), :<=, geometry.fetch("root") + 1, "#{description}: #{geometry.inspect}"
+    assert_operator geometry.fetch("root"), :<=, geometry.fetch("sheet") + 1, "#{description}: #{geometry.inspect}"
+    assert_equal 0, geometry.fetch("hiddenActive"), description
+    assert geometry.fetch("rails").any?, description
+    geometry.fetch("rails").each do |rail|
+      assert_operator rail.fetch("count"), :>, 0, "#{description}: #{rail.inspect}"
+      assert_equal "nowrap", rail.fetch("wrap"), "#{description}: #{rail.inspect}"
+      assert_equal "row", rail.fetch("direction"), "#{description}: #{rail.inspect}"
+      assert_equal 1, rail.fetch("rows"), "#{description}: #{rail.inspect}"
+      %w[local targets icons names contained].each do |key|
+        assert rail.fetch(key), "#{description}: #{key} #{rail.inspect}"
+      end
+    end
+  end
+
+  test "product setup and peer rails stay contained across viewport themes and locales without mutations" do
+    goal = "Collect the redacted staging POST /orders reproduction, verify HTTP 422 for zero quantity, and clarify the validation rule. Do not promise a production fix, price or deadline."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 0, 1440]]),
+      goal_source: "room_instructions", use_instruction: true}
+    [@owner, @peer].each do |actor|
+      reviewed = store.review_product_preset!(actor: actor, room: @room, **selection)
+      store.apply_product_preset!(actor: actor, room: @room, confirmed: true,
+        review_token: reviewed.fetch(:review_token), **selection)
+    end
+    before = [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+      AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    drafts = {
+      "en" => "The staging request returns HTTP 422 for zero quantity. Please confirm the validation rule before any quote.",
+      "ru" => "Запрос на стенде возвращает HTTP 422 при нулевом количестве. Уточните правило валидации до согласования цены.",
+      "es" => "La solicitud de pruebas devuelve HTTP 422 con cantidad cero. Confirma la regla de validación antes de presupuestar.",
+      "hy" => "Փորձարկման հարցումը զրոյական քանակի դեպքում վերադարձնում է HTTP 422։ Խնդրում եմ հաստատել ստուգման կանոնը մինչև գնի համաձայնեցումը։"
+    }
+    ns = "ui.dialogue_automation.product"
+    root = "#sd-dialogue-product-status"
+    %w[en ru es hy].each do |locale|
+      page.current_window.resize_to(1440, 900)
+      visit room_path(@room, ui_locale: locale)
+      fill_in "chat-text", with: drafts.fetch(locale)
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      find("#sd-room-dialogue-automation > summary").send_keys(:space)
+      assert_selector "#{root} [data-automation-mode='suggest']"
+      assert_selector "#{root} button[data-dialogue-product-status-target='agree']:not([disabled])"
+      %w[configure stop agree].each do |action|
+        button = find("#{root} button[data-dialogue-product-status-target='#{action}']:not([disabled])")
+        assert_equal I18n.t("#{ns}.#{action}", locale: locale), button["aria-label"]
+      end
+      assert_selector "#{root} [data-dialogue-product-status-target='editor'][hidden][inert]", visible: :all
+      widths = locale == "en" ? [320, 360, 390, 400, 430, 600, 768, 1024, 1440, 1920] : [320, 1440]
+      widths.each do |width|
+        page.current_window.resize_to(width, 900)
+        assert_product_rail_geometry("#{locale} #{width}px saved/peer terms")
+      end
+      within(root) { product_action("configure", I18n.t("#{ns}.configure", locale: locale)) }
+      assert_selector "#{root} [data-dialogue-product-status-target='peerPanel'][hidden][inert]", visible: :all
+      assert_selector "#{root} [data-dialogue-product-status-target='editor']:not([hidden])"
+      %w[review cancelEdit].zip(%w[review close_editor]).each do |action, key|
+        button = find("#{root} button[data-dialogue-product-status-target='#{action}']:not([disabled])")
+        assert_equal I18n.t("#{ns}.#{key}", locale: locale), button["aria-label"]
+      end
+      assert_selector "#{root} [data-dialogue-product-status-target='apply'][hidden][disabled]", visible: :all
+      widths.each do |width|
+        page.current_window.resize_to(width, 900)
+        assert_product_rail_geometry("#{locale} #{width}px editor")
+      end
+      # Theme attribute measurement follows the established room disclosure
+      # test. This is computed style evidence, not a screenshot/contrast claim.
+      page.current_window.resize_to(390, 844)
+      original = page.evaluate_script("document.documentElement.getAttribute('data-theme')")
+      colors = []
+      begin
+        %w[dark light system].each do |theme|
+          page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+          assert_product_rail_geometry("#{locale} 390px #{theme}")
+          colors << page.evaluate_script("getComputedStyle(document.querySelector('#sd-dialogue-product-status [data-dialogue-product-status-target=budget]')).backgroundColor")
+        end
+        refute_equal colors[0], colors[1], "#{locale}: dark/light field surface"
+      ensure
+        page.execute_script("if (arguments[0] === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', arguments[0])", original)
+      end
+      picker = find("#sd-product-answer-language + .sd-ui-select [role='combobox']")
+      picker.send_keys(:space)
+      assert_selector "#sd-product-answer-language-options[role='listbox'] [role='option']", count: 5
+      picker.send_keys(:escape)
+      assert_selector "#sd-product-answer-language + .sd-ui-select [aria-expanded='false']"
+      assert_field "sd-product-answer-language", with: "en", visible: :all
+      within(root) { product_action("cancelEdit", I18n.t("#{ns}.close_editor", locale: locale)) }
+      find("#sd-room-dialogue-automation > summary").send_keys(:space)
+      assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+      assert_no_selector "#{root} [data-dialogue-product-status-target='peerFacts'] dt", visible: :all
+      find("#ai-room-settings .sd-ai-sheet-close").click
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: drafts.fetch(locale)
+      assert_equal before, [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+        AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."
