@@ -64,6 +64,16 @@ Rails.application.routes.draw do
   # H3g explicit room-by-room member consent; contextual provider calls are
   # independently disabled until XAI_CONTEXT_REPLIES_ENABLED=1 in development.
   # Per-member goal does not imply consent or authorize AI spending.
+  # Product setup preview only: normal authenticated account boundary, never
+  # the synthetic scope. Controller denies production until release approval.
+  get "rooms/:room_id/ai/dialogue-setup", to: "room_ai_dialogue_setups#show",
+    as: :room_ai_dialogue_setup, defaults: {format: :json}
+  post "rooms/:room_id/ai/dialogue-setup/review", to: "room_ai_dialogue_setups#review",
+    as: :review_room_ai_dialogue_setup, defaults: {format: :json}
+  patch "rooms/:room_id/ai/dialogue-setup", to: "room_ai_dialogue_setups#update", defaults: {format: :json}
+  get "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#peer",
+    as: :peer_room_ai_dialogue_setup, defaults: {format: :json}
+  patch "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#decide", defaults: {format: :json}
   # Synthetic setup cannot be routed in development or production.
   if Rails.env.test?
     get "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#show",

@@ -92,7 +92,7 @@ module AiWorkspace
     # Suggest only; no claim that a goal is met from an unverified fact.
     # The caller reviews explicit limits and the complete eligible knowledge
     # set. Tokens are short-lived opaque proofs, not spend or Send grants.
-    PRODUCT_PRESET = "clarify_and_handoff_v1".freeze
+    PRODUCT_PRESET = DialogueConfiguration::PRODUCT_PRESET
     PRODUCT_REVIEW_TTL = 10.minutes
     PRODUCT_QUESTIONS = {
       "en" => "What outcome do you need, and which constraints must be respected before any commitment?",
@@ -178,7 +178,30 @@ module AiWorkspace
           product_snapshot(:configured, row.revision, **product_terms(row, config),
             goal_revision: row.goal_revision, instruction_selected: !config.instruction_revision.nil?,
             knowledge_count: config.knowledge_receipt ? config.knowledge_receipt.fetch("ids").size : 0,
-            peer_decision: product_peer_decision(row, latest_consent(row)))
+            peer_decision: product_peer_decision(row, latest_consent(row)),
+            **(config.product_preset ? {preset: config.product_preset, locale: config.product_locale} : {}))
+        end
+      end
+    end
+
+    # The product endpoint derives the owner from the locked DM membership.
+    # Review/decision races are rejected by the canonical exact event check.
+    def decide_product_peer!(actor:, room:, expected_revision:, expected_event_id:, granted:, confirmed:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          members = current.participants.order(:id).lock.to_a
+          owner = members.find { |member| member.user_id != actor.id }
+          raise Errors::Unauthorized unless members.size == 2 && owner &&
+            members.any? { |member| member.user_id == actor.id }
+          review = review_product_peer(actor: actor, room: current)
+          raise Conflict unless review[:revision] == expected_revision && review[:expected_event_id] == expected_event_id
+          available = granted == true ? review[:grant_available] : review[:withdraw_available]
+          raise Errors::ConsentRequired unless available
+          record_product_peer_consent!(actor: actor, room: current, owner_id: owner.user_id,
+            expected_revision: expected_revision, expected_event_id: expected_event_id,
+            granted: granted, confirmed: confirmed)
+          review_product_peer(actor: actor, room: current)
         end
       end
     end
@@ -241,7 +264,8 @@ module AiWorkspace
     private def publish_revision!(publication_origin:, actor:, room:, expected_revision:, mode:, confirmed:,
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
         max_duration_seconds: nil, goal_revision: nil, schedule: nil,
-        channel: nil, instruction_revision: nil, knowledge_receipt: nil, script: nil)
+        channel: nil, instruction_revision: nil, knowledge_receipt: nil, script: nil,
+        product_preset: nil, product_locale: nil)
       raise Errors::InvalidSelection unless confirmed == true &&
         expected_revision.instance_of?(Integer) && expected_revision >= 0
 
@@ -250,6 +274,10 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           current = latest(current_room, actor.id)
           product = publication_origin == "product_setup"
+          if product_preset || product_locale
+            raise Errors::InvalidSelection unless product && mode == "suggest" &&
+              product_preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(product_locale)
+          end
           raise Errors::Unauthorized if !product && current&.product_setup?
           visible_revision = product && !current&.product_setup? ? 0 : (current&.revision || 0)
           raise Conflict unless visible_revision == expected_revision
@@ -266,7 +294,8 @@ module AiWorkspace
             RoomContextAccess.new.authorize!(room: current_room, actor: actor)
             raise Errors::InvalidSelection unless goal_current?(current_room, actor.id, goal_revision)
             configuration = build_configuration!(current_room, actor, schedule: schedule,
-              channel: channel, instruction_revision: instruction_revision, knowledge_receipt: knowledge_receipt, script: script)
+              channel: channel, instruction_revision: instruction_revision, knowledge_receipt: knowledge_receipt, script: script,
+              product_preset: product_preset, product_locale: product_locale)
             attributes[:configuration] = configuration.to_storage
             attributes.merge!(actor_membership_id: membership.fetch(actor.id),
               peer_membership_id: membership.fetch(config.allowed_peer_ids.first),
@@ -429,16 +458,12 @@ module AiWorkspace
       instruction = RoomInstructionGoal.load!(room: room, actor: actor) if use_instruction
       knowledge = KnowledgeAssets.new.discover_product_setup!(room: room, actor: actor)
       question = PRODUCT_QUESTIONS.fetch(locale)
-      script = DialogueScript.new({"version" => 1, "entry" => "clarify", "facts" => ["request_clarified"],
-        "steps" => [
-          {"id" => "clarify", "kind" => "ask", "fact" => "request_clarified", "question" => question, "next" => "handoff"},
-          {"id" => "handoff", "kind" => "handoff", "reason" => "human_takeover"}
-        ]})
+      script = product_preset_script(locale)
       attributes = {expected_revision: expected_revision, mode: "suggest", allowed_peer_ids: [peer.user_id],
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         goal_revision: goal.revision, schedule: schedule, channel: DialogueConfiguration::CHANNEL,
         instruction_revision: instruction&.revision, knowledge_receipt: knowledge.fetch(:receipt),
-        script: script.definition}
+        script: script.definition, product_preset: PRODUCT_PRESET, product_locale: locale}
       terms = {preset: PRODUCT_PRESET, locale: locale, configured_mode: "suggest",
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         schedule: {timezone: schedule.timezone, windows: schedule.windows}.freeze,
@@ -453,6 +478,15 @@ module AiWorkspace
           instruction && [instruction.revision, instruction.sha256], knowledge.fetch(:receipt),
           max_spend_ticks, max_turns, max_duration_seconds, schedule.timezone, schedule.windows, script.sha256]))
       {attributes: attributes, terms: terms, fingerprint: fingerprint}.freeze
+    end
+
+    def product_preset_script(locale)
+      question = PRODUCT_QUESTIONS.fetch(locale)
+      DialogueScript.new({"version" => 1, "entry" => "clarify", "facts" => ["request_clarified"],
+        "steps" => [
+          {"id" => "clarify", "kind" => "ask", "fact" => "request_clarified", "question" => question, "next" => "handoff"},
+          {"id" => "handoff", "kind" => "handoff", "reason" => "human_takeover"}
+        ]})
     end
 
     def configuration_readiness(status, reason, config)
@@ -528,7 +562,8 @@ module AiWorkspace
       false
     end
 
-    def build_configuration!(room, actor, schedule:, channel:, instruction_revision:, knowledge_receipt:, script:)
+    def build_configuration!(room, actor, schedule:, channel:, instruction_revision:, knowledge_receipt:, script:,
+        product_preset: nil, product_locale: nil)
       # Do not silently adopt a newer instruction or an unreviewed Knowledge
       # revision. Existing canonical validators enforce text and source ACL.
       instruction = nil
@@ -539,12 +574,17 @@ module AiWorkspace
       script = DialogueScript.new(script)
       configuration = DialogueConfiguration.new(schedule: schedule, channel: channel,
         instruction_revision: instruction_revision, instruction_sha256: instruction&.sha256,
-        knowledge_receipt: knowledge_receipt, script: script)
+        knowledge_receipt: knowledge_receipt, script: script,
+        product_preset: product_preset, product_locale: product_locale)
       raise Errors::InvalidSelection unless configuration_current?(configuration, actor, room)
       configuration
     end
 
     def configuration_current?(configuration, actor, room)
+      if configuration.product_preset
+        return false unless configuration.product_preset == PRODUCT_PRESET &&
+          configuration.script&.sha256 == product_preset_script(configuration.product_locale).sha256
+      end
       if configuration.instruction_revision
         instruction = RoomInstructionGoal.load!(room: room, actor: actor,
           expected_revision: configuration.instruction_revision)

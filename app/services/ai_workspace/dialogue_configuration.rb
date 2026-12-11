@@ -9,12 +9,16 @@ module AiWorkspace
       human_takeover permission_changed limit_exhausted].freeze
     KEYS = %w[channel timezone windows instruction_revision instruction_sha256 knowledge_receipt escalations].sort.freeze
     SCRIPT_KEYS = (KEYS + %w[script script_sha256]).sort.freeze
+    PRODUCT_KEYS = (SCRIPT_KEYS + %w[product_preset product_locale]).sort.freeze
+    PRODUCT_PRESET = "clarify_and_handoff_v1".freeze
+    PRODUCT_LOCALES = %w[en ru es hy].freeze
     SHA = /\A[0-9a-f]{64}\z/
 
-    attr_reader :schedule, :instruction_revision, :instruction_sha256, :knowledge_receipt, :script
+    attr_reader :schedule, :instruction_revision, :instruction_sha256, :knowledge_receipt, :script,
+      :product_preset, :product_locale
 
     def initialize(schedule:, channel:, instruction_revision: nil, instruction_sha256: nil,
-        knowledge_receipt: nil, script: nil)
+        knowledge_receipt: nil, script: nil, product_preset: nil, product_locale: nil)
       unless schedule.instance_of?(DialogueSchedule) && channel == CHANNEL &&
           (script.nil? || script.instance_of?(DialogueScript)) &&
           ((instruction_revision.nil? && instruction_sha256.nil?) ||
@@ -22,6 +26,12 @@ module AiWorkspace
             instruction_sha256.is_a?(String) && SHA.match?(instruction_sha256)))
         raise Errors::InvalidSelection, "Invalid dialogue configuration."
       end
+      unless (product_preset.nil? && product_locale.nil?) ||
+          (product_preset == PRODUCT_PRESET && PRODUCT_LOCALES.include?(product_locale) && script)
+        raise Errors::InvalidSelection, "Invalid product preset metadata."
+      end
+      @product_preset = product_preset&.dup&.freeze
+      @product_locale = product_locale&.dup&.freeze
       @schedule = schedule
       @script = script
       @instruction_revision = instruction_revision
@@ -44,11 +54,11 @@ module AiWorkspace
 
     def self.from_storage(data)
       unless data.instance_of?(Hash) && data.keys.all? { |key| key.is_a?(String) } &&
-          [KEYS, SCRIPT_KEYS].include?(data.keys.sort) && data["escalations"] == REQUIRED_ESCALATIONS
+          [KEYS, SCRIPT_KEYS, PRODUCT_KEYS].include?(data.keys.sort) && data["escalations"] == REQUIRED_ESCALATIONS
         raise Errors::InvalidSelection, "Invalid stored dialogue configuration."
       end
       script = nil
-      if data.keys.sort == SCRIPT_KEYS
+      if [SCRIPT_KEYS, PRODUCT_KEYS].include?(data.keys.sort)
         script = DialogueScript.new(data.fetch("script"))
         unless data["script_sha256"] == script.sha256
           raise Errors::InvalidSelection, "Stored dialogue script changed."
@@ -56,7 +66,8 @@ module AiWorkspace
       end
       new(schedule: DialogueSchedule.new(timezone: data["timezone"], windows: data["windows"]),
         channel: data["channel"], instruction_revision: data["instruction_revision"],
-        instruction_sha256: data["instruction_sha256"], knowledge_receipt: data["knowledge_receipt"], script: script)
+        instruction_sha256: data["instruction_sha256"], knowledge_receipt: data["knowledge_receipt"], script: script,
+        product_preset: data["product_preset"], product_locale: data["product_locale"])
     end
 
     def to_storage
@@ -64,6 +75,7 @@ module AiWorkspace
         "instruction_revision" => instruction_revision, "instruction_sha256" => instruction_sha256,
         "knowledge_receipt" => knowledge_receipt, "escalations" => REQUIRED_ESCALATIONS}
       data.merge!("script" => script.definition, "script_sha256" => script.sha256) if script
+      data.merge!("product_preset" => product_preset, "product_locale" => product_locale) if product_preset
       data
     end
   end
