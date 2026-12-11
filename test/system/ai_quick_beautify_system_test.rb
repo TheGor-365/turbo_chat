@@ -736,11 +736,17 @@ class AiQuickBeautifySystemTest < ApplicationSystemTestCase
       assert_no_selector "#ai-room-settings [data-ai-draft-target='preset']", visible: :all
       open_personal_writing_from_room
       find("#ai-draft-panel [data-preset-id='professional_client_reply']").click
-      click_button "Close writing settings"
+      assert_selector "#ai-draft-panel[open] [data-preset-id='professional_client_reply'][aria-pressed='true']"
+      within("#ai-draft-panel[open]") do
+        click_button I18n.t("ui.chat_compose.close_draft", locale: :en)
+      end
+      assert_no_selector "#ai-draft-panel[open], #ai-room-settings[open]", visible: :all
+      assert_field "chat-text", with: "Please review the order."
       open_plan_from_composer
       assert_selector ".sd-ai-effective-plan__status", text: "Prepared locally", wait: 10
       assert_selector ".sd-ai-plan-card--violet .sd-ai-plan-pair__value", text: "Professional Client Reply"
       assert_equal 0, page.evaluate_script("window.__grokCalls")
+      assert_equal 0, AiUsageReservation.count
       assert_equal 0, room.messages.count
     end
   end
