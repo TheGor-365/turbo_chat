@@ -16,18 +16,41 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
   # Exercise the real logout and login without Capybara reset!/cookie/storage
   # clearing: the application itself must invalidate and purge the old draft.
   def switch_account_without_browser_reset(user)
-    page.execute_script("document.querySelector('form.sd-nav__logout').requestSubmit()")
-    # Wait for the actual anonymous document, not merely the absence of
-    # an authenticated selector during a Turbo navigation or error page.
+    # Isolate authentication from concurrent room sync/read requests.
+    # The room draft must survive navigation to authenticated Home first.
+    keys_before = composer_draft_keys.sort
+    visit root_path(ui_locale: :en)
+    assert_selector "body[data-composer-draft-actor]:not([data-composer-draft-actor=''])"
+    assert_equal keys_before, composer_draft_keys.sort
+    find(".sd-nav__logout-button").click
+    assert_current_path root_path, ignore_query: true, wait: 15
     assert_selector "body[data-composer-draft-actor=''] .sd-nav__auth-link", visible: :all, wait: 15
     assert_no_selector "form.sd-nav__logout", visible: :all
-    visit new_user_session_path(ui_locale: :en)
-    assert_field "user_email", wait: 10
+    assert_no_selector "html[data-turbo-preview]", visible: :all
+    # Use the rendered sign-in link rather than a second competing driver
+    # navigation; preserve the same browser storage and cookies.
+    find("a.sd-nav__auth-link[href='#{new_user_session_path}']").click
+    assert_current_path new_user_session_path, ignore_query: true, wait: 15
+    assert_selector ".sd-auth-form #user_email", wait: 10
     assert_equal 0, composer_draft_keys.length
     fill_in "user_email", with: user.email
     fill_in "user_password", with: "test-password-123"
     click_button "Log in"
     assert_current_path root_path, ignore_query: true, wait: 10
+    assert_selector "body[data-composer-draft-actor='#{user.id}']"
+  rescue Capybara::ExpectationNotMet, Minitest::Assertion => error
+    # No session cookies, draft text, passwords or full HTML in diagnostics.
+    state = page.evaluate_script(<<~JS)
+      ({
+        path: location.pathname,
+        actorPresent: Boolean(document.body?.dataset.composerDraftActor),
+        preview: document.documentElement.hasAttribute("data-turbo-preview"),
+        loginForm: Boolean(document.querySelector(".sd-auth-form #user_email")),
+        errorDialog: Boolean(document.querySelector(".sd-ui-error-dialog[open]")),
+        readyState: document.readyState
+      })
+    JS
+    flunk "#{error.message}; authentication boundary: #{state.inspect}"
   end
 
   def composer_draft_keys
@@ -77,6 +100,49 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       switch_account_without_browser_reset(jack)
       visit room_path(room)
       assert_field "chat-text", with: ""
+    end
+  end
+
+  test "recovered human draft does not emit input or a typing action" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, verify the staging HTTP 422 at zero quantity separately from quantity=2. Production, delivery and price remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room)
+      assert_selector '#single_room[data-typing-indicator-connected="true"]', wait: 15
+      fill_in "chat-text", with: original
+      # Capture input from the earliest script of the next document, not after
+      # Stimulus connect has already restored the text.
+      cdp = page.driver.browser.execute_cdp("Page.addScriptToEvaluateOnNewDocument", source: <<~JS)
+        window.__composerRecoveryInputs = 0
+        document.addEventListener("input", event => {
+          if (event.target.id === "chat-text") window.__composerRecoveryInputs++
+        }, true)
+      JS
+      begin
+        visit room_path(room)
+        assert_field "chat-text", with: original
+        assert_selector '#single_room[data-typing-indicator-connected="true"]', wait: 15
+        state = page.evaluate_script(<<~JS)
+          (() => {
+            const controller = window.Stimulus.getControllerForElementAndIdentifier(
+              document.querySelector("#single_room"), "typing-indicator")
+            return { inputs: window.__composerRecoveryInputs, active: controller.active,
+              lastSent: controller.lastSent, ready: controller.ready }
+          })()
+        JS
+        assert_equal({ "inputs" => 0, "active" => false, "lastSent" => 0, "ready" => true }, state)
+        # Positive control: a real subsequent edit still invokes normal typing.
+        fill_in "chat-text", with: original + " Record the evidence before estimating."
+        assert_operator page.evaluate_script("window.__composerRecoveryInputs"), :>, 0
+        assert_operator page.evaluate_script(<<~JS), :>, 0
+          window.Stimulus.getControllerForElementAndIdentifier(
+            document.querySelector("#single_room"), "typing-indicator").lastSent
+        JS
+      ensure
+        page.driver.browser.execute_cdp("Page.removeScriptToEvaluateOnNewDocument", identifier: cdp.fetch("identifier"))
+      end
     end
   end
 
