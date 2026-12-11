@@ -119,6 +119,7 @@ class Dia3ProcessDrill
       prove_atomic_claim!
       prove_owner_receipts!
       prove_product_intake!
+      prove_product_dependency_intake!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -576,10 +577,10 @@ class Dia3ProcessDrill
     resumed
   end
 
-  def prove_product_intake!
+  def seed_product_scope!(label)
     ENV.delete(SCOPE_KEY)
-    @owner = User.create!(email: "dia3-product-owner@example.test", password: "synthetic-password-123")
-    @peer = User.create!(email: "dia3-product-peer@example.test", password: "synthetic-password-123")
+    @owner = User.create!(email: "dia3-#{label}-owner@example.test", password: "synthetic-password-123")
+    @peer = User.create!(email: "dia3-#{label}-peer@example.test", password: "synthetic-password-123")
     @room = Room.create_private_room([@owner, @peer], "private_#{[@owner.id, @peer.id].sort.join('_')}")
     [@owner, @peer].each do |user|
       AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
@@ -596,9 +597,14 @@ class Dia3ProcessDrill
     review = store.review_product_preset!(**args, **selection)
     store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
     grant = product_grant!
+    check!(product_activation.status == :not_armed, "product setup armed itself")
+    grant
+  end
+
+  def prove_product_intake!
+    grant = seed_product_scope!("product")
     ledger = AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks)
     receipts = AiDialogueOwnerReceipt.count
-    check!(product_activation.status == :not_armed, "product setup armed itself")
 
     # Source wins the room lock before the first activation. The waiting
     # activation may not retroactively enroll the already-written source.
@@ -690,6 +696,74 @@ class Dia3ProcessDrill
     check!(states(first) == %w[eligible queue_planned] && states(fresh) == %w[eligible queue_planned],
       "historical product journal changed")
     puts "DIA3_PROCESS_DRILL PRODUCT_MANUAL_TAKEOVER_SOURCE_RACE PASS"
+  end
+
+  def prove_product_dependency_intake!
+    ledger = AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks)
+    receipts = AiDialogueOwnerReceipt.count
+
+    # Existing context consent writers do not take the room lock. Prove
+    # that the journal's shared consent-row locks and fresh observation
+    # handle both outcomes of the competing real transaction.
+    grant = seed_product_scope!("product-context")
+    activation = product_activate!(grant)
+    consent = AiRoomContextConsent.find_by!(room: @room, user: @peer)
+    fresh = product_dependency_source!(rollback: true) do
+      consent.reload.revoke!
+    end
+    check_product_source!(fresh, activation, grant)
+    check!(consent.reload.enabled? && product_activation.status == :armed, "context rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_CONTEXT_REVOKE_ROLLBACK_SOURCE_RACE PASS"
+    blocked = product_dependency_source! do
+      consent.reload.revoke!
+    end
+    check_product_blocked_source!(blocked)
+    check!(product_activation.status == :stale, "committed context revocation did not invalidate activation")
+    check!(states(fresh) == %w[eligible queue_planned], "context revocation rewrote prior journal")
+    puts "DIA3_PROCESS_DRILL PRODUCT_CONTEXT_REVOKE_COMMIT_SOURCE_RACE PASS"
+
+    # No personal setting row exists initially. The writer serializes
+    # through the User row, which the intake must lock even in this case.
+    grant = seed_product_scope!("product-personal")
+    activation = product_activate!(grant)
+    check!(!AiPersonalEnablement.exists?(user_id: @owner.id), "personal race must start without preference row")
+    fresh = product_dependency_source!(rollback: true) do
+      AiWorkspace::PersonalEnablement.write(actor: @owner, enabled: false, expected_revision: 0)
+    end
+    check_product_source!(fresh, activation, grant)
+    check!(!AiPersonalEnablement.exists?(user_id: @owner.id) && product_activation.status == :armed,
+      "personal rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_PERSONAL_DISABLE_ROLLBACK_SOURCE_RACE PASS"
+    blocked = product_dependency_source! do
+      AiWorkspace::PersonalEnablement.write(actor: @owner, enabled: false, expected_revision: 0)
+    end
+    check_product_blocked_source!(blocked)
+    check!(product_activation.status == :stale && !AiWorkspace::PersonalEnablement.read(actor: @owner).enabled,
+      "personal disable did not invalidate activation")
+    check!(states(fresh) == %w[eligible queue_planned], "personal disable rewrote prior journal")
+    puts "DIA3_PROCESS_DRILL PRODUCT_PERSONAL_DISABLE_COMMIT_SOURCE_RACE PASS"
+
+    check!(AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks) == ledger &&
+      AiDialogueOwnerReceipt.count == receipts, "product dependency races changed ledger or receipt")
+  end
+
+  # Deliberately no Room.lock in parent: exercise the actual dependency
+  # writer lock, not the already-proved product room barrier.
+  def product_dependency_source!(rollback: false)
+    child = nil
+    ActiveRecord::Base.transaction(requires_new: true) do
+      yield
+      child = product_child("product_source_one")
+      ready = receive(child)
+      check!(ready.fetch("phase") == "contender_ready", "dependency source contender not ready")
+      command(child, "run")
+      wait_for_product_lock!(ready.fetch("backend_pid"))
+      raise ActiveRecord::Rollback if rollback
+    end
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_source_done", "dependency source contender failed")
+    finish(child)
+    frame.fetch("message_id")
   end
 
   def product_grant!(previous: nil, granted: true)
