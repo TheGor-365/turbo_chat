@@ -39,6 +39,23 @@ module AiWorkspace
       end
     end
 
+    # Read-only capacity observation using the same global accounting lock
+    # and quota predicate as reserve!. Not a reservation, credential or
+    # promise that the next claim succeeds. No tenant/global totals exposed.
+    def observe_capacity(actor:, room:)
+      return :usage_unavailable unless actor.is_a?(User) && actor.persisted? &&
+        room.is_a?(Room) && room.persisted?
+
+      with_reservation_scope(actor, room) do |current|
+        locked_transaction do
+          LegacyBudgetCutover.assert_clear!(path: @legacy_path) if Rails.env.development? || Rails.env.test?
+          quota_exhausted?(actor, current, @clock.call.utc) ? :shared_budget_unavailable : nil
+        end
+      end
+    rescue Errors::BudgetExceeded, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      :usage_unavailable
+    end
+
     # Synthetic DIA3c.2 accounting rehearsal only. A ledger row is the
     # durable claim, with a unique historical simulation identity. This
     # never returns a provider reservation handle or authorizes dispatch.
@@ -99,21 +116,7 @@ module AiWorkspace
             .where("created_at > ?", at - 60.seconds).exists?
         end
 
-        scopes = AiUsageReservation
-        monthly = scopes.where(month_utc: month)
-        daily_user = scopes.where(user_id: actor.id, day_utc: today)
-        monthly_user = monthly.where(user_id: actor.id)
-        monthly_room = monthly.where(room_id: room.id)
-        outstanding = scopes.where(state: %w[reserved uncertain])
-        amounts = [
-          [daily_user.sum(:allocated_ticks), USER_DAILY_TICKS],
-          [monthly_user.sum(:allocated_ticks), USER_MONTHLY_TICKS],
-          [monthly_room.sum(:allocated_ticks), ROOM_MONTHLY_TICKS],
-          [monthly.sum(:allocated_ticks), GLOBAL_MONTHLY_TICKS],
-          [outstanding.where(user_id: actor.id).sum(:allocated_ticks), USER_OUTSTANDING_TICKS],
-          [outstanding.sum(:allocated_ticks), GLOBAL_OUTSTANDING_TICKS]
-        ]
-        deny! if amounts.any? { |used, ceiling| used + REQUEST_TICKS > ceiling }
+        deny! if quota_exhausted?(actor, room, at)
 
         attributes = {user: actor, room: room, purpose: purpose,
           request_key_hash: key, state: "reserved", day_utc: today, month_utc: month,
@@ -180,6 +183,26 @@ module AiWorkspace
     # User NO KEY UPDATE also serializes the canonical PersonalEnablement
     # writer; compatible with FK key-share checks. Settlement never takes
     # these parent locks or changes the reservation's scope.
+    def quota_exhausted?(actor, room, at)
+      today = at.to_date
+      month = today.beginning_of_month
+      scopes = AiUsageReservation
+      monthly = scopes.where(month_utc: month)
+      daily_user = scopes.where(user_id: actor.id, day_utc: today)
+      monthly_user = monthly.where(user_id: actor.id)
+      monthly_room = monthly.where(room_id: room.id)
+      outstanding = scopes.where(state: %w[reserved uncertain])
+      amounts = [
+        [daily_user.sum(:allocated_ticks), USER_DAILY_TICKS],
+        [monthly_user.sum(:allocated_ticks), USER_MONTHLY_TICKS],
+        [monthly_room.sum(:allocated_ticks), ROOM_MONTHLY_TICKS],
+        [monthly.sum(:allocated_ticks), GLOBAL_MONTHLY_TICKS],
+        [outstanding.where(user_id: actor.id).sum(:allocated_ticks), USER_OUTSTANDING_TICKS],
+        [outstanding.sum(:allocated_ticks), GLOBAL_OUTSTANDING_TICKS]
+      ]
+      amounts.any? { |used, ceiling| used + REQUEST_TICKS > ceiling }
+    end
+
     def with_reservation_scope(actor, room)
       ActiveRecord::Base.uncached do
         ActiveRecord::Base.transaction(requires_new: true) do

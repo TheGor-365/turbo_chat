@@ -43,6 +43,31 @@ module AiWorkspace
       configuration_readiness(:blocked, :configuration_unavailable, nil)
     end
 
+    # Separate financial observation, so configuration readiness cannot be
+    # mistaken for capacity or an execution grant. Re-read under room lock.
+    def observe_financial_readiness(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          observation = observe_configuration(actor: actor, room: current)
+          next observation unless observation.status == :configuration_current
+
+          config = latest(current, actor.id).snapshot
+          reason = DialogueRuntimeLimits.new.observe_capacity(policy: config, actor: actor, room: current)
+          reason ||= PostgresUsageLedger.new.observe_capacity(actor: actor, room: current)
+          if reason
+            next configuration_readiness(:blocked, reason, config)
+          end
+
+          configuration_readiness(:capacity_observed, :event_and_runtime_checks_required, config)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      configuration_readiness(:blocked, :permission_required, nil)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      configuration_readiness(:blocked, :usage_unavailable, nil)
+    end
+
     def read(actor:, room:)
       ActiveRecord::Base.uncached do
         current_room = authorized_room!(actor, room)

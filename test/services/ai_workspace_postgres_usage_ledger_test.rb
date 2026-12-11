@@ -59,6 +59,32 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
     assert_equal 2, AiUsageReservation.count
   end
 
+  test "read-only capacity uses shared quotas and legacy cutover without exposing balances" do
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_nil @ledger.observe_capacity(actor: @alice, room: @room)
+      assert_equal :usage_unavailable, @ledger.observe_capacity(actor: nil, room: @room)
+    end
+    holds = 3.times.map { reserve }
+    assert_no_difference "AiUsageReservation.count" do
+      assert_equal :shared_budget_unavailable, @ledger.observe_capacity(actor: @alice, room: @room)
+      assert_raises(AiWorkspace::Errors::BudgetExceeded) { reserve }
+    end
+    @now += 86_400
+    assert_equal :shared_budget_unavailable, @ledger.observe_capacity(actor: @alice, room: @room)
+    @ledger.settle!(reservation: holds.first, cost_ticks: 0)
+    assert_nil @ledger.observe_capacity(actor: @alice, room: @room)
+    Dir.mktmpdir("capacity_cutover") do |dir|
+      path = File.join(dir, "legacy.json")
+      raw = '{"entries":{"old":{"state":"reserved"}}}'
+      File.write(path, raw)
+      blocked = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now }, legacy_path: path)
+      assert_no_difference "AiUsageReservation.count" do
+        assert_equal :usage_unavailable, blocked.observe_capacity(actor: @alice, room: @room)
+      end
+      assert_equal raw, File.read(path)
+    end
+  end
+
   test "atomic daily cap rejects fourth reservation and limits persist across instances" do
     3.times { reserve }
     alternate = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now })

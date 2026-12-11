@@ -263,6 +263,60 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "financial observation shares dialogue and global caps without an inbound event or reservation" do
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    observe = -> { @store.observe_financial_readiness(actor: @owner, room: @room) }
+    assert_equal :off, observe.call.status
+    publish(max_spend_ticks: AiWorkspace::PostgresUsageLedger::REQUEST_TICKS - 1)
+    assert_equal :automation_consent_required, observe.call.reason
+    consent
+    assert_equal :spend_limit_reached, observe.call.reason
+    publish(expected_revision: 1, max_spend_ticks: 3_000_000_000)
+    consent(expected_revision: 2)
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueSimulation.count", "AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count"] do
+      result = observe.call
+      assert_equal :capacity_observed, result.status
+      assert_equal :unavailable, result.runtime_status
+      refute result.paid_authorized?
+      refute result.send_authorized?
+    end
+    3.times do
+      ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid, purpose: "beautify")
+    end
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_equal :shared_budget_unavailable, observe.call.reason
+      assert_equal :configuration_current, @store.observe_configuration(actor: @owner, room: @room).status
+      assert_equal :permission_required, @store.observe_financial_readiness(actor: nil, room: @room).reason
+    end
+  end
+
+  test "financial observation preserves uncertain dialogue holds across new revisions and cooldown" do
+    travel_to Time.utc(2026, 12, 7, 9) do
+      publish(max_spend_ticks: 3_000_000_000, max_turns: 1)
+      consent
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      observe = -> { @store.observe_financial_readiness(actor: @owner, room: @room) }
+      entry = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+        purpose: "reply_unattended")
+      ledger.mark_uncertain!(reservation: entry)
+      assert_equal :outstanding_usage, observe.call.reason
+      travel 1.second
+      publish(expected_revision: 1, max_spend_ticks: 3_000_000_000, max_turns: 1)
+      consent(expected_revision: 2)
+      assert_equal :outstanding_usage, observe.call.reason
+      ledger.settle!(reservation: entry, cost_ticks: 0)
+      assert_equal :cooldown_active, observe.call.reason
+      travel 59.seconds
+      assert_equal :capacity_observed, observe.call.status
+      second = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+        purpose: "reply_unattended")
+      ledger.settle!(reservation: second, cost_ticks: 0)
+      assert_equal :turn_limit_reached, observe.call.reason
+      assert_equal :turn_limit_reached, check(inbound, revision: 2).reason
+    end
+  end
+
   test "remaining dialogue spend reserves full request allowance and includes settled actual cost" do
     publish(max_spend_ticks: AiWorkspace::PostgresUsageLedger::REQUEST_TICKS - 1)
     consent
