@@ -55,6 +55,70 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       expected_revision: revision)
   end
 
+  test "configuration observation needs no inbound event and never grants runtime authority" do
+    observe = -> { @store.observe_configuration(actor: @owner, room: @room) }
+    assert_equal [:off, :policy_off, 0, "off"], observe.call.to_a
+    publish(mode: "autonomous")
+    assert_equal [:blocked, :automation_consent_required, 1, "autonomous"], observe.call.to_a
+    grant = consent
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerReceipt.count",
+      "AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count"] do
+      result = observe.call
+      assert_equal [:configuration_current, :event_and_runtime_checks_required, 1, "autonomous"], result.to_a
+      assert_equal :unavailable, result.runtime_status
+      refute result.paid_authorized?
+      refute result.send_authorized?
+      assert result.frozen?
+      assert_equal result, observe.call
+      peer = @store.observe_configuration(actor: @peer, room: @room)
+      assert_equal [:off, :policy_off, 0, "off"], peer.to_a
+      denied = @store.observe_configuration(actor: nil, room: @room)
+      assert_equal [:blocked, :permission_required, nil, nil], denied.to_a
+    end
+    consent(granted: false, expected_event_id: grant)
+    assert_equal :automation_consent_required, observe.call.reason
+    publish(expected_revision: 1, mode: "suggest")
+    assert_equal [:blocked, :automation_consent_required, 2, "suggest"], observe.call.to_a
+    consent(expected_revision: 2)
+    assert_equal :configuration_current, observe.call.status
+    publish(expected_revision: 2, mode: "off")
+    assert_equal [:off, :policy_off, 3, "off"], observe.call.to_a
+  end
+
+  test "configuration observation uses the exact current schedule and shared dependency gate" do
+    travel_to Time.utc(2026, 12, 7, 8, 55) do
+      schedule = AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 540, 600]])
+      publish(schedule: schedule)
+      consent
+      observe = -> { @store.observe_configuration(actor: @owner, room: @room) }
+      assert_equal :outside_working_hours, observe.call.reason
+      travel 10.minutes
+      assert_equal :configuration_current, observe.call.status
+      message = inbound
+      assert_equal :dry_run_candidate, check(message).status
+      context = AiRoomContextConsent.find_by!(room: @room, user: @peer)
+      context.revoke!
+      assert_equal :policy_dependencies_changed, observe.call.reason
+      assert_equal observe.call.reason, check(message).reason
+      context.grant!
+      assert_equal :policy_dependencies_changed, observe.call.reason
+      assert_equal observe.call.reason, check(message).reason
+    end
+  end
+
+  test "configuration observation cannot reveal or revive another membership policy" do
+    publish
+    consent
+    @room.participants.find_by!(user: @peer).destroy!
+    assert_equal :policy_dependencies_changed, @store.observe_configuration(actor: @owner, room: @room).reason
+    denied = @store.observe_configuration(actor: @peer, room: @room)
+    assert_equal [:blocked, :permission_required, nil, nil], denied.to_a
+    @room.participants.create!(user: @peer)
+    assert_equal :policy_dependencies_changed, @store.observe_configuration(actor: @owner, room: @room).reason
+    assert_equal [:off, :policy_off, 0, "off"], @store.observe_configuration(actor: @peer, room: @room).to_a
+  end
+
   test "default off and configuration is durable auditable and never dispatches" do
     assert_equal "off", @store.read(actor: @owner, room: @room).mode
     assert_no_difference ["Message.count", "AiUsageReservation.count", "Notification.count"] do

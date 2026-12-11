@@ -10,6 +10,39 @@ module AiWorkspace
     class Conflict < StandardError; end
     class SourceExpired < Errors::InvalidSelection; end
 
+    # Configuration-only observation, before any inbound event exists.
+    # Deliberately not a readiness score, a source selection or a capability.
+    ConfigurationReadiness = Struct.new(:status, :reason, :revision, :mode, keyword_init: true) do
+      def runtime_status = :unavailable
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def observe_configuration(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current_room = authorized_room!(actor, room)
+          record = latest(current_room, actor.id)
+          config = record&.snapshot || DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)
+          if config.off?
+            next configuration_readiness(:off, :policy_off, config)
+          end
+          reason = policy_dependency_block(record, config, actor, current_room)
+          next configuration_readiness(:blocked, reason, config) if reason
+          now = Time.current
+          if config.enabled_at > now || !config.configuration.schedule.open_at?(now)
+            next configuration_readiness(:blocked, :outside_working_hours, config)
+          end
+
+          configuration_readiness(:configuration_current, :event_and_runtime_checks_required, config)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      configuration_readiness(:blocked, :permission_required, nil)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      configuration_readiness(:blocked, :configuration_unavailable, nil)
+    end
+
     def read(actor:, room:)
       ActiveRecord::Base.uncached do
         current_room = authorized_room!(actor, room)
@@ -123,17 +156,8 @@ module AiWorkspace
         return blocked(:stale_policy, revision) unless expected_revision.eql?(revision)
         config = record&.snapshot || DialoguePolicy.new(actor_id: actor.id, room_id: current_room.id)
         if record && !config.off?
-          return blocked(:policy_dependencies_changed, revision) unless current_dependencies?(record, actor, current_room)
-          return blocked(:configuration_required, revision) unless config.configuration
-          return blocked(:script_required, revision) unless config.configuration.script
-          event = latest_consent(record)
-          unless event&.granted? && event.user_id == record.peer_id &&
-              event.membership_id == record.peer_membership_id
-            return blocked(:automation_consent_required, revision)
-          end
-          unless configuration_current?(config.configuration, actor, current_room)
-            return blocked(:configuration_dependencies_changed, revision)
-          end
+          reason = policy_dependency_block(record, config, actor, current_room)
+          return blocked(reason, revision) if reason
         end
         candidate = DialogueEligibility.new.check(policy: config, actor: actor, room: current_room,
           source_message_id: source_message_id, expected_revision: expected_revision)
@@ -173,6 +197,29 @@ module AiWorkspace
     end
 
     private
+
+    def configuration_readiness(status, reason, config)
+      ConfigurationReadiness.new(status: status, reason: reason,
+        revision: config&.revision, mode: config&.mode).freeze
+    end
+
+    # One dependency gate shared by current configuration observation and
+    # event-specific execution preflight. Keep ordering and fail-closed
+    # semantics identical; source eligibility and ledger checks remain in
+    # check_current, never inferred from the observation.
+    def policy_dependency_block(record, config, actor, room)
+      return :policy_dependencies_changed unless current_dependencies?(record, actor, room)
+      return :configuration_required unless config.configuration
+      return :script_required unless config.configuration.script
+      event = latest_consent(record)
+      unless event&.granted? && event.user_id == record.peer_id &&
+          event.membership_id == record.peer_membership_id
+        return :automation_consent_required
+      end
+      return :configuration_dependencies_changed unless configuration_current?(config.configuration, actor, room)
+
+      nil
+    end
 
     def authorized_room!(actor, room)
       unless actor.is_a?(User) && actor.persisted? && User.exists?(actor.id) &&
