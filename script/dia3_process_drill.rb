@@ -120,6 +120,7 @@ class Dia3ProcessDrill
       prove_owner_receipts!
       prove_product_intake!
       prove_product_dependency_intake!
+      prove_product_remaining_dependencies!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -245,6 +246,17 @@ class Dia3ProcessDrill
         check!(input.gets&.strip == "run", "invalid product source command")
         source = source!("The redacted staging request reproduces HTTP 422; no estimate is approved.")
         report.call(phase: "product_source_done", message_id: source.id)
+      when "product_replay"
+        run = AiDialogueSimulation.find(Integer(input.gets.to_s.strip, 10))
+        begin
+          result = AiWorkspace::DialogueSimulationJournal.new.accept_product_inbound!(
+            actor: @owner, room: @room, source_message_id: run.source_message_id,
+            expected_revision: 1, expected_activation_event_id: run.activation_event_id,
+            expected_consent_event_id: run.consent_event_id, expected_source_version: run.source_version)
+          report.call(phase: "product_replay_done", status: result.status, simulation_id: result.simulation.id)
+        rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::Unauthorized, AiWorkspace::Errors::ConsentRequired
+          report.call(phase: "product_replay_done", status: "blocked")
+        end
       when "product_activate"
         grant = Integer(input.gets.to_s.strip, 10)
         event = product_activate!(grant)
@@ -587,6 +599,7 @@ class Dia3ProcessDrill
     end
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Collect redacted staging order validation evidence; no price, deadline or production fix is approved.")
+    yield if block_given?
     store = AiWorkspace::DialoguePolicyStore.new
     selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
       max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
@@ -745,6 +758,170 @@ class Dia3ProcessDrill
 
     check!(AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks) == ledger &&
       AiDialogueOwnerReceipt.count == receipts, "product dependency races changed ledger or receipt")
+  end
+
+  def prove_product_remaining_dependencies!
+    ledger = AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks)
+    receipts = AiDialogueOwnerReceipt.count
+
+    # Replace the exact owner membership with another row for the same
+    # account. No explicit parent room lock: exercise actual FK/row locks.
+    grant = seed_product_scope!("product-membership")
+    activation = product_activate!(grant)
+    old_member = @room.participants.find_by!(user: @owner).id
+    replace = -> do
+      @room.participants.find_by!(user: @owner).destroy!
+      Participant.create!(room: @room, user: @owner)
+    end
+    fresh = product_dependency_source!(rollback: true, &replace)
+    check_product_source!(fresh, activation, grant)
+    check!(@room.participants.find_by!(user: @owner).id == old_member && product_activation.status == :armed,
+      "membership rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_MEMBERSHIP_REPLACE_ROLLBACK_SOURCE_RACE PASS"
+    blocked = product_dependency_source!(&replace)
+    check_product_blocked_source!(blocked)
+    check!(@room.participants.find_by!(user: @owner).id != old_member && product_activation.status == :stale,
+      "replacement membership inherited old authority")
+    check!(states(fresh) == %w[eligible queue_planned], "membership replacement rewrote history")
+    puts "DIA3_PROCESS_DRILL PRODUCT_MEMBERSHIP_REPLACE_COMMIT_SOURCE_RACE PASS"
+
+    # A newly appended instruction is a phantom relative to the old
+    # revision row. Deliberately use the model writer without Room.lock:
+    # PostgreSQL's FK to Room must serialize its INSERT with intake.
+    grant = seed_product_scope!("product-instruction")
+    activation = product_activate!(grant)
+    append_instruction = -> do
+      RoomAiInstructionRevision.create!(room: @room, editor: @peer, revision_number: 2,
+        content: "Recheck the redacted staging request before suggesting a fix; no price or deployment is approved.")
+    end
+    fresh = product_dependency_source!(rollback: true, &append_instruction)
+    check_product_source!(fresh, activation, grant)
+    check!(@room.ai_instruction_revisions.maximum(:revision_number) == 1 && product_activation.status == :armed,
+      "instruction rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_INSTRUCTION_APPEND_ROLLBACK_SOURCE_RACE PASS"
+    blocked = product_dependency_source!(&append_instruction)
+    check_product_blocked_source!(blocked)
+    check!(@room.ai_instruction_revisions.maximum(:revision_number) == 2 && product_activation.status == :stale,
+      "new instruction inherited old authority")
+    check!(states(fresh) == %w[eligible queue_planned], "instruction append rewrote history")
+    puts "DIA3_PROCESS_DRILL PRODUCT_INSTRUCTION_APPEND_COMMIT_SOURCE_RACE PASS"
+
+    # Knowledge uses the real service writer, which already locks Room.
+    # Bind a reviewed exact asset before publication; new shares must not
+    # silently expand that receipt. Edit/revoke of selected evidence denies.
+    assets = AiWorkspace::KnowledgeAssets.new
+    selected = nil
+    grant = seed_product_scope!("product-knowledge") do
+      selected = assets.create!(room: @room, actor: @peer,
+        text: "Staging POST /orders with quantity zero returns HTTP 422. Production behavior is not verified.")
+      selected = assets.share!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.lock_version, confirmed: true)
+    end
+    activation = product_activate!(grant)
+    policy_row = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
+    receipt = policy_row.snapshot.configuration.knowledge_receipt
+    check!(receipt.fetch("ids") == [selected.id], "reviewed knowledge receipt not exact")
+    fresh = product_dependency_source! do
+      other = assets.create!(room: @room, actor: @peer,
+        text: "The staging reproduction does not establish an approved implementation estimate.")
+      assets.share!(room: @room, actor: @peer, id: other.id,
+        expected_revision: other.lock_version, confirmed: true)
+    end
+    check_product_source!(fresh, activation, grant)
+    check!(policy_row.reload.snapshot.configuration.knowledge_receipt == receipt &&
+      assets.revalidate!(room: @room, actor: @owner, receipt: receipt).rows.map(&:id) == [selected.id],
+      "new share expanded reviewed receipt")
+    puts "DIA3_PROCESS_DRILL PRODUCT_KNOWLEDGE_NEW_SHARE_NOT_INCLUDED_RACE PASS"
+
+    revoke = -> do
+      assets.revoke!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.reload.lock_version)
+    end
+    restored = product_dependency_source!(rollback: true, &revoke)
+    check_product_source!(restored, activation, grant)
+    check!(product_activation.status == :armed, "knowledge revoke rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_KNOWLEDGE_REVOKE_ROLLBACK_SOURCE_RACE PASS"
+    edit = -> do
+      assets.edit!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.reload.lock_version,
+        text: "Correction: only the redacted staging request is confirmed; further evidence is required.")
+    end
+    restored = product_dependency_source!(rollback: true, &edit)
+    check_product_source!(restored, activation, grant)
+    check!(product_activation.status == :armed, "knowledge edit rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_KNOWLEDGE_EDIT_ROLLBACK_SOURCE_RACE PASS"
+    blocked = product_dependency_source!(&edit)
+    check_product_blocked_source!(blocked)
+    check!(selected.reload.shared_membership_id.nil? && product_activation.status == :stale,
+      "edited selected knowledge retained old share authority")
+    check!(states(fresh) == %w[eligible queue_planned] && states(restored) == %w[eligible queue_planned],
+      "knowledge edit rewrote history")
+    puts "DIA3_PROCESS_DRILL PRODUCT_KNOWLEDGE_EDIT_COMMIT_SOURCE_RACE PASS"
+
+    grant = seed_product_scope!("product-knowledge-revoke") do
+      selected = assets.create!(room: @room, actor: @peer,
+        text: "The zero-quantity order reproduction is confirmed only in staging; no estimate is approved.")
+      selected = assets.share!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.lock_version, confirmed: true)
+    end
+    activation = product_activate!(grant)
+    blocked = product_dependency_source!(&revoke)
+    check_product_blocked_source!(blocked)
+    check!(selected.reload.shared_membership_id.nil? && product_activation.status == :stale,
+      "revoked selected knowledge retained authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_KNOWLEDGE_REVOKE_COMMIT_SOURCE_RACE PASS"
+
+    # Exercise existing journal acceptance directly with the immutable
+    # original version: a competing source edit/delete is not a new inbound.
+    grant = seed_product_scope!("product-source-version")
+    activation = product_activate!(grant)
+    edited = source!("The zero-quantity staging POST /orders returns HTTP 422; no price is approved.")
+    deleted = source!("Please review the redacted staging request; no production change is approved.")
+    [edited, deleted].each { |source| check_product_source!(source.id, activation, grant) }
+    edit_run = AiDialogueSimulation.find_by!(source_message_id: edited.id)
+    delete_run = AiDialogueSimulation.find_by!(source_message_id: deleted.id)
+    edit_source = -> do
+      Message.find(edited.id).update!(body: "Correction: the earlier reproduction was withdrawn; investigate before estimating.")
+    end
+    delete_source = -> { Message.find(deleted.id).destroy! }
+    replay_counts = [AiDialogueSimulation.count, AiDialogueSimulationEvent.count]
+    product_replay_after_writer!(edit_run, rollback: true, &edit_source)
+    check_product_source!(edited.id, activation, grant)
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_EDIT_ROLLBACK_REPLAY_RACE PASS"
+    product_replay_after_writer!(edit_run, &edit_source)
+    check!(Message.find(edited.id).updated_at.utc.iso8601(6) != edit_run.source_version,
+      "source edit did not change version")
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_EDIT_COMMIT_REPLAY_RACE PASS"
+    product_replay_after_writer!(delete_run, rollback: true, &delete_source)
+    check_product_source!(deleted.id, activation, grant)
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_DELETE_ROLLBACK_REPLAY_RACE PASS"
+    product_replay_after_writer!(delete_run, &delete_source)
+    check!(!Message.exists?(deleted.id) && !Notification.exists?(message_id: deleted.id), "source deletion not durable")
+    check!([AiDialogueSimulation.count, AiDialogueSimulationEvent.count] == replay_counts &&
+      states(edited.id) == %w[eligible queue_planned] && states(deleted.id) == %w[eligible queue_planned],
+      "source edit/delete replay modified historical journal")
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_DELETE_COMMIT_REPLAY_RACE PASS"
+
+    check!(AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks) == ledger &&
+      AiDialogueOwnerReceipt.count == receipts, "remaining product dependency proof changed ledger or receipt")
+  end
+
+  def product_replay_after_writer!(run, rollback: false)
+    child = nil
+    ActiveRecord::Base.transaction(requires_new: true) do
+      yield
+      child = product_child("product_replay")
+      ready = receive(child)
+      check!(ready.fetch("phase") == "contender_ready", "product replay not ready")
+      command(child, run.id)
+      wait_for_product_lock!(ready.fetch("backend_pid"))
+      raise ActiveRecord::Rollback if rollback
+    end
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_replay_done" &&
+      frame.fetch("status") == (rollback ? "duplicate" : "blocked") &&
+      (!rollback || frame.fetch("simulation_id") == run.id), "stale product replay or rollback identity mismatch")
+    finish(child)
   end
 
   # Deliberately no Room.lock in parent: exercise the actual dependency
@@ -938,7 +1115,7 @@ end
 drill = Dia3ProcessDrill.new(database)
 if ARGV.empty?
   drill.run
-elsif %w[product_source_hold product_source_one product_activate].include?(ARGV.first)
+elsif %w[product_source_hold product_source_one product_activate product_replay].include?(ARGV.first)
   abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.product_child_run(*ARGV)
 else
