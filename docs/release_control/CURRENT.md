@@ -3,7 +3,7 @@
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
-**ACTIVE DEVELOPMENT C2 / C2-READY-03b.2b.1 authorized knowledge discovery:** 03b.1 server/migration/schema CLOSED; realtime recurrence validation CLOSED on 2aa02dc/2147cce, historical cause UNKNOWN. Exact 30d0c3a Rails/Redis/Cable and all six upgrade drills PASS; locale/security/Compose PASS, full/focused Chrome and image not terminal at inspection. 03b.2a server test step PASS, integrated CI remains pending. Independent 03b.2b.1 candidate discovers all exact current explicitly shared eligible room knowledge without client IDs using canonical receipt, no private text in result, no truncation; over-capacity blocks, no write/grant/provider/Send. Two service regressions added, exact successor NOT_RUN. This is bounded discovery, not semantic relevance ranking or authorization to publish; exact receipt must be reviewed/revalidated before application. Next exact CI/A4 diagnosis if recurring, product preset + reviewed selection/publication contract, complete full UI00 before frontend. No UI/HTTP/runtime activation. See LIVE_STATUS.
+**ACTIVE DEVELOPMENT C2 / C2-READY-03b.2b.2a reviewed preset:** Exact 30d0c3a and 50228c2 CI 6/6 PASS; 03b.2a reload/peer review and 03b.2b.1 knowledge discovery validation CLOSED. A4 and realtime recurrence checks PASS on both; historical causes UNKNOWN. Candidate 03b.2b.2a implements one versioned suggest-only clarify/handoff preset with explicit locale, schedule, limits and instruction opt-in, auto eligible knowledge discovery, owner review and expiring opaque proof bound to exact actor/room/membership/goal/grants/terms/source receipt incl empty set; confirmed append via existing product store, post-append recheck in savepoint; no inherited consent or activation. Two regression tests added, successor CI NOT_RUN. Next exact CI and 03b.2b.2b product HTTP read/review/apply/peer decision and truthful preset reload contract; complete full UI00 before UI code. No frontend/runtime/production activation. See LIVE_STATUS.
 
 **Historical C2 / DIA6-UI-03 validation:** Exact 7000dda full Chrome error isolated to test harness (Unexpected token const); both evaluate_script expressions corrected, all assertions retained. 5ebb3e5 focused PASS, full pending. C2-READY-01 implementation published at 54509ee; exact successor CI required. No runtime UI change in harness correction. See latest LIVE_STATUS; next verify full geometry and expiry regressions, then C2-READY-02.
 
@@ -187,10 +187,12 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [ ] A4 exact successor validation / evidence-backed correction if recurrent.
 - [x] C2-READY-03b.2a implementation — product-only owner reload and actual peer review, no stale terms or private source data, separate withdrawal, two service regressions.
 - [x] C2-READY-03b.2a Rails test step — exact 30d0c3a SUCCESS; integrated CI and individual log proof pending.
-- [ ] C2-READY-03b.2a integrated CI / A4 recurrence evidence.
+- [x] C2-READY-03b.2a integrated CI / A4 recurrence evidence — exact 30d0c3a and 50228c2 6/6 PASS; A4 full/focused PASS twice, root cause UNKNOWN.
 - [x] C2-READY-03b.2b.1 implementation — bounded automatic discovery of explicitly shared current knowledge, exact canonical receipt/no client IDs, fail closed on capacity and authority; two regressions.
-- [ ] C2-READY-03b.2b.1 exact CI.
-- [ ] **ACTIVE C2-READY-03b.2b.2** — product preset and explicit reviewed dependency publication/reload/HTTP contract; complete full Signal Deck UI00/canonical component inspection before compact UI. No QA promotion, no manual source IDs in product UI, live runtime still disabled.
+- [x] C2-READY-03b.2b.1 exact CI — 50228c2 6/6 PASS, both knowledge discovery regressions PASS.
+- [x] C2-READY-03b.2b.2a implementation — conservative versioned suggest-only preset, explicit exact review/proof/confirmed publication and post-append recheck; two regressions.
+- [ ] C2-READY-03b.2b.2a exact CI.
+- [ ] **ACTIVE C2-READY-03b.2b.2b** — product HTTP read/review/apply/peer decision and truthful preset reload; complete full Signal Deck UI00/canonical component inspection before compact UI. No QA promotion, manual source IDs or live runtime activation.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).
 

@@ -59,6 +59,75 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       expected_revision: revision)
   end
 
+  def product_preset_selection
+    {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: policy_attributes.fetch(:schedule), use_instruction: false}
+  end
+
+  test "product preset review binds exact terms and publishes once without inheriting execution authority" do
+    args = {actor: @owner, room: @room}
+    selection = product_preset_selection
+    review = nil
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      review = @store.review_product_preset!(**args, **selection)
+      assert_equal :review, review[:status]
+      assert_equal "suggest", review[:configured_mode]
+      assert_equal 0, review[:knowledge_count]
+      assert_equal [false, false, false], review.values_at(:activation_available, :paid_authorized, :send_authorized)
+      assert_not review.key?(:knowledge_receipt)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        @store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: false)
+      end
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) do
+        @store.apply_product_preset!(**args, **selection.merge(max_turns: 3), review_token: review.fetch(:review_token), confirmed: true)
+      end
+    end
+    assert_difference "AiDialoguePolicyRevision.count", 1 do
+      assert_no_difference ["AiDialogueConsentEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+        result = @store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+        assert_equal "suggest", result.mode
+        assert_equal :ask, result.configuration.script.evaluate(facts: {}).status
+        assert_equal :handoff, result.configuration.script.evaluate(facts: {"request_clarified" => true}).status
+        assert_equal :automation_consent_required, @store.observe_product_financial_readiness(**args).reason
+        assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) do
+          @store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+        end
+      end
+    end
+  end
+
+  test "product preset review refuses changed empty source set, revised goal and expired proof" do
+    args = {actor: @owner, room: @room}
+    selection = product_preset_selection
+    review = -> { @store.review_product_preset!(**args, **selection) }
+    apply = ->(token) { @store.apply_product_preset!(**args, **selection, review_token: token, confirmed: true) }
+    empty = review.call
+    assets = AiWorkspace::KnowledgeAssets.new
+    asset = assets.create!(room: @room, actor: @peer, text: "Staging checkout reproduction requires a redacted order payload. No production changes or price are approved.")
+    assets.share!(room: @room, actor: @peer, id: asset.id, expected_revision: asset.lock_version, confirmed: true)
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { apply.call(empty.fetch(:review_token)) }
+      shared = review.call
+      assert_equal 1, shared[:knowledge_count]
+      goal = AiConversationGoal.find_by!(room: @room, user: @owner)
+      goal.update!(revision: goal.revision + 1, purpose: "Collect staging validation evidence before proposing changes; no price or deadline approved.")
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { apply.call(shared.fetch(:review_token)) }
+      fresh = review.call
+      travel 11.minutes do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { apply.call(fresh.fetch(:review_token)) }
+      end
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        @store.review_product_preset!(actor: @owner, room: rooms(:one), **selection)
+      end
+    end
+    current = review.call
+    published = apply.call(current.fetch(:review_token))
+    assert_equal [asset.id], published.configuration.knowledge_receipt.fetch("ids")
+    assert_equal 2, published.goal_revision
+  end
+
   test "configuration observation needs no inbound event and never grants runtime authority" do
     observe = -> { @store.observe_configuration(actor: @owner, room: @room) }
     assert_equal [:off, :policy_off, 0, "off"], observe.call.to_a

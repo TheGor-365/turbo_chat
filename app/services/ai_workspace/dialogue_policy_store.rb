@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require "openssl"
 
 module AiWorkspace
   # DIA1b: append-only configuration and peer opt-in audit. No HTTP caller,
@@ -85,6 +86,56 @@ module AiWorkspace
     def publish_product_setup!(**attributes)
       raise Errors::InvalidSelection if attributes.key?(:publication_origin)
       publish_revision!(**attributes, publication_origin: "product_setup")
+    end
+
+    # Bounded initial product preset: clarify the request, then hand off.
+    # Suggest only; no claim that a goal is met from an unverified fact.
+    # The caller reviews explicit limits and the complete eligible knowledge
+    # set. Tokens are short-lived opaque proofs, not spend or Send grants.
+    PRODUCT_PRESET = "clarify_and_handoff_v1".freeze
+    PRODUCT_REVIEW_TTL = 10.minutes
+    PRODUCT_QUESTIONS = {
+      "en" => "What outcome do you need, and which constraints must be respected before any commitment?",
+      "ru" => "Какой результат вам нужен и какие ограничения необходимо учесть до согласования обязательств?",
+      "es" => "¿Qué resultado necesita y qué restricciones deben respetarse antes de asumir un compromiso?",
+      "hy" => "Ի՞նչ արդյունք է անհրաժեշտ և ի՞նչ սահմանափակումներ պետք է հաշվի առնել որևէ պարտավորություն ստանձնելուց առաջ։"
+    }.freeze
+
+    def review_product_preset!(actor:, room:, **selection)
+      raise Errors::InvalidSelection if selection.key?(:check_revision)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          prepared = prepare_product_preset!(actor, current, **selection)
+          product_snapshot(:review, prepared.fetch(:attributes).fetch(:expected_revision),
+            **prepared.fetch(:terms),
+            review_token: product_review_signer.generate(prepared.fetch(:fingerprint),
+              expires_in: PRODUCT_REVIEW_TTL, purpose: PRODUCT_PRESET))
+        end
+      end
+    end
+
+    def apply_product_preset!(actor:, room:, review_token:, confirmed:, **selection)
+      raise Errors::InvalidSelection if selection.key?(:check_revision)
+      raise Errors::InvalidSelection unless confirmed == true && review_token.instance_of?(String) &&
+        review_token.bytesize.between?(1, 4096)
+      reviewed = product_review_signer.verified(review_token, purpose: PRODUCT_PRESET)
+      raise Errors::InvalidSelection unless reviewed.instance_of?(String) && reviewed.match?(/\A[0-9a-f]{64}\z/)
+
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock(requires_new: true) do
+          current = authorized_room!(actor, room)
+          prepared = prepare_product_preset!(actor, current, **selection)
+          raise Conflict unless ActiveSupport::SecurityUtils.secure_compare(reviewed, prepared.fetch(:fingerprint))
+          published = publish_product_setup!(actor: actor, room: current, confirmed: true,
+            **prepared.fetch(:attributes))
+          # Recheck dependencies after the append within the savepoint.
+          # The expected product revision was consumed by our own write.
+          after = prepare_product_preset!(actor, current, **selection, check_revision: false)
+          raise Conflict unless ActiveSupport::SecurityUtils.secure_compare(reviewed, after.fetch(:fingerprint))
+          published
+        end
+      end
     end
 
     def publish!(**attributes)
@@ -350,6 +401,59 @@ module AiWorkspace
     end
 
     private
+
+    def product_review_signer
+      Rails.application.message_verifier("ai-workspace/dialogue-product-setup/v1")
+    end
+
+    def prepare_product_preset!(actor, room, expected_revision:, preset:, locale:,
+        max_spend_ticks:, max_turns:, max_duration_seconds:, schedule:, use_instruction:,
+        check_revision: true)
+      raise Errors::InvalidSelection unless preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(locale) &&
+        expected_revision.instance_of?(Integer) && expected_revision.between?(0, 2_147_483_646) &&
+        max_spend_ticks.instance_of?(Integer) && max_spend_ticks.between?(1, 9_223_372_036_854_775_807) &&
+        [max_turns, max_duration_seconds].all? { |n| n.instance_of?(Integer) && n.between?(1, 2_147_483_647) } &&
+        schedule.instance_of?(DialogueSchedule) && [true, false].include?(use_instruction)
+      row = latest(room, actor.id)
+      if check_revision && expected_revision != (row&.product_setup? ? row.revision : 0)
+        raise Conflict
+      end
+      members = room.participants.order(:id).lock.to_a
+      peer = members.find { |member| member.user_id != actor.id }
+      raise Errors::Unauthorized unless members.size == 2 && peer && members.any? { |member| member.user_id == actor.id } &&
+        User.exists?(peer.user_id)
+      personal = PersonalEnablement.authorize!(actor: actor)
+      RoomContextAccess.new.authorize!(room: room, actor: actor)
+      goal = AiConversationGoal.find_by(room: room, user: actor, active: true)
+      raise Errors::InvalidSelection unless goal
+      instruction = RoomInstructionGoal.load!(room: room, actor: actor) if use_instruction
+      knowledge = KnowledgeAssets.new.discover_product_setup!(room: room, actor: actor)
+      question = PRODUCT_QUESTIONS.fetch(locale)
+      script = DialogueScript.new({"version" => 1, "entry" => "clarify", "facts" => ["request_clarified"],
+        "steps" => [
+          {"id" => "clarify", "kind" => "ask", "fact" => "request_clarified", "question" => question, "next" => "handoff"},
+          {"id" => "handoff", "kind" => "handoff", "reason" => "human_takeover"}
+        ]})
+      attributes = {expected_revision: expected_revision, mode: "suggest", allowed_peer_ids: [peer.user_id],
+        max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
+        goal_revision: goal.revision, schedule: schedule, channel: DialogueConfiguration::CHANNEL,
+        instruction_revision: instruction&.revision, knowledge_receipt: knowledge.fetch(:receipt),
+        script: script.definition}
+      terms = {preset: PRODUCT_PRESET, locale: locale, configured_mode: "suggest",
+        max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
+        schedule: {timezone: schedule.timezone, windows: schedule.windows}.freeze,
+        goal_revision: goal.revision, goal: goal.public_snapshot.freeze, question: question,
+        instruction_selected: use_instruction, knowledge_count: knowledge.fetch(:knowledge_count),
+        mandatory_escalations: DialogueConfiguration::REQUIRED_ESCALATIONS}.freeze
+      fingerprint = OpenSSL::HMAC.hexdigest("SHA256",
+        Rails.application.key_generator.generate_key("dialogue-product-setup-review-v1", 32),
+        JSON.generate([actor.id, room.id, expected_revision, PRODUCT_PRESET, locale,
+          members.map { |member| [member.id, member.user_id, member.created_at.utc.iso8601(6)] },
+          personal.revision, context_fingerprint(room), goal.id, goal.public_snapshot,
+          instruction && [instruction.revision, instruction.sha256], knowledge.fetch(:receipt),
+          max_spend_ticks, max_turns, max_duration_seconds, schedule.timezone, schedule.windows, script.sha256]))
+      {attributes: attributes, terms: terms, fingerprint: fingerprint}.freeze
+    end
 
     def configuration_readiness(status, reason, config)
       ConfigurationReadiness.new(status: status, reason: reason,
