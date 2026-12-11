@@ -446,7 +446,11 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel 2.seconds
     assert_difference "AiDialogueIntakeActivationEvent.count", 1 do
       assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count"] do
-        @room.messages.create!(user: @owner, body: "I will review the redacted staging reproduction manually; no deployment or quote is approved.")
+        # A stale synthetic scope referring to a product revision is not
+        # authorization, and must not block a genuine manual takeover.
+        with_offline_scope(grant: grant) do
+          @room.messages.create!(user: @owner, body: "I will review the redacted staging reproduction manually; no deployment or quote is approved.")
+        end
         assert_equal :paused, intake_activation.status
         travel 2.seconds
         inbound
@@ -460,6 +464,14 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_difference "AiDialogueSimulation.count", 1 do
       fresh = inbound
       assert_equal resumed, AiDialogueSimulation.find_by!(source_message_id: fresh.id).activation_event_id
+    end
+    product_grant(expected_event_id: grant, granted: false)
+    assert_equal :stale, intake_activation.status
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count"] do
+      travel 2.seconds
+      inbound
+      @room.messages.create!(user: @owner, body: "I will continue manually after consent withdrawal; no production action or estimate is approved.")
+      assert_equal :paused, intake_activation.status
     end
     assert_nil AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room, confirmed: true)
   ensure

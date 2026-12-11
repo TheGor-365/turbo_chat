@@ -110,6 +110,9 @@ module AiWorkspace
       return unless actor && room.direct_message? && room.accessible_to?(actor)
 
       ActiveRecord::Base.uncached do
+        # A stale offline scope must never block or mutate product intake.
+        row = AiDialoguePolicyRevision.where(room: room, user: actor).order(revision: :desc).first
+        next if row&.product_setup?
         store = DialoguePolicyStore.new
         policy = store.read(actor: actor, room: room)
         return unless policy.revision == scope.revision && !policy.off?
