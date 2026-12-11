@@ -96,6 +96,21 @@ class RoomAiDialogueSetupsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "product review returns a specific capacity blocker without dropping approved sources" do
+    assets = AiWorkspace::KnowledgeAssets.new
+    ["a" * 2400, "Staging validation still requires a redacted reproduction payload."].each do |body|
+      asset = assets.create!(room: @room, actor: @peer, text: body)
+      assets.share!(room: @room, actor: @peer, id: asset.id,
+        expected_revision: asset.lock_version, confirmed: true)
+    end
+    sign_in @owner
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "AiUsageReservation.count", "Message.count"] do
+      post @review_url, params: {automation: selection}, as: :json
+      assert_response :unprocessable_entity
+      assert_equal "source_capacity_exceeded", response.parsed_body.fetch("error")
+    end
+  end
+
   test "product API rejects forged sources and owner IDs stale proof wrong media and nonmembers" do
     sign_in @owner
     assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "AiUsageReservation.count"] do

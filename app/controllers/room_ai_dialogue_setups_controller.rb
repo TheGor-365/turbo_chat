@@ -22,11 +22,13 @@ class RoomAiDialogueSetupsController < ApplicationController
   rescue_from AiWorkspace::Errors::ConsentRequired do
     render json: {error: "prerequisite_consent_required"}, status: :unprocessable_entity
   end
-  rescue_from AiWorkspace::Errors::ContextCapacityExceeded do
-    render json: {error: "source_capacity_exceeded"}, status: :unprocessable_entity
-  end
   rescue_from AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid do
     head :unprocessable_entity
+  end
+  # Rails resolves handlers from last declaration to first; the subclass
+  # needs to be registered after its generic InvalidSelection parent.
+  rescue_from AiWorkspace::Errors::ContextCapacityExceeded do
+    render json: {error: "source_capacity_exceeded"}, status: :unprocessable_entity
   end
 
   def show

@@ -3,6 +3,10 @@
 > **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
 
 
+### 2026-12-11 — 03b.2b.2b HTTP capacity response correction
+
+Initial HTTP preview commit 61f274671cbd9a0686c8aa1463fb59654dbe55bd verified published; exact CI started (locale PASS, others nonterminal at inspection). Static review identified Rails rescue_from reverse registration order: subclass ContextCapacityExceeded was shadowed by InvalidSelection. Reordered existing handlers and added real over-capacity HTTP regression (shared assets exceed aggregate bound) requiring specific source_capacity_exceeded JSON and no effects. No loosened selection, no route/UI/runtime change. Corrected successor exact CI NOT_RUN. Total four HTTP regressions; continue UI00 independently if CI pending, no production release.
+
 ### 2026-12-11 — 03b.2b.2a exact CI closed; 03b.2b.2b product HTTP preview candidate
 
 Exact b8a6bbd534a1824e853d0870c8fd62ff709367fc 6/6 SUCCESS: baseline48826800259 job150130110676 Rails1049/19989/0 failures/errors/3 skips, Redis2/6 Cable1/5, Chrome286/7344/0 failures/errors/skips, six migration drills PASS; focused48826800180 job150130109369 147/4845 PASS; locale48826800312/security48826800719/compose48826800442/image48826800177 SUCCESS. Both preset regressions PASS 0.25s/0.63s, full A4 PASS4.81s and realtime PASS6.85s. 03b.2b.2a engineering CLOSED, no reimplementation.
