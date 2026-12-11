@@ -6,7 +6,8 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice,bob], "private_#{[alice.id,bob.id].sort.join('_')}")
     sign_in alice
-    count = Message.count
+    counts = [Message.count, Notification.count, AiDialoguePolicyRevision.count,
+      AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count]
     %w[en ru hy es].each do |locale|
       get room_path(room), params: { ui_locale: locale }
       assert_response :success
@@ -22,10 +23,32 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
         assert_select "summary small", text: I18n.t("ui.dialogue_automation.unavailable", locale: locale)
         assert_select "dd[data-automation-mode=unavailable]", text: I18n.t("ui.dialogue_automation.modes.unavailable", locale: locale)
         assert_select "p.sd-room-automation-summary__note", text: /#{Regexp.escape(I18n.t("ui.dialogue_automation.release_blocked", locale: locale))}/
-        assert_select "form, button, input, select, [data-controller]", count: 0
+        # The normal preview is read-only, not the old entirely static fold.
+        # Permit only the two initially hidden read/navigation actions. Keep
+        # mutation, synthetic controls and saved facts out of the initial HTML.
+        assert_select "form, input, select, textarea, a, [data-turbo-method]", count: 0
+        assert_select "[data-controller]", count: 1
+        assert_select "button, [data-action]", count: 2
+        assert_select "#sd-dialogue-product-status[data-controller='dialogue-product-status']", count: 1 do |nodes|
+          assert_equal room_ai_dialogue_setup_path(room), nodes.first["data-dialogue-product-status-url-value"]
+          assert_equal peer_room_ai_dialogue_setup_path(room), nodes.first["data-dialogue-product-status-peer-url-value"]
+          assert_select "dd", text: I18n.t("ui.dialogue_automation.disabled", locale: locale), count: 1
+          assert_select "dl[data-dialogue-product-status-target='facts'][hidden]", count: 1 do
+            assert_select "dt, dd", count: 0
+          end
+          assert_select "[data-dialogue-product-status-target='actions'][hidden]", count: 1
+          assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=retry][data-action='click->dialogue-product-status#retry']", count: 1 do |nodes|
+            assert_equal I18n.t("ui.dialogue_automation.product.retry", locale: locale), nodes.first["aria-label"]
+          end
+          assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=goal][data-action='click->dialogue-product-status#openGoal']", count: 1 do |nodes|
+            assert_equal I18n.t("ui.dialogue_automation.product.open_goal", locale: locale), nodes.first["aria-label"]
+          end
+        end
+        assert_select "#sd-dialogue-owner-editor, #sd-dialogue-peer-review", count: 0
       end
       assert_select ".sd-ai-room-option--auto", count: 1
     end
-    assert_equal count, Message.count
+    assert_equal counts, [Message.count, Notification.count, AiDialoguePolicyRevision.count,
+      AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count]
   end
 end
