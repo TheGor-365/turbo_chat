@@ -201,6 +201,83 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "failed guarded visit retains the source draft without discarding the destination draft" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    other = Room.create!(name: "Catalogue follow-up scope")
+    other.joinables.create!(user: jack)
+    original = "Eric, the staging HTTP 422 needs diagnosis before any delivery estimate. Friday is not approved."
+    destination = "Catalogue scope is separate from the HTTP 422 investigation; do not merge the estimates."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(other)
+      fill_in "chat-text", with: destination
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      # Reject only the destination HTML visit, not the directory ACL recheck.
+      # Inject a genuine rejected fetch promise at the Turbo transport boundary.
+      page.execute_script(<<~JS, room_path(other))
+        const destination = arguments[0]
+        const originalFetch = window.fetch.bind(window)
+        window.fetch = (input, options) => {
+          const url = new URL(typeof input === "string" ? input : input.url || String(input), location.origin)
+          if (url.pathname === destination && !url.search) {
+            window.__draftVisitRejected = true
+            return Promise.reject(new TypeError("Synthetic staging network failure"))
+          }
+          return originalFetch(input, options)
+        }
+      JS
+      find(".sd-room-switcher__trigger").click
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      find("#sd-confirm-dialog [data-confirm-accept]").click
+      assert_selector ".sd-room-switcher__notice:not([hidden])"
+      assert_equal true, page.evaluate_script("window.__draftVisitRejected")
+      assert_selector "#single_room:not([inert])"
+      assert_field "chat-text", with: original
+      assert_equal 2, composer_draft_keys.length
+      visit room_path(room)
+      assert_field "chat-text", with: original
+      visit room_path(other)
+      assert_field "chat-text", with: destination
+    end
+  end
+
+  test "storage write denial warns without losing the live editor or restoring its older copy" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, staging HTTP 422 remains unverified; check the zero-quantity case."
+    revised = "Eric, HTTP 422 at zero quantity needs separate evidence from quantity=2. Price and deadline remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      assert_equal 1, composer_draft_keys.length
+      # Deny only composer-draft writes, leaving other UI caches and removal
+      # intact. This is quota/write-denial coverage, not total storage denial.
+      page.execute_script(<<~JS)
+        const originalSet = Storage.prototype.setItem
+        Storage.prototype.setItem = function(key, value) {
+          if (this === sessionStorage && key.startsWith("turbo-chat:composer-draft:v1:")) {
+            throw new DOMException("Synthetic storage quota", "QuotaExceededError")
+          }
+          return originalSet.call(this, key, value)
+        }
+      JS
+      fill_in "chat-text", with: revised
+      assert_selector "[data-message-composer-target='draftFeedback']", text: "Draft recovery is unavailable in this browser."
+      assert_field "chat-text", with: revised
+      assert_empty composer_draft_keys
+      visit room_path(room, ui_locale: :en)
+      assert_field "chat-text", with: ""
+      assert_no_selector "[data-message-composer-target='draftFeedback']", visible: true
+      fill_in "chat-text", with: revised
+      visit room_path(room, ui_locale: :en)
+      assert_field "chat-text", with: revised
+    end
+  end
+
   test "offline AI panel never sends, renders input inertly, and preserves draft reply and file" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)

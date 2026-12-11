@@ -160,7 +160,8 @@ class G1B19OwnerUxSystemTest < ApplicationSystemTestCase
     find("#sd-mobile-workspace [data-workspace-tab='instructions']").click
     find(".sd-room-ai-instructions__current > summary").click
     assert_selector ".sd-room-ai-instructions__current-name", text: "Verified technical scope"
-    assert_field "chat-text", with: ""
+    # Reload preserves the human composer independently of the saved instruction name.
+    assert_field "chat-text", with: "Do not send"
     assert_equal 1, room.ai_instruction_revisions.count
     assert_equal 0, room.messages.count
   end
