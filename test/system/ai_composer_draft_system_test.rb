@@ -17,11 +17,15 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
   # clearing: the application itself must invalidate and purge the old draft.
   def switch_account_without_browser_reset(user)
     page.execute_script("document.querySelector('form.sd-nav__logout').requestSubmit()")
-    assert_no_selector "body[data-composer-draft-actor]:not([data-composer-draft-actor=''])", visible: :all
+    # Wait for the actual anonymous document, not merely the absence of
+    # an authenticated selector during a Turbo navigation or error page.
+    assert_selector "body[data-composer-draft-actor=''] .sd-nav__auth-link", visible: :all, wait: 15
+    assert_no_selector "form.sd-nav__logout", visible: :all
+    visit new_user_session_path(ui_locale: :en)
+    assert_field "user_email", wait: 10
     assert_equal 0, composer_draft_keys.length
-    visit new_user_session_path
-    fill_in "Email", with: user.email
-    fill_in "Password", with: "test-password-123"
+    fill_in "user_email", with: user.email
+    fill_in "user_password", with: "test-password-123"
     click_button "Log in"
     assert_current_path root_path, ignore_query: true, wait: 10
   end
@@ -214,26 +218,32 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       fill_in "chat-text", with: destination
       visit room_path(room)
       fill_in "chat-text", with: original
-      # Reject only the destination HTML visit, not the directory ACL recheck.
-      # Inject a genuine rejected fetch promise at the Turbo transport boundary.
+      # Use Turbo's actual request boundary, not window.fetch (Turbo captures
+      # its native transport before test injection). The existing RoomsController
+      # returns tagged HTTP 400 for an invalid focus. The ACL recheck is unchanged.
       page.execute_script(<<~JS, room_path(other))
         const destination = arguments[0]
-        const originalFetch = window.fetch.bind(window)
-        window.fetch = (input, options) => {
-          const url = new URL(typeof input === "string" ? input : input.url || String(input), location.origin)
+        document.addEventListener("turbo:before-fetch-request", event => {
+          const url = event.detail.url
           if (url.pathname === destination && !url.search) {
+            url.searchParams.set("focus", "invalid")
             window.__draftVisitRejected = true
-            return Promise.reject(new TypeError("Synthetic staging network failure"))
           }
-          return originalFetch(input, options)
-        }
+        })
       JS
       find(".sd-room-switcher__trigger").click
       find("a[data-room-switcher-row='#{other.id}']").click
       assert_selector "#sd-confirm-dialog[open]"
       find("#sd-confirm-dialog [data-confirm-accept]").click
-      assert_selector ".sd-room-switcher__notice:not([hidden])"
+      assert_selector "dialog.sd-ui-error-dialog[open]", wait: 10
+      assert_selector "dialog.sd-ui-error-dialog", text: "HTTP 400"
       assert_equal true, page.evaluate_script("window.__draftVisitRejected")
+      within "dialog.sd-ui-error-dialog" do
+        click_button "Close and continue"
+      end
+      assert_no_selector "dialog.sd-ui-error-dialog[open]"
+      assert_selector ".sd-room-switcher__notice:not([hidden])"
+      assert_current_path room_path(room)
       assert_selector "#single_room:not([inert])"
       assert_field "chat-text", with: original
       assert_equal 2, composer_draft_keys.length
