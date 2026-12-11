@@ -3,7 +3,9 @@
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
-**ACTIVE DEVELOPMENT C2 / DIA6-UI-03:** Compact fact rail CSS and keyboard/geometry regression implemented; UI00 completed with actual R04/R05 and full V2.2, exact successor CI NOT_RUN. UI04a predecessor Rails + six drills PASS, four workflows green, two Chrome workflows pending; details in LIVE_STATUS. Next verify exact CI then UI04b localized expiry feedback. DRAFT01 local acceptance and actual BFCache admission remain separate, no production/local DB/provider/budget changes.
+**ACTIVE DEVELOPMENT C2 / DIA6-UI-04b:** Expiry-specific feedback implemented using existing status and explicit reload; four locales and HTTP/Chrome regression, exact successor CI NOT_RUN. UI03 implementation remains closed, CI pending. Predecessor 8d041a5 focused Chrome failed one mobile sheet opening test (line96; cause UNKNOWN), track exact successor and prioritize confirmed failures. Details in LIVE_STATUS; no local or production changes.
+
+**Historical C2 / DIA6-UI-03:** Compact fact rail CSS and keyboard/geometry regression implemented; UI00 completed with actual R04/R05 and full V2.2, exact successor CI NOT_RUN. UI04a predecessor Rails + six drills PASS, four workflows green, two Chrome workflows pending; details in LIVE_STATUS. Next verify exact CI then UI04b localized expiry feedback. DRAFT01 local acceptance and actual BFCache admission remain separate, no production/local DB/provider/budget changes.
 
 **Historical C2 / DIA6-UI-04a:** Exact b.4j CI 6/6 PASS on 40464be (actual Back PASS; BFCache admission NOT_OBSERVED). DRAFT01 local acceptance/residual limitations pending; continue independent UI03/UI04 work. UI04a server candidate filters expired/future source metadata using canonical exclusive cutoff; regression added, exact successor CI NOT_RUN. UI03 visual generation requires full UI00 and actual reference inspection. Details and run IDs in latest LIVE_STATUS. No production/local DB/provider/budget changes.
 
@@ -150,10 +152,12 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [x] DIA6-UI-01-CI — exact 26b254f six workflows PASS.
 - [ ] DIA6-UI-01 — local visual acceptance pending.
 - [x] DIA6-UI-03 UI00/implementation — actual R04/R05, full V2.2; scoped compact fact-choice rail, browser geometry/keyboard regression; exact successor CI NOT_RUN.
-- [ ] **ACTIVE DIA6-UI-03 validation** — exact successor CI, local visual matrix pending.
+- [ ] DIA6-UI-03 validation — exact 7000dda CI, local visual matrix pending.
 - [x] DIA6-UI-04a implementation — canonical age cutoff applied to metadata list before LIMIT; frozen-time regression for exact boundary, future event and stale submission; exact successor CI NOT_RUN.
-- [ ] DIA6-UI-04a validation — exact 8d041a5 Rails step and six upgrade drills PASS; four workflows SUCCESS; focused/full Chrome pending at inspection; actual historical source4 rejection reason unproven.
-- [ ] DIA6-UI-04b — localized expired-selection/reload feedback and visual acceptance; UI00 required.
+- [ ] DIA6-UI-04a validation — exact 8d041a5 Rails/six drills PASS; focused FAIL 147/4831/1 mobile sheet opening failure line96; baseline full Chrome pending at inspection; historical source4 reason unproven.
+- [x] DIA6-UI-04b implementation — canonical typed expiry denial, localized existing status, explicit fresh selection/reload; HTTP and Chrome regressions added; exact successor CI NOT_RUN.
+- [ ] **ACTIVE DIA6-UI-04b validation** — exact CI, expired/reload browser proof, four-locale and local visual acceptance.
+- [ ] DIA6 mobile sheet regression — exact 8d041a5 focused failure at ai_compact_responsive_system_test.rb:96; inspect successor, diagnose if recurring; root cause UNKNOWN, no weakened assertions.
 - [ ] DIA6.3b.3c — UI01–UI11 visual matrix.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).

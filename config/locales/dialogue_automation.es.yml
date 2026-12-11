@@ -155,6 +155,7 @@ es:
         dependencies_reviewed: "Fuentes revisadas. Publique una versión de prueba para aplicarlas."
         dependencies_changed: "Cambió el contexto de la sala. Cargue la configuración de nuevo."
       observation:
+        source_expired: "El mensaje seleccionado ha caducado. Cargue la prueba de nuevo y elija un mensaje reciente."
         title: "Historial y simulación de prueba"
         notice: "Solo eventos sin conexión registrados y hechos sintéticos. Sin entrega real, envío automático ni solicitudes de pago."
         history: "Historial registrado"

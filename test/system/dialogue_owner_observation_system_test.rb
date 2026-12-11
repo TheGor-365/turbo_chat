@@ -156,6 +156,51 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "expired loaded source shows a localized reason and requires explicit fresh selection" do
+    visit room_path(@room, ui_locale: :en)
+    draft = "Eric, verify staging HTTP 422 for zero quantity separately from quantity=2. Production behavior, price and delivery date remain unapproved."
+    fill_in "chat-text", with: draft
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation summary").click
+    root = "#sd-dialogue-owner-observation"
+    find("#{root} > summary").click
+    within root do
+      action("simulationLoad")
+      find("[data-source-id='#{@source.id}']").set(true)
+      find("[data-fact-id='staging_reproduced'] [data-fact-value='true']").click
+    end
+    travel_to @source.created_at + 301.seconds
+    fresh = @room.messages.create!(user: @peer,
+      body: "The separate quantity=2 staging check needs evidence; do not infer production behavior or commit to a price.")
+    before = [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueSimulationEvent.count, AiDialogueOwnerReceipt.count, AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count]
+    within(root) { action("run") }
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    within root do
+      assert_selector "[data-dialogue-owner-observation-target='simulationStatus']",
+        text: "The selected message is too old. Load the test again and choose a recent message."
+      assert_selector "[data-dialogue-owner-observation-target='run'][disabled]"
+      assert_no_selector "[data-source-id]", visible: :all
+      assert_no_selector "[data-fact-id]", visible: :all
+      assert_no_selector "[data-dialogue-owner-observation-target='result']", visible: true
+      action("simulationLoad")
+      assert_no_selector "[data-source-id='#{@source.id}']", visible: :all
+      find("[data-source-id='#{fresh.id}']").set(true)
+      assert_selector "[data-fact-value='unknown'][aria-pressed='true']"
+      find("[data-fact-value='true']").click
+      action("run")
+    end
+    find("#sd-confirm-dialog [data-confirm-accept]").click
+    within(root) { assert_text "Test goal met" }
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_equal before, [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueSimulationEvent.count, AiDialogueOwnerReceipt.count, AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count]
+  ensure
+    travel_back
+  end
+
   test "owner reviews recorded history and synthetic outcomes without creating events or sending" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm the staging validation rule for zero quantity. No production change, price or deadline has been approved."

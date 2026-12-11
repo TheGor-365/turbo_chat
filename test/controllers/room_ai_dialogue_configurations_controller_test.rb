@@ -405,6 +405,11 @@ class RoomAiDialogueConfigurationsControllerTest < ActionDispatch::IntegrationTe
         source_message_id: future.id, expected_revision: 1).reason
       post url, params: selection, as: :json
       assert_response :unprocessable_entity
+      assert_equal({"error" => "event_expired"}, response.parsed_body)
+      assert_equal "private, no-store", response.headers["Cache-Control"]
+      post url, params: selection.deep_merge(automation: {expected_script_sha256: "0" * 64}), as: :json
+      assert_response :unprocessable_entity
+      assert_empty response.body
       fresh_selection = selection.deep_merge(automation: {source_message_id: fresh.id,
         source_version: result.fetch("source_candidates").first.fetch("source_version")})
       post url, params: fresh_selection, as: :json

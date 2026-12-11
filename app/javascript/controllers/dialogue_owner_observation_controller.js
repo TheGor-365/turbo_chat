@@ -136,7 +136,16 @@ export default class extends Controller {
     }
     const response = await fetch(url, {method, headers, signal: op.signal, credentials: "same-origin",
       cache: "no-store", redirect: "error", ...(payload ? {body: JSON.stringify(payload)} : {})})
-    if (!response.ok) throw Error(response.status === 409 ? "stale" : "request")
+    if (!response.ok) {
+      // Only the exact test-preview endpoint and allowlisted server error
+      // may produce the expiry notice; never infer expiry from client time.
+      if (method === "POST" && endpoint === this.simulationUrlValue &&
+          response.status === 422 && response.headers.get("Content-Type")?.includes("application/json")) {
+        const detail = await response.json().catch(() => null)
+        if (detail?.error === "event_expired") throw Error("event_expired")
+      }
+      throw Error(response.status === 409 ? "stale" : "request")
+    }
     return response.json()
   }
 
@@ -312,7 +321,8 @@ export default class extends Controller {
       this.resultTarget.hidden = false
       this.simulationStatusTarget.textContent = ""
     } catch (error) {
-      if (this.current(op)) this.clearInputs(error.message === "stale" ? c.changed : c.error)
+      if (this.current(op)) this.clearInputs(error.message === "event_expired" ? c.source_expired :
+        error.message === "stale" ? c.changed : c.error)
     } finally { this.finish(op) }
   }
 }

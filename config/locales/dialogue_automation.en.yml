@@ -155,6 +155,7 @@ en:
         dependencies_reviewed: "Sources reviewed. Publish a test revision to apply them."
         dependencies_changed: "Room context changed. Load the configuration again."
       observation:
+        source_expired: "The selected message is too old. Load the test again and choose a recent message."
         title: "History and test simulation"
         notice: "Recorded offline events and synthetic facts only. No real delivery, automatic sending or paid request."
         history: "Recorded history"

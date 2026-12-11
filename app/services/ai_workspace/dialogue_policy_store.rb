@@ -8,6 +8,7 @@ module AiWorkspace
   # job, provider, ledger or Send integration. All checks remain offline.
   class DialoguePolicyStore
     class Conflict < StandardError; end
+    class SourceExpired < Errors::InvalidSelection; end
 
     def read(actor:, room:)
       ActiveRecord::Base.uncached do
@@ -152,6 +153,15 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           decision = check_current(actor: actor, room: current_room, source_message_id: source_message_id,
             expected_revision: expected_revision)
+          # Expose only this actionable, canonical denial to the scoped
+          # synthetic preview. Other permission/limit errors stay generic.
+          if decision.reason == :event_expired
+            record = latest(current_room, actor.id)
+            raise Conflict unless record&.revision == expected_revision
+            script = record.snapshot.configuration&.script
+            raise Errors::InvalidSelection unless script && expected_script_sha256 == script.sha256
+            raise SourceExpired
+          end
           raise Errors::InvalidSelection unless decision.status == :dry_run_candidate
           record = latest(current_room, actor.id)
           raise Conflict unless record&.revision == expected_revision

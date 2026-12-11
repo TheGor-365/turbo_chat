@@ -78,6 +78,8 @@ class RoomAiDialogueConfigurationsController < ApplicationController
     head :forbidden
   rescue AiWorkspace::DialoguePolicyStore::Conflict
     render json: {error: "stale_simulation_inputs"}, status: :conflict
+  rescue AiWorkspace::DialoguePolicyStore::SourceExpired
+    render json: {error: "event_expired"}, status: :unprocessable_entity
   rescue AiWorkspace::Errors::ConsentRequired, AiWorkspace::Errors::InvalidSelection
     head :unprocessable_entity
   end
