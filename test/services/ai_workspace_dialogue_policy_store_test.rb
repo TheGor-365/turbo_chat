@@ -301,6 +301,110 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  def product_intake_attributes(message, activation, grant)
+    {actor: @owner, room: @room, source_message_id: message.id, expected_revision: 1,
+      expected_activation_event_id: activation, expected_consent_event_id: grant,
+      expected_source_version: message.reload.updated_at.utc.iso8601(6)}
+  end
+
+  test "product intake writes one existing journal atomically and offline readers and poller cannot consume it" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Confirm staging POST /orders returns HTTP 422 for zero quantity; no price, deadline or production fix is approved.")
+    publish_shared_product!
+    grant = product_grant
+    travel 2.seconds
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    message = inbound
+    args = product_intake_attributes(message, activation, grant)
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        journal.accept_product_inbound!(**args.merge(expected_activation_event_id: activation + 1))
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        journal.accept_product_inbound!(**args.merge(expected_consent_event_id: grant + 1))
+      end
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { journal.accept_product_inbound!(**args) }
+      end
+    end
+    result = nil
+    assert_difference({"AiDialogueSimulation.count" => 1, "AiDialogueSimulationEvent.count" => 2}) do
+      assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+        "AiDialogueOwnerReceipt.count", "AiDialogueConsentEvent.count", "AiDialogueIntakeActivationEvent.count"] do
+        result = journal.accept_product_inbound!(**args)
+        assert_equal :accepted, result.status
+        assert_equal :queue_planned, result.simulation.state
+        assert_equal 2, result.simulation.sequence
+        assert_equal activation, result.activation_event_id
+        refute result.paid_authorized?
+        refute result.send_authorized?
+        row = AiDialogueSimulation.find(result.simulation.id)
+        assert_equal [activation, grant, args[:expected_source_version]],
+          [row.activation_event_id, row.consent_event_id, row.source_version]
+        assert_equal %w[eligibility_passed plan_queue], row.ai_dialogue_simulation_events.order(:sequence).pluck(:event)
+        # Fresh service instance proves duplicate delivery uses persisted state.
+        duplicate = AiWorkspace::DialogueSimulationJournal.new.accept_product_inbound!(**args)
+        assert_equal :duplicate, duplicate.status
+        assert_equal result.simulation, duplicate.simulation
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          journal.read(actor: @owner, room: @room, id: row.id)
+        end
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          journal.advance!(actor: @owner, room: @room, id: row.id, expected_revision: 1,
+            expected_sequence: 2, event: :pause, reason: "human_takeover")
+        end
+        assert_nil AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room, confirmed: true)
+        assert_equal :product_runtime_unavailable, check(message).reason
+      end
+    end
+    pause = set_intake_activation(grant, event: activation, enabled: false)
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { journal.accept_product_inbound!(**args) }
+      travel 2.seconds
+      resumed = set_intake_activation(grant, event: pause)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        journal.accept_product_inbound!(**args.merge(expected_activation_event_id: resumed))
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product intake rejects edited source and rolls back both journal transitions on write failure" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect a redacted reproduction of staging order validation before discussing implementation or cost.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    message = inbound
+    stale_args = product_intake_attributes(message, activation, grant)
+    travel 2.seconds
+    message.update!(body: "Correction: HTTP 422 occurs for zero quantity only in staging. No production change or quote is approved.")
+    args = product_intake_attributes(message, activation, grant)
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+      "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { journal.accept_product_inbound!(**stale_args) }
+      original = journal.method(:append!)
+      inject = lambda do |run, machine, event, **options|
+        raise ActiveRecord::RecordInvalid.new(run) if event == :plan_queue
+        original.call(run, machine, event, **options)
+      end
+      journal.stub(:append!, inject) do
+        assert_raises(ActiveRecord::RecordInvalid) { journal.accept_product_inbound!(**args) }
+      end
+    end
+    accepted = journal.accept_product_inbound!(**args)
+    assert_equal :accepted, accepted.status
+    assert_equal :queue_planned, accepted.simulation.state
+    assert_equal 2, AiDialogueSimulation.find(accepted.simulation.id).ai_dialogue_simulation_events.count
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

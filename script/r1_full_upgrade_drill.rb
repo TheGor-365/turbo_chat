@@ -18,7 +18,8 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000].freeze
+  INTAKE_BINDING_VERSION = "20261211210000"
   ACTIVATION_VERSION = "20261211200000"
   ACTIVATION_TABLE = "ai_dialogue_intake_activation_events"
   PUBLICATION_VERSION = "20261211150000"
@@ -54,6 +55,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_intake_binding_down" then verify_up!(intake_binding: false)
     when "verify_activation_down" then verify_up!(activation: false)
     when "verify_publication_down" then verify_up!(publication: false)
     when "verify_revocation_down" then verify_up!(revocation: false)
@@ -145,11 +147,11 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
@@ -204,6 +206,13 @@ class R1FullUpgradeDrill
     end
     if journal
       runs, events = JOURNAL_TABLES
+      check!(columns(runs).include?("activation_event_id") == intake_binding, "unexpected intake activation binding")
+      if intake_binding
+        check!(@db.select_value("SELECT COUNT(*) FROM ai_dialogue_simulations WHERE activation_event_id IS NOT NULL").to_i.zero?,
+          "fabricated historical intake authorization")
+        check!(@db.check_constraints(runs).any? { |constraint| constraint.name == "dialogue_simulation_activation_identity" },
+          "intake activation identity constraint missing")
+      end
       check!(columns(runs).include?("source_version") == source_version, "unexpected source version column")
       if source_version
         check!(@db.check_constraints(runs).any? { |constraint| constraint.name == "dialogue_simulation_source_version" },

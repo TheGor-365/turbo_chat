@@ -38,6 +38,73 @@ module AiWorkspace
       raise Conflict, "Simulation already recorded."
     end
 
+    # Product intake uses the SAME immutable journal and transition machine.
+    # Only the initial eligible/queue_planned entries are permitted here.
+    # No browser route, producer, poller, provider or transport call site.
+    # Caller IDs are optimistic identity checks, never authorization.
+    ProductIntakeResult = Struct.new(:status, :simulation, :activation_event_id, keyword_init: true) do
+      def runtime_status = :unavailable
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def accept_product_inbound!(actor:, room:, source_message_id:, expected_revision:,
+        expected_activation_event_id:, expected_consent_event_id:, expected_source_version:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      invalid! unless [source_message_id, expected_revision, expected_activation_event_id,
+        expected_consent_event_id].all? { |id| id.instance_of?(Integer) && id.positive? } &&
+        expected_source_version.instance_of?(String) && expected_source_version.bytesize == 27
+
+      # An explicit savepoint guarantees no partially appended queue even
+      # if a caller rescues a failure inside its surrounding transaction.
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          row = AiDialoguePolicyRevision.where(room: current, user: actor).order(revision: :desc).first
+          invalid! unless row&.product_setup? && row.revision == expected_revision && row.mode == "suggest"
+          config = row.snapshot.configuration
+          invalid! unless config&.script
+          lock_product_intake_dependencies!(actor, current, config, source_message_id)
+          store = DialoguePolicyStore.new
+          revalidate = lambda do
+            result = store.observe_armed_product_inbound(actor: actor, room: current,
+              source_message_id: source_message_id, expected_revision: expected_revision,
+              expected_activation_event_id: expected_activation_event_id)
+            invalid! unless result.status == :event_observed &&
+              result.revision == expected_revision && result.source_message_id == source_message_id &&
+              result.activation_event_id == expected_activation_event_id &&
+              result.consent_event_id == expected_consent_event_id &&
+              result.source_version == expected_source_version
+          end
+          revalidate.call
+
+          existing = AiDialogueSimulation.find_by(ai_dialogue_policy_revision: row, source_message_id: source_message_id)
+          if existing
+            invalid! unless existing.activation_event_id == expected_activation_event_id &&
+              existing.consent_event_id == expected_consent_event_id &&
+              existing.source_version == expected_source_version && existing.script_sha256 == config.script.sha256
+            next ProductIntakeResult.new(status: :duplicate, simulation: snapshot(existing, replay!(existing)),
+              activation_event_id: existing.activation_event_id).freeze
+          end
+
+          run = AiDialogueSimulation.create!(ai_dialogue_policy_revision: row,
+            source_message_id: source_message_id, consent_event_id: expected_consent_event_id,
+            activation_event_id: expected_activation_event_id, machine_version: DialogueStateMachine::VERSION,
+            script_sha256: config.script.sha256, source_version: expected_source_version)
+          machine = DialogueStateMachine.start(policy: row.snapshot, source_message_id: source_message_id)
+          machine = append!(run, machine, :eligibility_passed)
+          machine = append!(run, machine, :plan_queue)
+          # The room lock serializes policy/activation/consent publication.
+          # Recheck dependencies before commit; the later claim/dispatch
+          # still requires independent transactional authority.
+          revalidate.call
+          ProductIntakeResult.new(status: :accepted, simulation: snapshot(run, machine),
+            activation_event_id: run.activation_event_id).freeze
+        end
+      end
+    rescue ActiveRecord::RecordNotUnique
+      raise Conflict, "Dialogue intake already recorded."
+    end
+
     def read(actor:, room:, id:)
       with_room(actor, room) do |current|
         run = owned!(actor, current, id)
@@ -115,9 +182,31 @@ module AiWorkspace
 
     def owned!(actor, room, id)
       invalid! unless id.instance_of?(Integer) && id.positive?
+      # All existing read/advance entry points are offline only, including
+      # STOP events. Product records cannot enter synthetic execution.
       AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
         .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id})
+        .where.not(ai_dialogue_policy_revisions: {publication_origin: "product_setup"})
+        .where(activation_event_id: nil)
         .find_by(id: id) || raise(Errors::Unauthorized)
+    end
+
+    def lock_product_intake_dependencies!(actor, room, configuration, source_id)
+      # Reuse the lock order of canonical room-bound policy writers and
+      # the ledger's dependency locks. PersonalEnablement serializes on
+      # User, so acquire that row even when no setting row exists.
+      invalid! unless User.where(id: actor.id).select(:id).lock("FOR SHARE").first
+      Participant.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiRoomContextConsent.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      invalid! unless Message.where(room_id: room.id, id: source_id).select(:id).lock("FOR SHARE").first
+      invalid! unless RoomAiInstructionRevision.where(room_id: room.id)
+        .order(revision_number: :desc).select(:id).lock("FOR SHARE").first
+      if configuration.knowledge_receipt
+        ids = configuration.knowledge_receipt.fetch("ids")
+        rows = AiKnowledgeAsset.where(room_id: room.id, id: ids).order(:id)
+          .select(:id).lock("FOR SHARE").load
+        invalid! unless rows.size == ids.size
+      end
     end
 
     def latest_consent(policy_row)

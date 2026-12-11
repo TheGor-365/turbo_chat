@@ -90,6 +90,8 @@ module AiWorkspace
     def owner_events(actor, room)
       AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
         .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id})
+        .where.not(ai_dialogue_policy_revisions: {publication_origin: "product_setup"})
+        .where(ai_dialogue_simulations: {activation_event_id: nil})
         .where(event: STOP_KINDS.keys)
     end
 

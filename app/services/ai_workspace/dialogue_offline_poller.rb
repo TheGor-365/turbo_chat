@@ -31,6 +31,8 @@ module AiWorkspace
           # rearm a terminal run or an already checked policy.
           pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
             .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id})
+            .where.not(ai_dialogue_policy_revisions: {publication_origin: "product_setup"})
+            .where(ai_dialogue_simulations: {activation_event_id: nil})
             .where(state: NEXT_EVENTS.keys)
             .where(LATEST_ONLY)
           if scope
