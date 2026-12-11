@@ -115,6 +115,10 @@ class RoomsController < ApplicationController
       @single_room.name
     end
 
+    # Prepare non-authenticating metadata only on an authorized room render.
+    # No draft text is accepted, returned or written by the server.
+    @composer_draft_context = ComposerDraftScope.for_room(session: session,
+      actor: current_user, room: @single_room)
     load_sidebar
     render "index"
   end

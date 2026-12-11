@@ -323,3 +323,14 @@ Devise.setup do |config|
   # changed. Defaults to true, so a user is signed in automatically after changing a password.
   # config.sign_in_after_change_password = true
 end
+
+
+# Rotate browser-local composer namespaces on actual authentication, including
+# rememberable and account changes, but not on routine session deserialization.
+Warden::Manager.after_set_user(except: :fetch) do |_user, auth, options|
+  ComposerDraftScope.clear(auth.raw_session) if options[:scope] == :user
+end
+
+Warden::Manager.before_logout do |_user, auth, options|
+  ComposerDraftScope.clear(auth.raw_session) if options[:scope] == :user
+end
