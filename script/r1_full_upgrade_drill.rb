@@ -18,7 +18,9 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000].freeze
+  ACTIVATION_VERSION = "20261211200000"
+  ACTIVATION_TABLE = "ai_dialogue_intake_activation_events"
   PUBLICATION_VERSION = "20261211150000"
   REVOCATION_VERSION = "20261211130000"
   REVOCATION_TABLE = "revoked_login_sessions"
@@ -34,7 +36,7 @@ class R1FullUpgradeDrill
   DIALOGUE_VERSION = "20261209200000"
   DIALOGUE_TABLES = %w[ai_dialogue_policy_revisions ai_dialogue_consent_events].freeze
   NEW_TABLES = %w[ai_room_shared_writing_preferences ai_personal_enablements
-    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES, [RECEIPT_TABLE, TRANSPORT_TABLE]).freeze
+    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES, [RECEIPT_TABLE, TRANSPORT_TABLE, ACTIVATION_TABLE]).freeze
   OLD_TABLES = %w[users rooms participants messages ai_account_writing_preferences
     ai_room_writing_preferences ai_room_context_consents room_ai_instruction_revisions
     ai_usage_reservations].freeze
@@ -52,6 +54,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_activation_down" then verify_up!(activation: false)
     when "verify_publication_down" then verify_up!(publication: false)
     when "verify_revocation_down" then verify_up!(revocation: false)
     when "verify_transport_down" then verify_up!(transport: false, revocation: false)
@@ -142,12 +145,12 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION])
-    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION])
+    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
     if revocation
@@ -161,6 +164,19 @@ class R1FullUpgradeDrill
       check!(@db.table_exists?(table), "missing #{table}")
       check!(@db.select_value("SELECT COUNT(*) FROM #{@db.quote_table_name(table)}").to_i.zero?,
         "unexpected historical backfill in #{table}")
+    end
+    if activation
+      check!(@db.indexes(ACTIVATION_TABLE).any? { |index| index.name == "idx_dialogue_intake_activation_history" &&
+        index.columns == %w[ai_dialogue_policy_revision_id id] }, "intake activation history index missing")
+      check!(@db.check_constraints(ACTIVATION_TABLE).any? { |constraint|
+        constraint.name == "dialogue_intake_activation_consent"
+      }, "intake activation consent constraint missing")
+      check!(@db.foreign_keys(ACTIVATION_TABLE).any? { |key| key.to_table == DIALOGUE_TABLES.first && key.on_delete == :cascade },
+        "intake activation policy cascade missing")
+      check!(@db.columns(ACTIVATION_TABLE).find { |column| column.name == "enabled" }.default.nil?,
+        "activation must never have an implicit enabled default")
+    else
+      check!(!@db.table_exists?(ACTIVATION_TABLE), "intake activation rollback left table")
     end
     if transport
       check!(@db.indexes(TRANSPORT_TABLE).any? { |index| index.name == "idx_owner_transport_sequence" && index.unique &&

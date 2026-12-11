@@ -311,7 +311,11 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       picker.send_keys(:space)
       assert_selector "#sd-product-answer-language-options[role='listbox'] [role='option']", count: 5
       picker.send_keys(:escape)
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      assert_selector "#{root} [data-dialogue-product-status-target='editor']:not([hidden])"
       assert_selector "#sd-product-answer-language + .sd-ui-select [aria-expanded='false']"
+      assert_equal true, page.evaluate_script(
+        "document.activeElement.matches('#sd-product-answer-language + .sd-ui-select [role=combobox]')")
       assert_field "sd-product-answer-language", with: "en", visible: :all
       within(root) { product_action("cancelEdit", I18n.t("#{ns}.close_editor", locale: locale)) }
       find("#sd-room-dialogue-automation > summary").send_keys(:space)

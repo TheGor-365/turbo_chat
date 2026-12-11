@@ -225,6 +225,10 @@ export default class extends Controller {
     const sheet = this.activeSheet
     if (!sheet) return
     if (event.key === "Escape") {
+      // The canonical ui-select handles Escape in the capture phase.
+      // Respect its dismissal/focus restoration; the same key must not
+      // close the parent sheet and discard the user's working context.
+      if (event.defaultPrevented) return
       event.preventDefault()
       if (this.hasTaskPickerTarget && this.taskPickerTarget.open &&
           this.taskPickerTarget.contains(event.target)) {

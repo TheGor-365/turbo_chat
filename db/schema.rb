@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_150000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -102,6 +102,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_150000) do
     t.datetime "updated_at", null: false
     t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_consent_history"
     t.index ["user_id"], name: "index_ai_dialogue_consent_events_on_user_id"
+  end
+
+  create_table "ai_dialogue_intake_activation_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "consent_event_id", null: false
+    t.boolean "enabled", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_intake_activation_history"
+    t.check_constraint "consent_event_id > 0", name: "dialogue_intake_activation_consent"
   end
 
   create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
@@ -480,6 +490,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_150000) do
   add_foreign_key "ai_deliverables", "users", column: "owner_id"
   add_foreign_key "ai_dialogue_consent_events", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_intake_activation_events", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade

@@ -191,6 +191,116 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  def set_intake_activation(grant, event: nil, enabled: true, **changes)
+    @store.set_product_intake_activation!(**{actor: @owner, room: @room, expected_revision: 1,
+      expected_consent_event_id: grant, expected_activation_event_id: event,
+      enabled: enabled, confirmed: true}.merge(changes))
+  end
+
+  def intake_activation
+    AiWorkspace::DialoguePolicyStore.new.observe_product_intake_activation(actor: @owner, room: @room)
+  end
+
+  def observe_armed_event(message, event, **changes)
+    @store.observe_armed_product_inbound(**{actor: @owner, room: @room, source_message_id: message.id,
+      expected_revision: 1, expected_activation_event_id: event}.merge(changes))
+  end
+
+  test "owner activation is durable explicit exact and independent of setup and peer agreement" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")
+    publish_shared_product!
+    grant = product_grant
+    travel 2.seconds
+    before_activation = inbound
+    assert_equal :not_armed, intake_activation.status
+    assert_product_observation_blocked :owner_activation_required, observe_armed_event(before_activation, nil)
+    assert_no_difference "AiDialogueIntakeActivationEvent.count" do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { set_intake_activation(grant, confirmed: false) }
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { set_intake_activation(grant + 1) }
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { set_intake_activation(grant, actor: @peer) }
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { set_intake_activation(grant) }
+        assert_equal :blocked, intake_activation.status
+      end
+    end
+    travel 2.seconds
+    activation = nil
+    assert_difference "AiDialogueIntakeActivationEvent.count", 1 do
+      assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+        "AiDialogueSimulation.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+        activation = set_intake_activation(grant)
+        persisted = AiDialogueIntakeActivationEvent.find(activation)
+        assert persisted.readonly?
+        assert persisted.enabled?
+        assert_equal grant, persisted.consent_event_id
+        observed = intake_activation
+        assert_equal [:armed, activation, grant], [observed.status, observed.activation_event_id, observed.consent_event_id]
+        refute observed.paid_authorized?
+        refute observed.send_authorized?
+        assert_product_observation_blocked :event_before_activation, observe_armed_event(before_activation, activation)
+        assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { set_intake_activation(grant) }
+        assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { set_intake_activation(grant, event: activation) }
+      end
+    end
+    travel 2.seconds
+    fresh = inbound
+    result = observe_armed_event(fresh, activation)
+    assert_equal :event_observed, result.status
+    assert_equal activation, result.activation_event_id
+    refute result.paid_authorized?
+    refute result.send_authorized?
+    assert_equal :product_runtime_unavailable, check(fresh).reason
+    assert_product_observation_blocked :stale_activation, observe_armed_event(fresh, activation + 1)
+    pause = set_intake_activation(grant, event: activation, enabled: false)
+    assert_equal [:paused, pause], [intake_activation.status, intake_activation.activation_event_id]
+    assert_product_observation_blocked :owner_paused, observe_armed_event(fresh, activation)
+    travel 2.seconds
+    while_paused = inbound
+    travel 2.seconds
+    resume = set_intake_activation(grant, event: pause)
+    assert_product_observation_blocked :event_before_activation, observe_armed_event(while_paused, resume)
+    assert_product_observation_blocked :stale_activation, observe_armed_event(fresh, activation)
+    travel 2.seconds
+    assert_equal resume, observe_armed_event(inbound, resume).activation_event_id
+  ensure
+    travel_back
+  end
+
+  test "changed peer grant and shared goal invalidate activation without automatic rearming" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the staging HTTP 422 validation rule before any commercial or production commitment.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    message = inbound
+    assert_equal :event_observed, observe_armed_event(message, activation).status
+    withdrawn = product_grant(expected_event_id: grant, granted: false)
+    assert_equal :stale, intake_activation.status
+    assert_product_observation_blocked :automation_consent_required, observe_armed_event(message, activation)
+    regrant = product_grant(expected_event_id: withdrawn)
+    assert_equal :activation_consent_changed, intake_activation.reason
+    assert_no_difference "AiDialogueIntakeActivationEvent.count" do
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { set_intake_activation(grant, event: activation) }
+    end
+    resumed = set_intake_activation(regrant, event: activation)
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 2,
+      content: "Verify the corrected zero-quantity staging request; no quote, deadline or production fix is approved.")
+    assert_equal :stale, intake_activation.status
+    assert_equal :policy_dependencies_changed, intake_activation.reason
+    # Pausing is still available to the owner after dependencies fail.
+    pause = set_intake_activation(regrant, event: resumed, enabled: false)
+    assert_equal :paused, intake_activation.status
+    assert_equal pause, intake_activation.activation_event_id
+    assert_no_difference "AiDialogueIntakeActivationEvent.count" do
+      assert_raises(AiWorkspace::Errors::ConsentRequired) { set_intake_activation(regrant, event: pause) }
+    end
+    assert_equal :unavailable, @store.read_product_setup(actor: @owner, room: @room)[:runtime_status]
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

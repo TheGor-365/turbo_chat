@@ -389,7 +389,7 @@ module AiWorkspace
     # Every future transactional intake/claim must rederive these checks
     # under its writer locks; do not accept this result as a credential.
     ProductInboundObservation = Struct.new(:status, :reason, :revision,
-      :source_message_id, :source_version, :consent_event_id, keyword_init: true) do
+      :source_message_id, :source_version, :consent_event_id, :activation_event_id, keyword_init: true) do
       def runtime_status = :unavailable
       def activation_available? = false
       def paid_authorized? = false
@@ -408,9 +408,7 @@ module AiWorkspace
           config = row.snapshot
           # Do not promote a historical/private-goal preview or the generic
           # product publication API's other modes into this first preset.
-          unless config.mode == "suggest" &&
-              config.configuration&.product_preset == PRODUCT_PRESET &&
-              config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL
+          unless product_intake_policy?(config)
             next product_inbound_block(:product_preset_required)
           end
           reason = policy_dependency_block(row, config, actor, current)
@@ -451,6 +449,142 @@ module AiWorkspace
 
     private def product_inbound_block(reason)
       ProductInboundObservation.new(status: :blocked, reason: reason).freeze
+    end
+
+    # C2-READY-04b.1: owner authorization for future durable intake ONLY.
+    # A distinct append-only event is necessary: neither setup publication
+    # nor peer agreement is the owner's activation decision. This server
+    # contract is preview-only, has no HTTP/worker/dispatch call site, and
+    # deliberately does not change product UI runtime/paid/Send flags.
+    IntakeActivationObservation = Struct.new(:status, :reason, :revision,
+      :activation_event_id, :consent_event_id, keyword_init: true) do
+      def runtime_status = :unavailable
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def set_product_intake_activation!(actor:, room:, expected_revision:,
+        expected_consent_event_id:, expected_activation_event_id:, enabled:, confirmed:)
+      raise Errors::Unauthorized unless product_intake_preview?
+      unless confirmed.equal?(true) && [true, false].include?(enabled) &&
+          valid_intake_id?(expected_revision) && valid_intake_id?(expected_consent_event_id) &&
+          (expected_activation_event_id.nil? || valid_intake_id?(expected_activation_event_id))
+        raise Errors::InvalidSelection
+      end
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock(requires_new: true) do
+          current = authorized_room!(actor, room)
+          row = latest(current, actor.id)
+          raise Conflict unless row&.product_setup? && row.revision == expected_revision
+          raise Errors::InvalidSelection unless product_intake_policy?(row.snapshot)
+          previous = latest_intake_activation(row)
+          raise Conflict unless previous&.id == expected_activation_event_id
+          if enabled
+            reason = policy_dependency_block(row, row.snapshot, actor, current)
+            raise Errors::ConsentRequired if reason
+            grant = latest_consent(row)
+            raise Conflict unless grant&.id == expected_consent_event_id
+            # Duplicate/replayed enable never creates a second authority.
+            raise Conflict if previous&.enabled? && previous.consent_event_id == grant.id
+          else
+            # Fail closed even after goal/context/peer consent changes:
+            # the owner can pause an already armed revision using its exact
+            # prior activation identity, without requesting new consent.
+            raise Conflict unless previous&.enabled? &&
+              previous.consent_event_id == expected_consent_event_id
+          end
+          event = AiDialogueIntakeActivationEvent.create!(ai_dialogue_policy_revision: row,
+            consent_event_id: expected_consent_event_id, enabled: enabled)
+          if enabled
+            # Some dependency writers do not yet use the room lock. This
+            # second observation is not a future atomic execution permit.
+            raise Conflict unless latest_consent(row)&.id == expected_consent_event_id &&
+              policy_dependency_block(row, row.snapshot, actor, current).nil?
+          end
+          event.id
+        end
+      end
+    end
+
+    def observe_product_intake_activation(actor:, room:)
+      return intake_activation_result(:blocked, :runtime_unavailable) unless product_intake_preview?
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          row = latest(current, actor.id)
+          next intake_activation_result(:blocked, :product_setup_required) unless row&.product_setup?
+          next intake_activation_result(:blocked, :product_preset_required) unless product_intake_policy?(row.snapshot)
+          event = latest_intake_activation(row)
+          next intake_activation_result(:not_armed, :owner_activation_required, row) unless event
+          next intake_activation_result(:paused, :owner_paused, row, event) unless event.enabled?
+          reason = policy_dependency_block(row, row.snapshot, actor, current)
+          reason ||= :activation_consent_changed unless latest_consent(row)&.id == event.consent_event_id
+          next intake_activation_result(:stale, reason, row, event) if reason
+          intake_activation_result(:armed, :intake_only_runtime_unavailable, row, event)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      intake_activation_result(:blocked, :permission_required)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      intake_activation_result(:blocked, :configuration_unavailable)
+    end
+
+    # Revalidate the exact armed activation AND current inbound observation.
+    # No pre-activation history, including events between pause and resume.
+    # Still observational; the next transactional intake must own all writer
+    # locks and rederive it, never accept a caller-supplied result as authority.
+    def observe_armed_product_inbound(actor:, room:, source_message_id:,
+        expected_revision:, expected_activation_event_id:)
+      return product_inbound_block(:runtime_unavailable) unless product_intake_preview?
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          activation = observe_product_intake_activation(actor: actor, room: current)
+          next product_inbound_block(activation.reason) unless activation.status == :armed
+          unless expected_revision.eql?(activation.revision) &&
+              expected_activation_event_id.eql?(activation.activation_event_id)
+            next product_inbound_block(:stale_activation)
+          end
+          observation = observe_product_inbound(actor: actor, room: current,
+            source_message_id: source_message_id, expected_revision: expected_revision)
+          next observation unless observation.status == :event_observed
+          unless observation.consent_event_id == activation.consent_event_id
+            next product_inbound_block(:activation_consent_changed)
+          end
+          created = current.messages.where(id: source_message_id).pick(:created_at)
+          armed_at = AiDialogueIntakeActivationEvent.where(id: activation.activation_event_id).pick(:created_at)
+          next product_inbound_block(:event_before_activation) unless created && armed_at && created >= armed_at
+          ProductInboundObservation.new(**observation.to_h.merge(
+            activation_event_id: activation.activation_event_id)).freeze
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      product_inbound_block(:permission_required)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      product_inbound_block(:usage_unavailable)
+    end
+
+    private def product_intake_policy?(config)
+      config.mode == "suggest" &&
+        config.configuration&.product_preset == PRODUCT_PRESET &&
+        config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL
+    end
+
+    private def product_intake_preview?
+      Rails.env.test? || Rails.env.development?
+    end
+
+    private def valid_intake_id?(value)
+      value.instance_of?(Integer) && value.positive? && value <= 9_007_199_254_740_991
+    end
+
+    private def latest_intake_activation(row)
+      AiDialogueIntakeActivationEvent.where(ai_dialogue_policy_revision: row).order(id: :desc).first
+    end
+
+    private def intake_activation_result(status, reason, row = nil, event = nil)
+      IntakeActivationObservation.new(status: status, reason: reason, revision: row&.revision,
+        activation_event_id: event&.id, consent_event_id: event&.consent_event_id).freeze
     end
 
     # Persisted offline eligibility remains a separate entry point; product
