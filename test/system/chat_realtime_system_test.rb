@@ -135,8 +135,63 @@ class ChatRealtimeSystemTest < ApplicationSystemTestCase
     assert_no_selector "#messages-container #message_#{older.id}"
     assert_no_text "Landing page staging check"
     assert_selector "#pager[data-room-id='#{b.id}']"
+    # The isolation assertions above pass even when the destination's next
+    # live append is lost. Observe the actual source, stream-render boundary
+    # and DOM separately, without changing delivery, waiting or retrying.
+    page.execute_script(<<~JS)
+      const root = document.querySelector("#single_room")
+      const container = document.querySelector("#messages-container")
+      const source = root.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      const target = #{b.message_stream_target.to_json}
+      const trace = window.__lateRoomDeliveryTrace = {cable: [], render: [], added: [], removed: []}
+      const push = (entries, value) => { if (entries.length < 40) entries.push(value) }
+      const ids = template => Array.from(template?.content?.querySelectorAll("[id^='message_']") || [])
+        .map(node => node.id).filter(id => /^message_[0-9]+$/.test(id)).slice(0, 30)
+      const record = (entries, stream) => {
+        if (stream.getAttribute("targets") !== target) return
+        push(entries, {action: stream.getAttribute("action"), ids: ids(stream.querySelector("template"))})
+      }
+      source.addEventListener("message", event => {
+        if (typeof event.data !== "string") return
+        const parsed = new DOMParser().parseFromString(event.data, "text/html")
+        parsed.querySelectorAll("turbo-stream").forEach(stream => record(trace.cable, stream))
+      })
+      document.addEventListener("turbo:before-stream-render", event => record(trace.render, event.target))
+      new MutationObserver(records => {
+        records.forEach(record => {
+          Array.from(record.addedNodes).forEach(node => {
+            if (/^message_[0-9]+$/.test(node.id || "")) push(trace.added, node.id)
+          })
+          Array.from(record.removedNodes).forEach(node => {
+            if (/^message_[0-9]+$/.test(node.id || "")) push(trace.removed, node.id)
+          })
+        })
+      }).observe(container, {childList: true})
+      window.__lateRoomDeliverySnapshot = expected => {
+        const controller = window.Stimulus?.getControllerForElementAndIdentifier(root, "realtime-health")
+        const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
+        return {expected, ...trace, roomMatches: container.dataset.roomId === "#{b.id}",
+          oldDetached: !window.__oldRoomSource.isConnected, sourceConnected: source.isConnected,
+          cableConnected: source.hasAttribute("connected"), sourceIsCurrent: source === root.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']"),
+          controllerSourceMatches: controller?.source === source, syncing: controller?.syncing,
+          status: root.dataset.realtimeHealthState, present: !!container.querySelector("#" + expected),
+          http: performance.getEntriesByType("resource").filter(entry => {
+            try { return new URL(entry.name).pathname === endpoint } catch (_) { return false }
+          }).slice(-8).map(entry => ({status: entry.responseStatus || null, durationMs: Math.round(entry.duration)}))}
+      }
+    JS
     fresh = b.messages.create!(user: bob, body: "The quantity regression report is ready for review; production has not been verified.")
-    assert_selector "#messages-container #message_#{fresh.id}", wait: 15
+    begin
+      assert_selector "#messages-container #message_#{fresh.id}", wait: 15
+    rescue Minitest::Assertion
+      begin
+        trace = page.evaluate_script("window.__lateRoomDeliverySnapshot('message_#{fresh.id}')")
+        warn "LATE_ROOM_DELIVERY_DIAGNOSTIC #{JSON.generate(trace.merge('persisted' => Message.exists?(id: fresh.id, room_id: b.id)))}"
+      rescue StandardError => error
+        warn "LATE_ROOM_DELIVERY_DIAGNOSTIC_UNAVAILABLE #{error.class}"
+      end
+      raise
+    end
   end
 
   test "mute and unmute only future notification events without blocking live messages" do
