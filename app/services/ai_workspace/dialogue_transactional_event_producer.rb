@@ -21,8 +21,22 @@ module AiWorkspace
 
     def self.product_scoped?(message)
       product_preview? && message.new_record? && message.room_id.present? &&
+        message.has_attribute?(:ai_assisted) && message.has_attribute?(:origin) &&
         !message.ai_assisted? && [nil, "manual"].include?(message.origin) &&
+        product_schema_ready? &&
         Room.where(id: message.room_id, is_private: true, kind: [nil, "direct_message"]).exists?
+    end
+
+    # The current model code also runs during historical migration drills.
+    # No product authority exists before the activation and journal-binding
+    # migrations are present. Inspect the actual connection, not a cached
+    # model column list that can outlive a migration. Never rescue real
+    # database/write failures once the schema is ready.
+    def self.product_schema_ready?
+      Message.connection_pool.with_connection do |db|
+        db.data_source_exists?("ai_dialogue_intake_activation_events") &&
+          db.column_exists?("ai_dialogue_simulations", :activation_event_id, :bigint)
+      end
     end
 
     def persist(message:)

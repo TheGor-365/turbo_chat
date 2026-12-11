@@ -118,6 +118,7 @@ class Dia3ProcessDrill
       puts "DIA3_PROCESS_DRILL STALE_SOURCE_GRANT PASS"
       prove_atomic_claim!
       prove_owner_receipts!
+      prove_product_intake!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -207,6 +208,46 @@ class Dia3ProcessDrill
       report.call(phase: "worker_done", states: result.map(&:state).map(&:to_s))
     else
       raise "unknown child mode"
+    end
+  ensure
+    output&.close
+    input&.close
+  end
+
+  # Product children intentionally have NO offline scope. Their identities
+  # come only from the parent in this guarded disposable CI drill.
+  def product_child_run(mode, room_id, owner_id)
+    check!(ENV[SCOPE_KEY].nil?, "product proof must not depend on offline scope")
+    @room = Room.find(Integer(room_id, 10))
+    @owner = User.find(Integer(owner_id, 10))
+    @peer = @room.participants.where.not(user_id: @owner.id).sole.user
+    check!(@room.direct_message? && @room.accessible_to?(@owner), "invalid product drill room")
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    report = ->(payload) { output.puts(JSON.generate(payload)) }
+    if mode == "product_source_hold"
+      Message.transaction do
+        source = source!("The zero-quantity staging POST /orders returns HTTP 422; no production change is approved.")
+        check!(states(source.id) == %w[eligible queue_planned], "product journal not atomic")
+        report.call(phase: "product_source_ready", message_id: source.id, backend_pid: backend_pid)
+        check!(input.gets&.strip == "commit", "invalid product source command")
+      end
+      report.call(phase: "committed")
+    else
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      case mode
+      when "product_source_one"
+        check!(input.gets&.strip == "run", "invalid product source command")
+        source = source!("The redacted staging request reproduces HTTP 422; no estimate is approved.")
+        report.call(phase: "product_source_done", message_id: source.id)
+      when "product_activate"
+        grant = Integer(input.gets.to_s.strip, 10)
+        event = product_activate!(grant)
+        report.call(phase: "product_activation_done", activation_event_id: event)
+      else
+        raise "unknown product child mode"
+      end
     end
   ensure
     output&.close
@@ -527,6 +568,181 @@ class Dia3ProcessDrill
     resumed
   end
 
+  def prove_product_intake!
+    ENV.delete(SCOPE_KEY)
+    @owner = User.create!(email: "dia3-product-owner@example.test", password: "synthetic-password-123")
+    @peer = User.create!(email: "dia3-product-peer@example.test", password: "synthetic-password-123")
+    @room = Room.create_private_room([@owner, @peer], "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    [@owner, @peer].each do |user|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
+    end
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no price, deadline or production fix is approved.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+        windows: (1..7).map { |day| [day, 0, 1440] }),
+      goal_source: "room_instructions", use_instruction: true}
+    args = {actor: @owner, room: @room}
+    review = store.review_product_preset!(**args, **selection)
+    store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+    grant = product_grant!
+    ledger = AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks)
+    receipts = AiDialogueOwnerReceipt.count
+    check!(product_activation.status == :not_armed, "product setup armed itself")
+
+    # Source wins the room lock before the first activation. The waiting
+    # activation may not retroactively enroll the already-written source.
+    activation_child = nil
+    preactivation_source = nil
+    Message.transaction do
+      preactivation_source = source!("The initial staging report precedes owner activation; no price is approved.")
+      activation_child = product_child("product_activate")
+      ready = receive(activation_child)
+      check!(ready.fetch("phase") == "contender_ready", "activation contender not ready")
+      command(activation_child, grant)
+      wait_for_product_lock!(ready.fetch("backend_pid"))
+      check!(!AiDialogueSimulation.exists?(source_message_id: preactivation_source.id), "unarmed source captured")
+    end
+    frame = receive(activation_child)
+    check!(frame.fetch("phase") == "product_activation_done", "activation failed")
+    activation = frame.fetch("activation_event_id")
+    finish(activation_child)
+    check!(product_activation.activation_event_id == activation &&
+      !AiDialogueSimulation.exists?(source_message_id: preactivation_source.id), "historical source enrolled")
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_BEFORE_ACTIVATION_RACE PASS"
+
+    # Real source process dies after both journal transitions but before COMMIT.
+    crashed = product_child("product_source_hold")
+    frame = receive(crashed)
+    check!(frame.fetch("phase") == "product_source_ready", "product crash barrier missing")
+    hidden!(frame.fetch("message_id"))
+    terminate(crashed)
+    hidden!(frame.fetch("message_id"))
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_CRASH_ROLLBACK PASS"
+
+    writer = product_child("product_source_hold")
+    frame = receive(writer)
+    check!(frame.fetch("phase") == "product_source_ready", "product commit barrier missing")
+    first = frame.fetch("message_id")
+    hidden!(first)
+    command(writer, "commit")
+    check!(receive(writer).fetch("phase") == "committed", "product source not committed")
+    finish(writer)
+    check_product_source!(first, activation, grant)
+    puts "DIA3_PROCESS_DRILL PRODUCT_SOURCE_COMMIT_VISIBILITY PASS"
+
+    # Pause commits while a genuinely independent source waits on our lock.
+    pause = nil
+    blocked = product_source_after_barrier! do
+      pause = product_activate!(grant, previous: activation, enabled: false)
+    end
+    check_product_blocked_source!(blocked)
+    check!(product_activation.status == :paused, "explicit pause not durable")
+    puts "DIA3_PROCESS_DRILL PRODUCT_PAUSE_SOURCE_RACE PASS"
+
+    # Activation wins the lock; a waiting source must pin the new event,
+    # not the previous activation or the messages received while paused.
+    resumed = nil
+    fresh = product_source_after_barrier! do
+      resumed = product_activate!(grant, previous: pause)
+    end
+    check_product_source!(fresh, resumed, grant)
+    check_product_blocked_source!(blocked)
+    puts "DIA3_PROCESS_DRILL PRODUCT_RESUME_SOURCE_RACE PASS"
+
+    # Withdrawal wins before source INSERT. A new grant alone cannot
+    # revive the old activation. Only explicit activation enables fresh work.
+    withdrawn = nil
+    blocked = product_source_after_barrier! do
+      withdrawn = product_grant!(previous: grant, granted: false)
+    end
+    check_product_blocked_source!(blocked)
+    check!(product_activation.status == :stale, "withdrawal did not invalidate activation")
+    grant = product_grant!(previous: withdrawn)
+    still_blocked = source!("The staging validation remains under review; the new consent is not a quote.")
+    check_product_blocked_source!(still_blocked.id)
+    activation = product_activate!(grant, previous: resumed)
+    puts "DIA3_PROCESS_DRILL PRODUCT_WITHDRAW_SOURCE_RACE PASS"
+
+    # Real manual owner save wins before a waiting peer source. No stale
+    # journal rewrite or auto-activation, and ordinary chat still commits.
+    owner_reply = nil
+    blocked = product_source_after_barrier! do
+      owner_reply = Message.create!(room: @room, user: @owner,
+        body: "I will handle the staging reproduction manually; no deployment or quote is approved.")
+      check!(product_activation.status == :paused, "manual reply did not pause in transaction")
+    end
+    check_product_blocked_source!(blocked)
+    check_product_blocked_source!(owner_reply.id)
+    check!(product_activation.status == :paused, "manual takeover not durable")
+    check!(AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks) == ledger &&
+      AiDialogueOwnerReceipt.count == receipts, "product intake changed ledger or owner receipt")
+    check!(states(first) == %w[eligible queue_planned] && states(fresh) == %w[eligible queue_planned],
+      "historical product journal changed")
+    puts "DIA3_PROCESS_DRILL PRODUCT_MANUAL_TAKEOVER_SOURCE_RACE PASS"
+  end
+
+  def product_grant!(previous: nil, granted: true)
+    AiWorkspace::DialoguePolicyStore.new.record_product_peer_consent!(actor: @peer, room: @room,
+      owner_id: @owner.id, expected_revision: 1, expected_event_id: previous, granted: granted, confirmed: true)
+  end
+
+  def product_activate!(grant, previous: nil, enabled: true)
+    AiWorkspace::DialoguePolicyStore.new.set_product_intake_activation!(actor: @owner, room: @room,
+      expected_revision: 1, expected_consent_event_id: grant, expected_activation_event_id: previous,
+      enabled: enabled, confirmed: true)
+  end
+
+  def product_activation
+    AiWorkspace::DialoguePolicyStore.new.observe_product_intake_activation(actor: @owner, room: @room)
+  end
+
+  def product_child(mode)
+    spawn_child(mode, @room.id.to_s, @owner.id.to_s)
+  end
+
+  def wait_for_product_lock!(pid)
+    check!(pid != backend_pid, "product contender not independent")
+    wait_for_locks!([pid])
+    # Verify it is actually blocked by our transaction, not another lock.
+    check!(@db.select_value("SELECT #{backend_pid} = ANY(pg_blocking_pids(#{Integer(pid)}))") == true,
+      "product contender not blocked by parent")
+  end
+
+  def product_source_after_barrier!
+    child = nil
+    Room.transaction do
+      Room.lock.find(@room.id)
+      yield
+      child = product_child("product_source_one")
+      ready = receive(child)
+      check!(ready.fetch("phase") == "contender_ready", "product source contender not ready")
+      command(child, "run")
+      wait_for_product_lock!(ready.fetch("backend_pid"))
+    end
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_source_done", "product source contender failed")
+    finish(child)
+    frame.fetch("message_id")
+  end
+
+  def check_product_source!(id, activation, grant)
+    message = Message.find(id)
+    run = AiDialogueSimulation.find_by!(source_message_id: id)
+    check!(run.activation_event_id == activation && run.consent_event_id == grant &&
+      run.source_version == message.updated_at.utc.iso8601(6) &&
+      AiDialogueSimulation.where(source_message_id: id).count == 1 &&
+      states(id) == %w[eligible queue_planned] && Notification.exists?(message_id: id),
+      "product source lost exact durable binding")
+  end
+
+  def check_product_blocked_source!(id)
+    check!(Message.exists?(id) && Notification.exists?(message_id: id) &&
+      !AiDialogueSimulation.exists?(source_message_id: id), "blocked product source lost ordinary chat or enrolled")
+  end
+
   def claim!(run_id, revision)
     AiWorkspace::PostgresUsageLedger.new.reserve_dialogue_test_attempt!(actor: @owner, room: @room,
       id: run_id, expected_revision: revision, expected_sequence: 4, confirmed: true)
@@ -573,10 +789,10 @@ class Dia3ProcessDrill
     end
   end
 
-  def spawn_child(mode)
+  def spawn_child(mode, *args)
     reader, output = IO.pipe
     input, writer = IO.pipe
-    pid = Process.spawn(RbConfig.ruby, File.expand_path(__FILE__), mode, 3 => output, 4 => input, close_others: true)
+    pid = Process.spawn(RbConfig.ruby, File.expand_path(__FILE__), mode, *args, 3 => output, 4 => input, close_others: true)
     output.close
     input.close
     child = Child.new(pid: pid, reader: reader, writer: writer)
@@ -637,6 +853,9 @@ end
 drill = Dia3ProcessDrill.new(database)
 if ARGV.empty?
   drill.run
+elsif %w[product_source_hold product_source_one product_activate].include?(ARGV.first)
+  abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
+  drill.product_child_run(*ARGV)
 else
   abort "Unexpected child arguments" unless ARGV.size == 1
   drill.child_run(ARGV.first)
