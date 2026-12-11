@@ -6,6 +6,10 @@ Rails.application.routes.draw do
   get 'chat-attachments/:id', to: 'chat_attachments#show', as: 'chat_attachment'
   get 'chat-attachments/:id/poster', to: 'chat_attachments#poster', as: 'chat_attachment_poster'
 
+  # Read-only revalidation of an existing authorized composer namespace.
+  get "rooms/:id/composer_draft_context", to: "rooms#composer_draft_context",
+    defaults: { format: :json }, as: :room_composer_draft_context
+
   # Room-scoped, membership-authorized AI scope review. Provider transport is
   # deliberately unavailable until consent, privacy and cost gates are approved.
   get "rooms/:room_id/ai", to: "room_ai_workspaces#show", as: :room_ai_workspace

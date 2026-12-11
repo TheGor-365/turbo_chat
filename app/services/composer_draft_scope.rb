@@ -14,7 +14,7 @@ class ComposerDraftScope
     session.delete(SESSION_KEY)
   end
 
-  def self.for_room(session:, actor:, room:)
+  def self.for_room(session:, actor:, room:, allocate: true)
     return nil unless actor&.id && room&.id
 
     membership = if room.is_private?
@@ -28,6 +28,7 @@ class ComposerDraftScope
     stored = session[SESSION_KEY]
     unless stored.is_a?(Hash) && stored["actor_id"] == actor_id &&
         stored["nonce"].is_a?(String) && NONCE.match?(stored["nonce"])
+      return nil unless allocate
       stored = { "actor_id" => actor_id, "nonce" => SecureRandom.hex(16) }
       session[SESSION_KEY] = stored
     end

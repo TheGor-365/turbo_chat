@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_10_234500) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -122,7 +122,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_234500) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ai_dialogue_owner_receipt_id", "sequence"], name: "idx_owner_transport_sequence", unique: true
-    t.check_constraint "event::text = ANY (ARRAY['simulate_dispatch'::character varying, 'simulate_pre_dispatch_failure'::character varying, 'explicit_retry'::character varying, 'simulate_transport_acceptance'::character varying, 'simulate_definitive_rejection'::character varying, 'simulate_timeout'::character varying, 'simulate_disconnect'::character varying]::text[])", name: "owner_transport_event_allowed"
+    t.check_constraint "event::text = ANY (ARRAY['simulate_dispatch'::character varying::text, 'simulate_pre_dispatch_failure'::character varying::text, 'explicit_retry'::character varying::text, 'simulate_transport_acceptance'::character varying::text, 'simulate_definitive_rejection'::character varying::text, 'simulate_timeout'::character varying::text, 'simulate_disconnect'::character varying::text])", name: "owner_transport_event_allowed"
     t.check_constraint "sequence >= 1 AND sequence <= 5", name: "owner_transport_sequence_bound"
   end
 
@@ -414,6 +414,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_234500) do
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'accepted'::character varying::text, 'declined'::character varying::text, 'revoked'::character varying::text])", name: "group_invitations_supported_status"
   end
 
+  create_table "revoked_login_sessions", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "session_digest", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["session_digest"], name: "index_revoked_login_sessions_on_session_digest", unique: true
+    t.index ["user_id"], name: "index_revoked_login_sessions_on_user_id"
+  end
+
   create_table "room_ai_instruction_revisions", force: :cascade do |t|
     t.bigint "room_id", null: false
     t.bigint "editor_id"
@@ -512,6 +521,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_10_234500) do
   add_foreign_key "private_group_invitations", "rooms", on_delete: :cascade
   add_foreign_key "private_group_invitations", "users", column: "invited_by_id", on_delete: :cascade
   add_foreign_key "private_group_invitations", "users", on_delete: :cascade
+  add_foreign_key "revoked_login_sessions", "users", on_delete: :cascade
   add_foreign_key "room_ai_instruction_revisions", "rooms"
   add_foreign_key "room_ai_instruction_revisions", "users", column: "editor_id"
   add_foreign_key "rooms", "users", column: "owner_id"

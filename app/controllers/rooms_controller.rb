@@ -80,6 +80,21 @@ class RoomsController < ApplicationController
       rooms: page.map(&row), next_after_id: more ? page.last.id : nil }
   end
 
+  # A stale document may ask whether its local namespace is still current.
+  # Do not allocate a namespace or return conversation content on this route.
+  def composer_draft_context
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    room = Room.find_by(id: params[:id])
+    return head :forbidden unless room&.accessible_to?(current_user)
+
+    context = ComposerDraftScope.for_room(session: session, actor: current_user,
+      room: room, allocate: false)
+    return head :conflict unless context
+
+    render json: context
+  end
+
   def show
     @single_room = Room.find(params[:id])
     return head :forbidden unless @single_room.accessible_to?(current_user)

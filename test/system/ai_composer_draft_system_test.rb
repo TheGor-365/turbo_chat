@@ -553,7 +553,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "persisted pageshow revalidates a stale room document after another tab changes actor" do
+  test "stale room document revalidates automatically after another tab changes actor" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)
     original = "Eric, distinguish the zero-quantity staging HTTP 422 from quantity=2. Friday and the proposed budget remain unapproved."
@@ -572,20 +572,36 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
           assert_selector "body[data-composer-draft-actor='#{eric.id}']"
         end
         within_window first_window do
-          # Model the browser's persisted pageshow event deterministically.
-          # This tests the actual application listener/reload, not Chrome's
-          # discretionary BFCache admission or immediate cross-tab cleanup.
-          assert_selector "body[data-composer-draft-actor='#{jack.id}']"
-          assert_field "chat-text", with: original
-          page.execute_script("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
-          assert_selector "body[data-composer-draft-actor='#{eric.id}']", wait: 15
-          assert_current_path room_path(room), ignore_query: true
-          assert_field "chat-text", with: ""
+          # No manual visit/reload or synthetic pageshow before this assertion.
+          # The background broadcast OR actual return-to-tab focus must cause
+          # authoritative revalidation. Anonymous and new-actor reloads are safe.
+          assert_no_selector "body[data-composer-draft-actor='#{jack.id}']", wait: 15
+          assert_no_field "chat-text", with: original, visible: :all
           assert_empty composer_draft_keys
+          visit room_path(room, ui_locale: :en)
+          assert_selector "body[data-composer-draft-actor='#{eric.id}']"
+          assert_field "chat-text", with: ""
         end
       ensure
         other_window.close unless other_window.closed?
       end
+    end
+  end
+
+  test "persisted pageshow reloads an unchanged authorized document and preserves human text" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, verify staging HTTP 422 before estimating; production and the proposed price remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      page.execute_script("document.documentElement.dataset.draftBeforePageshow = 'true'")
+      page.execute_script("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+      assert_no_selector "html[data-draft-before-pageshow='true']", visible: :all, wait: 15
+      assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+      assert_field "chat-text", with: original
+      assert_equal 1, composer_draft_keys.length
     end
   end
 

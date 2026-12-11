@@ -37,6 +37,77 @@ export function composerDraftPageRendered() {
   }
 }
 
+// A same-origin signal is only a hint. Never trust it as authorization or
+// send the actor, namespace, room ID, draft body, or session ID to other tabs.
+let authChannel
+let announcedAnonymous = false
+let checkingForm = null
+try { authChannel = new BroadcastChannel("turbo-chat:composer-auth-change:v1") }
+catch (_) { /* focus/visibility revalidation remains available */ }
+
+function currentDraftDocument() {
+  if (document.documentElement.hasAttribute("data-turbo-preview")) return null
+  const form = document.querySelector("[data-message-composer-draft-context-value]")
+  if (!form) return null
+  try {
+    const context = JSON.parse(form.dataset.messageComposerDraftContextValue)
+    if (!context || !Number.isSafeInteger(context.room_id) || context.room_id < 1 ||
+        !Number.isSafeInteger(context.actor_id) || context.actor_id < 1 ||
+        typeof context.scope !== "string" || !/^[a-f0-9]{32}$/.test(context.scope) ||
+        typeof context.room_binding !== "string" || !/^[a-f0-9]{64}$/.test(context.room_binding)) return null
+    return {form, context}
+  } catch (_) { return null }
+}
+
+export async function revalidateComposerDraftDocument() {
+  const snapshot = currentDraftDocument()
+  if (!snapshot || checkingForm === snapshot.form) return
+  checkingForm = snapshot.form
+  const {form, context} = snapshot
+  try {
+    const response = await fetch("/rooms/" + context.room_id + "/composer_draft_context", {
+      credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: {Accept: "application/json"}
+    })
+    let fresh = null
+    if (response.ok && response.headers.get("Content-Type")?.includes("application/json")) {
+      fresh = await response.json()
+      if (!fresh || !Number.isSafeInteger(fresh.actor_id) || fresh.room_id !== context.room_id ||
+          typeof fresh.scope !== "string" || !/^[a-f0-9]{32}$/.test(fresh.scope) ||
+          typeof fresh.room_binding !== "string" || !/^[a-f0-9]{64}$/.test(fresh.room_binding)) return
+      if (fresh.scope === context.scope && fresh.actor_id === context.actor_id &&
+          fresh.room_binding === context.room_binding) return
+    } else if (![401, 403, 409].includes(response.status)) {
+      // Offline/5xx/invalid response is not evidence of revoked access.
+      return
+    }
+    // A late response cannot clear a newer document or its editor.
+    if (currentDraftDocument()?.form !== form) return
+    const storage = composerDraftStorage()
+    if (response.status === 401) activateComposerDraftScope(storage)
+    else if (fresh) activateComposerDraftScope(storage, fresh.scope, fresh.actor_id)
+    discardComposerDraft(storage, context.scope, context.actor_id, context.room_id, context.room_binding)
+    pendingDiscard = null
+    const room = form.closest("#single_room")
+    if (room) {
+      room.inert = true
+      room.replaceChildren()
+    } else {
+      form.remove()
+    }
+    window.location.reload()
+  } catch (_) {
+    // Retain live text when no authoritative response is available. Server
+    // authorization still controls all writes; never infer access from cache.
+  } finally {
+    if (checkingForm === form) checkingForm = null
+  }
+}
+
+authChannel?.addEventListener("message", event => {
+  if (event.data === "revalidate") void revalidateComposerDraftDocument()
+})
+
 export function composerDraftPageActivated() {
   if (document.documentElement.hasAttribute("data-turbo-preview")) return
   // Anonymous activation clears only composer caches, not other app data.
@@ -44,5 +115,11 @@ export function composerDraftPageActivated() {
   // performs the definitive server-bound scope activation before restoration.
   if (!document.body?.dataset.composerDraftActor) {
     activateComposerDraftScope(composerDraftStorage())
+    if (!announcedAnonymous) {
+      announcedAnonymous = true
+      try { authChannel?.postMessage("revalidate") } catch (_) { /* nonessential hint */ }
+    }
+  } else {
+    announcedAnonymous = false
   }
 }
