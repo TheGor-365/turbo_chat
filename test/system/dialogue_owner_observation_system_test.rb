@@ -97,6 +97,65 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
       AiDialogueOwnerReceipt.count, AiDialogueConsentEvent.count]
   end
 
+  test "synthetic fact choices fit the desktop rail and stay keyboard reachable on narrow screens" do
+    visit room_path(@room, ui_locale: :en)
+    draft = "Verify the staging HTTP 422 for zero quantity separately from quantity=2. Production behavior, price and delivery date remain unapproved."
+    fill_in "chat-text", with: draft
+    before = [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueSimulationEvent.count, AiDialogueOwnerReceipt.count, AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count]
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation summary").click
+    root = "#sd-dialogue-owner-observation"
+    find("#{root} > summary").click
+    within(root) { action("simulationLoad") }
+    rail = "#{root} [data-fact-id='staging_reproduced'] > [role='group']"
+    assert_selector "#{rail} button", count: 3
+    [1400, 390].each do |width|
+      page.current_window.resize_to(width, 900)
+      geometry = page.evaluate_script(<<~JS, rail)
+        const rail = document.querySelector(arguments[0])
+        const buttons = [...rail.querySelectorAll("button")]
+        const rects = buttons.map(el => el.getBoundingClientRect())
+        return {
+          row: rects.every(r => Math.abs(r.top - rects[0].top) < 1),
+          targets: rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+          icons: buttons.every(b => b.querySelector("svg").getBoundingClientRect().width >
+            parseFloat(getComputedStyle(b.querySelector("span")).fontSize)),
+          overflow: rail.scrollWidth - rail.clientWidth,
+          documentOverflow: document.documentElement.scrollWidth - window.innerWidth
+        }
+      JS
+      assert geometry.fetch("row"), geometry.inspect
+      assert geometry.fetch("targets"), geometry.inspect
+      assert geometry.fetch("icons"), geometry.inspect
+      assert_operator geometry.fetch("documentOverflow"), :<=, 1, geometry.inspect
+      assert_operator geometry.fetch("overflow"), :<=, 1, geometry.inspect if width == 1400
+      page.execute_script("document.querySelector(arguments[0]).focus()", "#{rail} [data-fact-value='unknown']")
+      assert_equal "unknown", page.evaluate_script("document.activeElement.dataset.factValue")
+      page.driver.browser.switch_to.active_element.send_keys(:tab)
+      assert_equal "true", page.evaluate_script("document.activeElement.dataset.factValue")
+      page.driver.browser.switch_to.active_element.send_keys(:tab)
+      assert_equal "false", page.evaluate_script("document.activeElement.dataset.factValue")
+      assert_equal true, page.evaluate_script(<<~JS)
+        const button = document.activeElement
+        const r = button.getBoundingClientRect()
+        const rail = button.parentElement.getBoundingClientRect()
+        r.left >= rail.left - 1 && r.right <= rail.right + 1
+      JS
+      page.driver.browser.switch_to.active_element.send_keys(:space)
+      assert_selector "#{rail} [data-fact-value='false'][aria-pressed='true']"
+      assert_selector "#{rail} [data-fact-value='unknown'][aria-pressed='false']"
+    end
+    page.current_window.resize_to(1400, 1000)
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_equal before, [Message.count, Notification.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      AiDialogueSimulationEvent.count, AiDialogueOwnerReceipt.count, AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count]
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "owner reviews recorded history and synthetic outcomes without creating events or sending" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm the staging validation rule for zero quantity. No production change, price or deadline has been approved."

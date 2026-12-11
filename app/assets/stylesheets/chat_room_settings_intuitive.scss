@@ -657,9 +657,49 @@
 .sd-app #ai-room-settings .sd-dialogue-observation [data-fact-label] {
   font-size: 14px; overflow-wrap: anywhere;
 }
+/* DIA6-UI-03: fact choices are a compact single-row rail, not the
+   full-width writing-profile tiles. Keep the existing action/choice styles
+   and allow local horizontal overflow only when the labels cannot fit. */
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] {
+  min-width: 0;
+  max-width: 100%;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] > .sd-dialogue-owner-editor__actions {
+  width: 100%;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sd-scroll-thumb) transparent;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] > .sd-dialogue-owner-editor__actions > .sd-ai-experience-profiles__choice {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 44px;
+  max-width: none;
+  min-height: 44px;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sd-space-1);
+  padding: var(--sd-space-1) var(--sd-space-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button .sd-icon {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button > span {
+  font-size: 12px;
+}
 .sd-app #ai-room-settings .sd-dialogue-observation button[aria-pressed="true"] {
   background: var(--sd-surface-3); color: var(--sd-accent);
   outline: 2px solid var(--sd-accent); outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button:focus-visible {
+  outline: 2px solid var(--sd-focus);
+  outline-offset: -2px;
 }
 .sd-app #ai-room-settings .sd-dialogue-observation dd { white-space: pre-wrap; }
 
