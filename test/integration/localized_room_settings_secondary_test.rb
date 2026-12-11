@@ -26,9 +26,9 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
         # The normal preview is read-only, not the old entirely static fold.
         # Permit only the two initially hidden read/navigation actions. Keep
         # mutation, synthetic controls and saved facts out of the initial HTML.
-        assert_select "form, input, select, textarea, a, [data-turbo-method]", count: 0
-        assert_select "[data-controller]", count: 1
-        assert_select "button, [data-action]", count: 2
+        assert_select "form, a, [data-turbo-method]", count: 0
+        assert_select "[data-controller]", count: 2
+        assert_select "input[name], select[name], textarea, button[type=submit]", count: 0
         assert_select "#sd-dialogue-product-status[data-controller='dialogue-product-status']", count: 1 do |nodes|
           assert_equal room_ai_dialogue_setup_path(room), nodes.first["data-dialogue-product-status-url-value"]
           assert_equal peer_room_ai_dialogue_setup_path(room), nodes.first["data-dialogue-product-status-peer-url-value"]
@@ -36,11 +36,20 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
           assert_select "dl[data-dialogue-product-status-target='facts'][hidden]", count: 1 do
             assert_select "dt, dd", count: 0
           end
-          assert_select "[data-dialogue-product-status-target='actions'][hidden]", count: 1
+          assert_equal review_room_ai_dialogue_setup_path(room), nodes.first["data-dialogue-product-status-review-url-value"]
+          assert_select "[data-dialogue-product-status-target='actions'][hidden]", count: 1 do
+            assert_select "button[type=button][hidden][disabled]", count: 4
+            assert_select "button", count: 4
+          end
+          assert_select "[data-dialogue-product-status-target=editor][hidden][inert]", count: 1 do
+            assert_select "select[data-controller=ui-select][data-language-select]", count: 1
+            assert_select "button[data-dialogue-product-status-target=apply][hidden][disabled]", count: 1
+            assert_select "input[name], select[name], form, button[type=submit]", count: 0
+          end
           assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=retry][data-action='click->dialogue-product-status#retry']", count: 1 do |nodes|
             assert_equal I18n.t("ui.dialogue_automation.product.retry", locale: locale), nodes.first["aria-label"]
           end
-          assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=goal][data-action='click->dialogue-product-status#openGoal']", count: 1 do |nodes|
+          assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=goal][data-action='click->ai-draft#openInstructions']", count: 1 do |nodes|
             assert_equal I18n.t("ui.dialogue_automation.product.open_goal", locale: locale), nodes.first["aria-label"]
           end
         end

@@ -719,3 +719,9 @@
 }
 .sd-app #ai-room-settings .sd-dialogue-control dd { white-space: pre-wrap; }
 .sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-dependency-choice { padding: 8px; }
+
+/* Product review uses the existing owner field/peer rail primitives. */
+.sd-app #ai-room-settings .sd-dialogue-product-editor__goal {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-editor dd { white-space: pre-line; overflow-wrap: anywhere; }

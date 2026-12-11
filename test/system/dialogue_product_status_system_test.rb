@@ -24,6 +24,60 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     Warden.test_reset!
   end
 
+  test "owner reviews explicit settings cancels saves reloads and stops without runtime effects" do
+    goal = "Collect staging quantity validation evidence. No production fix, price or deadline is approved."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
+    visit room_path(@room, ui_locale: :en)
+    draft = "Please share a redacted staging POST /orders request for the zero quantity case. No price or deadline is approved."
+    fill_in "chat-text", with: draft
+    before = [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+    revisions = AiDialoguePolicyRevision.count
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation > summary").click
+    root = "#sd-dialogue-product-status"
+    within(root) do
+      click_button "Configure or edit automation"
+      assert_field "sd-product-answer-language", with: "", visible: :all
+      find("[data-dialogue-product-status-target='locale']", visible: :all).select("English")
+      find("[data-dialogue-product-status-target='budget']").set("0.10")
+      find("[data-dialogue-product-status-target='turns']").set("2")
+      find("[data-dialogue-product-status-target='duration']").set("300")
+      find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
+      find("[data-window-day]").set("1")
+      find("[data-window-from]").set("00:00")
+      find("[data-window-until]").set("24:00")
+      click_button "Review exact settings"
+      assert_text goal
+      assert_text "0.1 USD"
+      click_button "Save reviewed setup"
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_equal revisions, AiDialoguePolicyRevision.count
+    within(root) do
+      find("[data-dialogue-product-status-target='turns']").set("3")
+      assert_no_selector "[data-dialogue-product-status-target='apply']"
+      click_button "Review exact settings"
+      assert_text goal
+      click_button "Save reviewed setup"
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    within(root) do
+      assert_selector "[data-automation-mode='suggest']", text: "Suggest"
+      click_button "Configure or edit automation"
+      assert_field "Maximum turns", with: "3"
+      click_button "Close settings editor; keep unsaved choices"
+      click_button "Stop automation setup"
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    within(root) { assert_selector "[data-automation-mode='off']", text: "Off" }
+    assert_equal revisions + 2, AiDialoguePolicyRevision.count
+    assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+  end
+
   test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."
@@ -43,7 +97,15 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       assert_text "Configure automation"
       find("button[data-dialogue-product-status-target='goal']:not([disabled])").click
     end
+    assert_selector "#ai-room-settings[open][data-view='instructions']"
     assert_selector ".sd-room-ai-instructions__fold[open]"
+    click_button "Close writing settings"
+    assert_no_selector "#ai-room-settings[open]"
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    assert_selector "#ai-room-settings[open][data-view='room']"
+    find("#{fold} > summary").click unless has_selector?("#{fold}[open]", wait: 0)
+    assert_selector "#{fold}[open]"
     assert_no_selector "#sd-dialogue-peer-review, #sd-dialogue-owner-editor", visible: :all
     find("#{fold} > summary").click
     assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all

@@ -1,7 +1,9 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
+import { PRESET, LOCALES, ESCALATIONS, ticks, usd, minutes, clock, bounded, validSchedule, validTerms, sameTerms } from "../lib/dialogue_product_terms"
 
-// Product preview reads only. Do not reuse the synthetic editor's API or
-// expose its identifiers, inputs, grant/dispatch controls or history.
+// Product preview: explicit reviewed setup only, not live runtime.
+// Never expose synthetic IDs, scripts, grant/dispatch controls or history.
 const STATES = ["not_configured", "off", "configured", "review_required"]
 const MODES = ["off", "suggest", "auto_limited", "autonomous"]
 const DECISIONS = ["pending", "granted", "revoked", "unavailable"]
@@ -15,8 +17,10 @@ const snapshot = data => locked(data) && STATES.includes(data.status) && revisio
 const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-membership:changed", "dialogue-policy:updated"]
 
 export default class extends Controller {
-  static targets = ["mode", "facts", "status", "actions", "retry", "goal"]
-  static values = { url: String, peerUrl: String, copy: Object, modes: Object }
+  static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
+    "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
+    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply"]
+  static values = { url: String, reviewUrl: String, peerUrl: String, copy: Object, modes: Object }
 
   connect() {
     this.fold = this.element.closest("details")
@@ -32,7 +36,7 @@ export default class extends Controller {
       this.sync()
     }
     this.close = () => this.clear()
-    this.cache = () => { this.cached = true; this.clear() }
+    this.cache = () => { this.cached = true; this.draft = null; this.clear() }
     this.fold?.addEventListener("toggle", this.sync)
     this.sheet?.addEventListener("close", this.close)
     document.addEventListener("visibilitychange", this.sync)
@@ -51,6 +55,7 @@ export default class extends Controller {
     document.removeEventListener("turbo:before-cache", this.cache)
     EVENTS.forEach(event => document.removeEventListener(event, this.changed))
     this.observer?.disconnect()
+    this.draft = null
     this.clear()
   }
 
@@ -59,18 +64,43 @@ export default class extends Controller {
       this.sheet?.open && this.sheet.dataset.view === "room" && !document.hidden
   }
 
-  actions(retry = false, goal = false) {
-    this.actionsTarget.hidden = !(retry || goal)
-    this.retryTarget.hidden = !retry
-    this.retryTarget.disabled = !retry
-    this.goalTarget.hidden = !goal
-    this.goalTarget.disabled = !goal
+  actions(retry = false, goal = false, configure = false, stop = false) {
+    this.actionsTarget.hidden = !(retry || goal || configure || stop)
+    for (const [button, visible] of [[this.retryTarget, retry], [this.goalTarget, goal],
+      [this.configureTarget, configure], [this.stopTarget, stop]]) {
+      button.hidden = !visible
+      button.disabled = !visible
+    }
+  }
+
+  clearReview() {
+    this.proof = null
+    this.reviewPanelTarget.hidden = true
+    this.reviewFactsTarget.replaceChildren()
+    this.reviewGoalTarget.textContent = ""
+    this.applyTarget.hidden = true
+    this.applyTarget.disabled = true
+    this.reviewTarget.hidden = false
+  }
+
+  hideEditor() {
+    this.clearReview()
+    this.editorTarget.hidden = true
+    this.editorTarget.inert = true
+    this.fieldsTarget.inert = false
+    this.windowsTarget.replaceChildren()
+    for (const field of [this.localeTarget, this.budgetTarget, this.turnsTarget,
+      this.durationTarget, this.timezoneTarget]) field.value = ""
+    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
   }
 
   clear() {
     this.operation?.abort()
     this.operation = null
     this.loaded = false
+    this.setup = null
+    this.sharedGoal = null
+    this.hideEditor()
     this.modeTarget.dataset.automationMode = "unavailable"
     this.modeTarget.textContent = this.modesValue.unavailable
     this.factsTarget.replaceChildren()
@@ -84,8 +114,16 @@ export default class extends Controller {
     return this.operation === operation && !operation.signal.aborted && this.active()
   }
 
-  async read(url, operation) {
-    const response = await fetch(url, { method: "GET", headers: { Accept: "application/json" },
+  async request(url, operation, method = "GET", body = null) {
+    const headers = { Accept: "application/json" }
+    if (method !== "GET") {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+      if (!csrf) throw new Error("permission")
+      headers["Content-Type"] = "application/json"
+      headers["X-CSRF-Token"] = csrf
+    }
+    const response = await fetch(url, { method, headers,
+      ...(body ? {body: JSON.stringify(body)} : {}),
       credentials: "same-origin", cache: "no-store", redirect: "error", signal: operation.signal })
     if (!response.ok) {
       if (response.status === 429) {
@@ -93,7 +131,12 @@ export default class extends Controller {
         const seconds = header && /^\d+$/.test(header) ? Number(header) : 60
         this.retryAfter = Date.now() + Math.max(1, seconds) * 1000
       }
-      throw new Error(response.status === 429 ? "rate" : response.status === 403 ? "permission" : "unavailable")
+      if (response.status === 422) {
+        const error = (await response.json().catch(() => ({}))).error
+        throw new Error(["prerequisite_consent_required", "source_capacity_exceeded", "shared_goal_required"].includes(error) ? error : "invalid")
+      }
+      throw new Error(response.status === 429 ? "rate" : [401,403].includes(response.status) ? "permission" :
+        response.status === 409 ? "stale" : "unavailable")
     }
     return response.json()
   }
@@ -112,7 +155,7 @@ export default class extends Controller {
     this.element.setAttribute("aria-busy", "true")
     this.statusTarget.textContent = this.copyValue.loading
     try {
-      const [owner, peer] = await Promise.all([this.read(this.urlValue, operation), this.read(this.peerUrlValue, operation)])
+      const [owner, peer] = await Promise.all([this.request(this.urlValue, operation), this.request(this.peerUrlValue, operation)])
       if (!this.current(operation)) return
       this.render(owner, peer)
     } catch (error) {
@@ -120,6 +163,7 @@ export default class extends Controller {
       this.clear()
       this.loaded = true
       const kind = ["rate", "permission", "stale"].includes(error.message) ? error.message : "unavailable"
+      if (kind === "permission") this.draft = null
       this.statusTarget.textContent = this.copyValue[kind]
       this.actions(kind !== "permission")
     } finally {
@@ -132,13 +176,226 @@ export default class extends Controller {
 
   retry() { return this.load() }
 
-  openGoal() {
-    if (!this.active() || this.goalTarget.disabled) return
-    const fold = this.sheet.querySelector(".sd-room-ai-instructions__fold")
-    const summary = fold?.querySelector("summary")
-    if (!summary) return
-    fold.open = true
-    summary.focus()
+  guardEnter(event) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault()
+  }
+
+  configure() {
+    if (!this.active() || this.operation || !this.setup || this.sharedGoal?.status !== "configured") return
+    const saved = validTerms(this.setup) ? this.setup : null
+    const draft = this.draft || (saved ? {locale: saved.locale, budget: usd(saved.max_spend_ticks),
+      turns: String(saved.max_turns), duration: String(saved.max_duration_seconds),
+      timezone: saved.schedule.timezone, windows: saved.schedule.windows.map(w => [String(w[0]), clock(w[1]), clock(w[2])])}
+      : {locale: "", budget: "", turns: "", duration: "", timezone: "", windows: [["", "", ""]]})
+    for (const name of ["locale", "budget", "turns", "duration", "timezone"]) this[name + "Target"].value = draft[name]
+    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    this.windowsTarget.replaceChildren()
+    draft.windows.forEach(w => this.appendWindow(w))
+    this.clearReview()
+    this.editorTarget.hidden = false
+    this.editorTarget.inert = false
+    this.statusTarget.textContent = ""
+    this.actions()
+    this.capture()
+    this.budgetTarget.focus()
+  }
+
+  appendWindow(values = ["", "", ""]) {
+    const fragment = this.windowTemplateTarget.content.cloneNode(true)
+    ;["day", "from", "until"].forEach((name, i) => fragment.querySelector("[data-window-" + name + "]").value = values[i])
+    this.windowsTarget.append(fragment)
+    this.addWindowTarget.disabled = this.windowsTarget.children.length >= 28
+  }
+
+  addWindow() {
+    if (this.operation || this.editorTarget.hidden || this.windowsTarget.children.length >= 28) return
+    this.appendWindow()
+    this.edited()
+    this.windowsTarget.lastElementChild.querySelector("input")?.focus()
+  }
+
+  removeWindow(event) {
+    if (this.operation || this.editorTarget.hidden) return
+    event.currentTarget.closest("[data-product-window]")?.remove()
+    this.addWindowTarget.disabled = false
+    this.edited()
+    this.addWindowTarget.focus()
+  }
+
+  capture() {
+    this.draft = Object.fromEntries(["locale", "budget", "turns", "duration", "timezone"].map(name => [name, this[name + "Target"].value]))
+    this.draft.windows = Array.from(this.windowsTarget.children, row =>
+      ["day", "from", "until"].map(name => row.querySelector("[data-window-" + name + "]").value))
+  }
+
+  edited() {
+    if (this.editorTarget.hidden || this.operation) return
+    this.capture()
+    this.clearReview()
+    this.statusTarget.textContent = ""
+  }
+
+  cancelEdit() {
+    if (this.operation || this.editorTarget.hidden) return
+    this.capture()
+    this.hideEditor()
+    this.restoreActions()
+    this.configureTarget.focus()
+  }
+
+  restoreActions() {
+    this.actions(false, this.sharedGoal?.status === "required" && !!this.sheet.querySelector(".sd-room-ai-instructions__fold"),
+      this.sharedGoal?.status === "configured",
+      !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
+  }
+
+  selection() {
+    this.capture()
+    const d = this.draft
+    const integer = text => /^\d+$/.test(text) && bounded(Number(text)) ? Number(text) : null
+    const max_spend_ticks = ticks(d.budget), max_turns = integer(d.turns), max_duration_seconds = integer(d.duration)
+    const windows = d.windows.map(w => [integer(w[0]), minutes(w[1]), minutes(w[2], true)])
+      .sort((a,b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+    const schedule = {timezone: d.timezone.trim(), windows}
+    if (!LOCALES.includes(d.locale) || !max_spend_ticks || !max_turns || !max_duration_seconds || !validSchedule(schedule)) return null
+    return {expected_revision: this.setup.revision, preset: PRESET, locale: d.locale, max_spend_ticks,
+      max_turns, max_duration_seconds, schedule, goal_source: "room_instructions", use_instruction: true}
+  }
+
+  begin() {
+    if (!this.active() || this.operation) return null
+    if (Date.now() < (this.retryAfter || 0)) {
+      this.statusTarget.textContent = this.copyValue.rate
+      return null
+    }
+    const operation = new AbortController()
+    this.operation = operation
+    this.element.setAttribute("aria-busy", "true")
+    this.fieldsTarget.inert = true
+    // Inert blocks edits and hidden picker interaction; handlers also guard operation.
+    this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = true)
+    this.stopTarget.disabled = true
+    this.configureTarget.disabled = true
+    return operation
+  }
+
+  end(operation) {
+    if (this.operation !== operation) return
+    this.operation = null
+    this.element.removeAttribute("aria-busy")
+    this.fieldsTarget.inert = false
+    if (!this.editorTarget.hidden) {
+      this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = false)
+      this.addWindowTarget.disabled = this.windowsTarget.children.length >= 28
+      this.applyTarget.disabled = !this.proof
+    } else this.restoreActions()
+  }
+
+  failed(operation, error) {
+    if (!this.current(operation)) return
+    const kind = ["rate", "permission", "stale", "invalid", "prerequisite_consent_required",
+      "source_capacity_exceeded", "shared_goal_required"].includes(error.message) ? error.message : "unavailable"
+    // A PATCH can have committed despite transport failure. No repeat write:
+    // discard the proof and require an explicit authoritative reload.
+    this.clear()
+    if (kind === "permission") this.draft = null
+    this.loaded = true
+    this.statusTarget.textContent = this.copyValue[kind]
+    this.actions(kind !== "permission")
+  }
+
+  async review() {
+    if (!this.active() || this.operation || this.editorTarget.hidden || !this.setup) return
+    const selection = this.selection()
+    this.clearReview()
+    if (!selection) { this.statusTarget.textContent = this.copyValue.invalid; return }
+    const operation = this.begin()
+    if (!operation) return
+    this.statusTarget.textContent = this.copyValue.reviewing
+    try {
+      const result = await this.request(this.reviewUrlValue, operation, "POST", {automation: selection})
+      if (!this.current(operation)) return
+      if (!locked(result) || result.status !== "review" || result.revision !== selection.expected_revision ||
+          !sameTerms(result, selection) || result.goal_source !== "room_instructions" ||
+          result.goal_revision !== this.sharedGoal.revision || result.instruction_selected !== true ||
+          typeof result.goal?.purpose !== "string" || !result.goal.purpose.trim() ||
+          typeof result.question !== "string" || !result.question.trim() ||
+          !revision(result.knowledge_count) || typeof result.review_token !== "string" ||
+          !result.review_token.length || result.review_token.length > 4096) throw new Error("stale")
+      const c = this.copyValue
+      this.reviewFactsTarget.replaceChildren()
+      for (const [label, value] of [[c.preset,c.preset_clarify],[c.goal_revision,result.goal_revision],
+        [c.answer_language,c.languages[result.locale]],[c.spend_usd,usd(result.max_spend_ticks)+" USD"],
+        [c.turns,result.max_turns],[c.duration,result.max_duration_seconds],
+        [c.schedule,result.schedule.timezone+"\n"+result.schedule.windows.map(w => c.days[String(w[0])]+" "+clock(w[1])+"–"+clock(w[2])).join("\n")],
+        [c.sources,result.knowledge_count],[c.question,result.question],
+        [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.reviewFactsTarget,label,value)
+      this.reviewGoalTarget.textContent = result.goal.purpose
+      this.proof = {selection, token: result.review_token, expires: Date.now() + 9 * 60 * 1000}
+      this.reviewPanelTarget.hidden = false
+      this.reviewTarget.hidden = true
+      this.applyTarget.hidden = false
+      this.statusTarget.textContent = ""
+    } catch (error) { this.failed(operation,error) }
+    finally { this.end(operation) }
+    if (this.active() && this.proof) this.applyTarget.focus()
+  }
+
+  async apply() {
+    const proof = this.proof
+    if (!this.active() || this.operation || this.editorTarget.hidden || !proof) return
+    if (Date.now() >= proof.expires || JSON.stringify(this.selection()) !== JSON.stringify(proof.selection)) {
+      this.clearReview()
+      this.statusTarget.textContent = this.copyValue.stale
+      return
+    }
+    await this.commitSetup({automation: {...proof.selection, confirmed: true, review_token: proof.token}}, false)
+  }
+
+  async stop() {
+    if (!this.active() || this.operation || this.stopTarget.disabled || !this.setup) return
+    await this.commitSetup({automation: {mode: "off", expected_revision: this.setup.revision, confirmed: true}}, true)
+  }
+
+  async commitSetup(body, stopping) {
+    const operation = this.begin()
+    if (!operation) return
+    const c = this.copyValue
+    const focus = stopping ? this.stopTarget : this.applyTarget
+    try {
+      const accepted = await requestConfirmation({title: stopping ? c.stop : c.apply,
+        message: stopping ? c.confirm_stop : c.confirm_apply,
+        action: stopping ? c.stop_short : c.apply_short, danger: stopping, signal: operation.signal})
+      if (!this.current(operation) || !accepted) return
+      if (!stopping && (!this.proof || Date.now() >= this.proof.expires)) {
+        this.clearReview()
+        this.statusTarget.textContent = c.stale
+        return
+      }
+      this.statusTarget.textContent = c.saving
+      const result = await this.request(this.urlValue, operation, "PATCH", body)
+      if (!this.current(operation)) return
+      if (!snapshot(result.setup) || !revision(result.applied_revision) ||
+          result.applied_revision <= body.automation.expected_revision ||
+          result.setup.revision !== result.applied_revision ||
+          (stopping ? result.setup.status !== "off" : result.setup.status !== "configured")) throw new Error("stale")
+      this.draft = null
+      this.clear()
+      document.dispatchEvent(new CustomEvent("dialogue-policy:updated"))
+      this.sync()
+    } catch (error) { this.failed(operation,error) }
+    finally {
+      this.end(operation)
+      if (this.active() && !focus.hidden && !focus.disabled) focus.focus({preventScroll: true})
+    }
+  }
+
+  pair(facts, label, value) {
+    const dt = document.createElement("dt")
+    const dd = document.createElement("dd")
+    dt.textContent = label
+    dd.textContent = String(value)
+    facts.append(dt, dd)
   }
 
   render(owner, peer) {
@@ -156,13 +413,7 @@ export default class extends Controller {
         (setup.status === "configured" && setup.goal_source === "room_instructions" &&
           (goal.status !== "configured" || setup.goal_revision !== goal.revision))) throw new Error("stale")
     const facts = this.factsTarget
-    const pair = (label, value) => {
-      const dt = document.createElement("dt")
-      const dd = document.createElement("dd")
-      dt.textContent = label
-      dd.textContent = String(value)
-      facts.append(dt, dd)
-    }
+    const pair = (label, value) => this.pair(facts, label, value)
     if (["configured", "off"].includes(setup.status)) {
       this.modeTarget.dataset.automationMode = setup.configured_mode
       this.modeTarget.textContent = this.modesValue[setup.configured_mode]
@@ -185,6 +436,8 @@ export default class extends Controller {
     facts.hidden = false
     this.statusTarget.textContent = ""
     this.loaded = true
-    this.actions(false, goal.status === "required" && !!this.sheet.querySelector(".sd-room-ai-instructions__fold"))
+    this.setup = setup
+    this.sharedGoal = goal
+    this.restoreActions()
   }
 }

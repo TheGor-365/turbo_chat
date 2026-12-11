@@ -172,7 +172,11 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     find("#{selector} summary").send_keys(:space)
     assert_selector "#{selector}[open] .sd-room-automation-summary", text: "Automatic sending"
     assert_selector "#{selector} dd[data-automation-mode='unavailable']", text: "Not available"
-    assert_no_selector "#{selector} button, #{selector} form", visible: :all
+    assert_selector "#{selector} [data-dialogue-product-status-target='facts']", text: "Required"
+    assert_selector "#{selector} button[data-dialogue-product-status-target='goal']:not([disabled])"
+    assert_no_selector "#{selector} form, #{selector} #sd-dialogue-owner-editor, #{selector} #sd-dialogue-peer-review", visible: :all
+    assert_no_selector "#{selector} [data-dialogue-product-status-target='configure']:not([hidden]), #{selector} [data-dialogue-product-status-target='stop']:not([hidden])", visible: :all
+    assert_selector "#{selector} [data-dialogue-product-status-target='editor'][hidden][inert]", visible: :all
     metrics = page.evaluate_script(<<~JS)
       (() => {
         const section = document.querySelector("#sd-room-dialogue-automation")
