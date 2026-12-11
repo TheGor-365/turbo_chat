@@ -499,6 +499,96 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "post-ACL HTML transport denial does not commit the confirmed source discard" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    other = Room.create!(name: "Catalogue scope evidence")
+    other.joinables.create!(user: jack)
+    source_text = "Eric, verify zero-quantity HTTP 422 on staging before estimating. Production remains unverified."
+    other_text = "Keep catalogue follow-up separate from the missing-field case at quantity=2."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(other, ui_locale: :en)
+      fill_in "chat-text", with: other_text
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: source_text
+      find(".sd-room-switcher__trigger").click
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      target = page.evaluate_script("new URL(arguments[0], location.origin).href", room_path(other))
+      # The directory recheck is NOT blocked. Only the exact destination HTML
+      # request fails in Chrome. Prevent the default Turbo hard-reload fallback
+      # in this test so the original document's error handler is inspectable.
+      page.execute_script(<<~JS, target)
+        const target = arguments[0]
+        document.addEventListener("turbo:before-fetch-request", event => {
+          if (event.detail.url.href === target) window.__draftDestinationRequested = true
+        })
+        document.addEventListener("turbo:fetch-request-error", event => {
+          if (event.detail.request.url.href !== target) return
+          window.__draftDestinationTransportError = true
+          event.preventDefault()
+        })
+      JS
+      browser = page.driver.browser
+      browser.execute_cdp("Network.enable")
+      browser.execute_cdp("Network.setBlockedURLs", urls: [target])
+      begin
+        find("#sd-confirm-dialog [data-confirm-accept]").click
+        assert_selector ".sd-room-switcher__notice:not([hidden])", wait: 15
+        assert_equal true, page.evaluate_script("window.__draftDestinationRequested")
+        assert_equal true, page.evaluate_script("window.__draftDestinationTransportError")
+        assert_current_path room_path(room), ignore_query: true
+        assert_selector "#single_room:not([inert])"
+        assert_field "chat-text", with: source_text
+        assert_equal 2, composer_draft_keys.length
+      ensure
+        browser.execute_cdp("Network.setBlockedURLs", urls: [])
+        browser.execute_cdp("Network.disable")
+      end
+      visit room_path(room)
+      assert_field "chat-text", with: source_text
+      visit room_path(other)
+      assert_field "chat-text", with: other_text
+    end
+  end
+
+  test "persisted pageshow revalidates a stale room document after another tab changes actor" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, distinguish the zero-quantity staging HTTP 422 from quantity=2. Friday and the proposed budget remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      assert_equal 1, composer_draft_keys.length
+      first_window = current_window
+      other_window = open_new_window
+      begin
+        within_window other_window do
+          visit root_path(ui_locale: :en)
+          assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+          switch_account_without_browser_reset(eric)
+          assert_selector "body[data-composer-draft-actor='#{eric.id}']"
+        end
+        within_window first_window do
+          # Model the browser's persisted pageshow event deterministically.
+          # This tests the actual application listener/reload, not Chrome's
+          # discretionary BFCache admission or immediate cross-tab cleanup.
+          assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+          assert_field "chat-text", with: original
+          page.execute_script("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+          assert_selector "body[data-composer-draft-actor='#{eric.id}']", wait: 15
+          assert_current_path room_path(room), ignore_query: true
+          assert_field "chat-text", with: ""
+          assert_empty composer_draft_keys
+        end
+      ensure
+        other_window.close unless other_window.closed?
+      end
+    end
+  end
+
   test "offline AI panel never sends, renders input inertly, and preserves draft reply and file" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)
