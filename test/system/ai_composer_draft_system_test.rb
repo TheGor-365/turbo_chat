@@ -525,7 +525,7 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     end
   end
 
-  test "post-ACL HTML transport denial does not commit the confirmed source discard" do
+  test "post-ACL HTML transport denial keeps the source editor and permits explicit retry" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)
     other = Room.create!(name: "Catalogue scope evidence")
@@ -543,8 +543,8 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       assert_selector "#sd-confirm-dialog[open]"
       target = page.evaluate_script("new URL(arguments[0], location.origin).href", room_path(other))
       # The directory recheck is NOT blocked. Only the exact destination HTML
-      # request fails in Chrome. Prevent the default Turbo hard-reload fallback
-      # in this test so the original document's error handler is inspectable.
+      # request fails in Chrome. Observe the real error, but do NOT prevent
+      # default in the test. The application owns the recovery policy.
       page.execute_script(<<~JS, target)
         const target = arguments[0]
         document.addEventListener("turbo:before-fetch-request", event => {
@@ -553,7 +553,6 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
         document.addEventListener("turbo:fetch-request-error", event => {
           if (event.detail.request.url.href !== target) return
           window.__draftDestinationTransportError = true
-          event.preventDefault()
         })
       JS
       browser = page.driver.browser
@@ -572,10 +571,18 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
         browser.execute_cdp("Network.setBlockedURLs", urls: [])
         browser.execute_cdp("Network.disable")
       end
-      visit room_path(room)
-      assert_field "chat-text", with: source_text
-      visit room_path(other)
+      # Retry the actual switcher after transport returns, not a direct visit.
+      # The first failed confirmation must not discard; the next authorized
+      # successful confirmation must discard only the source draft.
+      find(".sd-room-switcher__trigger").click
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      find("#sd-confirm-dialog [data-confirm-accept]").click
+      assert_current_path room_path(other), ignore_query: true, wait: 15
       assert_field "chat-text", with: other_text
+      assert_equal 1, composer_draft_keys.length
+      visit room_path(room)
+      assert_field "chat-text", with: ""
     end
   end
 
@@ -690,6 +697,38 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
         emulate_composer_network(browser, offline: false)
         browser.execute_cdp("Network.disable")
       end
+    end
+  end
+
+  test "real browser Back reenters the authorized room and records actual BFCache admission" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, verify the staging HTTP 422 independently of quantity=2. The production result and proposed price remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      old_key = composer_draft_keys.fetch(0)
+      page.execute_script(<<~JS)
+        sessionStorage.removeItem("test:composer-bfcache-admitted")
+        document.documentElement.dataset.draftBeforeBrowserBack = "true"
+        window.addEventListener("pageshow", event => {
+          if (event.persisted) sessionStorage.setItem("test:composer-bfcache-admitted", "yes")
+        })
+      JS
+      # Full Selenium navigation and actual browser Back, not Turbo.visit or
+      # a synthetic PageTransitionEvent. Chrome may legitimately refuse BFCache.
+      visit root_path(ui_locale: :en)
+      assert_current_path root_path, ignore_query: true
+      page.driver.browser.navigate.back
+      assert_current_path room_path(room), ignore_query: true, wait: 15
+      assert_no_selector "html[data-draft-before-browser-back]", visible: :all, wait: 15
+      assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+      assert_field "chat-text", with: original
+      assert_equal [old_key], composer_draft_keys
+      admitted = page.evaluate_script("sessionStorage.getItem('test:composer-bfcache-admitted')") == "yes"
+      puts "COMPOSER_REAL_BROWSER_BACK: #{admitted ? 'BFCACHE_ADMITTED_AND_REENTERED' : 'BFCACHE_NOT_OBSERVED'}"
+      page.execute_script("sessionStorage.removeItem('test:composer-bfcache-admitted')")
     end
   end
 

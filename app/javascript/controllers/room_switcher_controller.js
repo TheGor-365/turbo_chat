@@ -1,6 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { requestConfirmation } from "../lib/confirmation_dialog"
-import { armComposerDraftDiscard } from "../lib/composer_draft_browser"
+import { armComposerDraftDiscard, composerDraftNavigationFailed } from "../lib/composer_draft_browser"
 
 // The directory is a read-only membership snapshot, not an authorization
 // token. The chosen row is rechecked before Turbo visits the normal ACL route.
@@ -14,6 +14,7 @@ export default class extends Controller {
     this.opened = false
     this.selection = null
     this.visiting = false
+    this.visitUrl = null
     this.supportsPopover = typeof this.panelTarget.showPopover === "function"
     if (this.supportsPopover) this.panelTarget.popover = "manual"
     this.onRow = event => this.select(event)
@@ -314,6 +315,7 @@ export default class extends Controller {
       // No user edits may race the asynchronous visit after consent. The
       // original DOM remains intact until Turbo renders the new document.
       this.visiting = true
+      this.visitUrl = url.href
       this.room.inert = true
       const composer = this.controller("message-composer")
       if (before.dirty && composer?.draftContext()) {
@@ -335,6 +337,7 @@ export default class extends Controller {
   releaseVisit() {
     if (!this.visiting) return
     this.visiting = false
+    this.visitUrl = null
     if (this.room?.isConnected) this.room.inert = false
   }
   visitResponse(event) {
@@ -344,11 +347,18 @@ export default class extends Controller {
       this.notice(this.copyValue.unavailable)
     }
   }
-  visitError() {
-    if (!this.visiting) return
+  visitError(event) {
+    // Only own the exact failed destination visit. Do not suppress errors
+    // belonging to another navigation, frame, form, or background request.
+    if (!this.visiting || event.detail?.request?.url?.href !== this.visitUrl) return
+    // Turbo's default hard navigation would leave the intact source editor
+    // for a browser network error page. Keep the existing localized notice
+    // and let the user retry explicitly, without committing the discard.
+    event.preventDefault()
     this.cancelDraftDiscard?.()
     this.releaseVisit()
     this.notice(this.copyValue.unavailable)
+    composerDraftNavigationFailed()
   }
   visitLoaded() { this.cancelDraftDiscard?.(); this.releaseVisit() }
 }
