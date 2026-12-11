@@ -63,7 +63,17 @@ export function activateComposerDraftScope(storage, scope, actorId) {
 export function discardComposerDraft(storage, scope, actorId, roomId, binding) {
   const key = keyFor(scope, actorId, roomId, binding)
   if (!storage || !key) return false
-  try { storage.removeItem(key); return true } catch (_) { return false }
+  try {
+    storage.removeItem(key)
+    return true
+  } catch (_) {
+    // If removal is denied but replacement is allowed, overwrite the old
+    // body with an explicit empty marker. Never report success if both fail.
+    try {
+      storage.setItem(key, JSON.stringify({v: 1, discarded: true}))
+      return true
+    } catch (_) { return false }
+  }
 }
 
 export function saveComposerDraft(storage, scope, actorId, roomId, binding, text) {
@@ -85,19 +95,30 @@ export function saveComposerDraft(storage, scope, actorId, roomId, binding, text
   }
 }
 
-export function readComposerDraft(storage, scope, actorId, roomId, binding) {
+// Distinguish an empty draft from a storage read failure. A transient denied
+// read is not evidence of malformed data and must never delete a valid draft.
+export function inspectComposerDraft(storage, scope, actorId, roomId, binding) {
   const key = keyFor(scope, actorId, roomId, binding)
-  if (!storage || !key) return null
+  if (!storage || !key) return {status: "unavailable"}
+  let raw
+  try { raw = storage.getItem(key) }
+  catch (_) { return {status: "unavailable"} }
+  if (raw === null) return {status: "empty"}
   try {
-    const raw = storage.getItem(key)
-    if (raw === null) return null
     // Bound decoding even if a malformed value was injected into storage.
-    if (raw.length > MAX_BYTES * 6 + 32) throw new Error("Invalid composer draft")
+    if (typeof raw !== "string" || raw.length > MAX_BYTES * 6 + 32) throw new Error("Invalid composer draft")
     const value = JSON.parse(raw)
-    if (value?.v !== 1 || !validText(value.text)) throw new Error("Invalid composer draft")
-    return value.text
+    if (value?.v === 1 && value.discarded === true && !Object.hasOwn(value, "text")) return {status: "empty"}
+    if (value?.v !== 1 || value.discarded !== undefined || !validText(value.text)) throw new Error("Invalid composer draft")
+    return {status: "available", text: value.text}
   } catch (_) {
-    discardComposerDraft(storage, scope, actorId, roomId, binding)
-    return null
+    const discarded = discardComposerDraft(storage, scope, actorId, roomId, binding)
+    return {status: discarded ? "invalid" : "unavailable"}
   }
+}
+
+// Compatibility for existing callers/tests that only need the text.
+export function readComposerDraft(storage, scope, actorId, roomId, binding) {
+  const result = inspectComposerDraft(storage, scope, actorId, roomId, binding)
+  return result.status === "available" ? result.text : null
 }

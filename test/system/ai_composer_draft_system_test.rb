@@ -354,6 +354,38 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     end
   end
 
+  test "transient storage read denial warns without destroying the saved text" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, the zero-quantity HTTP 422 needs staging evidence before an estimate. Friday and the proposed budget remain unapproved."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      assert_equal 1, composer_draft_keys.length
+      cdp = page.driver.browser.execute_cdp("Page.addScriptToEvaluateOnNewDocument", source: <<~JS)
+        const originalGet = Storage.prototype.getItem
+        Storage.prototype.getItem = function(key) {
+          if (this === sessionStorage && key.startsWith("turbo-chat:composer-draft:v1:")) {
+            throw new DOMException("Synthetic read denial", "SecurityError")
+          }
+          return originalGet.call(this, key)
+        }
+      JS
+      begin
+        visit room_path(room, ui_locale: :en)
+        assert_selector "[data-message-composer-target='draftFeedback']", text: "Draft recovery is unavailable in this browser."
+        assert_field "chat-text", with: ""
+        assert_equal 1, composer_draft_keys.length
+      ensure
+        page.driver.browser.execute_cdp("Page.removeScriptToEvaluateOnNewDocument", identifier: cdp.fetch("identifier"))
+      end
+      visit room_path(room, ui_locale: :en)
+      assert_field "chat-text", with: original
+      assert_no_selector "[data-message-composer-target='draftFeedback']", visible: true
+    end
+  end
+
   test "offline AI panel never sends, renders input inertly, and preserves draft reply and file" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)

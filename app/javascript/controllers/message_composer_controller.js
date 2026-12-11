@@ -1,5 +1,5 @@
 import { Controller } from "@hotwired/stimulus"
-import { activateComposerDraftRoom, saveComposerDraft, readComposerDraft } from "../lib/composer_draft_session_cache.mjs"
+import { activateComposerDraftRoom, saveComposerDraft, inspectComposerDraft } from "../lib/composer_draft_session_cache.mjs"
 import { composerDraftStorage } from "../lib/composer_draft_browser"
 
 // File-picker and OS drop, without any external upload SDK.
@@ -83,9 +83,13 @@ export default class extends Controller {
     if (!this.prepareDraftStorage()) { this.draftWarning(true); return }
     const context = this.draftContext()
     if (!this.bodyTarget.value) {
-      const recovered = readComposerDraft(this.draftStorage, context.scope, context.actor_id,
+      const result = inspectComposerDraft(this.draftStorage, context.scope, context.actor_id,
         context.room_id, context.room_binding)
-      if (recovered !== null) {
+      if (result.status === "unavailable" || result.status === "invalid") {
+        this.draftWarning(true)
+      }
+      if (result.status === "available") {
+        const recovered = result.text
         this.bodyTarget.value = recovered
         // Refresh dependent UI only; never emit input/typing or request AI.
         queueMicrotask(() => {

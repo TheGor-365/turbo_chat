@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
-  activateComposerDraftScope, activateComposerDraftRoom, discardComposerDraft, saveComposerDraft, readComposerDraft
+  activateComposerDraftScope, activateComposerDraftRoom, discardComposerDraft, saveComposerDraft, readComposerDraft, inspectComposerDraft
 } from "../../app/javascript/lib/composer_draft_session_cache.mjs"
 
 class MemoryStorage {
@@ -115,4 +115,41 @@ test("membership replacement cannot restore a previous draft; activation removes
   assert.equal(saveComposerDraft(storage, scope, 1, 5, nextBinding, edited), true)
   assert.equal(readComposerDraft(storage, scope, 1, 5, nextBinding), edited)
   assert.equal(activateComposerDraftRoom(storage, scope, 1, 5, "invalid"), false)
+})
+
+const inspect = storage => inspectComposerDraft(storage, scope, 1, 5, binding)
+
+test("transient read denial does not delete a valid saved draft", () => {
+  const storage = new MemoryStorage()
+  save(storage)
+  const originalGet = storage.getItem.bind(storage)
+  storage.getItem = () => { throw new Error("read denied") }
+  assert.deepEqual(inspect(storage), {status: "unavailable"})
+  assert.equal(storage.length, 1)
+  storage.getItem = originalGet
+  assert.deepEqual(inspect(storage), {status: "available", text: original})
+})
+
+test("delete denial uses a body-free marker if replacement is available", () => {
+  const storage = new MemoryStorage()
+  save(storage)
+  const key = storage.key(0)
+  storage.removeItem = () => { throw new Error("delete denied") }
+  assert.equal(discardComposerDraft(storage, scope, 1, 5, binding), true)
+  assert.deepEqual(JSON.parse(storage.getItem(key)), {v: 1, discarded: true})
+  assert.deepEqual(inspect(storage), {status: "empty"})
+  assert.equal(read(storage), null)
+  assert.equal(save(storage, edited), true)
+  assert.deepEqual(inspect(storage), {status: "available", text: edited})
+})
+
+test("complete mutation denial reports failure, never claims old text was erased", () => {
+  const storage = new MemoryStorage()
+  save(storage)
+  storage.removeItem = () => { throw new Error("delete denied") }
+  storage.setItem = () => { throw new Error("write denied") }
+  assert.equal(discardComposerDraft(storage, scope, 1, 5, binding), false)
+  assert.equal(save(storage, edited), false)
+  assert.deepEqual(inspect(storage), {status: "available", text: original})
+  assert.equal(activateComposerDraftScope(storage, nextScope, 1), false)
 })
