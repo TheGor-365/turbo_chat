@@ -382,8 +382,79 @@ module AiWorkspace
       end
     end
 
-    # The only persisted-policy eligibility entry point. Raw DIA1a remains
-    # an isolated offline simulation; neither path can authorize dispatch.
+    # C2-READY-04a: read-only observation of ONE actual inbound event under
+    # the explicitly published shared-goal product preset. This is not
+    # intake, activation, a durable receipt, a reservation or a retry permit.
+    # In particular the existing offline journal/worker stays inaccessible.
+    # Every future transactional intake/claim must rederive these checks
+    # under its writer locks; do not accept this result as a credential.
+    ProductInboundObservation = Struct.new(:status, :reason, :revision,
+      :source_message_id, :source_version, :consent_event_id, keyword_init: true) do
+      def runtime_status = :unavailable
+      def activation_available? = false
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def observe_product_inbound(actor:, room:, source_message_id:, expected_revision:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          row = latest(current, actor.id)
+          next product_inbound_block(:product_setup_required) unless row&.product_setup?
+          next product_inbound_block(:stale_policy) unless expected_revision.instance_of?(Integer) &&
+            expected_revision == row.revision
+          next product_inbound_block(:policy_off) if row.mode == "off"
+          config = row.snapshot
+          # Do not promote a historical/private-goal preview or the generic
+          # product publication API's other modes into this first preset.
+          unless config.mode == "suggest" &&
+              config.configuration&.product_preset == PRODUCT_PRESET &&
+              config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL
+            next product_inbound_block(:product_preset_required)
+          end
+          reason = policy_dependency_block(row, config, actor, current)
+          next product_inbound_block(reason) if reason
+          eligibility = DialogueEligibility.new.check(policy: config, actor: actor, room: current,
+            source_message_id: source_message_id, expected_revision: expected_revision)
+          next product_inbound_block(eligibility.reason) unless eligibility.status == :dry_run_candidate
+          event = latest_consent(row)
+          source = current.messages.select(:id, :created_at, :updated_at, :user_id, :ai_assisted, :origin)
+            .find_by(id: source_message_id)
+          # Never admit pre-grant messages, including messages between a
+          # withdrawal and a new grant on the same policy revision.
+          unless event&.granted? && event.user_id == row.peer_id && event.membership_id == row.peer_membership_id
+            next product_inbound_block(:automation_consent_required)
+          end
+          unless source && source.user_id == row.peer_id && !source.ai_assisted? &&
+              [nil, "manual"].include?(source.origin)
+            next product_inbound_block(:invalid_event)
+          end
+          next product_inbound_block(:event_before_consent) if source.created_at < event.created_at
+          reason = DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor, room: current,
+            source_message_id: source.id)
+          reason ||= PostgresUsageLedger.new.observe_capacity(actor: actor, room: current)
+          next product_inbound_block(reason) if reason
+          # Source edits are versioned, not silently treated as the original
+          # text. This observational identity cannot authorize future reads
+          # or execution; the actual intake must pin and revalidate it.
+          ProductInboundObservation.new(status: :event_observed, reason: :runtime_unavailable,
+            revision: row.revision, source_message_id: source.id,
+            source_version: source.updated_at.utc.iso8601(6).freeze, consent_event_id: event.id).freeze
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      product_inbound_block(:permission_required)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      product_inbound_block(:usage_unavailable)
+    end
+
+    private def product_inbound_block(reason)
+      ProductInboundObservation.new(status: :blocked, reason: reason).freeze
+    end
+
+    # Persisted offline eligibility remains a separate entry point; product
+    # rows cannot enter the synthetic journal/worker through this API.
     def check_current(actor:, room:, source_message_id:, expected_revision:)
       with_current_candidate(actor: actor, room: room, source_message_id: source_message_id,
         expected_revision: expected_revision) do |candidate, config, current_room|

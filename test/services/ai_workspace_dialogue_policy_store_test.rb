@@ -65,6 +65,132 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       schedule: policy_attributes.fetch(:schedule), use_instruction: false}
   end
 
+  def shared_product_selection
+    product_preset_selection.merge(goal_source: "room_instructions", use_instruction: true)
+  end
+
+  def publish_shared_product!(selection = shared_product_selection)
+    args = {actor: @owner, room: @room}
+    review = @store.review_product_preset!(**args, **selection)
+    @store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+  end
+
+  def product_grant(**changes)
+    @store.record_product_peer_consent!(**{actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true}.merge(changes))
+  end
+
+  def observe_product_event(message, **changes)
+    @store.observe_product_inbound(**{actor: @owner, room: @room, source_message_id: message.id,
+      expected_revision: 1}.merge(changes))
+  end
+
+  def assert_product_observation_blocked(reason, observation)
+    assert_equal :blocked, observation.status
+    assert_equal reason, observation.reason
+    assert_nil observation.source_message_id
+    assert_nil observation.source_version
+    assert_nil observation.consent_event_id
+    refute observation.activation_available?
+    refute observation.paid_authorized?
+    refute observation.send_authorized?
+  end
+
+  test "product inbound observation requires exact shared goal and fresh human event after explicit consent without any execution authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")
+    # No personal fallback: the shared goal is the only product goal.
+    AiConversationGoal.where(room: @room, user: @owner).delete_all
+    before_policy = inbound
+    assert_product_observation_blocked :product_setup_required, observe_product_event(before_policy)
+    travel 2.seconds
+    publish_shared_product!
+    before_grant = inbound
+    assert_product_observation_blocked :automation_consent_required, observe_product_event(before_grant)
+    travel 2.seconds
+    grant = product_grant
+    travel 2.seconds
+    message = inbound
+    own = @room.messages.create!(user: @owner,
+      body: "Please confirm the staging validation rule before proposing a commercial commitment.")
+    generated = @room.messages.create!(user: @peer, ai_assisted: true, origin: "ai_generated",
+      body: "Please provide a redacted zero-quantity staging request.")
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerReceipt.count",
+      "AiDialogueOwnerTransportEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      observed = observe_product_event(message)
+      assert_equal :event_observed, observed.status
+      assert_equal :runtime_unavailable, observed.reason
+      assert_equal [1, message.id, message.updated_at.utc.iso8601(6), grant],
+        [observed.revision, observed.source_message_id, observed.source_version, observed.consent_event_id]
+      assert observed.frozen?
+      refute observed.activation_available?
+      refute observed.paid_authorized?
+      refute observed.send_authorized?
+      assert_equal observed, observe_product_event(message)
+      assert_equal :product_runtime_unavailable, check(message).reason
+      assert_product_observation_blocked :event_outside_policy, observe_product_event(before_policy)
+      assert_product_observation_blocked :event_before_consent, observe_product_event(before_grant)
+      assert_product_observation_blocked :not_human_inbound, observe_product_event(own)
+      assert_product_observation_blocked :not_human_inbound, observe_product_event(generated)
+      assert_product_observation_blocked :stale_policy, observe_product_event(message, expected_revision: 2)
+      assert_product_observation_blocked :permission_required, observe_product_event(message, room: rooms(:one))
+    end
+    travel 301.seconds
+    assert_product_observation_blocked :event_expired, observe_product_event(message)
+  ensure
+    travel_back
+  end
+
+  test "product inbound observation never promotes legacy or private presets and revalidates exact consent and source version" do
+    publish
+    consent
+    travel 2.seconds
+    old = inbound
+    assert_product_observation_blocked :product_setup_required, observe_product_event(old)
+    # First product publication has product revision zero even after a legacy row.
+    args = {actor: @owner, room: @room}
+    selection = product_preset_selection
+    review = @store.review_product_preset!(**args, **selection)
+    private_policy = @store.apply_product_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+    assert_product_observation_blocked :product_preset_required,
+      observe_product_event(old, expected_revision: private_policy.revision)
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Confirm staging HTTP 422 reproduction before any unapproved cost or delivery estimate.")
+    policy = publish_shared_product!(shared_product_selection.merge(expected_revision: private_policy.revision))
+    grant = product_grant(expected_revision: policy.revision)
+    travel 2.seconds
+    message = inbound
+    observe = -> { observe_product_event(message, expected_revision: policy.revision) }
+    original = observe.call
+    assert_equal :event_observed, original.status
+    travel 2.seconds
+    message.update!(body: "Correction: staging HTTP 422 occurs only for quantity zero; no price or production fix approved.")
+    changed = observe.call
+    assert_equal :event_observed, changed.status
+    assert_not_equal original.source_version, changed.source_version
+    withdrawn = product_grant(expected_revision: policy.revision, expected_event_id: grant, granted: false)
+    assert_product_observation_blocked :automation_consent_required, observe.call
+    travel 2.seconds
+    during_withdrawal = inbound
+    travel 2.seconds
+    current_grant = product_grant(expected_revision: policy.revision, expected_event_id: withdrawn)
+    assert_product_observation_blocked :event_before_consent, observe.call
+    assert_product_observation_blocked :event_before_consent,
+      observe_product_event(during_withdrawal, expected_revision: policy.revision)
+    travel 2.seconds
+    fresh = inbound
+    assert_equal current_grant, observe_product_event(fresh, expected_revision: policy.revision).consent_event_id
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 2,
+      content: "Clarify the corrected staging validation rule; commercial and production commitments remain unapproved.")
+    assert_no_difference ["AiDialogueSimulation.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_product_observation_blocked :policy_dependencies_changed,
+        observe_product_event(fresh, expected_revision: policy.revision)
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

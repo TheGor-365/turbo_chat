@@ -52,8 +52,7 @@ module AiWorkspace
 
         PersonalEnablement.authorize!(actor: actor)
         RoomContextAccess.new.authorize!(room: current_room, actor: actor)
-        unless AiConversationGoal.exists?(room: current_room, user: actor,
-            active: true, revision: policy.goal_revision)
+        unless goal_current?(policy, actor, current_room)
           return decision(:blocked, :goal_changed, policy)
         end
 
@@ -67,6 +66,18 @@ module AiWorkspace
     end
 
     private
+
+    def goal_current?(policy, actor, room)
+      configuration = policy.configuration
+      if configuration&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+        return false unless configuration.instruction_revision == policy.goal_revision
+        goal = RoomInstructionGoal.load!(room: room, actor: actor, expected_revision: policy.goal_revision)
+        return goal.sha256 == configuration.instruction_sha256
+      end
+      AiConversationGoal.exists?(room: room, user: actor, active: true, revision: policy.goal_revision)
+    rescue Errors::InvalidSelection
+      false
+    end
 
     def decision(status, reason, policy = nil, message_id = nil)
       Decision.new(status: status, reason: reason,
