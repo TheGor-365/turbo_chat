@@ -40,7 +40,8 @@ module AiWorkspace
 
     # Product intake uses the SAME immutable journal and transition machine.
     # Only the initial eligible/queue_planned entries are permitted here.
-    # No browser route, producer, poller, provider or transport call site.
+    # The preview source producer may invoke it; no browser route,
+    # product poller, provider or transport call site.
     # Caller IDs are optimistic identity checks, never authorization.
     ProductIntakeResult = Struct.new(:status, :simulation, :activation_event_id, keyword_init: true) do
       def runtime_status = :unavailable

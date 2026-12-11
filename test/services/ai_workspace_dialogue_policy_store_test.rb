@@ -301,6 +301,12 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  # Isolate the journal's direct service contract from the automatic
+  # source hook; separate producer tests exercise the ordinary save path.
+  def inbound_without_product_producer
+    AiWorkspace::DialogueTransactionalEventProducer.stub(:product_preview?, false) { inbound }
+  end
+
   def product_intake_attributes(message, activation, grant)
     {actor: @owner, room: @room, source_message_id: message.id, expected_revision: 1,
       expected_activation_event_id: activation, expected_consent_event_id: grant,
@@ -315,7 +321,7 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel 2.seconds
     activation = set_intake_activation(grant)
     travel 2.seconds
-    message = inbound
+    message = inbound_without_product_producer
     args = product_intake_attributes(message, activation, grant)
     journal = AiWorkspace::DialogueSimulationJournal.new
     assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
@@ -379,7 +385,7 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     grant = product_grant
     activation = set_intake_activation(grant)
     travel 2.seconds
-    message = inbound
+    message = inbound_without_product_producer
     stale_args = product_intake_attributes(message, activation, grant)
     travel 2.seconds
     message.update!(body: "Correction: HTTP 422 occurs for zero quantity only in staging. No production change or quote is approved.")
@@ -401,6 +407,106 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_equal :accepted, accepted.status
     assert_equal :queue_planned, accepted.simulation.state
     assert_equal 2, AiDialogueSimulation.find(accepted.simulation.id).ai_dialogue_simulation_events.count
+  ensure
+    travel_back
+  end
+
+
+  test "product source producer captures only new armed human inbound and pauses on owner takeover" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no price, deadline or production fix is approved.")
+    publish_shared_product!
+    grant = product_grant
+    before_activation = inbound
+    travel 2.seconds
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count"] do
+      @room.messages.create!(user: @peer, body: "AI-assisted summary: the staging validation is not a commercial approval.",
+        ai_assisted: true, origin: "ai_generated")
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { inbound }
+    end
+    message = nil
+    assert_difference({"AiDialogueSimulation.count" => 1, "AiDialogueSimulationEvent.count" => 2, "Message.count" => 1}) do
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueOwnerReceipt.count", "AiDialogueIntakeActivationEvent.count"] do
+        message = inbound
+      end
+    end
+    run = AiDialogueSimulation.find_by!(source_message_id: message.id)
+    assert_equal [activation, grant, message.reload.updated_at.utc.iso8601(6)],
+      [run.activation_event_id, run.consent_event_id, run.source_version]
+    assert_equal %w[eligible queue_planned], run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+    refute AiDialogueSimulation.exists?(source_message_id: before_activation.id)
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count"] do
+      assert_equal :duplicate, AiWorkspace::DialogueSimulationJournal.new.accept_product_inbound!(
+        **product_intake_attributes(message, activation, grant)).status
+      travel 2.seconds
+      message.update!(body: "Correction: zero quantity alone reproduces HTTP 422 in staging; no estimate approved.")
+    end
+    travel 2.seconds
+    assert_difference "AiDialogueIntakeActivationEvent.count", 1 do
+      assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiUsageReservation.count"] do
+        @room.messages.create!(user: @owner, body: "I will review the redacted staging reproduction manually; no deployment or quote is approved.")
+        assert_equal :paused, intake_activation.status
+        travel 2.seconds
+        inbound
+        @room.messages.create!(user: @owner, body: "Please retain the staging-only reproduction for the manual review.")
+      end
+    end
+    pause = intake_activation.activation_event_id
+    travel 2.seconds
+    resumed = set_intake_activation(grant, event: pause)
+    travel 2.seconds
+    assert_difference "AiDialogueSimulation.count", 1 do
+      fresh = inbound
+      assert_equal resumed, AiDialogueSimulation.find_by!(source_message_id: fresh.id).activation_event_id
+    end
+    assert_nil AiWorkspace::DialogueOfflinePoller.new.tick!(actor: @owner, room: @room, confirmed: true)
+  ensure
+    travel_back
+  end
+
+  test "product producer rolls back source journal and takeover together including outer rescue" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Validate the zero-quantity staging request before any production or price decision.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    rolled_back_id = nil
+    ActiveRecord::Base.uncached do
+      assert_no_difference ["Message.count", "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+        "Notification.count", "AiDialogueIntakeActivationEvent.count", "AiUsageReservation.count"] do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          rolled_back = inbound
+          rolled_back_id = rolled_back.id
+          assert_equal activation, AiDialogueSimulation.find_by!(source_message_id: rolled_back_id).activation_event_id
+          @room.messages.create!(user: @owner, body: "I will handle this staging reproduction manually; do not approve a quote.")
+          assert_equal :paused, intake_activation.status
+          raise ActiveRecord::Rollback
+        end
+        refute Message.exists?(rolled_back_id)
+        refute AiDialogueSimulation.exists?(source_message_id: rolled_back_id)
+        refute Notification.exists?(message_id: rolled_back_id)
+        assert_equal [:armed, activation], [intake_activation.status, intake_activation.activation_event_id]
+        ActiveRecord::Base.transaction(requires_new: true) do
+          original = AiDialogueSimulationEvent.method(:create!)
+          inject = lambda do |**attributes|
+            raise ActiveRecord::StatementInvalid, "synthetic product outbox write failure" if attributes[:event] == "plan_queue"
+            original.call(**attributes)
+          end
+          AiDialogueSimulationEvent.stub(:create!, inject) do
+            assert_raises(ActiveRecord::StatementInvalid) { inbound }
+          end
+          assert_equal 0, AiDialogueSimulation.count
+          assert_equal 0, AiDialogueSimulationEvent.count
+        end
+      end
+    end
+    message = @room.messages.build(user: @peer,
+      body: "The zero-quantity staging POST /orders still returns HTTP 422; no deployment or estimate is approved.")
+    assert message.save
+    assert_equal activation, AiDialogueSimulation.find_by!(source_message_id: message.id).activation_event_id
   ensure
     travel_back
   end

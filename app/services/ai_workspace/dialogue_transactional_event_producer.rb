@@ -1,39 +1,104 @@
 # frozen_string_literal: true
 
 module AiWorkspace
-  # The existing simulation journal is the transactional outbox for offline
-  # planning: the source and its queue entry commit together. No new queue,
-  # provider, ledger or Send; production is hard-disabled by OfflineScope.
+  # One transactional outbox for offline planning and explicitly armed
+  # product preview intake. No new queue, provider, ledger or Send.
+  # Product preview remains test/development only.
   class DialogueTransactionalEventProducer
     def self.scoped?(message, scope = DialogueOfflineScope.current)
+      offline_scoped?(message, scope) || product_scoped?(message)
+    end
+
+    def self.offline_scoped?(message, scope)
       scope && message.new_record? && message.room_id == scope.room_id &&
         !message.ai_assisted? && [nil, "manual"].include?(message.origin) &&
         (message.user_id != scope.actor_id || Rails.env.test?)
     end
 
+    def self.product_preview?
+      Rails.env.test? || Rails.env.development?
+    end
+
+    def self.product_scoped?(message)
+      product_preview? && message.new_record? && message.room_id.present? &&
+        !message.ai_assisted? && [nil, "manual"].include?(message.origin) &&
+        Room.where(id: message.room_id, is_private: true, kind: [nil, "direct_message"]).exists?
+    end
+
     def persist(message:)
       scope = DialogueOfflineScope.current
-      return yield unless self.class.scoped?(message, scope)
+      offline = self.class.offline_scoped?(message, scope)
+      product = self.class.product_scoped?(message)
+      return yield unless offline || product
 
       # Start BEFORE Active Record enrolls the source in its save
       # transaction. An around_create savepoint is too late to own all
       # after_commit registrations (notably the notification callback).
       # Lock before INSERT to avoid FK lock upgrades against peer writers.
       Message.transaction(requires_new: true) do
-        room = Room.lock.find_by(id: scope.room_id)
+        # Lock before INSERT even when no product activation exists yet:
+        # publication/activation and a new human source must serialize.
+        room = Room.lock.find_by(id: message.room_id)
         result = yield
         if result && room && message.persisted?
-          if message.user_id == scope.actor_id
-            stop_for_manual_reply!(scope, room)
-          else
-            capture!(message, scope, room)
+          if offline
+            if message.user_id == scope.actor_id
+              stop_for_manual_reply!(scope, room)
+            else
+              capture!(message, scope, room)
+            end
           end
+          capture_product!(message, room) if product
         end
         result
       end
     end
 
     private
+
+    # Re-derive current owners from the persisted DM, never caller IDs or
+    # an offline environment scope. A human owner reply pauses only that
+    # owner's exact activation; it may also be the other owner's inbound.
+    def capture_product!(message, room)
+      return unless self.class.product_preview? && room.direct_message?
+      ActiveRecord::Base.uncached do
+        ids = room.participants.order(:user_id).pluck(:user_id)
+        next unless ids.size == 2 && ids.uniq.size == 2 && ids.include?(message.user_id)
+        store = DialoguePolicyStore.new
+        ids.each do |id|
+          actor = User.find_by(id: id)
+          next unless actor
+          row = AiDialoguePolicyRevision.where(room: room, user_id: id).order(revision: :desc).first
+          next unless row&.product_setup?
+          activation = AiDialogueIntakeActivationEvent.where(ai_dialogue_policy_revision: row).order(id: :desc).first
+          next unless activation&.enabled?
+          if id == message.user_id
+            # Pause remains available after a stale grant/goal. Do not
+            # rewrite historical runs or publish a fresh policy.
+            store.set_product_intake_activation!(actor: actor, room: room,
+              expected_revision: row.revision, expected_consent_event_id: activation.consent_event_id,
+              expected_activation_event_id: activation.id, enabled: false, confirmed: true)
+          else
+            capture_product_inbound!(message, actor, room, row, activation, store)
+          end
+        end
+      end
+    end
+
+    def capture_product_inbound!(message, actor, room, row, activation, store)
+      observation = store.observe_armed_product_inbound(actor: actor, room: room,
+        source_message_id: message.id, expected_revision: row.revision,
+        expected_activation_event_id: activation.id)
+      # Expected eligibility/capacity blocks do not block ordinary chat.
+      # Journal write failures are NOT swallowed; they abort source INSERT.
+      return unless observation.status == :event_observed
+      DialogueSimulationJournal.new.accept_product_inbound!(actor: actor, room: room,
+        source_message_id: message.id, expected_revision: row.revision,
+        expected_activation_event_id: activation.id, expected_consent_event_id: activation.consent_event_id,
+        expected_source_version: observation.source_version)
+    rescue Errors::InvalidSelection, Errors::Unauthorized, Errors::ConsentRequired
+      nil
+    end
 
     # A real manual message in the synthetic test scope takes priority
     # over every pending automatic action in the old policy. Its INSERT

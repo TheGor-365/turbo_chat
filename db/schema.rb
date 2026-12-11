@@ -160,7 +160,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_210000) do
     t.index ["user_id"], name: "index_ai_dialogue_policy_revisions_on_user_id"
     t.check_constraint "configuration IS NULL OR mode::text <> 'off'::text AND jsonb_typeof(configuration) = 'object'::text", name: "dialogue_policy_configuration_shape"
     t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
-    t.check_constraint "publication_origin::text = ANY (ARRAY['unclassified'::character varying, 'offline'::character varying, 'product_setup'::character varying]::text[])", name: "dialogue_policy_publication_origin"
+    t.check_constraint "publication_origin::text = ANY (ARRAY['unclassified'::character varying::text, 'offline'::character varying::text, 'product_setup'::character varying::text])", name: "dialogue_policy_publication_origin"
     t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying::text, 'suggest'::character varying::text, 'auto_limited'::character varying::text, 'autonomous'::character varying::text]))", name: "dialogue_policy_mode_revision"
   end
 
@@ -189,7 +189,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_210000) do
     t.string "source_version", limit: 27
     t.bigint "activation_event_id"
     t.index ["ai_dialogue_policy_revision_id", "source_message_id"], name: "idx_dialogue_simulation_source", unique: true
-    t.check_constraint "activation_event_id IS NULL OR (activation_event_id > 0 AND source_version IS NOT NULL)", name: "dialogue_simulation_activation_identity"
+    t.check_constraint "activation_event_id IS NULL OR activation_event_id > 0 AND source_version IS NOT NULL", name: "dialogue_simulation_activation_identity"
     t.check_constraint "source_message_id > 0 AND consent_event_id > 0 AND machine_version > 0 AND script_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_simulation_identity"
     t.check_constraint "source_version IS NULL OR char_length(source_version::text) = 27", name: "dialogue_simulation_source_version"
   end
