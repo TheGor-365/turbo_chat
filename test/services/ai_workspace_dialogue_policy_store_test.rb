@@ -690,6 +690,95 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product checked maintenance retires stale FIFO head exactly once and exposes the next current source" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging order validation before proposing implementation; no estimate is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please verify the second redacted staging reproduction; no price or deployment is approved.")
+    runs = [first, second].map { |source| AiDialogueSimulation.find_by!(source_message_id: source.id) }
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    worker = AiWorkspace::DialogueProductWorker.new
+    worker.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    assert_equal first.id, observer.observe_next_product!(**args).source_message_id
+    travel 1.second
+    first.update!(body: "Correction: the first staging reproduction is withdrawn; no implementation is approved.")
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { observer.observe_next_product!(**args) }
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiDialogueSimulation.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          stop = worker.retire_stale_checked_batch!(**args, limit: 1).sole
+          assert_equal [runs.first.id, :failed, 5, "permission_changed"],
+            [stop.id, stop.state, stop.sequence, stop.stop_reason]
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        stop = worker.retire_stale_checked_batch!(**args).sole
+        assert_equal [runs.first.id, :failed, 5, "permission_changed"],
+          [stop.id, stop.state, stop.sequence, stop.stop_reason]
+      end
+      assert_empty worker.retire_stale_checked_batch!(**args)
+      assert_equal second.id, observer.observe_next_product!(**args).source_message_id
+      assert_equal activation, runs.last.activation_event_id
+      assert_equal %w[eligible queue_planned context_planned policy_checked],
+        runs.last.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+    end
+  ensure
+    travel_back
+  end
+
+  test "product checked maintenance leaves temporary and unknown blockers pending and retires expired work" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify the redacted staging POST /orders before approving any quote or production change.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    message = inbound
+    run = AiDialogueSimulation.find_by!(source_message_id: message.id)
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    worker = AiWorkspace::DialogueProductWorker.new
+    worker.run_batch!(**args)
+    assert_no_difference ["AiDialogueSimulationEvent.count", "AiUsageReservation.count",
+      "Message.count", "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { worker.retire_stale_checked_batch!(**args, limit: 0) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { worker.retire_stale_checked_batch!(**args) }
+      end
+      assert_empty worker.retire_stale_checked_batch!(actor: @peer, room: @room)
+      assert_empty worker.retire_stale_checked_batch!(**args)
+      store = AiWorkspace::DialoguePolicyStore.new
+      %i[usage_unavailable configuration_unavailable cooldown_active outstanding_usage
+        shared_budget_unavailable outside_working_hours unknown_future_blocker].each do |reason|
+        observation = AiWorkspace::DialoguePolicyStore::ProductInboundObservation.new(status: :blocked, reason: reason)
+        store.stub(:observe_armed_product_inbound, observation) do
+          AiWorkspace::DialoguePolicyStore.stub(:new, store) do
+            assert_empty worker.retire_stale_checked_batch!(**args)
+          end
+        end
+      end
+    end
+    travel 301.seconds
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      stop = worker.retire_stale_checked_batch!(**args).sole
+      assert_equal [run.id, :failed, 5, "limit_exhausted"], [stop.id, stop.state, stop.sequence, stop.stop_reason]
+      assert_empty worker.retire_stale_checked_batch!(**args)
+      assert_nil AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

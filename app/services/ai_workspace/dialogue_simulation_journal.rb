@@ -10,6 +10,16 @@ module AiWorkspace
     Snapshot = Struct.new(:id, :state, :sequence, :policy_revision,
       :script_sha256, :stop_reason, keyword_init: true)
     STOP_EVENTS = DialogueStateMachine::STOP_EVENTS.keys.freeze
+    # Checked-head maintenance may terminate only a known invalidation
+    # of the immutable source/authority. Temporary limits, unavailable
+    # observations and unknown reasons must leave the work pending.
+    PRODUCT_CHECKED_PERMISSION_STOPS = %i[permission_changed permission_required membership_required
+      scope_mismatch stale_policy stale_activation activation_consent_changed owner_paused
+      owner_activation_required product_setup_required product_preset_required policy_off
+      policy_dependencies_changed configuration_dependencies_changed configuration_required
+      script_required automation_consent_required invalid_event not_human_inbound
+      peer_not_allowed unsupported_room event_outside_policy event_before_consent
+      event_before_activation goal_changed].freeze
 
     def start!(actor:, room:, source_message_id:, expected_revision:, expected_script_sha256:,
         expected_source_version: nil)
@@ -164,21 +174,40 @@ module AiWorkspace
 
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
-          last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
-            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
-            .where.not(ai_dialogue_simulations: {activation_event_id: nil})
-            .where(state: "policy_checked").where(DialogueOfflinePoller::LATEST_ONLY)
-            .order(:ai_dialogue_simulation_id).first
-          next nil unless last
+          candidate = checked_product_head(actor, current)
+          next nil unless candidate
 
-          run = last.ai_dialogue_simulation
-          machine = replay!(run)
-          row = run.ai_dialogue_policy_revision
-          config = row.snapshot.configuration
-          invalid! unless machine.state == :policy_checked && machine.sequence == last.sequence &&
-            row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+          run, machine, row, config = candidate
           invalid! if product_planning_block(run, row, config, actor, current)
           snapshot(run, machine)
+        end
+      end
+    end
+
+    # Explicit bounded maintenance, separate from evidence observation.
+    # Only the oldest checked product run can be retired. A healthy or
+    # temporarily blocked head stays in place; no skip, resume or result.
+    # Caller supplies neither reason nor journal identity.
+    def retire_next_stale_product_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          candidate = checked_product_head(actor, current)
+          next nil unless candidate
+
+          run, machine, row, config = candidate
+          reason = product_planning_block(run, row, config, actor, current)
+          stop = if reason == :event_expired
+            "limit_exhausted"
+          elsif PRODUCT_CHECKED_PERMISSION_STOPS.include?(reason)
+            "permission_changed"
+          end
+          next nil unless stop
+
+          # Reuse the immutable journal and terminal state. No charge,
+          # receipt, provider call or Send is authorized by a stop.
+          snapshot(run, append!(run, machine, :fail, reason: stop))
         end
       end
     end
@@ -285,6 +314,23 @@ module AiWorkspace
           .select(:id).lock("FOR SHARE").load
         invalid! unless rows.size == ids.size
       end
+    end
+
+    def checked_product_head(actor, room)
+      last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup"})
+        .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+        .where(state: "policy_checked").where(DialogueOfflinePoller::LATEST_ONLY)
+        .order(:ai_dialogue_simulation_id).first
+      return nil unless last
+
+      run = last.ai_dialogue_simulation
+      machine = replay!(run)
+      row = run.ai_dialogue_policy_revision
+      config = row.snapshot.configuration
+      invalid! unless machine.state == :policy_checked && machine.sequence == last.sequence &&
+        row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+      [run, machine, row, config]
     end
 
     def product_planning_block(run, row, config, actor, room)
