@@ -1745,10 +1745,32 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       const target = new URL(studio.dataset.aiContextStudioSummaryUrlValue, location.origin).href
       const nativeFetch = window.fetch.bind(window)
       let capture = true
+      const panel = studio.querySelector("[data-ai-context-studio-target='summarySection']")
+      const trace = window.__a4HistoryReopenTrace = []
+      const record = (kind, detail = {}) => {
+        if (trace.length >= 50) return
+        const controller = window.Stimulus.getControllerForElementAndIdentifier(studio, "ai-context-studio")
+        trace.push({kind, ...detail, open: panel?.dataset.open,
+          serial: controller?.summarySerial, loading: controller?.summaryLoading,
+          reopen: controller?.summaryReopenAfterRealtime})
+      }
+      document.addEventListener("ai-room-context:updated", event => record("context", {
+        origin: event.detail?.origin || null, recovery: !!event.detail?.recovery
+      }))
+      if (panel) new MutationObserver(() => record("panel")).observe(panel, {
+        attributes: true, attributeFilter: ["data-open"]
+      })
       window.fetch = async (url, options) => {
-        if (!capture || new URL(url, location.origin).href !== target)
-          return nativeFetch(url, options)
+        if (new URL(url, location.origin).href !== target) return nativeFetch(url, options)
+        if (!capture) {
+          record("fresh_request")
+          const pending = nativeFetch(url, options)
+          pending.then(response => record("fresh_response", {status: response.status}),
+            error => record("fresh_error", {name: error.name}))
+          return pending
+        }
         capture = false
+        record("held_request")
         // Capture the real authorized response before invalidation, then
         // deliberately deliver its body after the controller aborts it.
         const response = await nativeFetch(url, options)
@@ -1780,9 +1802,19 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-ai-context-summary[data-open='false']", visible: :all
       assert_no_selector "[data-ai-context-studio-target='summaryList'] article", visible: :all
       click_button "History blocks"
-      within ".sd-ai-context-summary" do
-        assert_text "No eligible messages.", wait: 10
-        assert_no_selector "article", visible: :all
+      begin
+        within ".sd-ai-context-summary" do
+          assert_text "No eligible messages.", wait: 10
+          assert_no_selector "article", visible: :all
+        end
+      rescue Minitest::Assertion
+        begin
+          trace = page.evaluate_script("window.__a4HistoryReopenTrace")
+          warn "A4_HISTORY_REOPEN_DIAGNOSTIC #{JSON.generate(trace)}"
+        rescue StandardError => error
+          warn "A4_HISTORY_REOPEN_DIAGNOSTIC_UNAVAILABLE #{error.class}"
+        end
+        raise
       end
       page.execute_script(<<~JS)
         const root = document.querySelector("[data-ai-context-studio-summary-url-value]")

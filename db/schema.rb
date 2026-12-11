@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_11_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_150000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -144,11 +144,13 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_11_130000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "configuration"
+    t.string "publication_origin", limit: 16, default: "unclassified", null: false
     t.index ["room_id", "user_id", "revision"], name: "idx_dialogue_policy_revision", unique: true
     t.index ["room_id"], name: "index_ai_dialogue_policy_revisions_on_room_id"
     t.index ["user_id"], name: "index_ai_dialogue_policy_revisions_on_user_id"
     t.check_constraint "configuration IS NULL OR mode::text <> 'off'::text AND jsonb_typeof(configuration) = 'object'::text", name: "dialogue_policy_configuration_shape"
     t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
+    t.check_constraint "publication_origin::text = ANY (ARRAY['unclassified'::character varying, 'offline'::character varying, 'product_setup'::character varying]::text[])", name: "dialogue_policy_publication_origin"
     t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying::text, 'suggest'::character varying::text, 'auto_limited'::character varying::text, 'autonomous'::character varying::text]))", name: "dialogue_policy_mode_revision"
   end
 

@@ -3,7 +3,7 @@
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
-**ACTIVE DEVELOPMENT C2 / C2-READY-03b.1 product setup publication:** C2-READY-01/02/03a server proof remains CLOSED. Exact 2aa02dc realtime diagnostic successor: locale/security/Compose/image SUCCESS, Rails/Redis/Cable and six migration drills SUCCESS, full/focused Chrome in progress at inspection; recurring delivery root cause UNKNOWN. Independent 03b.1 candidate adds immutable policy publication_origin (unclassified legacy, offline, product_setup), explicit confirmed product publication and exact separate peer decision via existing canonical store, no legacy/QA promotion or inherited consent; product-only readiness masks nonproduct history, existing offline read/worker/simulation/configuration boundaries deny current product rows. Runtime unavailable, no HTTP caller/UI or activation. New migration, extended rollback drill and two service regressions NOT_RUN; reconcile canonical PostgreSQL schema dump before local/release use (tracked schema unchanged at creation). Next verify exact CI and migration dump, finish UI00 and compact product setup/preset design, product read/authorization lifecycle; no live dispatch or provider/spend/Send. See LIVE_STATUS.
+**ACTIVE DEVELOPMENT C2 / C2-READY-03b.2a product reload/peer review:** Exact 2aa02dc CI 6/6 PASS; fresh destination realtime test PASS 4.50s and exact 2147cce full Chrome PASS 5.94s, root cause of historical intermittent failure UNKNOWN, recurrence gate validated (not causal fix). Exact 2147cce 5/6: Rails1043/19871/0 failures/errors/3 skips, both product provenance regressions PASS, full Chrome286/7344 PASS, six upgrade drills including publication rollback PASS; sole focused failure A4 History reopen line1784 (historical recurrence, cause UNKNOWN). C2-READY-03b.1 server/migration/schema proof CLOSED: canonical dump from job150084841131 committed verbatim. 03b.2a candidate adds product-only owner reload and actual peer read-only review (safe terms, stale data masking, exact withdrawal token, no owner-private goal/script/source IDs/text to peer). Two service regressions and test-only A4 diagnostic; exact successor CI NOT_RUN. No frontend, route, production or activation. Next verify exact successor, diagnose A4 if recurring, complete full UI00 and compact product preset/authorized source selection and HTTP/UX contract. See LIVE_STATUS.
 
 **Historical C2 / DIA6-UI-03 validation:** Exact 7000dda full Chrome error isolated to test harness (Unexpected token const); both evaluate_script expressions corrected, all assertions retained. 5ebb3e5 focused PASS, full pending. C2-READY-01 implementation published at 54509ee; exact successor CI required. No runtime UI change in harness correction. See latest LIVE_STATUS; next verify full geometry and expiry regressions, then C2-READY-02.
 
@@ -175,13 +175,19 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [x] C2-READY-02 validation — exact a4ab579 CI 6/6, all three capacity/ledger regressions PASS.
 - [x] C2-READY-03a implementation — allowlisted server projection in existing automation summary; no UI or activation authority.
 - [x] C2-READY-03a server validation — exact 08e848c Rails1041/19819/0 failures/errors/3 skips, projection regressions included; no reimplementation.
-- [ ] C2 integrated CI — exact 08e848c 5/6, full Chrome recurring fresh destination delivery failure (separate from readiness projection). Root cause UNKNOWN.
+- [x] C2 prior integrated CI — exact 2aa02dc 6/6 PASS, historical 08e848c delivery failure not reproduced.
 - [x] C2-REALTIME-RECURRENCE diagnostic implementation — bounded actual Cable/render/DOM/source/HTTP metadata on failed unchanged assertion; no runtime fix claimed.
-- [ ] C2-REALTIME-RECURRENCE diagnostic exact CI / evidence-backed correction if failure recurs; no blind retries or weakened assertions.
+- [x] C2-REALTIME-RECURRENCE diagnostic exact CI — exact 2aa02dc and 2147cce full Chrome same fresh delivery test PASS (4.50s/5.94s); historical causal defect UNKNOWN, reopen only on recurrence.
 - [x] C2-READY-03b reference inspection — actual R05/R06 opened; existing summary, policy revision/store and exact offline scope inspected. Partial preflight only, not UI00 PASS.
 - [x] C2-READY-03b.1 implementation — explicit product publication/peer decision and persisted origin, fail-closed legacy/QA boundary and product readiness projection; no route/UI/runtime activation.
-- [ ] C2-READY-03b.1 exact CI, migration rollback/upgrade and canonical schema reconciliation; no false inherited PASS.
-- [ ] **ACTIVE C2-READY-03b.2** — complete full Signal Deck UI00/canonical component inspection and compact product setup/preset/source selection/reload/authorization UX using 03b.1 boundary; no QA promotion, live runtime still disabled.
+- [x] C2-READY-03b.1 server/migration validation — exact 2147cce Rails1043/19871 PASS, both new service regressions PASS, all six drills including publication rollback PASS.
+- [x] C2-READY-03b.1 canonical schema reconciliation — exact CI dump job150084841131, version2026_12_11_150000, only version/origin column/check delta.
+- [ ] C2 successor integrated CI — exact 2147cce 5/6, historical A4 History reopen line1784 failure, no provider/consent bypass; cause UNKNOWN.
+- [x] A4 History reopen diagnostic implementation — bounded test-only context/panel/request metadata, original assertions unchanged.
+- [ ] A4 exact successor validation / evidence-backed correction if recurrent.
+- [x] C2-READY-03b.2a implementation — product-only owner reload and actual peer review, no stale terms or private source data, separate withdrawal, two service regressions.
+- [ ] C2-READY-03b.2a exact CI and read-boundary regression proof.
+- [ ] **ACTIVE C2-READY-03b.2b** — complete full Signal Deck UI00/canonical component inspection, minimal product preset and authorized source selection/HTTP/UX contract using 03b.1/03b.2a boundaries. No QA promotion, no manual source IDs in product UI, live runtime still disabled.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).
 

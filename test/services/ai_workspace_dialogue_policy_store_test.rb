@@ -1977,6 +1977,79 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     assert_nil denied[:revision]
   end
 
+  test "product setup reload and peer review are separate read-only projections of exact current terms" do
+    owner_args = {actor: @owner, room: @room}
+    peer_args = {actor: @peer, room: @room}
+    assert_equal :not_configured, @store.read_product_setup(**owner_args)[:status]
+    assert_equal :not_configured, @store.review_product_peer(**peer_args)[:status]
+    publish
+    consent
+    assert_equal 0, @store.read_product_setup(**owner_args)[:revision]
+    assert_equal 0, @store.review_product_peer(**peer_args)[:revision]
+    @store.publish_product_setup!(**policy_attributes.merge(mode: "auto_limited"))
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      owner = AiWorkspace::DialoguePolicyStore.new.read_product_setup(**owner_args)
+      peer = AiWorkspace::DialoguePolicyStore.new.review_product_peer(**peer_args)
+      assert_equal :configured, owner[:status]
+      assert_equal :configured, peer[:status]
+      assert_equal 2, owner[:revision]
+      assert_equal owner.values_at(:revision, :configured_mode, :schedule, :max_spend_ticks, :max_turns,
+        :max_duration_seconds), peer.values_at(:revision, :configured_mode, :schedule, :max_spend_ticks,
+        :max_turns, :max_duration_seconds)
+      assert_equal 1, owner[:goal_revision]
+      assert_equal 0, owner[:knowledge_count]
+      assert_equal :pending, peer[:peer_decision]
+      assert_nil peer[:expected_event_id]
+      assert peer[:grant_available]
+      refute peer[:withdraw_available]
+      [:goal_revision, :instruction_selected, :knowledge_count, :script, :knowledge_receipt,
+        :owner_id, :instruction_revision].each { |key| refute peer.key?(key) }
+      [owner, peer].each do |snapshot|
+        assert snapshot.frozen?
+        assert_equal [false, false, false], snapshot.values_at(:activation_available, :paid_authorized, :send_authorized)
+      end
+      assert_equal :not_configured, @store.read_product_setup(**peer_args)[:status]
+      assert_equal :not_configured, @store.review_product_peer(**owner_args)[:status]
+      assert_raises(AiWorkspace::Errors::Unauthorized) { @store.review_product_peer(actor: @peer, room: rooms(:one)) }
+    end
+  end
+
+  test "product review masks stale terms while preserving exact withdrawal and replacement" do
+    owner_args = {actor: @owner, room: @room}
+    peer_args = {actor: @peer, room: @room}
+    @store.publish_product_setup!(**policy_attributes)
+    decision = peer_args.merge(owner_id: @owner.id, expected_revision: 1,
+      expected_event_id: nil, granted: true, confirmed: true)
+    grant = @store.record_product_peer_consent!(**decision)
+    assert @store.review_product_peer(**peer_args)[:withdraw_available]
+    AiRoomContextConsent.find_by!(room: @room, user: @peer).revoke!
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      owner = @store.read_product_setup(**owner_args)
+      peer = @store.review_product_peer(**peer_args)
+      assert_equal :review_required, owner[:status]
+      assert_equal :review_required, peer[:status]
+      assert_equal 1, owner[:revision]
+      assert_equal 1, peer[:revision]
+      refute owner.key?(:goal_revision)
+      refute peer.key?(:schedule)
+      refute peer[:grant_available]
+      assert peer[:withdraw_available]
+      assert_equal grant, peer[:expected_event_id]
+    end
+    @store.record_product_peer_consent!(**decision.merge(expected_event_id: grant, granted: false))
+    refute @store.review_product_peer(**peer_args)[:withdraw_available]
+    @room.participants.find_by!(user: @peer).destroy!
+    assert_raises(AiWorkspace::Errors::Unauthorized) { @store.review_product_peer(**peer_args) }
+    @room.participants.create!(user: @peer)
+    assert_equal :not_configured, @store.review_product_peer(**peer_args)[:status]
+    assert_equal :review_required, @store.read_product_setup(**owner_args)[:status]
+    @store.publish_product_setup!(**policy_attributes.merge(expected_revision: 1, mode: "off"))
+    assert_equal :off, @store.read_product_setup(**owner_args)[:status]
+    assert_equal 0, @store.review_product_peer(**peer_args)[:revision]
+  end
+
   test "room automation presentation is unavailable by default and only shows exact synthetic owner configuration" do
     summary = AiWorkspace::DialogueRoomAutomationSummary.new
     args = {actor: @owner, room: @room}

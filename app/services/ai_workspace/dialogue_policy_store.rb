@@ -108,6 +108,85 @@ module AiWorkspace
       configuration_readiness(:blocked, :configuration_unavailable, nil)
     end
 
+    # Read-only product setup reload, distinct from synthetic read. Do not
+    # expose historical/nonproduct policy, private source text or a capability.
+    # A stale own revision remains visible only as a replacement token.
+    def read_product_setup(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          row = latest(current, actor.id)
+          next product_snapshot(:not_configured, 0) unless row&.product_setup?
+          next product_snapshot(:off, row.revision, configured_mode: "off") if row.mode == "off"
+          next product_snapshot(:review_required, row.revision) unless current_dependencies?(row, actor, current)
+
+          config = row.snapshot.configuration
+          next product_snapshot(:review_required, row.revision) unless config&.script &&
+            configuration_current?(config, actor, current)
+
+          product_snapshot(:configured, row.revision, **product_terms(row, config),
+            goal_revision: row.goal_revision, instruction_selected: !config.instruction_revision.nil?,
+            knowledge_count: config.knowledge_receipt ? config.knowledge_receipt.fetch("ids").size : 0,
+            peer_decision: product_peer_decision(row, latest_consent(row)))
+        end
+      end
+    end
+
+    # The actual other member, not a client-supplied owner ID, determines
+    # which product revision can be reviewed. Never expose the owner's
+    # private goal, script, source identifiers, text, or receipt.
+    def review_product_peer(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          members = current.participants.order(:id).lock.to_a
+          owner = members.find { |member| member.user_id != actor.id }
+          peer = members.find { |member| member.user_id == actor.id }
+          raise Errors::Unauthorized unless members.size == 2 && owner && peer &&
+            User.exists?(owner.user_id)
+          row = latest(current, owner.user_id)
+          next product_snapshot(:not_configured, 0) unless row&.product_setup? && row.mode != "off"
+          next product_snapshot(:not_configured, 0) unless row.actor_membership_id == owner.id &&
+            row.peer_membership_id == peer.id && row.peer_id == actor.id
+
+          event = latest_consent(row)
+          decision = product_peer_decision(row, event)
+          # Withdrawal remains possible even when the owner's dependencies
+          # are no longer current. No stale configuration terms are shown.
+          valid = current_dependencies?(row, owner.user, current)
+          config = row.snapshot.configuration if valid
+          valid = !!(valid && config&.script && configuration_current?(config, owner.user, current))
+          controls = {peer_decision: decision, expected_event_id: event&.id,
+            grant_available: valid && [:pending, :revoked].include?(decision),
+            withdraw_available: decision == :granted}
+          if valid
+            product_snapshot(:configured, row.revision, **product_terms(row, config), **controls)
+          else
+            product_snapshot(:review_required, row.revision, **controls)
+          end
+        end
+      end
+    end
+
+    private def product_peer_decision(row, event)
+      return :pending unless event
+      return :unavailable unless event.user_id == row.peer_id && event.membership_id == row.peer_membership_id
+      event.granted? ? :granted : :revoked
+    end
+
+    private def product_terms(row, config)
+      {configured_mode: row.mode, channel: DialogueConfiguration::CHANNEL,
+        schedule: {timezone: config.schedule.timezone, windows: config.schedule.windows}.freeze,
+        max_spend_ticks: row.max_spend_ticks, max_turns: row.max_turns,
+        max_duration_seconds: row.max_duration_seconds,
+        mandatory_escalations: DialogueConfiguration::REQUIRED_ESCALATIONS}
+    end
+
+    private def product_snapshot(status, revision, **fields)
+      {status: status, revision: revision, runtime_status: :unavailable,
+        activation_available: false, paid_authorized: false, send_authorized: false}.merge(fields).freeze
+    end
+
     private def publish_revision!(publication_origin:, actor:, room:, expected_revision:, mode:, confirmed:,
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
         max_duration_seconds: nil, goal_revision: nil, schedule: nil,
