@@ -525,6 +525,88 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product worker selects committed planning entries in FIFO order and restarts without execution authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging validation evidence; no production fix, price or deadline is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "The zero-quantity staging request returns HTTP 422 again; no implementation is approved.")
+    runs = [first, second].map { |source| AiDialogueSimulation.find_by!(source_message_id: source.id) }
+    args = {actor: @owner, room: @room}
+    worker = AiWorkspace::DialogueProductWorker.new
+    assert_empty worker.run_batch!(**args)
+    travel 3.seconds
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiDialogueSimulation.count",
+      "AiDialogueIntakeActivationEvent.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { worker.run_batch!(**args, limit: 17) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { worker.run_batch!(**args) }
+      end
+      assert_empty worker.run_batch!(actor: @peer, room: @room)
+      assert_nil AiWorkspace::DialogueOfflinePoller.new.tick!(**args, confirmed: true)
+      result = worker.run_batch!(**args, limit: 1).sole
+      assert_equal [runs.first.id, :context_planned, 3], [result.id, result.state, result.sequence]
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        AiWorkspace::DialogueSimulationJournal.new.read(**args, id: result.id)
+      end
+      result = AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+      assert_equal [[runs.first.id, :policy_checked], [runs.last.id, :context_planned],
+        [runs.last.id, :policy_checked]], result.map { |step| [step.id, step.state] }
+      assert_empty AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    end
+    runs.each do |run|
+      assert_equal activation, run.activation_event_id
+      assert_equal %w[eligible queue_planned context_planned policy_checked],
+        run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+    end
+  ensure
+    travel_back
+  end
+
+  test "product worker rechecks source and activation and rolls back failed planning append" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify the redacted zero-quantity staging order request before any implementation or price decision.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    edited = inbound
+    pending = @room.messages.create!(user: @peer,
+      body: "Please review the redacted staging request; no deployment or estimate is approved.")
+    edit_run = AiDialogueSimulation.find_by!(source_message_id: edited.id)
+    pending_run = AiDialogueSimulation.find_by!(source_message_id: pending.id)
+    travel 3.seconds
+    edited.update!(body: "Correction: the earlier reproduction is withdrawn; investigate before estimating.")
+    args = {actor: @owner, room: @room}
+    worker = AiWorkspace::DialogueProductWorker.new
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      stopped = worker.run_batch!(**args, limit: 1).sole
+      assert_equal [edit_run.id, :failed, "permission_changed"], [stopped.id, stopped.state, stopped.stop_reason]
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          step = worker.run_batch!(**args, limit: 1).sole
+          assert_equal [pending_run.id, :context_planned], [step.id, step.state]
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal %w[eligible queue_planned], pending_run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+      step = worker.run_batch!(**args, limit: 1).sole
+      assert_equal :context_planned, step.state
+      set_intake_activation(grant, event: activation, enabled: false)
+      stopped = worker.run_batch!(**args).sole
+      assert_equal [pending_run.id, :failed, "permission_changed"], [stopped.id, stopped.state, stopped.stop_reason]
+      assert_empty worker.run_batch!(**args)
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection
