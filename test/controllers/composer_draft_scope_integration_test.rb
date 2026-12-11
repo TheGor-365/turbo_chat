@@ -35,9 +35,14 @@ class ComposerDraftScopeIntegrationTest < ActionDispatch::IntegrationTest
     room = Room.create!(name: "Staging validation scope")
     membership = room.joinables.create!(user: jack)
     sign_in jack
+    # Persist the actual authenticated session before testing a probe that
+    # intentionally never commits CookieStore, even when it returns 409.
+    get root_path
+    assert_response :success
     assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
       get room_composer_draft_context_path(room)
       assert_response :conflict
+      assert_nil response.headers["Set-Cookie"]
       assert_nil request.session[ComposerDraftScope::SESSION_KEY]
       get room_path(room)
       assert_response :success
@@ -45,11 +50,13 @@ class ComposerDraftScopeIntegrationTest < ActionDispatch::IntegrationTest
       get room_composer_draft_context_path(room)
       assert_response :success
       assert_equal first, response.parsed_body
+      assert_nil response.headers["Set-Cookie"]
       assert_equal "private, no-store", response.headers["Cache-Control"]
       assert_equal %w[actor_id room_binding room_id scope], response.parsed_body.keys.sort
       membership.destroy!
       get room_composer_draft_context_path(room)
       assert_response :forbidden
+      assert_nil response.headers["Set-Cookie"]
       assert_empty response.body
       room.joinables.create!(user: jack)
       get room_composer_draft_context_path(room)
@@ -59,6 +66,7 @@ class ComposerDraftScopeIntegrationTest < ActionDispatch::IntegrationTest
       delete destroy_user_session_path
       get room_composer_draft_context_path(room)
       assert_response :unauthorized
+      assert_nil response.headers["Set-Cookie"]
     end
   end
 

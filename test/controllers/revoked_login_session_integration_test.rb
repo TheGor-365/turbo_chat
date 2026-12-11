@@ -30,6 +30,10 @@ class RevokedLoginSessionIntegrationTest < ActionDispatch::IntegrationTest
     replay = open_session
     replay.cookies[key] = old_cookie
     assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      replay.get room_composer_draft_context_path(room)
+      assert_equal 401, replay.response.status
+      assert_nil replay.response.headers["Set-Cookie"]
+
       replay.get room_path(room)
       assert_includes [302, 303], replay.response.status
       assert_equal new_user_session_path, URI.parse(replay.response.location).path

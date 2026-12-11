@@ -1,5 +1,8 @@
 class RoomsController < ApplicationController
   include RoomsHelper
+  # Background probes must never reinstall an old CookieStore response over
+  # a concurrent logout/login in another tab, including on Warden failure.
+  prepend_before_action :skip_composer_context_session_commit, only: :composer_draft_context
   before_action :authenticate_user!
   before_action :limit_room_changes, only: [:create, :join, :leave]
   before_action :limit_searches, only: :search
@@ -83,8 +86,6 @@ class RoomsController < ApplicationController
   # A stale document may ask whether its local namespace is still current.
   # Do not allocate a namespace or return conversation content on this route.
   def composer_draft_context
-    response.headers["Cache-Control"] = "private, no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
     room = Room.find_by(id: params[:id])
     return head :forbidden unless room&.accessible_to?(current_user)
 
@@ -208,6 +209,12 @@ class RoomsController < ApplicationController
   end
 
   private
+
+  def skip_composer_context_session_commit
+    request.session_options[:skip] = true
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+  end
 
   def load_sidebar
     @room ||= Room.new
