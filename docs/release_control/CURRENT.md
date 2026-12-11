@@ -3,7 +3,9 @@
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
-**ACTIVE DEVELOPMENT C2 / C2-READY-01:** Independent commercial backend preparation: event-independent configuration observation implemented on existing policy store, shared dependency gate, three regressions; exact successor CI NOT_RUN. No runtime activation or UI. DIA6 UI03/04 CI and local acceptance remain separate; 8d041a5 baseline PASS, 7000dda focused PASS including mobile scenario, exact remaining checks pending. Next reconcile exact CI/failures, then C2-READY-02 event-independent ledger readiness and blocker mapping. See LIVE_STATUS.
+**ACTIVE DEVELOPMENT C2 / DIA6-UI-03 validation:** Exact 7000dda full Chrome error isolated to test harness (Unexpected token const); both evaluate_script expressions corrected, all assertions retained. 5ebb3e5 focused PASS, full pending. C2-READY-01 implementation published at 54509ee; exact successor CI required. No runtime UI change in harness correction. See latest LIVE_STATUS; next verify full geometry and expiry regressions, then C2-READY-02.
+
+**Historical C2 / C2-READY-01:** Independent commercial backend preparation: event-independent configuration observation implemented on existing policy store, shared dependency gate, three regressions; exact successor CI NOT_RUN. No runtime activation or UI. DIA6 UI03/04 CI and local acceptance remain separate; 8d041a5 baseline PASS, 7000dda focused PASS including mobile scenario, exact remaining checks pending. Next reconcile exact CI/failures, then C2-READY-02 event-independent ledger readiness and blocker mapping. See LIVE_STATUS.
 
 **Historical C2 / DIA6-UI-04b:** Expiry-specific feedback implemented using existing status and explicit reload; four locales and HTTP/Chrome regression, exact successor CI NOT_RUN. UI03 implementation remains closed, CI pending. Predecessor 8d041a5 focused Chrome failed one mobile sheet opening test (line96; cause UNKNOWN), track exact successor and prioritize confirmed failures. Details in LIVE_STATUS; no local or production changes.
 
@@ -154,7 +156,8 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [x] DIA6-UI-01-CI — exact 26b254f six workflows PASS.
 - [ ] DIA6-UI-01 — local visual acceptance pending.
 - [x] DIA6-UI-03 UI00/implementation — actual R04/R05, full V2.2; scoped compact fact-choice rail, browser geometry/keyboard regression; exact successor CI NOT_RUN.
-- [ ] DIA6-UI-03 validation — exact 7000dda CI, local visual matrix pending.
+- [x] DIA6-UI-03 test harness correction — exact 7000dda full Chrome error line116 diagnosed; both evaluate_script bodies converted to expressions without weakening checks.
+- [ ] DIA6-UI-03 validation — exact successor full Chrome geometry/keyboard and local visual matrix pending; 7000dda 5/6 (test harness error, geometry not yet verified).
 - [x] DIA6-UI-04a implementation — canonical age cutoff applied to metadata list before LIMIT; frozen-time regression for exact boundary, future event and stale submission; exact successor CI NOT_RUN.
 - [x] DIA6-UI-04a server regression — exact 8d041a5 Rails1033/19612 PASS, boundary test PASS, full Chrome284/7310 PASS, six drills PASS.
 - [ ] DIA6-UI-04a integrated CI — exact 8d041a5 5/6; focused mobile sheet failure historical, successor 7000dda focused PASS; close integrated proof at green successor. Historical source4 reason unproven.
@@ -163,7 +166,7 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [ ] DIA6 mobile sheet regression — exact 8d041a5 focused failure at ai_compact_responsive_system_test.rb:96; 8d041a5 full Chrome PASS, 7000dda focused same test PASS; root cause UNKNOWN, close reproducibility gate only after successor evidence, no weakened assertions.
 - [ ] DIA6.3b.3c — UI01–UI11 visual matrix.
 - [x] C2-READY-01 implementation — event-independent configuration observation, existing canonical dependency gate shared with check_current, service regressions, no runtime authority.
-- [ ] **ACTIVE C2-READY-01 validation** — exact successor CI and regression proof; fix confirmed DIA6 failures before dependent changes.
+- [ ] C2-READY-01 validation — exact successor CI and regression proof; fix confirmed DIA6 failures before dependent changes.
 - [ ] C2-READY-02 — event-independent ledger readiness and safe blocker mapping; event-specific checks remain mandatory.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).

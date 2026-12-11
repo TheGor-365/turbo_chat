@@ -114,17 +114,19 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
     [1400, 390].each do |width|
       page.current_window.resize_to(width, 900)
       geometry = page.evaluate_script(<<~JS, rail)
-        const rail = document.querySelector(arguments[0])
-        const buttons = [...rail.querySelectorAll("button")]
-        const rects = buttons.map(el => el.getBoundingClientRect())
-        return {
-          row: rects.every(r => Math.abs(r.top - rects[0].top) < 1),
-          targets: rects.every(r => r.width >= 43.5 && r.height >= 43.5),
-          icons: buttons.every(b => b.querySelector("svg").getBoundingClientRect().width >
-            parseFloat(getComputedStyle(b.querySelector("span")).fontSize)),
-          overflow: rail.scrollWidth - rail.clientWidth,
-          documentOverflow: document.documentElement.scrollWidth - window.innerWidth
-        }
+        ((selector) => {
+          const rail = document.querySelector(selector)
+          const buttons = [...rail.querySelectorAll("button")]
+          const rects = buttons.map(el => el.getBoundingClientRect())
+          return {
+            row: rects.every(r => Math.abs(r.top - rects[0].top) < 1),
+            targets: rects.every(r => r.width >= 43.5 && r.height >= 43.5),
+            icons: buttons.every(b => b.querySelector("svg").getBoundingClientRect().width >
+              parseFloat(getComputedStyle(b.querySelector("span")).fontSize)),
+            overflow: rail.scrollWidth - rail.clientWidth,
+            documentOverflow: document.documentElement.scrollWidth - window.innerWidth
+          }
+        })(arguments[0])
       JS
       assert geometry.fetch("row"), geometry.inspect
       assert geometry.fetch("targets"), geometry.inspect
@@ -138,10 +140,12 @@ class DialogueOwnerObservationSystemTest < ApplicationSystemTestCase
       page.driver.browser.switch_to.active_element.send_keys(:tab)
       assert_equal "false", page.evaluate_script("document.activeElement.dataset.factValue")
       assert_equal true, page.evaluate_script(<<~JS)
-        const button = document.activeElement
-        const r = button.getBoundingClientRect()
-        const rail = button.parentElement.getBoundingClientRect()
-        r.left >= rail.left - 1 && r.right <= rail.right + 1
+        (() => {
+          const button = document.activeElement
+          const r = button.getBoundingClientRect()
+          const rail = button.parentElement.getBoundingClientRect()
+          return r.left >= rail.left - 1 && r.right <= rail.right + 1
+        })()
       JS
       page.driver.browser.switch_to.active_element.send_keys(:space)
       assert_selector "#{rail} [data-fact-value='false'][aria-pressed='true']"
