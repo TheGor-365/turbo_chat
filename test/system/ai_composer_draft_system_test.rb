@@ -15,13 +15,15 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
 
   # Exercise the real logout and login without Capybara reset!/cookie/storage
   # clearing: the application itself must invalidate and purge the old draft.
-  def switch_account_without_browser_reset(user)
-    # Isolate authentication from concurrent room sync/read requests.
-    # The room draft must survive navigation to authenticated Home first.
-    keys_before = composer_draft_keys.sort
-    visit root_path(ui_locale: :en)
-    assert_selector "body[data-composer-draft-actor]:not([data-composer-draft-actor=''])"
-    assert_equal keys_before, composer_draft_keys.sort
+  def switch_account_without_browser_reset(user, from_room: false)
+    unless from_room
+      # The ordinary Home boundary is already covered. For the independent
+      # active-room regression, leave the room's realtime controllers running.
+      keys_before = composer_draft_keys.sort
+      visit root_path(ui_locale: :en)
+      assert_selector "body[data-composer-draft-actor]:not([data-composer-draft-actor=''])"
+      assert_equal keys_before, composer_draft_keys.sort
+    end
     find(".sd-nav__logout-button").click
     assert_current_path root_path, ignore_query: true, wait: 15
     assert_selector "body[data-composer-draft-actor=''] .sd-nav__auth-link", visible: :all, wait: 15
@@ -383,6 +385,117 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       visit room_path(room, ui_locale: :en)
       assert_field "chat-text", with: original
       assert_no_selector "[data-message-composer-target='draftFeedback']", visible: true
+    end
+  end
+
+  test "direct logout from an active private room does not recover the previous actor draft" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, investigate zero-quantity HTTP 422 on staging. Neither Friday nor the USD 1,200 estimate is approved."
+    peer = "Jack, I will distinguish quantity=2 from zero quantity in the validation evidence. Production remains unverified."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      assert_selector '#single_room[data-typing-indicator-connected="true"]', wait: 15
+      fill_in "chat-text", with: original
+      assert_field "chat-text", with: original
+      assert_equal 1, composer_draft_keys.length
+      old_key = composer_draft_keys.first
+      # No navigation to Home before logout, no browser reset, no cookie edits.
+      switch_account_without_browser_reset(eric, from_room: true)
+      visit room_path(room, ui_locale: :en)
+      assert_selector "body[data-composer-draft-actor='#{eric.id}']"
+      assert_field "chat-text", with: ""
+      assert_empty composer_draft_keys
+      fill_in "chat-text", with: peer
+      visit room_path(room)
+      assert_field "chat-text", with: peer
+      assert_not_includes composer_draft_keys, old_key
+    end
+  end
+
+  test "another tab signing in as a different actor cannot restore the original tab draft on server reentry" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, preserve the staging HTTP 422 evidence separately from quantity=2. The proposed delivery date remains unapproved."
+    second = "Eric, the catalogue follow-up is a separate scope; please do not combine estimates."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: original
+      old_key = composer_draft_keys.fetch(0)
+      first_window = current_window
+      other_window = open_new_window
+      begin
+        within_window other_window do
+          visit room_path(room, ui_locale: :en)
+          assert_selector "body[data-composer-draft-actor='#{jack.id}']"
+          # Whether Chrome copied the opener's sessionStorage or not, a
+          # subsequent independent write must not mutate the first tab.
+          fill_in "chat-text", with: second
+          assert_field "chat-text", with: second
+        end
+        within_window first_window do
+          assert_field "chat-text", with: original
+          assert_equal [old_key], composer_draft_keys
+        end
+        within_window other_window do
+          switch_account_without_browser_reset(eric)
+          assert_selector "body[data-composer-draft-actor='#{eric.id}']"
+        end
+        within_window first_window do
+          # This is the actual authorized HTTP reentry boundary, not proof
+          # that a still-open stale document is cleared instantaneously.
+          visit room_path(room, ui_locale: :en)
+          assert_selector "body[data-composer-draft-actor='#{eric.id}']"
+          assert_field "chat-text", with: ""
+          assert_empty composer_draft_keys
+        end
+      ensure
+        other_window.close unless other_window.closed?
+      end
+    end
+  end
+
+  test "real transport denial during switcher ACL recheck preserves both room drafts" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    other = Room.create!(name: "Catalogue evidence follow-up")
+    other.joinables.create!(user: jack)
+    source_text = "Eric, the zero-quantity HTTP 422 requires staging evidence before we estimate the fix."
+    other_text = "Keep catalogue scope separate from the quantity validation investigation."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(other, ui_locale: :en)
+      fill_in "chat-text", with: other_text
+      visit room_path(room, ui_locale: :en)
+      fill_in "chat-text", with: source_text
+      find(".sd-room-switcher__trigger").click
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      # Block the actual directory transport in Chromium after the authorized
+      # list has been displayed. Do not synthesize a fetch error or HTTP status.
+      directory = page.evaluate_script(<<~JS)
+        new URL(document.querySelector("[data-room-switcher-url-value]").dataset.roomSwitcherUrlValue, location.origin).href
+      JS
+      browser = page.driver.browser
+      browser.execute_cdp("Network.enable")
+      browser.execute_cdp("Network.setBlockedURLs", urls: [directory + "*"])
+      begin
+        find("#sd-confirm-dialog [data-confirm-accept]").click
+        assert_selector ".sd-room-switcher__notice:not([hidden])", wait: 15
+        assert_current_path room_path(room), ignore_query: true
+        assert_selector "#single_room:not([inert])"
+        assert_field "chat-text", with: source_text
+        assert_equal 2, composer_draft_keys.length
+      ensure
+        browser.execute_cdp("Network.setBlockedURLs", urls: [])
+        browser.execute_cdp("Network.disable")
+      end
+      visit room_path(room)
+      assert_field "chat-text", with: source_text
+      visit room_path(other)
+      assert_field "chat-text", with: other_text
     end
   end
 
