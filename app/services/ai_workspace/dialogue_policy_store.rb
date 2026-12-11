@@ -10,6 +10,8 @@ module AiWorkspace
   class DialoguePolicyStore
     class Conflict < StandardError; end
     class SourceExpired < Errors::InvalidSelection; end
+    class SharedGoalRequired < Errors::InvalidSelection; end
+    class PersonalGoalRequired < Errors::InvalidSelection; end
 
     # Configuration-only observation, before any inbound event exists.
     # Deliberately not a readiness score, a source selection or a capability.
@@ -159,6 +161,23 @@ module AiWorkspace
       configuration_readiness(:blocked, :configuration_unavailable, nil)
     end
 
+    # Only the canonical shared purpose is advertised for new product setup.
+    # The private personal-goal preview contract remains compatible, but is
+    # never a fallback for absent/invalid shared instructions.
+    def observe_product_goal(actor:, room:)
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          members = current.participants.order(:id).lock.to_a
+          raise Errors::Unauthorized unless members.size == 2 && members.any? { |member| member.user_id == actor.id }
+          goal = load_shared_product_goal!(current, actor)
+          {status: :configured, source: DialogueConfiguration::SHARED_GOAL, revision: goal.revision}.freeze
+        end
+      end
+    rescue SharedGoalRequired
+      {status: :required, source: DialogueConfiguration::SHARED_GOAL, revision: nil}.freeze
+    end
+
     # Read-only product setup reload, distinct from synthetic read. Do not
     # expose historical/nonproduct policy, private source text or a capability.
     # A stale own revision remains visible only as a replacement token.
@@ -179,7 +198,8 @@ module AiWorkspace
             goal_revision: row.goal_revision, instruction_selected: !config.instruction_revision.nil?,
             knowledge_count: config.knowledge_receipt ? config.knowledge_receipt.fetch("ids").size : 0,
             peer_decision: product_peer_decision(row, latest_consent(row)),
-            **(config.product_preset ? {preset: config.product_preset, locale: config.product_locale} : {}))
+            **(config.product_preset ? {preset: config.product_preset, locale: config.product_locale,
+              goal_source: config.product_goal_source || "personal_goal"} : {}))
         end
       end
     end
@@ -265,7 +285,7 @@ module AiWorkspace
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
         max_duration_seconds: nil, goal_revision: nil, schedule: nil,
         channel: nil, instruction_revision: nil, knowledge_receipt: nil, script: nil,
-        product_preset: nil, product_locale: nil)
+        product_preset: nil, product_locale: nil, product_goal_source: nil)
       raise Errors::InvalidSelection unless confirmed == true &&
         expected_revision.instance_of?(Integer) && expected_revision >= 0
 
@@ -274,9 +294,13 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           current = latest(current_room, actor.id)
           product = publication_origin == "product_setup"
-          if product_preset || product_locale
+          if product_preset || product_locale || product_goal_source
             raise Errors::InvalidSelection unless product && mode == "suggest" &&
               product_preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(product_locale)
+          end
+          if product_goal_source
+            raise Errors::InvalidSelection unless product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+              goal_revision == instruction_revision
           end
           raise Errors::Unauthorized if !product && current&.product_setup?
           visible_revision = product && !current&.product_setup? ? 0 : (current&.revision || 0)
@@ -292,10 +316,12 @@ module AiWorkspace
             membership = exact_membership!(current_room, actor.id, config.allowed_peer_ids)
             personal = PersonalEnablement.authorize!(actor: actor)
             RoomContextAccess.new.authorize!(room: current_room, actor: actor)
-            raise Errors::InvalidSelection unless goal_current?(current_room, actor.id, goal_revision)
+            unless product_goal_source == DialogueConfiguration::SHARED_GOAL
+              raise Errors::InvalidSelection unless goal_current?(current_room, actor.id, goal_revision)
+            end
             configuration = build_configuration!(current_room, actor, schedule: schedule,
               channel: channel, instruction_revision: instruction_revision, knowledge_receipt: knowledge_receipt, script: script,
-              product_preset: product_preset, product_locale: product_locale)
+              product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source)
             attributes[:configuration] = configuration.to_storage
             attributes.merge!(actor_membership_id: membership.fetch(actor.id),
               peer_membership_id: membership.fetch(config.allowed_peer_ids.first),
@@ -437,7 +463,9 @@ module AiWorkspace
 
     def prepare_product_preset!(actor, room, expected_revision:, preset:, locale:,
         max_spend_ticks:, max_turns:, max_duration_seconds:, schedule:, use_instruction:,
-        check_revision: true)
+        goal_source: nil, check_revision: true)
+      raise Errors::InvalidSelection unless goal_source.nil? ||
+        (goal_source == DialogueConfiguration::SHARED_GOAL && use_instruction == true)
       raise Errors::InvalidSelection unless preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(locale) &&
         expected_revision.instance_of?(Integer) && expected_revision.between?(0, 2_147_483_646) &&
         max_spend_ticks.instance_of?(Integer) && max_spend_ticks.between?(1, 9_223_372_036_854_775_807) &&
@@ -453,9 +481,15 @@ module AiWorkspace
         User.exists?(peer.user_id)
       personal = PersonalEnablement.authorize!(actor: actor)
       RoomContextAccess.new.authorize!(room: room, actor: actor)
-      goal = AiConversationGoal.find_by(room: room, user: actor, active: true)
-      raise Errors::InvalidSelection unless goal
-      instruction = RoomInstructionGoal.load!(room: room, actor: actor) if use_instruction
+      if goal_source == DialogueConfiguration::SHARED_GOAL
+        goal = instruction = load_shared_product_goal!(room, actor)
+        goal_identity = [goal_source, goal.revision, goal.sha256]
+      else
+        goal = AiConversationGoal.find_by(room: room, user: actor, active: true)
+        raise PersonalGoalRequired unless goal
+        goal_identity = goal.id
+        instruction = RoomInstructionGoal.load!(room: room, actor: actor) if use_instruction
+      end
       knowledge = KnowledgeAssets.new.discover_product_setup!(room: room, actor: actor)
       question = PRODUCT_QUESTIONS.fetch(locale)
       script = product_preset_script(locale)
@@ -463,21 +497,29 @@ module AiWorkspace
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         goal_revision: goal.revision, schedule: schedule, channel: DialogueConfiguration::CHANNEL,
         instruction_revision: instruction&.revision, knowledge_receipt: knowledge.fetch(:receipt),
-        script: script.definition, product_preset: PRODUCT_PRESET, product_locale: locale}
+        script: script.definition, product_preset: PRODUCT_PRESET, product_locale: locale,
+        product_goal_source: goal_source}
       terms = {preset: PRODUCT_PRESET, locale: locale, configured_mode: "suggest",
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         schedule: {timezone: schedule.timezone, windows: schedule.windows}.freeze,
         goal_revision: goal.revision, goal: goal.public_snapshot.freeze, question: question,
+        goal_source: goal_source || "personal_goal",
         instruction_selected: use_instruction, knowledge_count: knowledge.fetch(:knowledge_count),
         mandatory_escalations: DialogueConfiguration::REQUIRED_ESCALATIONS}.freeze
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256",
         Rails.application.key_generator.generate_key("dialogue-product-setup-review-v1", 32),
         JSON.generate([actor.id, room.id, expected_revision, PRODUCT_PRESET, locale,
           members.map { |member| [member.id, member.user_id, member.created_at.utc.iso8601(6)] },
-          personal.revision, context_fingerprint(room), goal.id, goal.public_snapshot,
+          personal.revision, context_fingerprint(room), goal_identity, goal.public_snapshot,
           instruction && [instruction.revision, instruction.sha256], knowledge.fetch(:receipt),
           max_spend_ticks, max_turns, max_duration_seconds, schedule.timezone, schedule.windows, script.sha256]))
       {attributes: attributes, terms: terms, fingerprint: fingerprint}.freeze
+    end
+
+    def load_shared_product_goal!(room, actor)
+      RoomInstructionGoal.load!(room: room, actor: actor)
+    rescue Errors::InvalidSelection
+      raise SharedGoalRequired
     end
 
     def product_preset_script(locale)
@@ -556,14 +598,23 @@ module AiWorkspace
         membership.fetch(record.peer_id) == record.peer_membership_id
       PersonalEnablement.authorize!(actor: actor, expected_revision: record.personal_revision)
       RoomContextAccess.new.authorize!(room: room, actor: actor)
-      goal_current?(room, actor.id, record.goal_revision) &&
-        context_fingerprint(room) == record.context_fingerprint
+      if record.product_setup? && record.configuration.is_a?(Hash) &&
+          record.configuration.key?("product_goal_source")
+        config = record.snapshot.configuration
+        return false unless config.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+          config.instruction_revision == record.goal_revision
+        goal = RoomInstructionGoal.load!(room: room, actor: actor, expected_revision: record.goal_revision)
+        return false unless goal.sha256 == config.instruction_sha256
+      else
+        return false unless goal_current?(room, actor.id, record.goal_revision)
+      end
+      context_fingerprint(room) == record.context_fingerprint
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
       false
     end
 
     def build_configuration!(room, actor, schedule:, channel:, instruction_revision:, knowledge_receipt:, script:,
-        product_preset: nil, product_locale: nil)
+        product_preset: nil, product_locale: nil, product_goal_source: nil)
       # Do not silently adopt a newer instruction or an unreviewed Knowledge
       # revision. Existing canonical validators enforce text and source ACL.
       instruction = nil
@@ -575,7 +626,7 @@ module AiWorkspace
       configuration = DialogueConfiguration.new(schedule: schedule, channel: channel,
         instruction_revision: instruction_revision, instruction_sha256: instruction&.sha256,
         knowledge_receipt: knowledge_receipt, script: script,
-        product_preset: product_preset, product_locale: product_locale)
+        product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source)
       raise Errors::InvalidSelection unless configuration_current?(configuration, actor, room)
       configuration
     end

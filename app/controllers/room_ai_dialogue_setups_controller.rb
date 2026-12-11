@@ -31,8 +31,16 @@ class RoomAiDialogueSetupsController < ApplicationController
     render json: {error: "source_capacity_exceeded"}, status: :unprocessable_entity
   end
 
+  rescue_from AiWorkspace::DialoguePolicyStore::SharedGoalRequired do
+    render json: {error: "shared_goal_required"}, status: :unprocessable_entity
+  end
+  rescue_from AiWorkspace::DialoguePolicyStore::PersonalGoalRequired do
+    render json: {error: "personal_goal_required"}, status: :unprocessable_entity
+  end
+
   def show
     render json: {setup: store.read_product_setup(**actor_room),
+      goal_prerequisite: store.observe_product_goal(**actor_room),
       readiness: AiWorkspace::DialogueRoomAutomationSummary.new.observe_product_readiness(**actor_room)}
   end
 
@@ -108,6 +116,12 @@ class RoomAiDialogueSetupsController < ApplicationController
   end
 
   def selection!(raw, fields)
+    # Older preview clients omit goal_source and retain their private-goal
+    # semantics. New product UI explicitly chooses the shared purpose.
+    if raw.key?("goal_source")
+      raise AiWorkspace::Errors::InvalidSelection unless raw["goal_source"] == AiWorkspace::DialogueConfiguration::SHARED_GOAL
+      fields = fields + ["goal_source"]
+    end
     raise AiWorkspace::Errors::InvalidSelection unless raw.keys.sort == fields.sort
     schedule = raw["schedule"]
     raise AiWorkspace::Errors::InvalidSelection unless schedule.is_a?(Hash) && schedule.keys.sort == %w[timezone windows]
