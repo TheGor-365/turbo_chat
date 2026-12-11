@@ -70,8 +70,24 @@ export default class extends Controller {
     for (const [button, visible] of [[this.retryTarget, retry], [this.goalTarget, goal],
       [this.configureTarget, configure], [this.stopTarget, stop]]) {
       button.hidden = !visible
-      button.disabled = !visible
+      button.disabled = !visible || !!this.operation
     }
+  }
+
+  // Derive control availability from the current editor, proof and operation,
+  // not from a previous request's mutations of the DOM. A fresh open after
+  // a successful save must not inherit the prior confirmation's disabled
+  // buttons. The native locale select owns its canonical picker state.
+  refreshEditorControls() {
+    const enabled = !this.editorTarget.hidden && !this.operation
+    this.fieldsTarget.inert = !enabled
+    this.localeTarget.disabled = !enabled
+    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    this.cancelEditTarget.disabled = !enabled
+    this.reviewTarget.disabled = !enabled || !!this.proof
+    this.applyTarget.disabled = !enabled || !this.proof
+    this.addWindowTarget.disabled = !enabled || this.windowsTarget.children.length >= 28
+    this.windowsTarget.querySelectorAll("button").forEach(button => button.disabled = !enabled)
   }
 
   clearReview() {
@@ -82,6 +98,7 @@ export default class extends Controller {
     this.applyTarget.hidden = true
     this.applyTarget.disabled = true
     this.reviewTarget.hidden = false
+    this.refreshEditorControls()
   }
 
   hideEditor() {
@@ -91,11 +108,10 @@ export default class extends Controller {
     this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
     this.editorTarget.hidden = true
     this.editorTarget.inert = true
-    this.fieldsTarget.inert = false
     this.windowsTarget.replaceChildren()
     for (const field of [this.localeTarget, this.budgetTarget, this.turnsTarget,
       this.durationTarget, this.timezoneTarget]) field.value = ""
-    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    this.refreshEditorControls()
   }
 
   clear() {
@@ -172,10 +188,9 @@ export default class extends Controller {
       this.statusTarget.textContent = this.copyValue[kind]
       this.actions(kind !== "permission")
     } finally {
-      if (this.operation === operation) {
-        this.operation = null
-        this.element.removeAttribute("aria-busy")
-      }
+      // Rendering occurs while GET is busy. Only the current completed
+      // operation may unlock controls; stale/aborted responses cannot.
+      this.end(operation)
     }
   }
 
@@ -199,6 +214,7 @@ export default class extends Controller {
     this.clearReview()
     this.editorTarget.hidden = false
     this.editorTarget.inert = false
+    this.refreshEditorControls()
     this.statusTarget.textContent = ""
     this.actions()
     this.refreshPeerControls()
@@ -358,11 +374,10 @@ export default class extends Controller {
     this.operation = operation
     this.element.setAttribute("aria-busy", "true")
     this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
-    this.fieldsTarget.inert = true
-    // Inert blocks edits and hidden picker interaction; handlers also guard operation.
-    this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = true)
-    this.stopTarget.disabled = true
-    this.configureTarget.disabled = true
+    this.refreshEditorControls()
+    for (const button of [this.retryTarget, this.goalTarget, this.stopTarget, this.configureTarget]) {
+      button.disabled = true
+    }
     this.refreshPeerControls()
     return operation
   }
@@ -371,12 +386,9 @@ export default class extends Controller {
     if (this.operation !== operation) return
     this.operation = null
     this.element.removeAttribute("aria-busy")
-    this.fieldsTarget.inert = false
-    if (!this.editorTarget.hidden) {
-      this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = false)
-      this.addWindowTarget.disabled = this.windowsTarget.children.length >= 28
-      this.applyTarget.disabled = !this.proof
-    } else this.restoreActions()
+    this.refreshEditorControls()
+    if (this.editorTarget.hidden) this.restoreActions()
+    else this.refreshPeerControls()
   }
 
   failed(operation, error) {

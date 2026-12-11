@@ -66,7 +66,10 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       product_action("apply", "Save reviewed setup")
     end
     assert_selector "#sd-confirm-dialog[open]"
+    assert_selector "#{root} [data-dialogue-product-status-target='fields'][inert]", visible: :all
+    assert_selector "#{root} button[data-dialogue-product-status-target='apply'][disabled]", visible: :all
     find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_selector "#{root} button[data-dialogue-product-status-target='apply']:not([disabled])"
     assert_equal revisions, AiDialoguePolicyRevision.count
     within(root) do
       find("[data-dialogue-product-status-target='turns']").set("3")
@@ -80,6 +83,11 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       assert_selector "[data-automation-mode='suggest']", text: "Suggest"
       product_action("configure", "Configure or edit automation")
       assert_field "Maximum turns", with: "3"
+      assert_selector "[data-dialogue-product-status-target='fields']:not([inert])"
+      assert_selector "#sd-product-answer-language:not([disabled])", visible: :all
+      assert_selector "#sd-product-answer-language + .sd-ui-select [role='combobox']:not([disabled])"
+      assert_selector "button[data-dialogue-product-status-target='review']:not([disabled])"
+      assert_selector "button[data-dialogue-product-status-target='apply'][hidden][disabled]", visible: :all
       product_action("cancelEdit", "Close settings editor; keep unsaved choices")
       product_action("stop", "Stop automation setup")
     end
@@ -124,11 +132,16 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       assert_no_text goal
       product_action("agree", "Agree to this automation revision")
     end
+    assert_selector "#sd-confirm-dialog[open]"
+    assert_selector "#{root} button[data-dialogue-product-status-target='agree'][disabled]", visible: :all
     find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+    assert_selector "#{root} button[data-dialogue-product-status-target='agree']:not([disabled])"
     assert_equal decisions, AiDialogueConsentEvent.count
     within(root) { product_action("agree", "Agree to this automation revision") }
     find("#sd-confirm-dialog[open] [data-confirm-accept]").click
     assert_selector "#{root} dl", text: "Agreed"
+    assert_selector "#{root} button[data-dialogue-product-status-target='withdraw']:not([disabled])"
+    assert_no_selector "#{root} button[data-dialogue-product-status-target='agree']"
     assert_equal decisions + 1, AiDialogueConsentEvent.count
     # A replacement revision makes the old event/revision pair stale.
     next_selection = selection.merge(expected_revision: 1, max_turns: 3)
