@@ -1,0 +1,81 @@
+// Human-authored composer text only. No AI candidate, source, reply, attachment,
+// credential or server write. Callers must supply a non-authenticating scope
+// unique to the current authenticated session, never a cookie or session ID.
+// Intended for sessionStorage in one tab; not durable cross-device storage.
+const PREFIX = "turbo-chat:composer-draft:v1:"
+const MAX_BYTES = 64 * 1024
+const ID = /^[1-9]\d*$/
+const SCOPE = /^[a-f0-9]{32}$/
+
+function namespace(scope, actorId) {
+  if (typeof scope !== "string" || !SCOPE.test(scope) || !ID.test(String(actorId))) return null
+  return PREFIX + scope + ":" + actorId + ":"
+}
+
+function keyFor(scope, actorId, roomId) {
+  const ns = namespace(scope, actorId)
+  return ns && ID.test(String(roomId)) ? ns + roomId : null
+}
+
+function validText(text) {
+  return typeof text === "string" && text.length > 0 &&
+    text.length <= MAX_BYTES && new TextEncoder().encode(text).length <= MAX_BYTES
+}
+
+// Invoke on authenticated page activation BEFORE any restore, and with no
+// scope on logout/anonymous activation. Other application caches are untouched.
+export function activateComposerDraftScope(storage, scope, actorId) {
+  if (!storage) return false
+  const ns = namespace(scope, actorId)
+  try {
+    const keys = []
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i)
+      if (key?.startsWith(PREFIX) && (!ns || !key.startsWith(ns))) keys.push(key)
+    }
+    keys.forEach(key => storage.removeItem(key))
+    return true
+  } catch (_) { return false }
+}
+
+export function discardComposerDraft(storage, scope, actorId, roomId) {
+  const key = keyFor(scope, actorId, roomId)
+  if (!storage || !key) return false
+  try { storage.removeItem(key); return true } catch (_) { return false }
+}
+
+export function saveComposerDraft(storage, scope, actorId, roomId, text) {
+  const key = keyFor(scope, actorId, roomId)
+  if (!storage || !key) return false
+  if (text === "") return discardComposerDraft(storage, scope, actorId, roomId)
+  // Do not silently truncate or restore an older successful write after a
+  // newer invalid/oversized write. The caller must keep the DOM and report failure.
+  if (!validText(text)) {
+    discardComposerDraft(storage, scope, actorId, roomId)
+    return false
+  }
+  try {
+    storage.setItem(key, JSON.stringify({v: 1, text}))
+    return true
+  } catch (_) {
+    discardComposerDraft(storage, scope, actorId, roomId)
+    return false
+  }
+}
+
+export function readComposerDraft(storage, scope, actorId, roomId) {
+  const key = keyFor(scope, actorId, roomId)
+  if (!storage || !key) return null
+  try {
+    const raw = storage.getItem(key)
+    if (raw === null) return null
+    // Bound decoding even if a malformed value was injected into storage.
+    if (raw.length > MAX_BYTES * 6 + 32) throw new Error("Invalid composer draft")
+    const value = JSON.parse(raw)
+    if (value?.v !== 1 || !validText(value.text)) throw new Error("Invalid composer draft")
+    return value.text
+  } catch (_) {
+    discardComposerDraft(storage, scope, actorId, roomId)
+    return null
+  }
+}

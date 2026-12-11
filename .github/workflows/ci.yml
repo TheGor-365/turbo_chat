@@ -77,6 +77,8 @@ jobs:
           yarn install --frozen-lockfile
           yarn build
           yarn build:css
+      - name: Composer draft cache unit tests
+        run: node --test test/javascript/composer_draft_session_cache_test.mjs
       - name: Set up database
         run: |
           # Replay every migration on the disposable CI database, never load the stale tracked schema.
