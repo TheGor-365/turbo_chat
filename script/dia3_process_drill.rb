@@ -122,6 +122,7 @@ class Dia3ProcessDrill
       prove_product_dependency_intake!
       prove_product_remaining_dependencies!
       prove_product_worker!
+      prove_product_worker_remaining_dependencies!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -1042,6 +1043,128 @@ class Dia3ProcessDrill
     check!(resumed != activation && run_product_worker!.empty? && product_worker_effects == baseline,
       "new activation revived a stopped product run")
     puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_PAUSE_COMMIT_REARM_RACE PASS"
+  end
+
+  def prove_product_worker_remaining_dependencies!
+    grant = seed_product_scope!("product-worker-personal")
+    activation = product_activate!(grant)
+    check!(!AiPersonalEnablement.exists?(user_id: @owner.id), "personal race requires missing preference")
+    product_worker_dependency_pair!("PERSONAL_DISABLE") do
+      AiWorkspace::PersonalEnablement.write(actor: @owner, enabled: false, expected_revision: 0)
+    end
+    check!(!AiWorkspace::PersonalEnablement.read(actor: @owner).enabled &&
+      product_activation.status == :stale, "personal disable not durable")
+
+    grant = seed_product_scope!("product-worker-membership")
+    activation = product_activate!(grant)
+    old_member = @room.participants.find_by!(user: @owner).id
+    product_worker_dependency_pair!("MEMBERSHIP_REPLACE") do
+      @room.participants.find_by!(user: @owner).destroy!
+      Participant.create!(room: @room, user: @owner)
+    end
+    check!(@room.participants.find_by!(user: @owner).id != old_member &&
+      product_activation.status == :stale, "replacement membership retained authority")
+
+    grant = seed_product_scope!("product-worker-instruction")
+    activation = product_activate!(grant)
+    product_worker_dependency_pair!("INSTRUCTION_APPEND") do
+      RoomAiInstructionRevision.create!(room: @room, editor: @peer, revision_number: 2,
+        content: "Verify the redacted staging order request before suggesting any fix; no price or deployment is approved.")
+    end
+    check!(@room.ai_instruction_revisions.maximum(:revision_number) == 2 &&
+      product_activation.status == :stale, "appended instruction retained authority")
+
+    assets = AiWorkspace::KnowledgeAssets.new
+    selected = nil
+    grant = seed_product_scope!("product-worker-knowledge") do
+      selected = assets.create!(room: @room, actor: @peer,
+        text: "The redacted zero-quantity staging request returns HTTP 422. Production behavior is not verified.")
+      selected = assets.share!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.lock_version, confirmed: true)
+    end
+    activation = product_activate!(grant)
+    product_worker_dependency_pair!("KNOWLEDGE_REVOKE") do
+      assets.revoke!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.reload.lock_version)
+    end
+    check!(selected.reload.shared_membership_id.nil? &&
+      product_activation.status == :stale, "revoked knowledge retained authority")
+
+    grant = seed_product_scope!("product-worker-knowledge-edit") do
+      selected = assets.create!(room: @room, actor: @peer,
+        text: "The staging reproduction is confirmed only for the redacted request; no estimate is approved.")
+      selected = assets.share!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.lock_version, confirmed: true)
+    end
+    activation = product_activate!(grant)
+    product_worker_dependency_pair!("KNOWLEDGE_EDIT") do
+      assets.edit!(room: @room, actor: @peer, id: selected.id,
+        expected_revision: selected.reload.lock_version,
+        text: "Correction: further evidence is required before the staging result can support a fix.")
+    end
+    check!(selected.reload.shared_membership_id.nil? &&
+      product_activation.status == :stale, "edited knowledge retained authority")
+
+    grant = seed_product_scope!("product-worker-grant")
+    activation = product_activate!(grant)
+    withdrawn = nil
+    product_worker_dependency_pair!("PEER_WITHDRAW") do
+      withdrawn = product_grant!(previous: grant, granted: false)
+    end
+    check!(product_activation.status == :stale, "withdrawal retained authority")
+    regrant = product_grant!(previous: withdrawn)
+    check!(product_activation.status == :stale && run_product_worker!.empty?, "regrant revived old work")
+    fresh_activation = product_activate!(regrant, previous: activation)
+    check!(fresh_activation != activation && run_product_worker!.empty?, "new activation revived old work")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_PEER_REGRANT_NO_REVIVAL PASS"
+
+    # Human takeover writes an ordinary message and its notification. That
+    # is an intentional human effect, not a worker result or automatic Send.
+    grant = seed_product_scope!("product-worker-takeover")
+    activation = product_activate!(grant)
+    source = source!("Please review the staging validation evidence; no implementation is approved.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    settle_debounce!
+    baseline = product_worker_effects
+    reply = nil
+    takeover = -> do
+      reply = Message.create!(room: @room, user: @owner,
+        body: "I will review the redacted staging reproduction manually; no deployment or quote is approved.")
+      check!(product_activation.status == :paused, "manual reply did not pause inside transaction")
+    end
+    check!(product_worker_after_writer!(rollback: true, &takeover) == [[run.id, "context_planned", 3, nil]] &&
+      !Message.exists?(reply.id) && !Notification.exists?(message_id: reply.id) &&
+      product_activation.status == :armed && product_worker_effects == baseline,
+      "manual takeover rollback lost authority or leaked ordinary chat")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_MANUAL_TAKEOVER_ROLLBACK_RACE PASS"
+    check!(product_worker_after_writer!(&takeover) == [[run.id, "failed", 4, "permission_changed"]] &&
+      product_activation.status == :paused && Message.exists?(reply.id) &&
+      Notification.exists?(message_id: reply.id) &&
+      !AiDialogueSimulation.exists?(source_message_id: reply.id) && run_product_worker!.empty?,
+      "manual takeover commit did not stop the worker")
+    after = product_worker_effects
+    check!(after[0] == baseline[0] + 1 && after[1] == baseline[1] + 1 &&
+      after.drop(2) == baseline.drop(2), "manual takeover produced non-human effects")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_MANUAL_TAKEOVER_COMMIT_RACE PASS"
+  end
+
+  # Both sides of a real writer transaction, not a stub or a preflight
+  # observation. Fresh source per scope, same immutable run through stages.
+  def product_worker_dependency_pair!(label)
+    source = source!("The redacted staging POST /orders evidence needs review; no price or deployment is approved.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    settle_debounce!
+    baseline = product_worker_effects
+    writer = -> { yield }
+    check!(product_worker_after_writer!(rollback: true, &writer) == [[run.id, "context_planned", 3, nil]] &&
+      product_activation.status == :armed && product_worker_effects == baseline,
+      "dependency rollback did not preserve exact worker authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_#{label}_ROLLBACK_RACE PASS"
+    check!(product_worker_after_writer!(&writer) == [[run.id, "failed", 4, "permission_changed"]] &&
+      run_product_worker!.empty? &&
+      states(source.id) == %w[eligible queue_planned context_planned failed] &&
+      product_worker_effects == baseline, "dependency commit advanced or revived worker")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_#{label}_COMMIT_RACE PASS"
   end
 
   def product_worker_steps(limit:)
