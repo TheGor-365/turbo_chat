@@ -151,3 +151,6 @@ application.register("dialogue-owner-observation", DialogueOwnerObservationContr
 
 import DialogueOwnerControlController from "./dialogue_owner_control_controller"
 application.register("dialogue-owner-control", DialogueOwnerControlController)
+
+import DialogueProductStatusController from "./dialogue_product_status_controller"
+application.register("dialogue-product-status", DialogueProductStatusController)

@@ -1,6 +1,10 @@
-<%# Read-only summary plus independently scoped synthetic peer review. %>
+<%# Product preview reads and independently scoped synthetic controls. %>
 <% automation = AiWorkspace::DialogueRoomAutomationSummary.new.read(actor: current_user, room: room) %>
 <% if automation %>
+  <% scope = AiWorkspace::DialogueOfflineConfiguration.new if Rails.env.test? %>
+  <% qa_owner = scope&.owner_scope?(actor: current_user, room: room) %>
+  <% qa_peer = scope&.peer_scope?(actor: current_user, room: room) unless qa_owner %>
+  <% product_preview = (Rails.env.test? || Rails.env.development?) && !qa_owner && !qa_peer %>
   <details id="sd-room-dialogue-automation" class="sd-room-settings-fold sd-room-settings-fold--automation"
            data-runtime-status="<%= automation.fetch(:runtime_status) %>">
     <summary class="sd-room-settings-fold__summary">
@@ -12,6 +16,9 @@
       <%= sd_icon("chevron-down", size: 17) %>
     </summary>
     <div class="sd-room-automation-summary">
+      <% if product_preview %>
+        <%= render "rooms/dialogue_product_status", room: room %>
+      <% else %>
       <dl class="sd-room-automation-summary__facts">
         <dt><%= t("ui.dialogue_automation.configured_mode") %></dt>
         <dd data-automation-mode="<%= automation[:configured_mode] || "unavailable" %>">
@@ -24,6 +31,7 @@
         <dt><%= t("ui.dialogue_automation.automatic_send") %></dt>
         <dd><%= t("ui.dialogue_automation.disabled") %></dd>
       </dl>
+      <% end %>
       <p class="sd-room-automation-summary__note">
         <%= sd_icon("lock", size: 16) %>
         <span><%= t("ui.dialogue_automation.release_blocked") %></span>
@@ -32,12 +40,11 @@
         <p class="sd-room-automation-summary__snapshot"><%= t("ui.dialogue_automation.offline_snapshot") %></p>
       <% end %>
       <% if Rails.env.test? %>
-        <% scope = AiWorkspace::DialogueOfflineConfiguration.new %>
-        <% if scope.owner_scope?(actor: current_user, room: room) %>
+        <% if qa_owner %>
           <%= render "rooms/dialogue_owner_control", room: room %>
           <%= render "rooms/dialogue_owner_editor", room: room %>
           <%= render "rooms/dialogue_owner_observation", room: room %>
-        <% elsif scope.peer_scope?(actor: current_user, room: room) %>
+        <% elsif qa_peer %>
           <%= render "rooms/dialogue_peer_review", room: room %>
         <% end %>
       <% end %>

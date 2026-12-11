@@ -508,7 +508,8 @@
 }
 
 /* DIA5b.2b.1: peer review inside the existing automation disclosure. */
-.sd-app #ai-room-settings .sd-dialogue-peer-review {
+.sd-app #ai-room-settings .sd-dialogue-peer-review,
+.sd-app #ai-room-settings .sd-dialogue-product-status {
   display: grid; gap: 12px; min-width: 0;
 }
 .sd-app #ai-room-settings .sd-dialogue-peer-review h4 {
@@ -518,9 +519,12 @@
 .sd-app #ai-room-settings .sd-dialogue-peer-review h4 .sd-icon {
   flex: 0 0 20px; color: var(--sd-accent);
 }
+.sd-app #ai-room-settings .sd-dialogue-product-status [hidden],
+.sd-app #ai-room-settings .sd-dialogue-product-status [role="status"]:empty,
 .sd-app #ai-room-settings .sd-dialogue-peer-review [hidden],
 .sd-app #ai-room-settings .sd-dialogue-peer-review [role="status"]:empty { display: none !important; }
 .sd-app #ai-room-settings .sd-dialogue-peer-review dd { white-space: pre-line; }
+.sd-app #ai-room-settings .sd-dialogue-product-status .sd-dialogue-peer-review__actions,
 .sd-app #ai-room-settings .sd-dialogue-peer-review .sd-dialogue-peer-review__actions {
   display: flex; flex-flow: row nowrap; align-items: center; justify-content: flex-start;
   gap: 8px; min-width: 0; max-width: 100%; overflow-x: auto; padding: 4px;

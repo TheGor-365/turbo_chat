@@ -1,0 +1,29 @@
+<%# Authorized product status only; no saved terms embedded in HTML. %>
+<div id="sd-dialogue-product-status" class="sd-dialogue-product-status"
+     data-controller="dialogue-product-status"
+     data-dialogue-product-status-url-value="<%= room_ai_dialogue_setup_path(room) %>"
+     data-dialogue-product-status-peer-url-value="<%= peer_room_ai_dialogue_setup_path(room) %>"
+     data-dialogue-product-status-copy-value="<%= t("ui.dialogue_automation.product").to_json %>"
+     data-dialogue-product-status-modes-value="<%= t("ui.dialogue_automation.modes").to_json %>">
+  <dl class="sd-room-automation-summary__facts">
+    <dt><%= t("ui.dialogue_automation.configured_mode") %></dt>
+    <dd data-automation-mode="unavailable" data-dialogue-product-status-target="mode"><%= t("ui.dialogue_automation.modes.unavailable") %></dd>
+    <dt><%= t("ui.dialogue_automation.automatic_send") %></dt>
+    <dd><%= t("ui.dialogue_automation.disabled") %></dd>
+  </dl>
+  <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="facts" hidden></dl>
+  <p class="sd-room-automation-summary__note" role="status" aria-live="polite"
+     data-dialogue-product-status-target="status"></p>
+  <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions" data-dialogue-product-status-target="actions" hidden>
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-product-status-target="retry" data-action="click->dialogue-product-status#retry"
+            aria-label="<%= t("ui.dialogue_automation.product.retry") %>" hidden disabled>
+      <%= sd_icon("refresh-cw", size: 22) %><span><%= t("ui.dialogue_automation.product.retry_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-product-status-target="goal" data-action="click->dialogue-product-status#openGoal"
+            aria-label="<%= t("ui.dialogue_automation.product.open_goal") %>" hidden disabled>
+      <%= sd_icon("file-text", size: 22) %><span><%= t("ui.dialogue_automation.product.goal_short") %></span>
+    </button>
+  </div>
+</div>
