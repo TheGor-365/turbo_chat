@@ -13,6 +13,23 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
   end
 
+  # Exercise the real logout and login without Capybara reset!/cookie/storage
+  # clearing: the application itself must invalidate and purge the old draft.
+  def switch_account_without_browser_reset(user)
+    page.execute_script("document.querySelector('form.sd-nav__logout').requestSubmit()")
+    assert_no_selector "body[data-composer-draft-actor]:not([data-composer-draft-actor=''])", visible: :all
+    assert_equal 0, composer_draft_keys.length
+    visit new_user_session_path
+    fill_in "Email", with: user.email
+    fill_in "Password", with: "test-password-123"
+    click_button "Log in"
+    assert_current_path root_path, ignore_query: true, wait: 10
+  end
+
+  def composer_draft_keys
+    page.evaluate_script("Object.keys(sessionStorage).filter(key => key.startsWith('turbo-chat:composer-draft:v1:'))")
+  end
+
   def dm_for(alice, bob)
     Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
   end
@@ -45,15 +62,142 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
       assert_field "chat-text", with: edited
       visit room_path(other)
       assert_field "chat-text", with: unrelated
-      login_user(eric)
+      assert_equal 2, composer_draft_keys.length
+      switch_account_without_browser_reset(eric)
       visit room_path(room)
       assert_field "chat-text", with: ""
       fill_in "chat-text", with: peer
       visit room_path(room)
       assert_field "chat-text", with: peer
-      login_user(jack)
+      assert_equal 1, composer_draft_keys.length
+      switch_account_without_browser_reset(jack)
       visit room_path(room)
       assert_field "chat-text", with: ""
+    end
+  end
+
+  test "draft Undo survives reload and removed membership never restores its old text" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    original = "Eric, check staging for the zero-quantity HTTP 422 before estimating. Friday and USD 1,200 are not approved."
+    revised = "Eric, distinguish the missing-field issue at quantity=2 from HTTP 422 with zero quantity. Production is unverified."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      open_message_settings_from_launcher
+      fill_in "Editable working copy", with: revised
+      click_button "Apply to message"
+      assert_field "chat-text", with: revised
+      click_button "Undo applied edit"
+      assert_field "chat-text", with: original
+      visit room_path(room)
+      assert_field "chat-text", with: original
+      old_key = composer_draft_keys.fetch(0)
+      room.participants.find_by!(user: jack).destroy!
+      visit room_path(room)
+      assert_no_selector "#chat-text", visible: :all
+      room.participants.create!(user: jack)
+      visit room_path(room)
+      assert_field "chat-text", with: ""
+      assert_not_includes composer_draft_keys, old_key
+    end
+  end
+
+  test "real HTTP validation rejection retains the draft and later successful Send does not resurrect it" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    foreign = Room.create!(name: "Unrelated catalogue diagnostics")
+    foreign.joinables.create!(user: eric)
+    foreign_message = foreign.messages.create!(user: eric, body: "Catalogue remains outside phase one.")
+    original = "Eric, please report the staging HTTP 422 evidence separately from quantity=2. Do not commit to a date or price."
+    login_user(jack)
+    visit room_path(room)
+    fill_in "chat-text", with: original
+    # A foreign reply target is a real server-side validation error, not a
+    # synthetic success/failure event or a provider call.
+    page.execute_script("document.querySelector('input[name=\"message[reply_to_id]\"]').value = arguments[0]", foreign_message.id)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      click_button "Send"
+      assert_selector ".composer-feedback", text: /Message not sent: Reply target is unavailable/
+      assert_field "chat-text", with: original
+      visit room_path(room)
+      assert_field "chat-text", with: original
+    end
+    assert_no_difference "AiUsageReservation.count" do
+      assert_difference "Message.count", 1 do
+        click_button "Send"
+        assert_selector "#messages-container", text: original, wait: 15
+        assert_field "chat-text", with: ""
+      end
+      visit room_path(room)
+      assert_field "chat-text", with: ""
+      assert_empty composer_draft_keys
+    end
+  end
+
+  test "editing during an actual synthetic Send retains only the later human draft" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    sent = "Eric, please inspect the staging HTTP 422 response for zero quantity before estimating."
+    later = "Also distinguish quantity=2 with the missing field. Friday and USD 1,200 remain unapproved."
+    login_user(jack)
+    visit room_path(room)
+    fill_in "chat-text", with: sent
+    # The real Turbo request has already captured the submitted FormData.
+    # A document listener runs after the form's submit-start action and
+    # deterministically models a later human edit while the request is pending.
+    page.execute_script(<<~JS, later)
+      const later = arguments[0]
+      document.addEventListener("turbo:submit-start", event => {
+        const field = event.target.querySelector("#chat-text")
+        if (!field) throw new Error("Expected canonical composer")
+        field.value = later
+        field.dispatchEvent(new Event("input", {bubbles: true}))
+      }, {once: true})
+    JS
+    assert_no_difference "AiUsageReservation.count" do
+      assert_difference "Message.count", 1 do
+        click_button "Send"
+        assert_selector "#messages-container", text: sent, wait: 15
+        assert_field "chat-text", with: later
+        assert_selector "button[data-message-composer-target='submit']:not([disabled])"
+      end
+      assert_equal sent, room.messages.order(:id).last.body
+      visit room_path(room)
+      assert_field "chat-text", with: later
+      assert_equal 1, composer_draft_keys.length
+    end
+  end
+
+  test "guarded switcher Cancel keeps draft and confirmed destination discards only source" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    other = Room.create!(name: "Staging catalogue scope")
+    other.joinables.create!(user: jack)
+    original = "Eric, verify staging HTTP 422 without promising the proposed Friday delivery or USD 1,200 budget."
+    other_text = "Catalogue work is outside phase one. Please keep its scope separate."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(other)
+      fill_in "chat-text", with: other_text
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      find(".sd-room-switcher__trigger").click
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      find("#sd-confirm-dialog [data-confirm-cancel]").click
+      assert_current_path room_path(room)
+      assert_field "chat-text", with: original
+      assert_no_selector "#sd-confirm-dialog[open]"
+      find("a[data-room-switcher-row='#{other.id}']").click
+      assert_selector "#sd-confirm-dialog[open]"
+      find("#sd-confirm-dialog [data-confirm-accept]").click
+      assert_current_path room_path(other), wait: 15
+      assert_field "chat-text", with: other_text
+      visit room_path(room)
+      assert_field "chat-text", with: ""
+      assert_equal 1, composer_draft_keys.length
     end
   end
 
