@@ -413,6 +413,8 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
 
 
   test "product source producer captures only new armed human inbound and pauses on owner takeover" do
+    assert AiWorkspace::DialogueTransactionalEventProducer.product_schema_ready?,
+      "fully migrated database must enable the preview schema guard"
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Collect redacted staging order validation evidence; no price, deadline or production fix is approved.")
     publish_shared_product!

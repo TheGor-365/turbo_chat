@@ -34,8 +34,12 @@ module AiWorkspace
     # database/write failures once the schema is ready.
     def self.product_schema_ready?
       Message.connection_pool.with_connection do |db|
+        # PostgreSQL bigint columns have Active Record logical type
+        # :integer, not :bigint. This is a migration-presence guard, not
+        # type validation; the canonical schema and upgrade drill check DDL.
         db.data_source_exists?("ai_dialogue_intake_activation_events") &&
-          db.column_exists?("ai_dialogue_simulations", :activation_event_id, :bigint)
+          db.data_source_exists?("ai_dialogue_simulations") &&
+          db.column_exists?("ai_dialogue_simulations", :activation_event_id)
       end
     end
 

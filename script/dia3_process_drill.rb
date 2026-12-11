@@ -222,6 +222,8 @@ class Dia3ProcessDrill
     @owner = User.find(Integer(owner_id, 10))
     @peer = @room.participants.where.not(user_id: @owner.id).sole.user
     check!(@room.direct_message? && @room.accessible_to?(@owner), "invalid product drill room")
+    check!(AiWorkspace::DialogueTransactionalEventProducer.product_schema_ready?,
+      "product schema guard disabled on fully migrated drill database")
     output = IO.for_fd(3, "w")
     input = IO.for_fd(4, "r")
     output.sync = true
@@ -229,6 +231,7 @@ class Dia3ProcessDrill
     if mode == "product_source_hold"
       Message.transaction do
         source = source!("The zero-quantity staging POST /orders returns HTTP 422; no production change is approved.")
+        check!(AiDialogueSimulation.exists?(source_message_id: source.id), "product source journal missing")
         check!(states(source.id) == %w[eligible queue_planned], "product journal not atomic")
         report.call(phase: "product_source_ready", message_id: source.id, backend_pid: backend_pid)
         check!(input.gets&.strip == "commit", "invalid product source command")
@@ -249,6 +252,11 @@ class Dia3ProcessDrill
         raise "unknown product child mode"
       end
     end
+  rescue StandardError => error
+    # Synthetic drill only. Report the exception class and location, not
+    # arbitrary database error text or record contents, before re-raising.
+    warn "DIA3 product child #{mode}: #{error.class} at #{error.backtrace&.first}"
+    raise
   ensure
     output&.close
     input&.close
@@ -707,8 +715,11 @@ class Dia3ProcessDrill
     check!(pid != backend_pid, "product contender not independent")
     wait_for_locks!([pid])
     # Verify it is actually blocked by our transaction, not another lock.
-    check!(@db.select_value("SELECT #{backend_pid} = ANY(pg_blocking_pids(#{Integer(pid)}))") == true,
-      "product contender not blocked by parent")
+    binds = [backend_pid, Integer(pid)].each_with_index.map do |value, index|
+      ActiveRecord::Relation::QueryAttribute.new("pid_#{index}", value, ActiveRecord::Type::Integer.new)
+    end
+    check!(@db.select_value("SELECT $1::integer = ANY(pg_blocking_pids($2::integer))",
+      "product parent lock proof", binds) == true, "product contender not blocked by parent")
   end
 
   def product_source_after_barrier!
