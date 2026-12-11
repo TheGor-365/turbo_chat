@@ -3,7 +3,7 @@
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
-**ACTIVE DEVELOPMENT C2 / C2-READY-02:** Implemented read-only financial readiness using shared dialogue/ledger quota checks, no reservation/authority; exact CI pending. UI04b exact 5ebb3e5 HTTP + expiry/reload Chrome PASS, integrated 5/6 due to known UI03 harness error corrected in 3f5de95. Check exact successor geometry and C2 readiness regressions, then safe product projection/setup. See LIVE_STATUS.
+**ACTIVE DEVELOPMENT C2 / C2-READY-03a:** Exact a4ab57917cee07e45e434c0396b12df6652987f2 CI 6/6 PASS; DIA6 UI03 geometry/keyboard, UI04a/b integrated CI, mobile sheet recurrence check and C2-READY-01/02 engineering validation CLOSED. Local visual acceptance separate. C2-READY-03a server projection implemented in existing DialogueRoomAutomationSummary: one canonical financial observation, allowlisted blocker/action codes, separate configuration/capacity states, unavailable runtime and no activation/paid/Send authority. Existing read/QA scope, routes and frontend unchanged. Exact successor CI NOT_RUN at creation. Next C2-READY-03b UI00 (full Signal Deck and actual relevant references), existing compact summary/setup design; no live activation until independently authorized durable runtime and release proof. See LIVE_STATUS.
 
 **Historical C2 / DIA6-UI-03 validation:** Exact 7000dda full Chrome error isolated to test harness (Unexpected token const); both evaluate_script expressions corrected, all assertions retained. 5ebb3e5 focused PASS, full pending. C2-READY-01 implementation published at 54509ee; exact successor CI required. No runtime UI change in harness correction. See latest LIVE_STATUS; next verify full geometry and expiry regressions, then C2-READY-02.
 
@@ -159,20 +159,23 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [ ] DIA6-UI-01 — local visual acceptance pending.
 - [x] DIA6-UI-03 UI00/implementation — actual R04/R05, full V2.2; scoped compact fact-choice rail, browser geometry/keyboard regression; exact successor CI NOT_RUN.
 - [x] DIA6-UI-03 test harness correction — exact 7000dda full Chrome error line116 diagnosed; both evaluate_script bodies converted to expressions without weakening checks.
-- [ ] DIA6-UI-03 validation — exact successor full Chrome geometry/keyboard and local visual matrix pending; 7000dda 5/6 (test harness error, geometry not yet verified).
+- [x] DIA6-UI-03 engineering validation — exact a4ab579 full Chrome geometry/keyboard PASS; local visual matrix separately pending.
 - [x] DIA6-UI-04a implementation — canonical age cutoff applied to metadata list before LIMIT; frozen-time regression for exact boundary, future event and stale submission; exact successor CI NOT_RUN.
 - [x] DIA6-UI-04a server regression — exact 8d041a5 Rails1033/19612 PASS, boundary test PASS, full Chrome284/7310 PASS, six drills PASS.
-- [ ] DIA6-UI-04a integrated CI — exact 8d041a5 5/6; focused mobile sheet failure historical, successor 7000dda focused PASS; close integrated proof at green successor. Historical source4 reason unproven.
+- [x] DIA6-UI-04a integrated CI — exact a4ab579 six workflows PASS; historical source4 reason unproven.
 - [x] DIA6-UI-04b implementation — canonical typed expiry denial, localized existing status, explicit fresh selection/reload; HTTP and Chrome regressions added; exact successor CI NOT_RUN.
 - [x] DIA6-UI-04b expiry/reload regression — exact 5ebb3e5 Rails1033/19617 PASS and actual Chrome expired source/reload test PASS 12.67s; sole full suite error known UI03 test harness.
-- [ ] DIA6-UI-04b integrated CI/local acceptance — exact 5ebb3e5 5/6; successor full CI and four-locale/local matrix pending.
-- [ ] DIA6 mobile sheet regression — exact 8d041a5 focused failure at ai_compact_responsive_system_test.rb:96; 8d041a5 full Chrome PASS, 7000dda focused same test PASS; root cause UNKNOWN, close reproducibility gate only after successor evidence, no weakened assertions.
+- [x] DIA6-UI-04b integrated CI — exact a4ab579 6/6 and explicit expiry/reload Chrome PASS.
+- [ ] DIA6-UI-04b local four-locale/visual acceptance.
+- [x] DIA6 mobile sheet recurrence gate — exact a4ab579 full and focused same test PASS (7.32s/7.31s); historical 8d041a5 root cause UNKNOWN, no weakened assertion.
 - [ ] DIA6.3b.3c — UI01–UI11 visual matrix.
 - [x] C2-READY-01 implementation — event-independent configuration observation, existing canonical dependency gate shared with check_current, service regressions, no runtime authority.
-- [ ] C2-READY-01 validation — exact successor CI and regression proof; fix confirmed DIA6 failures before dependent changes.
+- [x] C2-READY-01 validation — exact a4ab579 CI 6/6, all three configuration regressions PASS.
 - [x] C2-READY-02 implementation — event-independent dialogue and shared ledger capacity observation, legacy cutover and coarse blockers; no reservation/authority; three service regressions.
-- [ ] **ACTIVE C2-READY-02 validation** — exact successor CI; reconcile UI03 and C2-READY-01 validation.
-- [ ] C2-READY-03 — safe product-facing projection of configuration/capacity blockers, setup/activation contract; UI00 before frontend, production runtime still disabled.
+- [x] C2-READY-02 validation — exact a4ab579 CI 6/6, all three capacity/ledger regressions PASS.
+- [x] C2-READY-03a implementation — allowlisted server projection in existing automation summary; no UI or activation authority.
+- [ ] C2-READY-03a validation — exact successor CI, projection regressions.
+- [ ] **ACTIVE C2-READY-03b** — UI00 then compact product-facing summary/setup and explicit activation contract; no promotion of offline QA controls or data into normal UX. Production runtime still disabled.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).
 

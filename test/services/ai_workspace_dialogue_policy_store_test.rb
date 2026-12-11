@@ -1791,6 +1791,108 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "product readiness observes the current owner policy and capacity without activation or writes" do
+    summary = AiWorkspace::DialogueRoomAutomationSummary.new
+    args = {actor: @owner, room: @room}
+    observe = -> { summary.observe_readiness(**args) }
+    assert_equal :off, observe.call[:status]
+    assert_equal :configure_policy, observe.call[:next_step]
+    publish(mode: "autonomous", max_spend_ticks: 3_000_000_000)
+    assert_equal :request_peer_consent, observe.call[:next_step]
+    assert_equal :not_checked, observe.call[:capacity_status]
+    grant = consent
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueSimulationEvent.count", "AiDialogueOwnerReceipt.count",
+      "AiDialogueOwnerTransportEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count"] do
+      observed = observe.call
+      assert_equal({status: :checks_observed, blocker: :runtime_unavailable, next_step: :await_runtime,
+        configuration_status: :observed, capacity_status: :observed, configured_mode: "autonomous",
+        revision: 1, runtime_status: :unavailable, activation_available: false,
+        paid_authorized: false, send_authorized: false}, observed)
+      assert observed.frozen?
+      assert_equal observed, observe.call
+      assert_equal :off, summary.observe_readiness(**args.merge(actor: @peer))[:status]
+      assert_nil summary.read(**args)[:configured_mode]
+    end
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    hold = ledger.reserve!(actor: @owner, room: @room, request_id: SecureRandom.uuid,
+      purpose: "reply_unattended")
+    ledger.mark_uncertain!(reservation: hold)
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      observed = observe.call
+      assert_equal :outstanding_usage, observed[:blocker]
+      assert_equal :reconcile_usage, observed[:next_step]
+      assert_equal :observed, observed[:configuration_status]
+      assert_equal :blocked, observed[:capacity_status]
+      refute observed[:activation_available]
+      refute observed[:paid_authorized]
+      refute observed[:send_authorized]
+    end
+    consent(granted: false, expected_event_id: grant)
+    assert_equal :automation_consent_required, observe.call[:blocker]
+    assert_equal :not_checked, observe.call[:capacity_status]
+    @room.participants.find_by!(user: @owner).destroy!
+    denied = observe.call
+    assert_equal :permission_required, denied[:blocker]
+    assert_nil denied[:configured_mode]
+    assert_nil denied[:revision]
+    assert_equal :none, denied[:next_step]
+  end
+
+  test "product readiness allowlists blockers and fails closed on unknown or inconsistent observations" do
+    summary = AiWorkspace::DialogueRoomAutomationSummary.new
+    args = {actor: @owner, room: @room}
+    known = {
+      policy_dependencies_changed: [:review_configuration, :blocked, :not_checked],
+      configuration_required: [:review_configuration, :blocked, :not_checked],
+      script_required: [:review_configuration, :blocked, :not_checked],
+      automation_consent_required: [:request_peer_consent, :blocked, :not_checked],
+      configuration_dependencies_changed: [:review_configuration, :blocked, :not_checked],
+      outside_working_hours: [:wait_for_working_hours, :blocked, :not_checked],
+      outstanding_usage: [:reconcile_usage, :observed, :blocked],
+      turn_limit_reached: [:review_dialogue_limits, :observed, :blocked],
+      spend_limit_reached: [:review_dialogue_limits, :observed, :blocked],
+      cooldown_active: [:wait_for_cooldown, :observed, :blocked],
+      shared_budget_unavailable: [:review_shared_capacity, :observed, :blocked]
+    }
+    project = ->(status, reason, mode = "auto_limited", revision = 1) do
+      observation = AiWorkspace::DialoguePolicyStore::ConfigurationReadiness.new(
+        status: status, reason: reason, mode: mode, revision: revision).freeze
+      @store.stub(:observe_financial_readiness, observation) do
+        AiWorkspace::DialoguePolicyStore.stub(:new, @store) { summary.observe_readiness(**args) }
+      end
+    end
+    known.each do |reason, expected|
+      result = project.call(:blocked, reason)
+      assert_equal :blocked, result[:status]
+      assert_equal reason, result[:blocker]
+      assert_equal expected, result.values_at(:next_step, :configuration_status, :capacity_status)
+      assert_equal [false, false, false], result.values_at(:activation_available, :paid_authorized, :send_authorized)
+    end
+    [:permission_required, :scope_mismatch, :configuration_unavailable, :usage_unavailable, :unexpected].each do |reason|
+      result = project.call(:blocked, reason)
+      assert_nil result[:configured_mode]
+      assert_nil result[:revision]
+      assert_equal :unavailable, result[:runtime_status]
+      assert_equal [false, false, false], result.values_at(:activation_available, :paid_authorized, :send_authorized)
+      expected = case reason
+      when :scope_mismatch then :permission_required
+      when :unexpected then :readiness_unavailable
+      else reason
+      end
+      assert_equal expected, result[:blocker]
+    end
+    [project.call(:capacity_observed, :unexpected), project.call(:capacity_observed,
+      :event_and_runtime_checks_required, "off", 0), project.call(:unexpected, :event_and_runtime_checks_required),
+      project.call(:blocked, :shared_budget_unavailable, nil, nil)].each do |result|
+      assert_equal :readiness_unavailable, result[:blocker]
+      assert_equal :blocked, result[:status]
+      assert_nil result[:configured_mode]
+      assert_nil result[:revision]
+      assert_equal [false, false, false], result.values_at(:activation_available, :paid_authorized, :send_authorized)
+    end
+  end
+
   test "room automation presentation is unavailable by default and only shows exact synthetic owner configuration" do
     summary = AiWorkspace::DialogueRoomAutomationSummary.new
     args = {actor: @owner, room: @room}
