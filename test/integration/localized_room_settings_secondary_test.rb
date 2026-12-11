@@ -23,9 +23,8 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
         assert_select "summary small", text: I18n.t("ui.dialogue_automation.unavailable", locale: locale)
         assert_select "dd[data-automation-mode=unavailable]", text: I18n.t("ui.dialogue_automation.modes.unavailable", locale: locale)
         assert_select "p.sd-room-automation-summary__note", text: /#{Regexp.escape(I18n.t("ui.dialogue_automation.release_blocked", locale: locale))}/
-        # The normal preview is read-only, not the old entirely static fold.
-        # Permit only the two initially hidden read/navigation actions. Keep
-        # mutation, synthetic controls and saved facts out of the initial HTML.
+        # Initial product HTML exposes no active mutation or persisted terms.
+        # Only the authorized GET can unlock the exact review/decision controls.
         assert_select "form, a, [data-turbo-method]", count: 0
         assert_select "[data-controller]", count: 2
         assert_select "input[name], select[name], textarea, button[type=submit]", count: 0
@@ -45,6 +44,17 @@ class LocalizedRoomSettingsSecondaryTest < ActionDispatch::IntegrationTest
             assert_select "select[data-controller=ui-select][data-language-select]", count: 1
             assert_select "button[data-dialogue-product-status-target=apply][hidden][disabled]", count: 1
             assert_select "input[name], select[name], form, button[type=submit]", count: 0
+          end
+          assert_select "#sd-dialogue-product-peer-terms[hidden][inert]", count: 1 do
+            assert_select "dl[data-dialogue-product-status-target=peerFacts][hidden]", count: 1 do
+              assert_select "dt, dd", count: 0
+            end
+            assert_select "button[type=button][hidden][disabled]", count: 2
+            %w[agree withdraw].each do |action|
+              assert_select "button[data-dialogue-product-status-target=#{action}][data-action='click->dialogue-product-status##{action}']", count: 1 do |buttons|
+                assert_equal I18n.t("ui.dialogue_automation.product.#{action}", locale: locale), buttons.first["aria-label"]
+              end
+            end
           end
           assert_select "button[type=button][hidden][disabled][data-dialogue-product-status-target=retry][data-action='click->dialogue-product-status#retry']", count: 1 do |nodes|
             assert_equal I18n.t("ui.dialogue_automation.product.retry", locale: locale), nodes.first["aria-label"]

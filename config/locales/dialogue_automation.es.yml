@@ -249,6 +249,15 @@ es:
         done_resume: "Nueva versión de prueba publicada; consentimiento pendiente."
 
       product:
+        peer_terms: "Condiciones de automatización del interlocutor"
+        peer_notice: "El consentimiento solo se aplica a estas condiciones. No habilita solicitudes de pago ni envíos automáticos."
+        peer_stale: "Las condiciones ya no están vigentes. Puedes retirar un consentimiento existente."
+        agree: "Aceptar esta versión de automatización"
+        agree_short: "Aceptar"
+        withdraw: "Retirar el consentimiento de esta versión"
+        withdraw_short: "Retirar"
+        confirm_agree: "¿Aceptar solo la versión y los límites mostrados? No habilita solicitudes de pago ni envíos automáticos."
+        confirm_withdraw: "¿Retirar el consentimiento de esta versión? No se enviará ningún mensaje ni se cobrará nada."
         configure: "Configurar o editar automatización"
         configure_short: "Configurar"
         stop: "Detener la configuración"

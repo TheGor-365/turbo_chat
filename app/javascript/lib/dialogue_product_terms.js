@@ -35,3 +35,21 @@ export const sameTerms = (s, request) => validTerms(s) &&
   ["preset", "locale", "max_spend_ticks", "max_turns", "max_duration_seconds"].every(k => s[k] === request[k]) &&
   s.schedule.timezone === request.schedule.timezone &&
   JSON.stringify(s.schedule.windows) === JSON.stringify(request.schedule.windows)
+
+// Peer endpoint has a smaller, deliberately separate projection. Never
+// infer permission from a mode or a previous decision; honor explicit flags.
+export const validPeerTerms = s => {
+  if (!s || s.runtime_status !== "unavailable" || s.activation_available !== false ||
+      s.paid_authorized !== false || s.send_authorized !== false) return false
+  if (s.status === "not_configured") return s.revision === 0
+  if (!["configured","review_required"].includes(s.status) || !bounded(s.revision) ||
+      !["pending","granted","revoked","unavailable"].includes(s.peer_decision) ||
+      typeof s.grant_available !== "boolean" || typeof s.withdraw_available !== "boolean" ||
+      (s.peer_decision === "pending" ? s.expected_event_id !== null : !safePositive(s.expected_event_id)) ||
+      s.withdraw_available !== (s.peer_decision === "granted") ||
+      s.grant_available !== (s.status === "configured" && ["pending","revoked"].includes(s.peer_decision))) return false
+  if (s.status === "review_required") return true
+  return ["suggest","auto_limited","autonomous"].includes(s.configured_mode) && s.channel === "chat" &&
+    safePositive(s.max_spend_ticks) && bounded(s.max_turns) && bounded(s.max_duration_seconds) &&
+    validSchedule(s.schedule) && JSON.stringify(s.mandatory_escalations) === JSON.stringify(ESCALATIONS)
+}

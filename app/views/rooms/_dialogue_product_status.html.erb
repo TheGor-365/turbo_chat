@@ -7,6 +7,10 @@
      data-dialogue-product-status-copy-value="<%= t("ui.dialogue_automation.product").merge(
        turns: t("ui.dialogue_automation.owner.turns"), duration: t("ui.dialogue_automation.owner.duration"),
        schedule: t("ui.dialogue_automation.owner.schedule"),
+       mode_label: t("ui.dialogue_automation.peer.mode"),
+       revision_label: t("ui.dialogue_automation.revision"),
+       channel_label: t("ui.dialogue_automation.peer.channel"),
+       channel_chat: t("ui.dialogue_automation.peer.channel_chat"),
        languages: %w[en ru es hy].to_h { |code| [code, t("ui.chat_compose.room_pref_lang_#{code}")] },
        days: (1..7).to_h { |day| [day.to_s, t("ui.dialogue_automation.peer.day_#{day}")] },
        escalations: AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.to_h { |code| [code, t("ui.dialogue_automation.peer.escalation_#{code}")] }).to_json %>"
@@ -44,4 +48,5 @@
     </button>
   </div>
   <%= render "rooms/dialogue_product_editor" %>
+  <%= render "rooms/dialogue_product_peer_terms" %>
 </div>

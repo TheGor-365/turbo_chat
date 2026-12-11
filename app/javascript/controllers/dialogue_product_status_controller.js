@@ -1,9 +1,9 @@
 import { Controller } from "@hotwired/stimulus"
 import { requestConfirmation } from "../lib/confirmation_dialog"
-import { PRESET, LOCALES, ESCALATIONS, ticks, usd, minutes, clock, bounded, validSchedule, validTerms, sameTerms } from "../lib/dialogue_product_terms"
+import { PRESET, LOCALES, ESCALATIONS, ticks, usd, minutes, clock, bounded, validSchedule, validTerms, sameTerms, validPeerTerms } from "../lib/dialogue_product_terms"
 
 // Product preview: explicit reviewed setup only, not live runtime.
-// Never expose synthetic IDs, scripts, grant/dispatch controls or history.
+// Never expose synthetic IDs, private scripts, runtime grants, dispatch or history.
 const STATES = ["not_configured", "off", "configured", "review_required"]
 const MODES = ["off", "suggest", "auto_limited", "autonomous"]
 const DECISIONS = ["pending", "granted", "revoked", "unavailable"]
@@ -19,7 +19,8 @@ const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-m
 export default class extends Controller {
   static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
     "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
-    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply"]
+    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply",
+    "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw"]
   static values = { url: String, reviewUrl: String, peerUrl: String, copy: Object, modes: Object }
 
   connect() {
@@ -103,6 +104,7 @@ export default class extends Controller {
     this.loaded = false
     this.setup = null
     this.sharedGoal = null
+    this.clearPeer()
     this.hideEditor()
     this.modeTarget.dataset.automationMode = "unavailable"
     this.modeTarget.textContent = this.modesValue.unavailable
@@ -199,6 +201,7 @@ export default class extends Controller {
     this.editorTarget.inert = false
     this.statusTarget.textContent = ""
     this.actions()
+    this.refreshPeerControls()
     this.capture()
     this.budgetTarget.focus()
   }
@@ -250,6 +253,86 @@ export default class extends Controller {
     this.actions(false, this.sharedGoal?.status === "required" && !!this.sheet.querySelector(".sd-room-ai-instructions__fold"),
       this.sharedGoal?.status === "configured",
       !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
+    this.refreshPeerControls()
+  }
+
+  clearPeer() {
+    this.peerReview = null
+    this.peerFactsTarget.replaceChildren()
+    this.peerFactsTarget.hidden = true
+    this.peerNoteTarget.textContent = ""
+    this.refreshPeerControls()
+  }
+
+  refreshPeerControls() {
+    const peer = this.peerReview
+    const visible = !!peer && this.editorTarget.hidden
+    this.peerPanelTarget.hidden = !visible
+    this.peerPanelTarget.inert = !visible
+    const grant = visible && peer.grant_available === true
+    const withdraw = visible && peer.withdraw_available === true
+    this.peerActionsTarget.hidden = !(grant || withdraw)
+    this.agreeTarget.hidden = !grant
+    this.agreeTarget.disabled = !grant || !!this.operation
+    this.withdrawTarget.hidden = !withdraw
+    this.withdrawTarget.disabled = !withdraw || !!this.operation
+  }
+
+  renderPeer(peer) {
+    this.clearPeer()
+    if (peer.status === "not_configured") return
+    const c = this.copyValue
+    // Store only the decision authority, not the reviewed goal/source
+    // information or any opaque server payload. Terms are text-only.
+    this.peerReview = Object.freeze({revision: peer.revision, expected_event_id: peer.expected_event_id,
+      peer_decision: peer.peer_decision, grant_available: peer.grant_available,
+      withdraw_available: peer.withdraw_available})
+    this.pair(this.peerFactsTarget, c.revision_label, peer.revision)
+    this.pair(this.peerFactsTarget, c.peer_decision, c.decisions[peer.peer_decision])
+    if (peer.status === "configured") {
+      for (const [label,value] of [[c.mode_label,this.modesValue[peer.configured_mode]],
+        [c.channel_label,c.channel_chat],[c.spend_usd,usd(peer.max_spend_ticks)+" USD"],
+        [c.turns,peer.max_turns],[c.duration,peer.max_duration_seconds],
+        [c.schedule,peer.schedule.timezone+"\n"+peer.schedule.windows.map(w => c.days[String(w[0])]+" "+clock(w[1])+"–"+clock(w[2])).join("\n")],
+        [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.peerFactsTarget,label,value)
+    }
+    this.peerFactsTarget.hidden = false
+    this.peerNoteTarget.textContent = peer.status === "review_required" ? c.peer_stale : c.peer_notice
+    this.refreshPeerControls()
+  }
+
+  agree() { return this.decidePeer(true) }
+  withdraw() { return this.decidePeer(false) }
+
+  async decidePeer(granted) {
+    const viewed = this.peerReview
+    if (!viewed || !this.editorTarget.hidden || this.peerPanelTarget.hidden ||
+        !(granted ? viewed.grant_available : viewed.withdraw_available)) return
+    const operation = this.begin()
+    if (!operation) return
+    const c = this.copyValue
+    const focus = granted ? this.agreeTarget : this.withdrawTarget
+    try {
+      const accepted = await requestConfirmation({title: c.peer_terms,
+        message: (granted ? c.confirm_agree : c.confirm_withdraw)+" "+c.revision_label+" "+viewed.revision+".",
+        action: granted ? c.agree_short : c.withdraw_short, danger: !granted, signal: operation.signal})
+      if (!accepted || !this.current(operation) || this.peerReview !== viewed) return
+      this.statusTarget.textContent = c.saving
+      const result = await this.request(this.peerUrlValue, operation, "PATCH", {consent: {
+        confirmed: true, granted, expected_revision: viewed.revision, expected_event_id: viewed.expected_event_id}})
+      if (!this.current(operation)) return
+      if (!validPeerTerms(result) || result.revision !== viewed.revision ||
+          result.peer_decision !== (granted ? "granted" : "revoked") ||
+          !Number.isSafeInteger(result.expected_event_id) || result.expected_event_id <= 0 ||
+          result.expected_event_id === viewed.expected_event_id) throw new Error("stale")
+      this.clear()
+      document.dispatchEvent(new CustomEvent("dialogue-policy:updated"))
+      this.sync()
+    } catch (error) { this.failed(operation,error) }
+    finally {
+      this.end(operation)
+      if (this.active() && !focus.hidden && !focus.disabled) focus.focus({preventScroll: true})
+    }
   }
 
   selection() {
@@ -280,6 +363,7 @@ export default class extends Controller {
     this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = true)
     this.stopTarget.disabled = true
     this.configureTarget.disabled = true
+    this.refreshPeerControls()
     return operation
   }
 
@@ -407,7 +491,7 @@ export default class extends Controller {
     const goal = owner?.goal_prerequisite
     const ready = owner?.readiness
     const copy = this.copyValue
-    if (!snapshot(setup) || !snapshot(peer) || !locked(ready) ||
+    if (!snapshot(setup) || !validPeerTerms(peer) || !locked(ready) ||
         !Object.hasOwn(copy.blockers, ready.blocker) ||
         goal?.source !== "room_instructions" ||
         !(goal.status === "configured" && revision(goal.revision) && goal.revision > 0 ||
@@ -442,6 +526,7 @@ export default class extends Controller {
     this.loaded = true
     this.setup = setup
     this.sharedGoal = goal
+    this.renderPeer(peer)
     this.restoreActions()
   }
 }

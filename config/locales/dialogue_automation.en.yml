@@ -249,6 +249,15 @@ en:
         done_resume: "New test revision published; peer agreement pending."
 
       product:
+        peer_terms: "Peer automation terms"
+        peer_notice: "Agreement applies only to these terms. No paid request or automatic sending is enabled."
+        peer_stale: "The terms are no longer current. You can withdraw an existing agreement."
+        agree: "Agree to this automation revision"
+        agree_short: "Agree"
+        withdraw: "Withdraw agreement to this revision"
+        withdraw_short: "Withdraw"
+        confirm_agree: "Agree only to the displayed revision and limits? This does not enable paid requests or automatic sending."
+        confirm_withdraw: "Withdraw agreement to this revision? No message will be sent and no charge incurred."
         configure: "Configure or edit automation"
         configure_short: "Configure"
         stop: "Stop automation setup"

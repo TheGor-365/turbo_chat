@@ -1109,7 +1109,9 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-room-ai-instructions__fold[open]"
     # Activate the native disclosure with the keyboard, not a pointer aimed
     # at its changing mobile entrance geometry. Assert the actual open state.
-    current = ".sd-room-ai-instructions__current"
+    # The product schedule also reuses the disclosure styling, but is
+    # not the actual versioned instruction editor.
+    current = ".sd-room-ai-instructions__fold .sd-room-ai-instructions__current"
     unless has_css?("#{current}[open]", visible: :all, wait: 0)
       find("#{current} > summary", visible: true).send_keys(:space)
     end
