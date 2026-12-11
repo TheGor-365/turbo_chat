@@ -85,6 +85,9 @@ export default class extends Controller {
 
   hideEditor() {
     this.clearReview()
+    // The language picker can occupy a separate browser top layer. Close
+    // that canonical popup before hiding the editor or entering Turbo cache.
+    this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
     this.editorTarget.hidden = true
     this.editorTarget.inert = true
     this.fieldsTarget.inert = false
@@ -271,6 +274,7 @@ export default class extends Controller {
     const operation = new AbortController()
     this.operation = operation
     this.element.setAttribute("aria-busy", "true")
+    this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
     this.fieldsTarget.inert = true
     // Inert blocks edits and hidden picker interaction; handlers also guard operation.
     this.editorTarget.querySelectorAll("button").forEach(b => b.disabled = true)

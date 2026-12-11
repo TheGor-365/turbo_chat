@@ -39,7 +39,9 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     within(root) do
       click_button "Configure or edit automation"
       assert_field "sd-product-answer-language", with: "", visible: :all
-      find("[data-dialogue-product-status-target='locale']", visible: :all).select("English")
+      find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
+      find("#sd-product-answer-language-options [role='option']", text: "English", exact_text: true).click
+      assert_field "sd-product-answer-language", with: "en", visible: :all
       find("[data-dialogue-product-status-target='budget']").set("0.10")
       find("[data-dialogue-product-status-target='turns']").set("2")
       find("[data-dialogue-product-status-target='duration']").set("300")
@@ -47,6 +49,11 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("[data-window-day]").set("1")
       find("[data-window-from]").set("00:00")
       find("[data-window-until]").set("24:00")
+      click_button "Close settings editor; keep unsaved choices"
+      click_button "Configure or edit automation"
+      assert_field "Spending ceiling (USD)", with: "0.10"
+      assert_field "Maximum turns", with: "2"
+      assert_field "sd-product-answer-language", with: "en", visible: :all
       click_button "Review exact settings"
       assert_text goal
       assert_text "0.1 USD"
