@@ -121,6 +121,7 @@ class Dia3ProcessDrill
       prove_product_intake!
       prove_product_dependency_intake!
       prove_product_remaining_dependencies!
+      prove_product_worker!
     end
     puts "DIA3_PROCESS_DRILL ALL PASS"
   ensure
@@ -230,7 +231,15 @@ class Dia3ProcessDrill
     input = IO.for_fd(4, "r")
     output.sync = true
     report = ->(payload) { output.puts(JSON.generate(payload)) }
-    if mode == "product_source_hold"
+    if mode == "product_worker_hold"
+      ActiveRecord::Base.transaction do
+        steps = product_worker_steps(limit: 1)
+        check!(steps.size == 1, "product worker did not advance")
+        report.call(phase: "product_worker_ready", steps: steps, backend_pid: backend_pid)
+        check!(input.gets&.strip == "commit", "invalid product worker command")
+      end
+      report.call(phase: "committed")
+    elsif mode == "product_source_hold"
       Message.transaction do
         source = source!("The zero-quantity staging POST /orders returns HTTP 422; no production change is approved.")
         check!(AiDialogueSimulation.exists?(source_message_id: source.id), "product source journal missing")
@@ -246,6 +255,10 @@ class Dia3ProcessDrill
         check!(input.gets&.strip == "run", "invalid product source command")
         source = source!("The redacted staging request reproduces HTTP 422; no estimate is approved.")
         report.call(phase: "product_source_done", message_id: source.id)
+      when "product_worker_one", "product_worker_batch"
+        check!(input.gets&.strip == "run", "invalid product worker command")
+        steps = product_worker_steps(limit: mode == "product_worker_one" ? 1 : AiWorkspace::DialogueProductWorker::MAX_STEPS)
+        report.call(phase: "product_worker_done", steps: steps)
       when "product_replay"
         run = AiDialogueSimulation.find(Integer(input.gets.to_s.strip, 10))
         begin
@@ -906,6 +919,169 @@ class Dia3ProcessDrill
       AiDialogueOwnerReceipt.count == receipts, "remaining product dependency proof changed ledger or receipt")
   end
 
+  def prove_product_worker!
+    grant = seed_product_scope!("product-worker")
+    activation = product_activate!(grant)
+    first = source!("The redacted staging POST /orders returns HTTP 422 for zero quantity; no price is approved.")
+    second = source!("The same staging validation affects a second request; no production change is approved.")
+    first_run = AiDialogueSimulation.find_by!(source_message_id: first.id)
+    second_run = AiDialogueSimulation.find_by!(source_message_id: second.id)
+    [first, second].each { |source| check_product_source!(source.id, activation, grant) }
+    settle_debounce!
+    baseline = product_worker_effects
+    initial = %w[eligible queue_planned]
+    planned = initial + %w[context_planned policy_checked]
+
+    # A killed independent process cannot publish its uncommitted step.
+    child = product_child("product_worker_hold")
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_worker_ready" &&
+      frame.fetch("steps") == [[first_run.id, "context_planned", 3, nil]],
+      "product worker crash barrier missing")
+    check!(states(first.id) == initial, "uncommitted product transition visible")
+    terminate(child)
+    check!(states(first.id) == initial && product_worker_effects == baseline,
+      "crashed product transition survived")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_CRASH_ROLLBACK PASS"
+
+    # Competing backends acquire the shared room lock; exactly one advances
+    # each sequence, and the second source cannot overtake the first.
+    workers = []
+    Room.transaction do
+      Room.lock.find(@room.id)
+      workers = Array.new(2) { product_child("product_worker_one") }
+      frames = workers.map { |worker| receive(worker) }
+      check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "product workers not ready")
+      pids = frames.map { |f| f.fetch("backend_pid") }
+      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "product workers not independent")
+      workers.each { |worker| command(worker, "run") }
+      wait_for_locks!(pids)
+    end
+    steps = workers.flat_map { |worker| finish_product_worker!(worker) }
+    check!(steps.sort_by { |step| step[2] } ==
+      [[first_run.id, "context_planned", 3, nil], [first_run.id, "policy_checked", 4, nil]],
+      "duplicate or non-FIFO product step")
+    check!(states(first.id) == planned && states(second.id) == initial, "product FIFO violated")
+    check!(run_product_worker! == [[second_run.id, "context_planned", 3, nil],
+      [second_run.id, "policy_checked", 4, nil]] && run_product_worker!.empty?,
+      "product worker restart did not drain exactly once")
+    check!(states(second.id) == planned && product_worker_effects == baseline, "product worker changed other effects")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_CONCURRENT_FIFO_RESTART PASS"
+
+    # Context writer does not acquire Room.lock. The worker must actually
+    # block on the dependency row and rederive current authority.
+    grant = seed_product_scope!("product-worker-context")
+    activation = product_activate!(grant)
+    source = source!("Please check the redacted staging reproduction before proposing a fix.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    consent = AiRoomContextConsent.find_by!(room: @room, user: @peer)
+    settle_debounce!
+    baseline = product_worker_effects
+    revoke = -> { consent.reload.revoke! }
+    check!(product_worker_after_writer!(rollback: true, &revoke) ==
+      [[run.id, "context_planned", 3, nil]], "context rollback did not preserve planning authority")
+    check!(consent.reload.enabled? && product_activation.status == :armed, "context rollback not durable")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_CONTEXT_ROLLBACK_RACE PASS"
+    check!(product_worker_after_writer!(&revoke) == [[run.id, "failed", 4, "permission_changed"]] &&
+      run_product_worker!.empty? && product_worker_effects == baseline,
+      "revoked context advanced or restarted worker")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_CONTEXT_COMMIT_RACE PASS"
+
+    # Source version is immutable journal authority, not a request to
+    # automatically adopt a later edit or a new activation.
+    grant = seed_product_scope!("product-worker-source")
+    activation = product_activate!(grant)
+    source = source!("The staging POST /orders reproduces HTTP 422; no estimate is approved.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    settle_debounce!
+    edit = -> do
+      Message.find(source.id).update!(body: "Correction: the staging reproduction needs further evidence; no estimate is approved.")
+    end
+    check!(product_worker_after_writer!(rollback: true, &edit) == [[run.id, "context_planned", 3, nil]],
+      "source rollback did not preserve exact version")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_SOURCE_EDIT_ROLLBACK_RACE PASS"
+    baseline = product_worker_effects
+    check!(product_worker_after_writer!(&edit) == [[run.id, "failed", 4, "permission_changed"]] &&
+      Message.find(source.id).updated_at.utc.iso8601(6) != run.source_version &&
+      run_product_worker!.empty? && product_worker_effects == baseline,
+      "edited source advanced or restarted worker")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_SOURCE_EDIT_COMMIT_RACE PASS"
+
+    grant = seed_product_scope!("product-worker-delete")
+    activation = product_activate!(grant)
+    source = source!("Review the redacted staging validation before approving any implementation.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    settle_debounce!
+    delete = -> { Message.find(source.id).destroy! }
+    check!(product_worker_after_writer!(rollback: true, &delete) == [[run.id, "context_planned", 3, nil]] &&
+      Message.exists?(source.id), "source deletion rollback did not preserve planning authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_SOURCE_DELETE_ROLLBACK_RACE PASS"
+    ledger = AiUsageReservation.count
+    receipts = AiDialogueOwnerReceipt.count
+    check!(product_worker_after_writer!(&delete) == [[run.id, "failed", 4, "permission_changed"]] &&
+      !Message.exists?(source.id) && !Notification.exists?(message_id: source.id) &&
+      run_product_worker!.empty? && AiUsageReservation.count == ledger && AiDialogueOwnerReceipt.count == receipts,
+      "deleted source advanced or restarted worker")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_SOURCE_DELETE_COMMIT_RACE PASS"
+
+    grant = seed_product_scope!("product-worker-activation")
+    activation = product_activate!(grant)
+    source = source!("The staging validation remains under review; no deployment is approved.")
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    settle_debounce!
+    baseline = product_worker_effects
+    pause = nil
+    check!(product_worker_after_writer!(rollback: true) {
+      product_activate!(grant, previous: activation, enabled: false)
+    } == [[run.id, "context_planned", 3, nil]], "pause rollback lost authority")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_PAUSE_ROLLBACK_RACE PASS"
+    check!(product_worker_after_writer! {
+      pause = product_activate!(grant, previous: activation, enabled: false)
+    } == [[run.id, "failed", 4, "permission_changed"]], "paused activation advanced")
+    resumed = product_activate!(grant, previous: pause)
+    check!(resumed != activation && run_product_worker!.empty? && product_worker_effects == baseline,
+      "new activation revived a stopped product run")
+    puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_PAUSE_COMMIT_REARM_RACE PASS"
+  end
+
+  def product_worker_steps(limit:)
+    AiWorkspace::DialogueProductWorker.new.run_batch!(actor: @owner, room: @room, limit: limit)
+      .map { |step| [step.id, step.state.to_s, step.sequence, step.stop_reason] }
+  end
+
+  def product_worker_effects
+    [Message.count, Notification.count, AiUsageReservation.order(:id).pluck(:id, :state, :allocated_ticks, :actual_ticks),
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, AiDialogueSimulation.count]
+  end
+
+  def finish_product_worker!(child)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_worker_done", "product worker did not finish")
+    finish(child)
+    frame.fetch("steps")
+  end
+
+  def run_product_worker!
+    child = product_child("product_worker_batch")
+    check!(receive(child).fetch("phase") == "contender_ready", "product worker not ready")
+    command(child, "run")
+    finish_product_worker!(child)
+  end
+
+  def product_worker_after_writer!(rollback: false)
+    child = nil
+    ActiveRecord::Base.transaction(requires_new: true) do
+      yield
+      child = product_child("product_worker_one")
+      ready = receive(child)
+      check!(ready.fetch("phase") == "contender_ready", "product worker contender not ready")
+      command(child, "run")
+      wait_for_product_lock!(ready.fetch("backend_pid"))
+      raise ActiveRecord::Rollback if rollback
+    end
+    finish_product_worker!(child)
+  end
+
   def product_replay_after_writer!(run, rollback: false)
     child = nil
     ActiveRecord::Base.transaction(requires_new: true) do
@@ -1115,7 +1291,8 @@ end
 drill = Dia3ProcessDrill.new(database)
 if ARGV.empty?
   drill.run
-elsif %w[product_source_hold product_source_one product_activate product_replay].include?(ARGV.first)
+elsif %w[product_source_hold product_source_one product_activate product_replay
+  product_worker_hold product_worker_one product_worker_batch].include?(ARGV.first)
   abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.product_child_run(*ARGV)
 else
