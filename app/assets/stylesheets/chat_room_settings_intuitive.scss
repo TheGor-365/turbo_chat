@@ -114,7 +114,7 @@
 /* Secondary settings are discoverable at a glance, not always expanded. */
 .sd-app #ai-room-settings .sd-room-settings-more {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 13px;
   margin: 0 0 12px;
 }
@@ -124,8 +124,7 @@
   background: var(--sd-surface-2);
   border-radius: 15px;
 }
-/* Keep the two compact tiles anchored while content grows.
-   Re-spanning the grid on [open] caused an immediate sideways jump. */
+/* Keep the translation disclosure anchored while content grows. */
 .sd-app #ai-room-settings .sd-room-settings-fold {
   align-self: start;
   interpolate-size: allow-keywords;
@@ -191,10 +190,7 @@
 .sd-app #ai-room-settings .sd-room-settings-fold[open] .sd-room-settings-fold__summary > .sd-icon:last-child {
   transform: rotate(180deg);
 }
-.sd-app #ai-room-settings .sd-room-settings-fold :is(
-  .sd-chat-translation-settings,
-  .sd-chat-simple-preferences
-) {
+.sd-app #ai-room-settings .sd-room-settings-fold .sd-chat-translation-settings {
   margin: 0 13px 13px;
   border-radius: 11px;
   padding: 14px;
@@ -448,3 +444,284 @@
     transition:none!important;
   }
 }
+
+/* DIA5a: reuse the existing Room Settings disclosure and theme tokens.
+   Facts, not a second navigation/action rail; no fixed width or new theme. */
+.sd-app #ai-room-settings .sd-room-settings-fold--automation .sd-room-settings-fold__copy strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-settings-fold--automation .sd-room-settings-fold__copy small {
+  font-size: 12px;
+  color: var(--sd-muted);
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary {
+  margin: 0 12px 12px;
+  padding: 12px;
+  min-width: 0;
+  border-radius: var(--sd-radius-control);
+  background: var(--sd-surface-3);
+  color: var(--sd-text);
+  display: grid;
+  gap: 12px;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 14px;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts dt {
+  font-weight: 400;
+  color: var(--sd-muted);
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__facts dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--sd-muted);
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__note .sd-icon {
+  flex: 0 0 16px;
+  color: var(--sd-muted);
+}
+.sd-app #ai-room-settings .sd-room-automation-summary__snapshot {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sd-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-room-settings-fold--automation::details-content {
+    transition: none !important;
+  }
+}
+
+/* DIA5b.2b.1: peer review inside the existing automation disclosure. */
+.sd-app #ai-room-settings .sd-dialogue-peer-review,
+.sd-app #ai-room-settings .sd-dialogue-product-status {
+  display: grid; gap: 12px; min-width: 0;
+}
+.sd-app #ai-room-settings .sd-dialogue-peer-review h4 {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 15px; font-weight: 600; margin: 0; color: var(--sd-text);
+}
+.sd-app #ai-room-settings .sd-dialogue-peer-review h4 .sd-icon {
+  flex: 0 0 20px; color: var(--sd-accent);
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status [hidden],
+.sd-app #ai-room-settings .sd-dialogue-product-status [role="status"]:empty,
+.sd-app #ai-room-settings .sd-dialogue-peer-review [hidden],
+.sd-app #ai-room-settings .sd-dialogue-peer-review [role="status"]:empty { display: none !important; }
+.sd-app #ai-room-settings .sd-dialogue-peer-review dd { white-space: pre-line; }
+.sd-app #ai-room-settings .sd-dialogue-product-status .sd-dialogue-peer-review__actions,
+.sd-app #ai-room-settings .sd-dialogue-peer-review .sd-dialogue-peer-review__actions {
+  display: flex; flex-flow: row nowrap; align-items: center; justify-content: flex-start;
+  gap: 8px; min-width: 0; max-width: 100%; overflow-x: auto; padding: 4px;
+}
+.sd-app #ai-room-settings .sd-dialogue-peer-review__actions button {
+  flex: 0 0 auto; min-height: 44px; min-width: 44px;
+  display: inline-flex; align-items: center; gap: 8px;
+  transition: background-color var(--sd-duration-fast,120ms) ease;
+}
+.sd-app #ai-room-settings .sd-dialogue-peer-review__actions .sd-icon {
+  width: 22px; height: 22px; flex: 0 0 22px;
+}
+.sd-app #ai-room-settings .sd-dialogue-peer-review__revoke { color: var(--sd-danger); }
+@media (max-width: 600px) {
+  .sd-app #ai-room-settings .sd-dialogue-peer-review__actions button {
+    flex-direction: column; justify-content: center; gap: 4px; padding: 4px 8px;
+    font-size: 12px; font-weight: 500;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-dialogue-peer-review__actions button { transition: none !important; }
+}
+
+/* DIA5b.2b.2b.1: bounded owner editor, same Room Settings surfaces. */
+.sd-app #ai-room-settings .sd-dialogue-owner-editor,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__windows,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [data-dialogue-owner-editor-target="editor"] {
+  display: grid; min-width: 0; gap: 12px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [hidden],
+.sd-app #ai-room-settings .sd-dialogue-owner-editor p:empty { display: none !important; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor h4 {
+  display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 600;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor h4 .sd-icon { color: var(--sd-accent); flex: 0 0 20px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor [role="status"] {
+  color: var(--sd-muted); font-size: 13px; margin: 0; overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__grid,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__window {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; min-width: 0;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__window {
+  grid-template-columns: repeat(3,minmax(0,1fr)) auto; align-items: end;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor label {
+  display: grid; min-width: 0; gap: 4px; font-size: 14px; color: var(--sd-text);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(input,textarea) {
+  width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box;
+  padding: 8px; font-size: 16px; background: var(--sd-field); color: var(--sd-text);
+  border: 1px solid var(--sd-control-boundary); border-radius: var(--sd-radius-control);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor textarea { resize: vertical; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(input,textarea):focus-visible {
+  outline: 2px solid var(--sd-focus); outline-offset: 2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active > details {
+  min-width: 0; padding: 12px; background: var(--sd-surface-2); border-radius: var(--sd-radius-control);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__active > details > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail { padding-top: 8px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__detail ul { margin: 8px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__modes,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor .sd-dialogue-owner-editor__actions {
+  display: flex; flex-flow: row nowrap; gap: 8px; min-width: 0; max-width: 100%;
+  overflow-x: auto; padding: 4px; justify-content: flex-start;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__modes,.sd-dialogue-owner-editor__actions) button {
+  flex: 0 0 auto; min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; gap: 8px;
+  transition: background-color var(--sd-duration-fast,120ms) ease;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__modes button[aria-pressed="true"] {
+  background: var(--sd-surface-3); color: var(--sd-accent);
+  outline: 2px solid var(--sd-accent); outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__window,.sd-dialogue-owner-editor__add) button,
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__add { min-height: 44px; min-width: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__add { justify-self: start; }
+@media (max-width: 600px) {
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor__grid { grid-template-columns: minmax(0,1fr); }
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor__window { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor :is(.sd-dialogue-owner-editor__modes,.sd-dialogue-owner-editor__actions) button {
+    flex-direction: column; justify-content: center; gap: 4px; padding: 4px 8px; font-size: 12px; font-weight: 500;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-dialogue-owner-editor button { transition: none !important; }
+}
+
+/* DIA5b.2b.2b.2a — progressive graph editing within the existing owner disclosure. */
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__step {
+  min-width: 0; padding: 12px; border-radius: var(--sd-radius-control);
+  background: var(--sd-surface-3);
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__step > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__step [data-step-caption] {
+  min-width: 0; overflow-wrap: anywhere; color: var(--sd-muted); font-size: 12px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__requirement {
+  display: grid; gap: 8px; min-width: 0;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__step button[aria-pressed="true"] {
+  background: var(--sd-surface-2); color: var(--sd-accent);
+  outline: 2px solid var(--sd-accent); outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor__step .sd-dialogue-owner-editor__actions .sd-icon {
+  width: 22px; height: 22px; flex: 0 0 22px;
+}
+
+/* DIA5b dependency review: existing settings surfaces, explicit checkbox selection. */
+.sd-app #ai-room-settings .sd-dialogue-owner-editor label.sd-dialogue-dependency-choice {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+}
+.sd-app #ai-room-settings .sd-dialogue-owner-editor .sd-dialogue-dependency-choice input[type="checkbox"] {
+  width: 20px; min-height: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--sd-accent);
+}
+.sd-app #ai-room-settings .sd-dialogue-dependency-choice span { min-width: 0; overflow-wrap: anywhere; }
+.sd-app #ai-room-settings .sd-dialogue-dependency-choice small { display: block; color: var(--sd-muted); font-size: 12px; }
+.sd-app #ai-room-settings [data-dialogue-owner-editor-target="dependencyPreview"] p {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
+}
+
+/* DIA5c: recorded data and ephemeral simulation, existing owner rails and fact rows. */
+.sd-app #ai-room-settings .sd-dialogue-observation { min-width: 0; }
+.sd-app #ai-room-settings .sd-dialogue-observation > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-observation__body { padding: 12px; }
+.sd-app #ai-room-settings .sd-dialogue-observation__entry {
+  display: grid; gap: 8px; min-width: 0; padding: 12px;
+  background: var(--sd-surface-2); border-radius: var(--sd-radius-control);
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-label] {
+  font-size: 14px; overflow-wrap: anywhere;
+}
+/* DIA6-UI-03: fact choices are a compact single-row rail, not the
+   full-width writing-profile tiles. Keep the existing action/choice styles
+   and allow local horizontal overflow only when the labels cannot fit. */
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] {
+  min-width: 0;
+  max-width: 100%;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] > .sd-dialogue-owner-editor__actions {
+  width: 100%;
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sd-scroll-thumb) transparent;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] > .sd-dialogue-owner-editor__actions > .sd-ai-experience-profiles__choice {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 44px;
+  max-width: none;
+  min-height: 44px;
+  box-sizing: border-box;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sd-space-1);
+  padding: var(--sd-space-1) var(--sd-space-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button .sd-icon {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button > span {
+  font-size: 12px;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation button[aria-pressed="true"] {
+  background: var(--sd-surface-3); color: var(--sd-accent);
+  outline: 2px solid var(--sd-accent); outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation [data-fact-id] button:focus-visible {
+  outline: 2px solid var(--sd-focus);
+  outline-offset: -2px;
+}
+.sd-app #ai-room-settings .sd-dialogue-observation dd { white-space: pre-wrap; }
+
+/* DIA5d.2: reuse the owner action rail and fact rows. */
+.sd-app #ai-room-settings .sd-dialogue-control > summary { min-height: 44px; }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__danger { color: var(--sd-danger); }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__run {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  min-width: 0; text-align: start; overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-control__run[aria-pressed="true"] {
+  outline: 2px solid var(--sd-accent); outline-offset: -2px; color: var(--sd-accent);
+}
+.sd-app #ai-room-settings .sd-dialogue-control dd { white-space: pre-wrap; }
+.sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-dependency-choice { padding: 8px; }
+
+/* Product review uses the existing owner field/peer rail primitives. */
+.sd-app #ai-room-settings .sd-dialogue-product-editor__goal {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-editor dd { white-space: pre-line; overflow-wrap: anywhere; }

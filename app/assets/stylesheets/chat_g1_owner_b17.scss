@@ -54,9 +54,20 @@
   padding:17px 0 0!important;
   display:flex;
   flex-direction:column;
-  overflow:hidden;
+  /* Only the body may scroll; overflow:hidden would still allow a
+     descendant focus/scrollIntoView to scroll the entire task sheet. */
+  overflow:clip;
 }
-.sd-app #sd-ai-context-studio .sd-ai-context-studio__body {min-height:0;overflow-y:auto;}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__shell {
+  flex:1 1 0;min-height:0;min-width:0;height:auto;max-height:100%;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__body {
+  flex:1 1 0;min-height:0;min-width:0;overflow-y:auto;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__header,
+.sd-app #sd-ai-context-studio .sd-workspace-tabs,
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__footer {flex-shrink:0;}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__close {flex:0 0 44px;}
 .sd-app dialog#sd-mobile-workspace[data-mode="status"][open] {
   top:auto!important;
   bottom:var(--sd-g1-sheet-bottom)!important;
@@ -157,11 +168,10 @@
     var(--sd-surface) 46%,
     color-mix(in srgb,var(--sd-surface) 97%,#579ca8) 100%)!important;
 }
+/* The scroll viewport owns the entire conversation gradient. A second
+   gradient on this content-sized child creates a rectangular seam. */
 .sd-app #messages-container {
-  background:linear-gradient(165deg,
-    color-mix(in srgb,var(--sd-surface) 97%,var(--sd-accent)),
-    transparent 52%,
-    color-mix(in srgb,var(--sd-surface) 96%,#579ca8));
+  background: transparent;
 }
 .sd-app #messages-container .sd-message-bubble:not(.sd-message--own) {
   background:linear-gradient(325deg,

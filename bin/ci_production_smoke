@@ -56,7 +56,11 @@ runtime_env=(
   -e SECRET_KEY_BASE -e TURBO_CHAT_STORAGE_ROOT=/data/turbo-chat-private
   -e RAILWAY_VOLUME_MOUNT_PATH=/data/turbo-chat-private
   -e RAILWAY_VOLUME_NAME=ci-only-private-volume
-  -e XAI_CONTEXT_REPLIES_ENABLED=0
+  # Explicit dark-release settings: never pass any real provider credential.
+  -e XAI_PRODUCTION_ENABLED=0 -e XAI_PRODUCTION_USER_IDS= -e XAI_API_KEY=
+  -e XAI_DRAFT_GENERATION_ENABLED=0 -e XAI_CONTEXTUAL_DRAFT_ENABLED=0
+  -e XAI_ANSWER_GENERATION_ENABLED=0 -e TURBO_CHAT_AI_ANSWER_SYNTHETIC=0
+  -e XAI_CONTEXT_REPLIES_ENABLED=0 -e XAI_CONTEXT_TASKS_ENABLED=0
 )
 mount_args=(-v "$private:/data/turbo-chat-private")
 
@@ -244,7 +248,8 @@ PY
     -o "$scratch/$role-login-result.html" -w '%{http_code}' "$url/users/sign_in")"
   [[ "$code" == 302 || "$code" == 303 ]] ||
     { echo "Production sign-in rejected $role: HTTP $code" >&2; exit 1; }
-  code="$(curl --ipv4 -sS --max-time 12 -b "$jar" \
+  # Preserve the session cookie issued when the authenticated page renders its CSRF token.
+  code="$(curl --ipv4 -sS --max-time 12 -b "$jar" -c "$jar" \
     -H 'X-Forwarded-Proto: https' \
     -o "$scratch/$role-home.html" -w '%{http_code}' "$url/")"
   # G1 signed-in home is a real conversation inbox, not a marketing hero.
@@ -269,6 +274,61 @@ request_as() {
 login_as owner
 login_as member
 login_as outsider
+
+# R1 dark-release negative HTTP matrix: real sessions and CSRF, no provider
+# key or enabled spend flags. An invalid request or CSRF rejection is not
+# sufficient evidence: require the exact policy denial status.
+ai_http_counts() {
+  docker run --rm --network "$network" "${runtime_env[@]}" "${mount_args[@]}" \
+    "$image" bin/rails runner '
+      raise "AI unexpectedly enabled" if AiWorkspace::ProductionPilot.enabled? ||
+        AiWorkspace::ManualDraftGeneration.enabled? || AiWorkspace::AnswerGeneration.enabled? ||
+        AiWorkspace::ContextReplyGeneration.enabled? || AiWorkspace::ContextTaskGeneration.enabled?
+      raise "Unexpected existing CI usage reservations" unless AiUsageReservation.count.zero?
+      puts "AI_HTTP_COUNTS=#{[Message.count, AiUsageReservation.count, AiDeliverable.count, AiDeliverableRevision.count].join(",")}"
+    ' | grep '^AI_HTTP_COUNTS='
+}
+
+deny_ai_post() {
+  local role="$1" endpoint="$2" expected="$3" payload="$4" csrf="$5"
+  local code
+  code="$(curl --ipv4 -sS --max-time 15 -b "$scratch/$role.cookies" -c "$scratch/$role.cookies" \
+    -H 'X-Forwarded-Proto: https' -H 'Accept: application/json' \
+    -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" \
+    --data-binary "$payload" -o "$scratch/$role-ai-$endpoint.json" \
+    -w '%{http_code}' "$url/rooms/$room_id/ai/$endpoint")"
+  [[ "$code" == "$expected" ]] ||
+    { echo "FAIL: dark AI $role/$endpoint HTTP $code expected $expected" >&2; exit 1; }
+}
+
+before_ai_http="$(ai_http_counts)"
+for role in owner member outsider; do
+  csrf="$(python3 - "$scratch/$role-home.html" <<'PY'
+from html.parser import HTMLParser
+import sys
+class MetaTokenParser(HTMLParser):
+    token = None
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "meta" and values.get("name") == "csrf-token":
+            self.token = values.get("content")
+parser = MetaTokenParser()
+with open(sys.argv[1], encoding="utf-8") as page:
+    parser.feed(page.read())
+print(parser.token or "")
+PY
+)"
+  [[ -n "$csrf" ]] || { echo "FAIL: no authenticated CSRF token for $role" >&2; exit 1; }
+  deny_ai_post "$role" draft 403 '{"draft":{"text":"Please send sanitized Rails validation logs; no deadline approved.","consent":"1"}}' "$csrf"
+  deny_ai_post "$role" answer 403 '{"answer":{"confirmed":"1","draft_text":"","goal_source":"room_instructions","expected_goal_revision":1}}' "$csrf"
+  deny_ai_post "$role" generation-input-preview 403 '{"preview":{"mode":"answer","draft_text":"","goal_source":"room_instructions","expected_goal_revision":1}}' "$csrf"
+  deny_ai_post "$role" reply 503 '{"reply":{"consent":"1"}}' "$csrf"
+  deny_ai_post "$role" task 503 '{"task":{"consent":"1","kind":"client_brief"}}' "$csrf"
+done
+after_ai_http="$(ai_http_counts)"
+[[ "$before_ai_http" == "$after_ai_http" ]] ||
+  { echo "FAIL: dark AI HTTP denials changed persistent counts" >&2; exit 1; }
+echo "Production dark AI HTTP denials: PASS (15 requests, no new reservations/messages/deliverables)"
 
 h5="/rooms/$room_id/ai_deliverables/$document_id/export.md?version=1"
 media="/chat-attachments/$attachment_id"
@@ -326,6 +386,18 @@ docker run --rm --network "$network" "${runtime_env[@]}" "${mount_args[@]}" \
   )
   raise "private media write failed" unless blob.download == body
   puts "Production private media write: PASS"
+  require "vips"
+  raise "Unexpected variant processor" unless Rails.application.config.active_storage.variant_processor == :vips
+  input = Vips::Image.black(320, 240, bands: 3).write_to_buffer(".png")
+  image = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(input), filename: "release-smoke-variant.png", content_type: "image/png")
+  begin
+    variant = image.variant(resize_to_limit: [150, 150]).processed
+    result = Vips::Image.new_from_buffer(variant.download, "")
+    raise "Unexpected variant dimensions" unless [result.width, result.height] == [150, 113] || [result.width, result.height] == [150, 112]
+    puts "Production Vips Active Storage variant: PASS"
+  ensure
+    image.purge
+  end
 '
 
 # Replace the web container, reusing only disposable CI database and mount.

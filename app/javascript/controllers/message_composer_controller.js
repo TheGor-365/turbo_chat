@@ -1,4 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
+import { activateComposerDraftRoom, saveComposerDraft, inspectComposerDraft } from "../lib/composer_draft_session_cache.mjs"
+import { composerDraftStorage } from "../lib/composer_draft_browser"
 
 // File-picker and OS drop, without any external upload SDK.
 // The Rails endpoint remains authoritative for file type and room access.
@@ -10,13 +12,17 @@ export default class extends Controller {
   static targets = ["files", "body", "previews", "feedback", "submit", "cameraPanel", "cameraVideo",
     "voicePanel", "voiceStatus", "voiceButton", "voiceStop",
     "photoButton", "cameraCancel", "clipRecord", "clipStop", "clipDiscard", "clipStatus",
-    "replyTo", "replyPreview", "replyPreviewText"]
+    "replyTo", "replyPreview", "replyPreviewText", "draftFeedback"]
+  static values = { draftContext: Object, draftFailure: String }
 
   connect() {
     this.selected = []
     this.objectUrls = []
     this.depth = 0
     this.sending = false
+    this.draftRevision = 0
+    this.submittedDraft = null
+    this.draftStorageReady = false
     this.cameraRequested = false
     this.cameraStream = null
     this.voiceSequence = 0
@@ -49,7 +55,67 @@ export default class extends Controller {
     window.addEventListener("dragover", this.boundWindowDragOver, true)
     window.addEventListener("dragleave", this.boundWindowDragLeave, true)
     window.addEventListener("drop", this.boundWindowDrop, true)
+    this.restoreDraft()
     this.resizeBody()
+  }
+
+  draftContext() {
+    return this.hasDraftContextValue ? this.draftContextValue : null
+  }
+
+  prepareDraftStorage() {
+    const context = this.draftContext()
+    if (!context || document.documentElement.hasAttribute("data-turbo-preview")) return false
+    this.draftStorage = composerDraftStorage()
+    this.draftStorageReady = activateComposerDraftRoom(this.draftStorage, context.scope,
+      context.actor_id, context.room_id, context.room_binding)
+    return this.draftStorageReady
+  }
+
+  draftWarning(show) {
+    if (!this.hasDraftFeedbackTarget) return
+    this.draftFeedbackTarget.textContent = show ? this.draftFailureValue : ""
+    this.draftFeedbackTarget.hidden = !show
+  }
+
+  restoreDraft() {
+    if (!this.hasDraftContextValue) return
+    if (!this.prepareDraftStorage()) { this.draftWarning(true); return }
+    const context = this.draftContext()
+    if (!this.bodyTarget.value) {
+      const result = inspectComposerDraft(this.draftStorage, context.scope, context.actor_id,
+        context.room_id, context.room_binding)
+      if (result.status === "unavailable" || result.status === "invalid") {
+        this.draftWarning(true)
+      }
+      if (result.status === "available") {
+        const recovered = result.text
+        this.bodyTarget.value = recovered
+        // Refresh dependent UI only; never emit input/typing or request AI.
+        queueMicrotask(() => {
+          if (this.element.isConnected && this.bodyTarget.value === recovered) this.notifyDraftState()
+        })
+      }
+    } else {
+      // Never overwrite text supplied by the live editor/browser.
+      this.draftChanged()
+    }
+    if (this.element.dataset.composerDraftDiscardFailed === "true") this.draftWarning(true)
+  }
+
+  notifyDraftState() {
+    this.resizeBody()
+    this.bodyTarget.dispatchEvent(new CustomEvent("composer-draft:restored", {bubbles: true}))
+  }
+
+  draftChanged() {
+    this.draftRevision++
+    if (!this.hasDraftContextValue) return
+    if (!this.draftStorageReady && !this.prepareDraftStorage()) { this.draftWarning(true); return }
+    const context = this.draftContext()
+    const saved = saveComposerDraft(this.draftStorage, context.scope, context.actor_id,
+      context.room_id, context.room_binding, this.bodyTarget.value)
+    this.draftWarning(!saved)
   }
 
   disconnect() {
@@ -632,6 +698,7 @@ export default class extends Controller {
   }
 
   submitStart() {
+    this.submittedDraft = {revision: this.draftRevision, text: this.bodyTarget.value}
     this.sending = true
     this.submitTarget.disabled = true
     this.feedback("Sending...", false)
@@ -641,14 +708,18 @@ export default class extends Controller {
     this.sending = false
     this.submitTarget.disabled = false
     if (event.detail.success) {
+      const snapshot = this.submittedDraft
+      const newerText = snapshot && (snapshot.revision !== this.draftRevision ||
+        snapshot.text !== this.bodyTarget.value) ? this.bodyTarget.value : ""
       this.element.reset()
+      this.bodyTarget.value = newerText
       delete this.bodyTarget.dataset.manualHeight
       this.bodyTarget.style.height = ""
       this.resizeBody()
-      // Programmatic form reset doesn't fire an input event. Tell dependent
-      // AI mode/typing/undo controllers that the human editor is now empty.
-      // This never requests AI or sends another message.
-      this.bodyTarget.dispatchEvent(new Event("input", { bubbles: true }))
+      // Persist the remaining editor text, not the already-sent snapshot.
+      // Refresh the mode without falsely notifying the peer of typing.
+      this.draftChanged()
+      this.notifyDraftState()
       this.clearReply()
       this.selected = []
       this.releaseUrls()
@@ -656,7 +727,9 @@ export default class extends Controller {
       this.previewsTarget.hidden = true
       this.feedback("", false)
       this.bodyTarget.focus()
+      this.submittedDraft = null
     } else {
+      this.submittedDraft = null
       const response = event.detail.fetchResponse
       let reason = ""
       // Rails exposes a bounded validation/attachment error as plain text.

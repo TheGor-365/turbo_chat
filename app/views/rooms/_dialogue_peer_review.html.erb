@@ -1,0 +1,27 @@
+<%# No policy content in HTML or Turbo cache; explicit authorized GET only. %>
+<section id="sd-dialogue-peer-review" class="sd-dialogue-peer-review"
+         data-controller="dialogue-peer-review"
+         data-dialogue-peer-review-url-value="<%= room_ai_dialogue_consent_path(room) %>"
+         data-dialogue-peer-review-copy-value="<%= t("ui.dialogue_automation.peer").to_json %>"
+         aria-labelledby="sd-dialogue-peer-review-title">
+  <h4 id="sd-dialogue-peer-review-title"><%= sd_icon("shield-check", size: 20) %><%= t("ui.dialogue_automation.peer.title") %></h4>
+  <p class="sd-room-automation-summary__note" data-dialogue-peer-review-target="status" role="status" aria-live="polite"><%= t("ui.dialogue_automation.peer.initial") %></p>
+  <dl class="sd-room-automation-summary__facts" data-dialogue-peer-review-target="facts" hidden></dl>
+  <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions">
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-peer-review-target="reload" data-action="click->dialogue-peer-review#reload"
+            aria-label="<%= t("ui.dialogue_automation.peer.reload") %>" disabled>
+      <%= sd_icon("refresh-cw", size: 22) %><span><%= t("ui.dialogue_automation.peer.reload_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__save"
+            data-dialogue-peer-review-target="grant" data-action="click->dialogue-peer-review#grant"
+            aria-label="<%= t("ui.dialogue_automation.peer.grant") %>" hidden disabled>
+      <%= sd_icon("check", size: 22) %><span><%= t("ui.dialogue_automation.peer.grant_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-peer-review__revoke"
+            data-dialogue-peer-review-target="revoke" data-action="click->dialogue-peer-review#revoke"
+            aria-label="<%= t("ui.dialogue_automation.peer.revoke") %>" hidden disabled>
+      <%= sd_icon("slash", size: 22) %><span><%= t("ui.dialogue_automation.peer.revoke_short") %></span>
+    </button>
+  </div>
+</section>

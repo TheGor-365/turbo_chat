@@ -1,0 +1,59 @@
+<section class="sd-ai-context-studio__section sd-ai-context-studio__card sd-ai-context-studio__saved sd-ai-knowledge"
+         data-controller="ai-knowledge-manager"
+         data-ai-knowledge-manager-url-value="<%= room_ai_knowledge_assets_path(room) %>"
+         data-ai-knowledge-manager-copy-value="<%= t('ui.ai_knowledge').merge(short: t('ui.mobile_actions')).to_json %>"
+         data-open="false">
+  <button type="button" class="sd-ai-context-studio__accordion-toggle"
+          aria-expanded="false" aria-controls="sd-ai-knowledge-panel"
+          aria-describedby="sd-ai-knowledge-policy" title="<%= t("ui.ai_knowledge.description") %>"
+          data-ai-knowledge-manager-target="toggle"
+          data-action="click->ai-knowledge-manager#toggle">
+    <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_knowledge.title") %></span>
+    <%= sd_icon("chevron-down", size: 16) %>
+  </button>
+  <%# Directly referenced description remains accessible while hidden and
+      outside the inert disclosure. It must not enter the visible content. %>
+  <span id="sd-ai-knowledge-policy" hidden><%= t("ui.ai_knowledge.description") %></span>
+  <div id="sd-ai-knowledge-panel" class="sd-ai-context-studio__reveal"
+       data-ai-knowledge-manager-target="panel" inert>
+    <div class="sd-ai-context-studio__reveal-inner">
+      <% { "select" => "check", "edit" => "pencil", "share" => "lock-open", "revoke" => "lock", "delete" => "trash", "disclose" => "chevron-down" }.each do |action, icon| %>
+        <template data-knowledge-icon="<%= action %>"><%= sd_icon(icon, size: 16) %></template>
+      <% end %>
+      <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="status" role="status" aria-live="polite"></p>
+      <div class="sd-ai-context-saved__actions sd-ai-knowledge__toolbar">
+        <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="add"
+                aria-label="<%= t("ui.ai_knowledge.add") %>" data-action="click->ai-knowledge-manager#newAsset"><%= sd_icon("plus", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.add") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.add") %></span></button>
+        <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="refresh"
+                aria-label="<%= t("ui.ai_knowledge.refresh") %>" data-action="click->ai-knowledge-manager#refresh"><%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.refresh") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.refresh") %></span></button>
+      </div>
+      <div class="sd-ai-knowledge__selection">
+        <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="selectionStatus"
+           role="status" aria-live="polite"></p>
+        <div class="sd-ai-context-saved__actions">
+          <button type="button" class="sd-ai-knowledge__apply" data-ai-knowledge-manager-target="apply"
+                  aria-label="<%= t("ui.ai_knowledge.applySelection") %>" data-action="click->ai-knowledge-manager#applySelection" disabled><%= sd_icon("check-check", size: 16) %><span data-knowledge-label class="sd-mobile-action-full"><%= t("ui.ai_knowledge.applySelection") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.apply") %></span></button>
+          <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="clear"
+                  aria-label="<%= t("ui.ai_knowledge.clearSelection") %>" data-action="click->ai-knowledge-manager#clearSelection" disabled><%= sd_icon("x", size: 16) %><span data-knowledge-label class="sd-mobile-action-full"><%= t("ui.ai_knowledge.clearSelection") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.clear") %></span></button>
+        </div>
+      </div>
+      <div class="sd-ai-knowledge__editor" data-ai-knowledge-manager-target="editor" hidden>
+        <label for="sd-ai-knowledge-text" data-ai-knowledge-manager-target="editorLabel"><%= t("ui.ai_knowledge.text") %></label>
+        <textarea id="sd-ai-knowledge-text" class="sd-textarea" rows="1" maxlength="2400" aria-describedby="sd-ai-knowledge-editor-hint"
+                  data-ai-knowledge-manager-target="text"
+                  data-action="input->ai-knowledge-manager#remember input->ai-knowledge-manager#resizeEditor"></textarea>
+        <p id="sd-ai-knowledge-editor-hint" class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
+        <div class="sd-ai-context-saved__actions">
+          <button type="button" class="sd-ai-knowledge__save" data-ai-knowledge-manager-target="save"
+                  aria-label="<%= t("ui.ai_knowledge.save") %>" data-action="click->ai-knowledge-manager#save"><%= sd_icon("check", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.save") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.save") %></span></button>
+          <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="cancel"
+                  aria-label="<%= t("ui.ai_knowledge.cancel") %>" data-action="click->ai-knowledge-manager#cancel"><%= sd_icon("x", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.cancel") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.cancel") %></span></button>
+        </div>
+      </div>
+      <div class="sd-ai-context-saved__items sd-ai-knowledge__items" data-ai-knowledge-manager-target="list"></div>
+      <button type="button" class="sd-ai-context-studio__more" hidden
+              data-ai-knowledge-manager-target="more"
+              data-action="click->ai-knowledge-manager#more"><%= sd_icon("chevron-down", size: 16) %> <%= t("ui.ai_knowledge.more") %></button>
+    </div>
+  </div>
+</section>

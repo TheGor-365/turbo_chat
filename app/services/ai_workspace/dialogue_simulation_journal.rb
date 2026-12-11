@@ -1,0 +1,394 @@
+# frozen_string_literal: true
+
+module AiWorkspace
+  # DIA2c: persisted OFFLINE journal. Serialize through the same room lock
+  # as policy publication and peer consent. Never enqueue, reserve or send.
+  # The current dependency checks are observational; later dispatch needs
+  # its own atomic authorization and synchronization against all writers.
+  class DialogueSimulationJournal
+    class Conflict < StandardError; end
+    Snapshot = Struct.new(:id, :state, :sequence, :policy_revision,
+      :script_sha256, :stop_reason, keyword_init: true)
+    STOP_EVENTS = DialogueStateMachine::STOP_EVENTS.keys.freeze
+    # Checked-head maintenance may terminate only a known invalidation
+    # of the immutable source/authority. Temporary limits, unavailable
+    # observations and unknown reasons must leave the work pending.
+    PRODUCT_CHECKED_PERMISSION_STOPS = %i[permission_changed permission_required membership_required
+      scope_mismatch stale_policy stale_activation activation_consent_changed owner_paused
+      owner_activation_required product_setup_required product_preset_required policy_off
+      policy_dependencies_changed configuration_dependencies_changed configuration_required
+      script_required automation_consent_required invalid_event not_human_inbound
+      peer_not_allowed unsupported_room event_outside_policy event_before_consent
+      event_before_activation goal_changed].freeze
+
+    def start!(actor:, room:, source_message_id:, expected_revision:, expected_script_sha256:,
+        expected_source_version: nil)
+      with_room(actor, room) do |current|
+        require_candidate!(actor, current, source_message_id, expected_revision)
+        policy_row = AiDialoguePolicyRevision.find_by!(room: current, user: actor, revision: expected_revision)
+        policy = policy_row.snapshot
+        script = policy.configuration&.script
+        invalid! unless script && script.sha256 == expected_script_sha256
+        consent = latest_consent(policy_row)
+        source = current.messages.select(:id, :created_at, :updated_at).find_by(id: source_message_id)
+        invalid! unless consent&.granted? && source && source.created_at >= consent.created_at
+        source_version = source.updated_at.utc.iso8601(6)
+        invalid! unless expected_source_version.nil? || expected_source_version == source_version
+        if AiDialogueSimulation.exists?(ai_dialogue_policy_revision: policy_row, source_message_id: source_message_id)
+          raise Conflict, "Simulation already recorded."
+        end
+        run = AiDialogueSimulation.create!(ai_dialogue_policy_revision: policy_row,
+          source_message_id: source_message_id, consent_event_id: consent.id,
+          machine_version: DialogueStateMachine::VERSION, script_sha256: script.sha256,
+          source_version: source_version)
+        machine = DialogueStateMachine.start(policy: policy, source_message_id: source_message_id)
+        snapshot(run, append!(run, machine, :eligibility_passed))
+      end
+    rescue ActiveRecord::RecordNotUnique
+      raise Conflict, "Simulation already recorded."
+    end
+
+    # Product intake uses the SAME immutable journal and transition machine.
+    # Only the initial eligible/queue_planned entries are permitted here.
+    # The preview source producer may invoke it; no browser route,
+    # provider or transport call site. Product planning is a separate
+    # bounded entry point below, never the offline read/advance API.
+    # Caller IDs are optimistic identity checks, never authorization.
+    ProductIntakeResult = Struct.new(:status, :simulation, :activation_event_id, keyword_init: true) do
+      def runtime_status = :unavailable
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def accept_product_inbound!(actor:, room:, source_message_id:, expected_revision:,
+        expected_activation_event_id:, expected_consent_event_id:, expected_source_version:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      invalid! unless [source_message_id, expected_revision, expected_activation_event_id,
+        expected_consent_event_id].all? { |id| id.instance_of?(Integer) && id.positive? } &&
+        expected_source_version.instance_of?(String) && expected_source_version.bytesize == 27
+
+      # An explicit savepoint guarantees no partially appended queue even
+      # if a caller rescues a failure inside its surrounding transaction.
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          row = AiDialoguePolicyRevision.where(room: current, user: actor).order(revision: :desc).first
+          invalid! unless row&.product_setup? && row.revision == expected_revision && row.mode == "suggest"
+          config = row.snapshot.configuration
+          invalid! unless config&.script
+          lock_product_intake_dependencies!(actor, current, config, source_message_id)
+          store = DialoguePolicyStore.new
+          revalidate = lambda do
+            result = store.observe_armed_product_inbound(actor: actor, room: current,
+              source_message_id: source_message_id, expected_revision: expected_revision,
+              expected_activation_event_id: expected_activation_event_id)
+            invalid! unless result.status == :event_observed &&
+              result.revision == expected_revision && result.source_message_id == source_message_id &&
+              result.activation_event_id == expected_activation_event_id &&
+              result.consent_event_id == expected_consent_event_id &&
+              result.source_version == expected_source_version
+          end
+          revalidate.call
+
+          existing = AiDialogueSimulation.find_by(ai_dialogue_policy_revision: row, source_message_id: source_message_id)
+          if existing
+            invalid! unless existing.activation_event_id == expected_activation_event_id &&
+              existing.consent_event_id == expected_consent_event_id &&
+              existing.source_version == expected_source_version && existing.script_sha256 == config.script.sha256
+            next ProductIntakeResult.new(status: :duplicate, simulation: snapshot(existing, replay!(existing)),
+              activation_event_id: existing.activation_event_id).freeze
+          end
+
+          run = AiDialogueSimulation.create!(ai_dialogue_policy_revision: row,
+            source_message_id: source_message_id, consent_event_id: expected_consent_event_id,
+            activation_event_id: expected_activation_event_id, machine_version: DialogueStateMachine::VERSION,
+            script_sha256: config.script.sha256, source_version: expected_source_version)
+          machine = DialogueStateMachine.start(policy: row.snapshot, source_message_id: source_message_id)
+          machine = append!(run, machine, :eligibility_passed)
+          machine = append!(run, machine, :plan_queue)
+          # The room lock serializes policy/activation/consent publication.
+          # Recheck dependencies before commit; the later claim/dispatch
+          # still requires independent transactional authority.
+          revalidate.call
+          ProductIntakeResult.new(status: :accepted, simulation: snapshot(run, machine),
+            activation_event_id: run.activation_event_id).freeze
+        end
+      end
+    rescue ActiveRecord::RecordNotUnique
+      raise Conflict, "Dialogue intake already recorded."
+    end
+
+    # C2-READY-04b.4a: one committed, DB-only product planning step.
+    # Keep the same journal/state machine and room lock. A caller cannot
+    # choose an event, source ID, policy revision or activation identity.
+    # No context compilation, claim/hold, provider, result or Send.
+    def tick_product_planning!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+            .where(state: DialogueOfflinePoller::NEXT_EVENTS.keys)
+            .where(DialogueOfflinePoller::LATEST_ONLY)
+          # Same bounded trailing debounce as offline planning. Select
+          # committed runs, not client input or a process-local cursor.
+          newest = pending.maximum("ai_dialogue_simulations.created_at")
+          next nil if newest.nil? || Time.current - newest < 2.seconds
+          last = pending.order(:ai_dialogue_simulation_id).first
+          next nil unless last
+
+          run = last.ai_dialogue_simulation
+          machine = replay!(run)
+          invalid! unless machine.sequence == last.sequence && machine.state.to_s == last.state
+          row = run.ai_dialogue_policy_revision
+          config = row.snapshot.configuration
+          invalid! unless row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+          # Missing/deleted dependencies may terminate this historical
+          # run, but a database error is not permission to advance it.
+          reason = product_planning_block(run, row, config, actor, current)
+          if reason
+            # Transient accounting/database availability does not authorize
+            # a transition or permanently consume a valid queued source.
+            next nil if reason == :usage_unavailable || reason == :configuration_unavailable
+            stop = %i[event_expired spend_limit_reached turn_limit_reached cooldown_active outstanding_usage shared_budget_unavailable outside_working_hours].include?(reason) ?
+              "limit_exhausted" : "permission_changed"
+            next snapshot(run, append!(run, machine, :fail, reason: stop))
+          end
+
+          advanced = append!(run, machine, DialogueOfflinePoller::NEXT_EVENTS.fetch(last.state))
+          # Keep writer locks through commit; if a second check fails,
+          # roll back this transition instead of publishing stale progress.
+          invalid! if product_planning_block(run, row, config, actor, current)
+          snapshot(run, advanced)
+        end
+      end
+    end
+
+    # Product suggest is not an automatic accounting attempt. Select
+    # the oldest checked product run on the server, rederive its authority
+    # under the same locks, and return metadata only. A stale head is
+    # deliberately not skipped or mutated by this read-only observer.
+    def observe_next_product_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          candidate = checked_product_head(actor, current)
+          next nil unless candidate
+
+          run, machine, row, config = candidate
+          invalid! if product_planning_block(run, row, config, actor, current)
+          snapshot(run, machine)
+        end
+      end
+    end
+
+    # Explicit bounded maintenance, separate from evidence observation.
+    # Only the oldest checked product run can be retired. A healthy or
+    # temporarily blocked head stays in place; no skip, resume or result.
+    # Caller supplies neither reason nor journal identity.
+    def retire_next_stale_product_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          candidate = checked_product_head(actor, current)
+          next nil unless candidate
+
+          run, machine, row, config = candidate
+          reason = product_planning_block(run, row, config, actor, current)
+          stop = if reason == :event_expired
+            "limit_exhausted"
+          elsif PRODUCT_CHECKED_PERMISSION_STOPS.include?(reason)
+            "permission_changed"
+          end
+          next nil unless stop
+
+          # Reuse the immutable journal and terminal state. No charge,
+          # receipt, provider call or Send is authorized by a stop.
+          snapshot(run, append!(run, machine, :fail, reason: stop))
+        end
+      end
+    end
+
+    def read(actor:, room:, id:)
+      with_room(actor, room) do |current|
+        run = owned!(actor, current, id)
+        snapshot(run, replay!(run))
+      end
+    end
+
+    def advance!(actor:, room:, id:, expected_revision:, expected_sequence:,
+        event:, reason: nil, facts: nil)
+      with_room(actor, room) do |current|
+        run = owned!(actor, current, id)
+        machine = replay!(run)
+        unless expected_revision.eql?(machine.policy_revision) && expected_sequence.eql?(machine.sequence)
+          raise Conflict, "Stale dialogue simulation."
+        end
+        invalid! if machine.terminal?
+        if STOP_EVENTS.include?(event)
+          invalid! unless facts.nil?
+          next snapshot(run, append!(run, machine, event, reason: reason))
+        end
+        invalid! unless reason.nil? && event != :eligibility_passed
+        # A revoke/regrant changes consent identity even if the policy did
+        # not change. Never revive the already recorded simulation.
+        decision = DialoguePolicyStore.new.check_current(actor: actor, room: current,
+          source_message_id: run.source_message_id, expected_revision: expected_revision)
+        consent = latest_consent(run.ai_dialogue_policy_revision)
+        source = current.messages.where(id: run.source_message_id).pick(:updated_at)
+        source_current = run.source_version.present? && source &&
+          source.utc.iso8601(6) == run.source_version
+        unless decision.status == :dry_run_candidate && consent&.granted? &&
+            consent.id == run.consent_event_id && source_current
+          stop = %i[event_expired spend_limit_reached turn_limit_reached cooldown_active outstanding_usage].include?(decision.reason) ?
+            "limit_exhausted" : "permission_changed"
+          next snapshot(run, append!(run, machine, :fail, reason: stop))
+        end
+        if event == :simulate_validation
+          invalid! unless machine.state == :validation_pending
+          outcome = run.ai_dialogue_policy_revision.snapshot.configuration.script.evaluate(facts: facts)
+          unless outcome.status == :goal_met
+            # Unknown facts cannot become proof. A new reviewed simulation
+            # is needed; the journal intentionally stores no fact values.
+            escalation = outcome.reason.to_s
+            escalation = "missing_required_fact" unless DialogueConfiguration::REQUIRED_ESCALATIONS.include?(escalation)
+            next snapshot(run, append!(run, machine, :escalate, reason: escalation))
+          end
+        else
+          invalid! unless facts.nil?
+        end
+        snapshot(run, append!(run, machine, event))
+      end
+    end
+
+    private
+
+    def with_room(actor, room)
+      unless actor.is_a?(User) && actor.persisted? && User.exists?(actor.id) &&
+          room.is_a?(Room) && room.persisted?
+        raise Errors::Unauthorized
+      end
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+        current.with_lock do
+          raise Errors::Unauthorized unless current.direct_message? && current.accessible_to?(actor)
+          yield current
+        end
+      end
+    end
+
+    def require_candidate!(actor, room, source, revision)
+      decision = DialoguePolicyStore.new.check_current(actor: actor, room: room,
+        source_message_id: source, expected_revision: revision)
+      invalid! unless decision.status == :dry_run_candidate
+    end
+
+    def owned!(actor, room, id)
+      invalid! unless id.instance_of?(Integer) && id.positive?
+      # All existing read/advance entry points are offline only, including
+      # STOP events. Product records cannot enter synthetic execution.
+      AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id})
+        .where.not(ai_dialogue_policy_revisions: {publication_origin: "product_setup"})
+        .where(activation_event_id: nil)
+        .find_by(id: id) || raise(Errors::Unauthorized)
+    end
+
+    def lock_product_intake_dependencies!(actor, room, configuration, source_id)
+      # Reuse the lock order of canonical room-bound policy writers and
+      # the ledger's dependency locks. PersonalEnablement serializes on
+      # User, so acquire that row even when no setting row exists.
+      invalid! unless User.where(id: actor.id).select(:id).lock("FOR SHARE").first
+      Participant.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiRoomContextConsent.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      invalid! unless Message.where(room_id: room.id, id: source_id).select(:id).lock("FOR SHARE").first
+      invalid! unless RoomAiInstructionRevision.where(room_id: room.id)
+        .order(revision_number: :desc).select(:id).lock("FOR SHARE").first
+      if configuration.knowledge_receipt
+        ids = configuration.knowledge_receipt.fetch("ids")
+        rows = AiKnowledgeAsset.where(room_id: room.id, id: ids).order(:id)
+          .select(:id).lock("FOR SHARE").load
+        invalid! unless rows.size == ids.size
+      end
+    end
+
+    def checked_product_head(actor, room)
+      last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup"})
+        .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+        .where(state: "policy_checked").where(DialogueOfflinePoller::LATEST_ONLY)
+        .order(:ai_dialogue_simulation_id).first
+      return nil unless last
+
+      run = last.ai_dialogue_simulation
+      machine = replay!(run)
+      row = run.ai_dialogue_policy_revision
+      config = row.snapshot.configuration
+      invalid! unless machine.state == :policy_checked && machine.sequence == last.sequence &&
+        row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+      [run, machine, row, config]
+    end
+
+    def product_planning_block(run, row, config, actor, room)
+      lock_product_intake_dependencies!(actor, room, config, run.source_message_id)
+      result = DialoguePolicyStore.new.observe_armed_product_inbound(actor: actor, room: room,
+        source_message_id: run.source_message_id, expected_revision: row.revision,
+        expected_activation_event_id: run.activation_event_id)
+      return result.reason || :permission_changed unless result.status == :event_observed
+      return :permission_changed unless result.revision == row.revision &&
+        result.source_message_id == run.source_message_id &&
+        result.activation_event_id == run.activation_event_id &&
+        result.consent_event_id == run.consent_event_id &&
+        result.source_version == run.source_version
+
+      nil
+    rescue Errors::InvalidSelection, Errors::Unauthorized, Errors::ConsentRequired
+      :permission_changed
+    end
+
+    def latest_consent(policy_row)
+      policy_row.ai_dialogue_consent_events.order(id: :desc).first
+    end
+
+    def replay!(run)
+      policy = run.ai_dialogue_policy_revision.snapshot
+      invalid! unless run.machine_version == DialogueStateMachine::VERSION &&
+        policy.configuration&.script&.sha256 == run.script_sha256
+      machine = DialogueStateMachine.start(policy: policy, source_message_id: run.source_message_id)
+      events = run.ai_dialogue_simulation_events.order(:sequence).limit(9).to_a
+      invalid! if events.empty? || events.size > 8
+      events.each do |row|
+        # Use only existing allowlisted symbols, not arbitrary interned input.
+        allowed = DialogueStateMachine::TRANSITIONS.values.flat_map(&:keys) + STOP_EVENTS
+        event = allowed.find { |value| value.to_s == row.event }
+        invalid! unless event && row.sequence == machine.sequence + 1
+        machine = machine.transition(event: event, expected_sequence: machine.sequence,
+          expected_policy_revision: machine.policy_revision, reason: row.reason)
+        invalid! unless machine.state.to_s == row.state
+      end
+      machine
+    end
+
+    def append!(run, machine, event, reason: nil)
+      next_machine = machine.transition(event: event, expected_sequence: machine.sequence,
+        expected_policy_revision: machine.policy_revision, reason: reason)
+      AiDialogueSimulationEvent.create!(ai_dialogue_simulation: run, sequence: next_machine.sequence,
+        event: event.to_s, state: next_machine.state.to_s, reason: next_machine.stop_reason)
+      next_machine
+    end
+
+    def snapshot(run, machine)
+      Snapshot.new(id: run.id, state: machine.state, sequence: machine.sequence,
+        policy_revision: machine.policy_revision, script_sha256: run.script_sha256.dup.freeze,
+        stop_reason: machine.stop_reason).freeze
+    end
+
+    def invalid!
+      raise Errors::InvalidSelection, "Invalid dialogue simulation."
+    end
+  end
+end

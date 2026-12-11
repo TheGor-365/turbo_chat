@@ -91,12 +91,16 @@ jobs:
           SYSTEM_TEST_REALTIME: '1'
           REDIS_CABLE_INTEGRATION: '1'
           REDIS_URL: redis://localhost:6379/4
+          PARALLEL_WORKERS: '4'
+          CI_REDIS_WORKER_ISOLATION: '1'
         run: |
           google-chrome --version
           timeout 250s bin/rails test \
             test/system/ai_answer_entry_quiet_depth_system_test.rb \
             test/system/room_latest_scroll_system_test.rb \
             test/system/ai_quick_beautify_system_test.rb \
+            test/system/ai_composer_draft_system_test.rb \
+            test/system/personal_ai_blocked_actions_system_test.rb \
             test/system/ai_compact_responsive_system_test.rb \
             test/system/g1_b17_unified_task_sheets_system_test.rb \
             test/system/g1_b18_composer_room_hierarchy_system_test.rb \

@@ -355,6 +355,7 @@
 }
 .sd-app .sd-workspace-tabs > :is(a,button) .sd-icon {color:var(--sd-accent);flex:none;}
 .sd-app .sd-workspace-tabs > :is(a,button) span {text-align:center;overflow-wrap:anywhere;}
+.sd-app .sd-mobile-action-caption {display:none;}
 .sd-app .sd-workspace-tabs > :is(a,button)[aria-current="page"] {
   color:var(--sd-text);border-color:var(--sd-accent);
   background:color-mix(in srgb,var(--sd-accent) 12%,var(--sd-surface-3));
@@ -451,14 +452,23 @@
     width:100%;max-width:100%;min-width:0;
   }
   .sd-app .sd-mobile-workspace .sd-composer-status-strip {
-    flex-wrap:wrap!important;overflow:visible!important;
+    flex-wrap:nowrap!important;overflow-x:auto!important;overflow-y:hidden!important;
   }
   .sd-app .sd-workspace-tabs {
-    grid-template-columns:repeat(3,minmax(0,1fr));
-    gap:5px;padding:6px 0 9px;
+    display:flex;flex-wrap:nowrap;align-items:stretch;min-width:0;max-width:100%;
+    overflow-x:auto;overflow-y:hidden;gap:var(--sd-space-1);
+    padding:var(--sd-space-1) 0 var(--sd-space-2);
+    scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
   }
   .sd-app .sd-workspace-tabs > :is(a,button) {
-    min-height:55px;font-size:10px;gap:4px;padding:6px 2px;
+    flex:1 0 auto;min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+    width:auto;gap:var(--sd-space-1);padding:var(--sd-space-1) var(--sd-space-2);
+    outline-offset:-2px;
+  }
+  .sd-app .sd-workspace-tabs > :is(a,button) .sd-icon {width:22px;height:22px;}
+  .sd-app .sd-workspace-tabs > :is(a,button) .sd-mobile-action-full {display:none;}
+  .sd-app .sd-workspace-tabs > :is(a,button) .sd-mobile-action-caption {
+    display:block;font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
   }
   .sd-app .sd-mobile-attachment-grid {
     display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
@@ -571,14 +581,6 @@
 .sd-app .sd-quick-beautify-settings details.sd-generation-fact {margin-top:10px;}
 .sd-app .sd-generation-fact summary {cursor:pointer;color:var(--sd-text);font-weight:600;}
 .sd-app .sd-generation-fact p {margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;}
-
-/* One compact shortcut to the canonical room settings; never a second editor. */
-.sd-app .sd-next-generation-options {display:flex;align-items:center;gap:7px;flex-wrap:wrap;max-width:100%;margin:4px 0;padding:6px 9px;border:1px solid var(--sd-border);border-radius:9px;background:var(--sd-surface-2);color:var(--sd-text);text-align:left;font-size:12px;}
-.sd-app .sd-next-generation-options[hidden] {display:none!important;}
-.sd-app .sd-next-generation-options svg {flex-shrink:0;color:var(--sd-accent);}
-.sd-app .sd-next-generation-label {color:var(--sd-muted);}
-.sd-app .sd-next-generation-options strong {min-width:0;overflow-wrap:anywhere;font-weight:600;}
-.sd-app .sd-next-generation-options:focus-visible {outline:2px solid var(--sd-accent);outline-offset:2px;}
 
 /* Shared completed-result disclosures: one horizontal heading, native keyboard
    semantics, right-aligned chevron, graceful instant fallback on older engines. */

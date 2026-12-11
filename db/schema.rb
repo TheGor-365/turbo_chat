@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_11_210000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -93,6 +93,107 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.index ["room_id"], name: "index_ai_deliverables_on_room_id"
   end
 
+  create_table "ai_dialogue_consent_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "membership_id", null: false
+    t.boolean "granted", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_consent_history"
+    t.index ["user_id"], name: "index_ai_dialogue_consent_events_on_user_id"
+  end
+
+  create_table "ai_dialogue_intake_activation_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "consent_event_id", null: false
+    t.boolean "enabled", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_intake_activation_history"
+    t.check_constraint "consent_event_id > 0", name: "dialogue_intake_activation_consent"
+  end
+
+  create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id"
+    t.bigint "ai_dialogue_simulation_event_id"
+    t.datetime "acknowledged_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id"], name: "idx_dialogue_receipt_policy", unique: true
+    t.index ["ai_dialogue_simulation_event_id"], name: "idx_dialogue_receipt_event", unique: true
+    t.check_constraint "(ai_dialogue_policy_revision_id IS NULL) <> (ai_dialogue_simulation_event_id IS NULL)", name: "dialogue_receipt_exact_source"
+  end
+
+  create_table "ai_dialogue_owner_transport_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_owner_receipt_id", null: false
+    t.integer "sequence", null: false
+    t.string "event", limit: 40, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_owner_receipt_id", "sequence"], name: "idx_owner_transport_sequence", unique: true
+    t.check_constraint "event::text = ANY (ARRAY['simulate_dispatch'::character varying::text, 'simulate_pre_dispatch_failure'::character varying::text, 'explicit_retry'::character varying::text, 'simulate_transport_acceptance'::character varying::text, 'simulate_definitive_rejection'::character varying::text, 'simulate_timeout'::character varying::text, 'simulate_disconnect'::character varying::text])", name: "owner_transport_event_allowed"
+    t.check_constraint "sequence >= 1 AND sequence <= 5", name: "owner_transport_sequence_bound"
+  end
+
+  create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "user_id", null: false
+    t.integer "revision", null: false
+    t.string "mode", limit: 16, null: false
+    t.bigint "actor_membership_id"
+    t.bigint "peer_membership_id"
+    t.bigint "peer_id"
+    t.datetime "enabled_at"
+    t.bigint "max_spend_ticks"
+    t.integer "max_turns"
+    t.integer "max_duration_seconds"
+    t.integer "goal_revision"
+    t.integer "personal_revision"
+    t.string "context_fingerprint", limit: 64
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.jsonb "configuration"
+    t.string "publication_origin", limit: 16, default: "unclassified", null: false
+    t.index ["room_id", "user_id", "revision"], name: "idx_dialogue_policy_revision", unique: true
+    t.index ["room_id"], name: "index_ai_dialogue_policy_revisions_on_room_id"
+    t.index ["user_id"], name: "index_ai_dialogue_policy_revisions_on_user_id"
+    t.check_constraint "configuration IS NULL OR mode::text <> 'off'::text AND jsonb_typeof(configuration) = 'object'::text", name: "dialogue_policy_configuration_shape"
+    t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
+    t.check_constraint "publication_origin::text = ANY (ARRAY['unclassified'::character varying::text, 'offline'::character varying::text, 'product_setup'::character varying::text])", name: "dialogue_policy_publication_origin"
+    t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying::text, 'suggest'::character varying::text, 'auto_limited'::character varying::text, 'autonomous'::character varying::text]))", name: "dialogue_policy_mode_revision"
+  end
+
+  create_table "ai_dialogue_simulation_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_simulation_id", null: false
+    t.integer "sequence", null: false
+    t.string "event", limit: 32, null: false
+    t.string "state", limit: 32, null: false
+    t.string "reason", limit: 32
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_simulation_id", "sequence"], name: "idx_dialogue_simulation_sequence", unique: true
+    t.check_constraint "(state::text = ANY (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NOT NULL OR (state::text <> ALL (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NULL", name: "dialogue_simulation_stop_reason"
+    t.check_constraint "sequence >= 1 AND sequence <= 8", name: "dialogue_simulation_sequence"
+    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying::text, 'queue_planned'::character varying::text, 'context_planned'::character varying::text, 'policy_checked'::character varying::text, 'awaiting_approval'::character varying::text, 'generation_planned'::character varying::text, 'validation_pending'::character varying::text, 'validated'::character varying::text, 'simulation_completed'::character varying::text, 'paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])", name: "dialogue_simulation_state"
+  end
+
+  create_table "ai_dialogue_simulations", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "source_message_id", null: false
+    t.bigint "consent_event_id", null: false
+    t.integer "machine_version", null: false
+    t.string "script_sha256", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "source_version", limit: 27
+    t.bigint "activation_event_id"
+    t.index ["ai_dialogue_policy_revision_id", "source_message_id"], name: "idx_dialogue_simulation_source", unique: true
+    t.check_constraint "activation_event_id IS NULL OR activation_event_id > 0 AND source_version IS NOT NULL", name: "dialogue_simulation_activation_identity"
+    t.check_constraint "source_message_id > 0 AND consent_event_id > 0 AND machine_version > 0 AND script_sha256::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_simulation_identity"
+    t.check_constraint "source_version IS NULL OR char_length(source_version::text) = 27", name: "dialogue_simulation_source_version"
+  end
+
   create_table "ai_evidence_review_events", force: :cascade do |t|
     t.bigint "room_id", null: false
     t.bigint "message_id", null: false
@@ -108,6 +209,22 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.index ["room_id"], name: "index_ai_evidence_review_events_on_room_id"
     t.check_constraint "length(source_version_sha256::text) = 64", name: "ai_evidence_reviews_version_length"
     t.check_constraint "stance::text = ANY (ARRAY['acknowledged'::character varying::text, 'disputed'::character varying::text, 'withdrawn'::character varying::text])", name: "ai_evidence_reviews_allowed_stance"
+  end
+
+  create_table "ai_knowledge_assets", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "owner_id", null: false
+    t.bigint "shared_membership_id"
+    t.text "body", null: false
+    t.string "body_sha256", limit: 64, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["owner_id"], name: "index_ai_knowledge_assets_on_owner_id"
+    t.index ["room_id"], name: "index_ai_knowledge_assets_on_room_id"
+    t.index ["shared_membership_id"], name: "index_ai_knowledge_assets_on_shared_membership_id"
+    t.check_constraint "char_length(body) >= 1 AND char_length(body) <= 2400 AND octet_length(body) <= 9600", name: "knowledge_assets_body_bounds"
+    t.check_constraint "lock_version >= 0", name: "knowledge_assets_nonnegative_lock"
   end
 
   create_table "ai_personal_enablements", force: :cascade do |t|
@@ -130,6 +247,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.index ["room_id", "user_id"], name: "index_ai_room_context_consents_unique_member", unique: true
     t.index ["room_id"], name: "index_ai_room_context_consents_on_room_id"
     t.index ["user_id"], name: "index_ai_room_context_consents_on_user_id"
+  end
+
+  create_table "ai_room_custom_writing_preferences", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "user_id", null: false
+    t.string "writing_style", limit: 48, null: false
+    t.string "language", limit: 8, null: false
+    t.string "tone", limit: 24, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["room_id"], name: "index_ai_room_custom_writing_preferences_on_room_id"
+    t.index ["user_id", "room_id"], name: "index_ai_room_custom_writing_preferences_member_scope", unique: true
+    t.index ["user_id"], name: "index_ai_room_custom_writing_preferences_on_user_id"
+    t.check_constraint "lock_version >= 0", name: "custom_writing_preferences_nonnegative_lock"
   end
 
   create_table "ai_room_shared_writing_preferences", force: :cascade do |t|
@@ -177,14 +309,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "operation_fingerprint", limit: 64
+    t.bigint "dialogue_simulation_id"
+    t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
-    t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["request_key_hash"], name: "index_ai_usage_reservations_unique_request", unique: true
     t.index ["room_id", "month_utc"], name: "index_ai_usage_reservations_room_month"
     t.index ["room_id"], name: "index_ai_usage_reservations_on_room_id"
     t.index ["user_id", "day_utc"], name: "index_ai_usage_reservations_user_day"
     t.index ["user_id", "month_utc"], name: "index_ai_usage_reservations_user_month"
+    t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["user_id"], name: "index_ai_usage_reservations_on_user_id"
+    t.check_constraint "dialogue_simulation_id IS NULL OR dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_dialogue_attribution"
     t.check_constraint "reserved_ticks > 0 AND allocated_ticks >= 0 AND (actual_ticks IS NULL OR actual_ticks >= 0)", name: "ai_usage_reservations_nonnegative_ticks"
   end
 
@@ -245,7 +380,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.index ["room_id", "created_at"], name: "index_messages_on_room_id_and_created_at"
     t.index ["room_id"], name: "index_messages_on_room_id"
     t.index ["user_id"], name: "index_messages_on_user_id"
-    t.check_constraint "origin IS NULL OR origin::text = 'manual'::text AND ai_assisted = false OR (origin::text = ANY (ARRAY['ai_edited'::character varying, 'ai_generated'::character varying, 'ai_assisted_legacy'::character varying, 'synthetic'::character varying]::text[])) AND ai_assisted = true", name: "messages_origin_consistent"
+    t.check_constraint "origin IS NULL OR origin::text = 'manual'::text AND ai_assisted = false OR (origin::text = ANY (ARRAY['ai_edited'::character varying::text, 'ai_generated'::character varying::text, 'ai_assisted_legacy'::character varying::text, 'synthetic'::character varying::text])) AND ai_assisted = true", name: "messages_origin_consistent"
   end
 
   create_table "notifications", force: :cascade do |t|
@@ -291,6 +426,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
     t.index ["user_id", "status", "created_at"], name: "index_group_invitations_inbox"
     t.index ["user_id"], name: "index_private_group_invitations_on_user_id"
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'accepted'::character varying::text, 'declined'::character varying::text, 'revoked'::character varying::text])", name: "group_invitations_supported_status"
+  end
+
+  create_table "revoked_login_sessions", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "session_digest", limit: 64, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["session_digest"], name: "index_revoked_login_sessions_on_session_digest", unique: true
+    t.index ["user_id"], name: "index_revoked_login_sessions_on_user_id"
   end
 
   create_table "room_ai_instruction_revisions", force: :cascade do |t|
@@ -346,12 +490,27 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
   add_foreign_key "ai_deliverable_revisions", "users", column: "author_id"
   add_foreign_key "ai_deliverables", "rooms"
   add_foreign_key "ai_deliverables", "users", column: "owner_id"
+  add_foreign_key "ai_dialogue_consent_events", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_intake_activation_events", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
+  add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade
+  add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
+  add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
+  add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade
+  add_foreign_key "ai_dialogue_simulations", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_evidence_review_events", "messages"
   add_foreign_key "ai_evidence_review_events", "rooms"
   add_foreign_key "ai_evidence_review_events", "users", column: "reviewer_id"
+  add_foreign_key "ai_knowledge_assets", "participants", column: "shared_membership_id", on_delete: :nullify
+  add_foreign_key "ai_knowledge_assets", "rooms", on_delete: :cascade
+  add_foreign_key "ai_knowledge_assets", "users", column: "owner_id", on_delete: :cascade
   add_foreign_key "ai_personal_enablements", "users", on_delete: :cascade
   add_foreign_key "ai_room_context_consents", "rooms"
   add_foreign_key "ai_room_context_consents", "users"
+  add_foreign_key "ai_room_custom_writing_preferences", "rooms", on_delete: :cascade
+  add_foreign_key "ai_room_custom_writing_preferences", "users", on_delete: :cascade
   add_foreign_key "ai_room_shared_writing_preferences", "rooms", on_delete: :cascade
   add_foreign_key "ai_room_shared_writing_preferences", "users", column: "editor_id", on_delete: :nullify
   add_foreign_key "ai_room_writing_preferences", "rooms"
@@ -377,6 +536,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_210000) do
   add_foreign_key "private_group_invitations", "rooms", on_delete: :cascade
   add_foreign_key "private_group_invitations", "users", column: "invited_by_id", on_delete: :cascade
   add_foreign_key "private_group_invitations", "users", on_delete: :cascade
+  add_foreign_key "revoked_login_sessions", "users", on_delete: :cascade
   add_foreign_key "room_ai_instruction_revisions", "rooms"
   add_foreign_key "room_ai_instruction_revisions", "users", column: "editor_id"
   add_foreign_key "rooms", "users", column: "owner_id"

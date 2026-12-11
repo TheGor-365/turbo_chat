@@ -16,6 +16,8 @@ export default class extends Controller {
     // Reparenting the Status controller on every open disconnects Stimulus and
     // can drop the first spelling click before its actions reconnect.
     this.statusDialogTarget.append(this.inspectors)
+    this.liveStatus = this.element.querySelector(".sd-composer-live-status")
+    this.composerControls = this.element.querySelector(".composer-controls")
     this.mobileQuery = window.matchMedia("(max-width:620px)")
     this.onBreakpoint = () => this.relocate()
     this.mobileQuery.addEventListener("change", this.onBreakpoint)
@@ -79,6 +81,7 @@ export default class extends Controller {
     this.unmountTaskGrips()
     window.removeEventListener("resize", this.onTaskDockResize)
     this.composerDockObserver?.disconnect()
+    this.relocateLiveStatus(false)
     if (this.anchor?.isConnected && this.inspectors) {
       this.anchor.after(this.inspectors)
       this.anchor.remove()
@@ -205,8 +208,26 @@ export default class extends Controller {
       event.key === "End" ? max : current + (event.key === "ArrowUp" ? 24 : -24))
   }
 
+  // Move only the live indicator DOM within its existing controller root.
+  // The canonical controls row is the desktop restore anchor, including
+  // after a Turbo cache/restore. No cloned button or new state owner.
+  relocateLiveStatus(mobile) {
+    const status = this.liveStatus
+    if (!status || !this.composerControls || !this.composerControls.parentNode) return
+    const focused = status.contains(document.activeElement) ? document.activeElement : null
+    if (mobile) {
+      if (status.parentNode === this.composerControls) return
+      this.composerControls.prepend(status)
+    } else {
+      if (status.nextElementSibling === this.composerControls) return
+      this.composerControls.before(status)
+    }
+    if (focused?.isConnected) focused.focus({preventScroll: true})
+  }
+
   relocate() {
     if (!this.inspectors || !this.anchor?.isConnected) return
+    this.relocateLiveStatus(this.mobileQuery.matches)
     // Breakpoint changes close transient sheets, but never reparent the live
     // Status controller. The same original DOM stays in the Status dialog.
     this.closeStatus()
@@ -294,27 +315,6 @@ export default class extends Controller {
     document.body.classList.remove("sd-ai-sheet-open")
     const plan = this.application.getControllerForElementAndIdentifier(this.element, "ai-answer-entry")
     if (plan?.planOpen) plan.hidePlan()
-  }
-
-  // The draft-specific settings chip opens the actual free request preview.
-  // Keep the general Status launcher and explicit Room tab independent.
-  openDraftPlan(event) {
-    event?.preventDefault()
-    const plan = this.application.getControllerForElementAndIdentifier(
-      this.element, "ai-answer-entry")
-    if (!plan?.hasPlanPanelTarget || !plan.hasPlanButtonTarget) {
-      this.application.getControllerForElementAndIdentifier(
-        this.element, "ai-draft")?.openComposerRoom(event)
-      return
-    }
-    if (plan.pending || plan.planSaving) return
-    if (plan.planOpen && plan.planKind !== "beautify_receipt") {
-      plan.hidePlan()
-      return
-    }
-    this.closeExisting()
-    this.markActive("plan")
-    plan.inspectPlan()
   }
 
   openStatus(event) { this.openInspector(event, "status") }

@@ -3,7 +3,7 @@ import { Controller } from "@hotwired/stimulus"
 // Prepared for P3.5a. Only explicit clicks write the personal preference.
 // The server owns the revision and current value; never optimistically flip it.
 export default class extends Controller {
-  static targets = ["toggle", "state", "feedback"]
+  static targets = ["toggle", "state", "feedback", "refreshButton"]
   static values = { url: String, messages: Object }
 
   connect() {
@@ -31,6 +31,10 @@ export default class extends Controller {
   async request(write) {
     this.busy = true
     this.toggleTarget.disabled = true
+    this.refreshButtonTarget.disabled = true
+    this.toggleTarget.setAttribute("aria-busy", "true")
+    this.feedbackTarget.textContent = ""
+    delete this.feedbackTarget.dataset.state
     const controller = new AbortController()
     this.pending = controller
     try {
@@ -66,21 +70,27 @@ export default class extends Controller {
       }
       if (!this.connected || this.pending !== controller) return
       this.snapshot = snapshot
+      this.element.dataset.state = snapshot.enabled ? "on" : "off"
+      this.toggleTarget.setAttribute("aria-checked", String(snapshot.enabled))
       this.stateTarget.textContent = this.messagesValue[snapshot.enabled ? "on" : "off"]
-      this.toggleTarget.textContent = this.messagesValue[snapshot.enabled ? "disable" : "enable"]
+      this.feedbackTarget.dataset.state = message === "saved" ? "success" : message === "conflict" ? "warning" : ""
       this.feedbackTarget.textContent = message ? this.messagesValue[message] : ""
     } catch (error) {
       if (!this.connected || this.pending !== controller) return
       // A lost response may conceal a successful write. Do not show a stale
       // setting as authoritative, or allow another write without a fresh GET.
       this.snapshot = null
+      this.element.dataset.state = "unknown"
+      this.toggleTarget.setAttribute("aria-checked", "false")
       this.stateTarget.textContent = this.messagesValue.unknown
-      this.toggleTarget.textContent = this.messagesValue.enable
+      this.feedbackTarget.dataset.state = "error"
       this.feedbackTarget.textContent = this.messagesValue.unavailable
     } finally {
       if (this.connected && this.pending === controller) {
         this.busy = false
         this.toggleTarget.disabled = !this.snapshot
+        this.refreshButtonTarget.disabled = false
+        this.toggleTarget.removeAttribute("aria-busy")
       }
     }
   }

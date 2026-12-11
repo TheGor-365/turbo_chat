@@ -1,0 +1,59 @@
+<% ns = "ui.dialogue_automation.observation" %>
+<details id="sd-dialogue-owner-observation" class="sd-room-ai-instructions__current sd-dialogue-owner-editor sd-dialogue-observation"
+         data-controller="dialogue-owner-observation"
+         data-dialogue-owner-observation-history-url-value="<%= room_ai_dialogue_history_path(room) %>"
+         data-dialogue-owner-observation-simulation-url-value="<%= room_ai_dialogue_simulation_path(room) %>"
+         data-dialogue-owner-observation-copy-value="<%= t(ns).merge(modes: t("ui.dialogue_automation.modes"), reasons: t("ui.dialogue_automation.peer").slice(*AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.map { |r| :"escalation_#{r}" })).to_json %>">
+  <summary class="sd-room-ai-instructions__summary"><%= sd_icon("clock", size: 20) %><strong><%= t("#{ns}.title") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
+  <div class="sd-dialogue-owner-editor__detail sd-dialogue-observation__body">
+    <p class="sd-room-automation-summary__note"><%= sd_icon("lock", size: 16) %><span><%= t("#{ns}.notice") %></span></p>
+    <h4><%= sd_icon("file-text", size: 20) %><%= t("#{ns}.history") %></h4>
+    <div data-dialogue-owner-observation-target="historyRows" class="sd-dialogue-owner-editor__detail" hidden></div>
+    <p role="status" aria-live="polite" data-dialogue-owner-observation-target="historyStatus"></p>
+    <div class="sd-dialogue-owner-editor__actions">
+      <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-observation-target="historyLoad" data-action="click->dialogue-owner-observation#loadHistory" disabled>
+        <%= sd_icon("refresh-cw", size: 22) %><span><%= t("#{ns}.load_history") %></span>
+      </button>
+      <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-observation-target="historyMore" data-action="click->dialogue-owner-observation#moreHistory" hidden disabled>
+        <%= sd_icon("plus", size: 22) %><span><%= t("#{ns}.next") %></span>
+      </button>
+    </div>
+    <h4><%= sd_icon("play", size: 20) %><%= t("#{ns}.simulation") %></h4>
+    <p role="status" aria-live="polite" data-dialogue-owner-observation-target="simulationStatus"></p>
+    <div data-dialogue-owner-observation-target="inputs" class="sd-dialogue-owner-editor__detail" hidden>
+      <p data-dialogue-owner-observation-target="version" class="sd-room-automation-summary__snapshot"></p>
+      <p class="sd-room-automation-summary__note"><%= t("#{ns}.source_help") %></p>
+      <div role="group" aria-label="<%= t("#{ns}.source") %>" data-dialogue-owner-observation-target="sources" class="sd-dialogue-owner-editor__detail"></div>
+      <p class="sd-room-automation-summary__note"><%= t("#{ns}.facts_help") %></p>
+      <div data-dialogue-owner-observation-target="facts" class="sd-dialogue-owner-editor__detail"></div>
+      <dl data-dialogue-owner-observation-target="result" class="sd-room-automation-summary__facts" aria-live="polite" hidden></dl>
+    </div>
+    <div class="sd-dialogue-owner-editor__actions">
+      <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-owner-observation-target="simulationLoad" data-action="click->dialogue-owner-observation#loadSimulation" disabled>
+        <%= sd_icon("refresh-cw", size: 22) %><span><%= t("#{ns}.load_simulation") %></span>
+      </button>
+      <button type="button" class="sd-room-ai-instructions__save" data-dialogue-owner-observation-target="run" data-action="click->dialogue-owner-observation#simulate" disabled>
+        <%= sd_icon("play", size: 22) %><span><%= t("#{ns}.run") %></span>
+      </button>
+    </div>
+  </div>
+  <template data-dialogue-owner-observation-target="sourceTemplate">
+    <label class="sd-dialogue-dependency-choice">
+      <input type="checkbox" data-source-id data-action="change->dialogue-owner-observation#chooseSource">
+      <span><strong data-source-label></strong><small data-source-time></small></span>
+    </label>
+  </template>
+  <template data-dialogue-owner-observation-target="factTemplate">
+    <div class="sd-dialogue-owner-editor__detail" data-fact-id>
+      <strong data-fact-label></strong>
+      <div class="sd-dialogue-owner-editor__actions" role="group">
+        <% {"unknown" => "clock", "true" => "check", "false" => "x"}.each do |value, icon| %>
+          <button type="button" class="sd-ai-experience-profiles__choice" data-fact-value="<%= value %>" aria-pressed="<%= value == "unknown" %>"
+                  data-action="click->dialogue-owner-observation#chooseFact">
+            <%= sd_icon(icon, size: 22) %><span><%= t("#{ns}.fact_#{value}") %></span>
+          </button>
+        <% end %>
+      </div>
+    </div>
+  </template>
+</details>

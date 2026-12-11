@@ -5,8 +5,8 @@ require "fileutils"
 require "digest"
 
 module AiWorkspace
-  # Conservative, persistent, single-host DEVELOPMENT budget ledger.
-  # File#flock works across local Rails processes sharing this filesystem.
+  # Historical single-host budget ledger. New reservations are test-fixture
+  # only after the durable cutover; preserve existing files for reconciliation.
   # Never use this backend for a multi-host deployment.
   class LocalBudgetLedger
     RESERVATION_TICKS = 1_000_000_000 # $0.10, includes possible xAI safety fee
@@ -21,7 +21,7 @@ module AiWorkspace
     end
 
     def reserve!(actor_id:, request_id:, operation_fingerprint: nil)
-      raise Errors::BudgetExceeded, "Budget unavailable." unless Rails.env.development? || Rails.env.test?
+      raise Errors::BudgetExceeded, "Budget unavailable." unless Rails.env.test?
       unless actor_id.is_a?(Integer) && actor_id.positive? && request_id.is_a?(String) &&
           request_id.match?(REQUEST_ID)
         raise Errors::BudgetExceeded, "Budget unavailable."

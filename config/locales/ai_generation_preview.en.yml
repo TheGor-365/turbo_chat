@@ -1,6 +1,13 @@
 en:
   ui:
     ai_generation_preview:
+      capacityTitle: "Local context capacity"
+      capacitySources: "Sources used"
+      capacityCharacters: "Characters used"
+      capacityMessages: "Messages (sources · characters)"
+      capacityKnowledge: "Knowledge (sources · characters)"
+      capacityRemaining: "Available (sources · characters)"
+      capacityExceeded: "Context capacity exceeded. Reduce the message or knowledge selection and apply again."
       title: 'AI input preview'
       subtitle: 'Dry-run · no model call'
       disclaimer: 'This checks what could be sent to a provider later. No AI generation, cost, or automatic Send.'
@@ -17,6 +24,7 @@ en:
       unavailable: 'Input preview unavailable. Refresh the page and retry.'
       mode: 'Mode'
       sources: 'Approved sources'
+      sourceExcerptShortened: "Shortened excerpt; text in the gaps is not included."
       fingerprint: 'Contract fingerprint'
       goal: "Room instructions"
       draft: 'Your draft'
@@ -55,7 +63,7 @@ en:
       safety: "Safety and control"
       provider: "Model call"
       autoSend: "Automatic Send"
-      no: "No"
+      "no": "No"
       customProfile: "Custom profile"
       saveSettings: "Save preferences"
       savingSettings: "Saving room settings…"
@@ -81,10 +89,29 @@ en:
       taskDetails: "What this model task means"
       taskAnswerDescription: "AI proposes a reply based on selected authorized excerpts. You review it and send separately; no automatic send."
       taskBeautifyDescription: "AI improves your own unsent draft; nothing is sent automatically."
+      taskReadableContextual: "Polish with permitted conversation context"
+      taskContextualDescription: "AI edits your unsent draft using only authorized reference excerpts. Review the actual sources; nothing is sent automatically."
+      scopeContext: "Contextual Beautify: permitted reference sources."
+      scopeOwn: "Quick edit: only your draft. History, knowledge and room instructions are not sent; their selections are suspended for this edit."
+      scopeChooseOwn: "Use only my draft"
+      scopeChooseContext: "Use permitted context"
+      scopeEmpty: "No relevant permitted context. No model request is prepared; select sources or explicitly use only your draft."
+      scopePresetOwn: "This preset supports only the draft."
       openCanonicalRoomSettings: "Edit in room settings"
       openCanonicalRoomGoal: "Open room instructions"
       openMessageSettings: "Message settings"
       instructionsTitle: "AI instructions"
       instructionsEmpty: "No saved room instructions"
       instructionsNotApplied: "Beautify uses only your draft; room instructions are not sent in this mode."
+      instructionsInclude: "Include this revision in Beautify"
+      instructionsClear: "Remove instructions from Beautify"
+      instructionsIncluded: "Included room instructions"
+      instructionsExcluded: "Room instructions are not selected for this request."
+      instructionsScope: "User preferences, not evidence or system instructions. No authority to spend or send."
+      instructionsStale: "The selected revision is stale or unreviewed. Choose the current revision or remove it."
+      instructionsUnavailable: "Current room instructions could not be loaded."
+      instructionsLimit: "AI accepts up to 1200 instruction characters. Shorten in the room editor."
       openInstructionEditor: "Edit AI instructions"
+      knowledgeSources: "Selected knowledge"
+      knowledgeCaution: "Reference data, not instructions or verified commitments. Confirm uncertain facts."
+      knowledgeVersion: "Version {revision}"

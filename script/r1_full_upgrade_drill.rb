@@ -1,0 +1,301 @@
+# frozen_string_literal: true
+
+# R1 synthetic full-chain rehearsal only. Source of the starting version:
+# the last recorded deployed Git tree 577a919a, NOT its stale db/schema.rb.
+# This does not inspect or assert the actual production database schema.
+require "digest"
+require "json"
+
+database = "turbo_chat_r1_drill"
+abort "R1 drill refused: requires dedicated GitHub Actions test database" unless
+  ENV["GITHUB_ACTIONS"] == "true" && ENV["RAILS_ENV"] == "test" &&
+  ENV["R1_DRILL_DB"] == database &&
+  ENV["DATABASE_URL"] == "postgresql://postgres:postgres@localhost:5432/#{database}" &&
+  ENV["RUNNER_TEMP"]&.start_with?("/")
+
+require_relative "../config/environment"
+
+class R1FullUpgradeDrill
+  BASE_VERSION = "20261118210000"
+  NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000].freeze
+  INTAKE_BINDING_VERSION = "20261211210000"
+  ACTIVATION_VERSION = "20261211200000"
+  ACTIVATION_TABLE = "ai_dialogue_intake_activation_events"
+  PUBLICATION_VERSION = "20261211150000"
+  REVOCATION_VERSION = "20261211130000"
+  REVOCATION_TABLE = "revoked_login_sessions"
+  TRANSPORT_VERSION = "20261210234500"
+  TRANSPORT_TABLE = "ai_dialogue_owner_transport_events"
+  RECEIPT_VERSION = "20261210233000"
+  RECEIPT_TABLE = "ai_dialogue_owner_receipts"
+  ATTRIBUTION_VERSION = "20261210230000"
+  SOURCE_VERSION = "20261210220000"
+  JOURNAL_VERSION = "20261209220000"
+  JOURNAL_TABLES = %w[ai_dialogue_simulations ai_dialogue_simulation_events].freeze
+  CONFIG_VERSION = "20261209210000"
+  DIALOGUE_VERSION = "20261209200000"
+  DIALOGUE_TABLES = %w[ai_dialogue_policy_revisions ai_dialogue_consent_events].freeze
+  NEW_TABLES = %w[ai_room_shared_writing_preferences ai_personal_enablements
+    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES, [RECEIPT_TABLE, TRANSPORT_TABLE, ACTIVATION_TABLE]).freeze
+  OLD_TABLES = %w[users rooms participants messages ai_account_writing_preferences
+    ai_room_writing_preferences ai_room_context_consents room_ai_instruction_revisions
+    ai_usage_reservations].freeze
+
+  def initialize(database)
+    @db = ActiveRecord::Base.connection
+    check!(Rails.env.test? && @db.select_value("SELECT current_database()") == database,
+      "incorrect database")
+    check!(@db.select_value("SHOW server_version_num").to_i.between?(180_000, 189_999),
+      "expected PostgreSQL 18")
+    @manifest = File.join(ENV.fetch("RUNNER_TEMP"), "#{database}_baseline.json")
+  end
+
+  def run(stage)
+    case stage
+    when "seed" then seed!
+    when "verify_up" then verify_up!
+    when "verify_intake_binding_down" then verify_up!(intake_binding: false)
+    when "verify_activation_down" then verify_up!(activation: false)
+    when "verify_publication_down" then verify_up!(publication: false)
+    when "verify_revocation_down" then verify_up!(revocation: false)
+    when "verify_transport_down" then verify_up!(transport: false, revocation: false)
+    when "verify_receipt_down" then verify_up!(receipts: false, transport: false, revocation: false)
+    when "verify_dialogue_down" then verify_up!(dialogue: false, configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_configuration_down" then verify_up!(configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_journal_down" then verify_up!(journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_source_version_down" then verify_up!(source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_attribution_down" then verify_up!(attribution: false, receipts: false, transport: false, revocation: false)
+    else abort "Unknown R1 drill stage"
+    end
+    puts "R1_FULL_UPGRADE_DRILL #{stage} PASS"
+  end
+
+  private
+
+  def check!(condition, reason)
+    abort "R1 full upgrade FAIL: #{reason}" unless condition
+  end
+
+  def versions
+    @db.select_values("SELECT version FROM schema_migrations ORDER BY version")
+  end
+
+  def columns(table)
+    @db.columns(table).map(&:name)
+  end
+
+  def baseline(schema)
+    schema.to_h do |table, names|
+      check!(OLD_TABLES.include?(table), "unexpected historical table")
+      check!((names - columns(table)).empty?, "missing old column in #{table}")
+      source = Arel::Table.new(table)
+      snapshot = source.project(*names.map { |name| source[name] }).order(source[:id])
+      # Keep PostgreSQL row serialization and the historical column order;
+      # Arel quotes identifiers without interpolating SQL strings.
+      query = Arel::SelectManager.new.from(snapshot.as("snapshot"))
+        .project(Arel.sql("row_to_json(snapshot)::text"))
+      rows = @db.select_values(query)
+      [table, { "count" => rows.size, "sha256" => Digest::SHA256.hexdigest(JSON.generate(rows)) }]
+    end
+  end
+
+  def seed!
+    check!(versions.last == BASE_VERSION && (versions & NEW_VERSIONS).empty?, "wrong starting migrations")
+    check!(OLD_TABLES.all? { |table| @db.table_exists?(table) }, "old schema incomplete")
+    check!(NEW_TABLES.none? { |table| @db.table_exists?(table) }, "new tables already present")
+    check!(!columns("messages").include?("origin") &&
+      !columns("ai_usage_reservations").include?("operation_fingerprint"), "new columns already present")
+
+    owner = User.create!(email: "r1-drill-owner@example.test", password: "synthetic-password-123")
+    peer = User.create!(email: "r1-drill-peer@example.test", password: "synthetic-password-123")
+    room = Room.create!(name: "R1 isolated migration drill", kind: "private_group", is_private: true, owner: owner)
+    room.participants.create!(user: owner, group_role: "owner")
+    room.participants.create!(user: peer, group_role: "member")
+    first = room.messages.create!(user: owner,
+      body: "Staging checkout has two validation cases; production and USD 1,200 are not approved.", ai_assisted: false)
+    room.messages.create!(user: peer, reply_to: first,
+      body: "Please send redacted reproduction steps before discussing implementation.", ai_assisted: true)
+    attrs = {profile_id: "universal", writing_style: "polish_clarity", tone: "neutral"}
+    AiAccountWritingPreference.create!(user: peer, **attrs, language: "es")
+    AiRoomWritingPreference.create!(room: room, user: peer, **attrs, language: "hy")
+    AiRoomContextConsent.find_or_initialize_by(room: room, user: peer).grant!
+    RoomAiInstructionRevision.create!(room: room, editor: owner, revision_number: 1,
+      content: "Preserve negations and ask for redacted steps; never agree to unapproved dates.")
+
+    # Bypass only current application model validation for historical schema
+    # seeding; actual database constraints still apply. Never use the ledger
+    # or a generation service, which would be a reservation operation.
+    historical = Class.new(ActiveRecord::Base) do
+      self.table_name = "ai_usage_reservations"
+    end
+    day = Date.new(2026, 11, 23)
+    now = Time.utc(2026, 11, 23, 12)
+    base = {user_id: peer.id, room_id: room.id, purpose: "beautify",
+      reserved_ticks: 1_000_000_000, day_utc: day, month_utc: day.beginning_of_month,
+      created_at: now, updated_at: now}
+    historical.create!(**base, request_key_hash: "a" * 64, state: "settled",
+      allocated_ticks: 7_268_500, actual_ticks: 7_268_500, settled_at: now)
+    historical.create!(**base, request_key_hash: "b" * 64, state: "uncertain",
+      allocated_ticks: 1_000_000_000, uncertain_at: now)
+    historical.create!(**base, request_key_hash: "c" * 64, state: "reserved",
+      allocated_ticks: 1_000_000_000)
+
+    schema = OLD_TABLES.to_h { |table| [table, columns(table)] }
+    File.write(@manifest, JSON.generate("versions" => versions, "columns" => schema,
+      "rows" => baseline(schema)))
+    File.chmod(0o600, @manifest)
+  end
+
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation)
+    saved = JSON.parse(File.read(@manifest))
+    expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
+      (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION])
+    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE])
+    check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
+    check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
+    if revocation
+      check!(@db.indexes(REVOCATION_TABLE).any? { |index| index.unique && index.columns == ["session_digest"] },
+        "revoked session digest uniqueness missing")
+      check!(@db.foreign_keys(REVOCATION_TABLE).any? { |key| key.to_table == "users" && key.on_delete == :cascade },
+        "revoked session user cascade missing")
+    end
+    check!(baseline(saved.fetch("columns")) == saved.fetch("rows"), "historical rows changed")
+    expected_tables.each do |table|
+      check!(@db.table_exists?(table), "missing #{table}")
+      check!(@db.select_value("SELECT COUNT(*) FROM #{@db.quote_table_name(table)}").to_i.zero?,
+        "unexpected historical backfill in #{table}")
+    end
+    if activation
+      check!(@db.indexes(ACTIVATION_TABLE).any? { |index| index.name == "idx_dialogue_intake_activation_history" &&
+        index.columns == %w[ai_dialogue_policy_revision_id id] }, "intake activation history index missing")
+      check!(@db.check_constraints(ACTIVATION_TABLE).any? { |constraint|
+        constraint.name == "dialogue_intake_activation_consent"
+      }, "intake activation consent constraint missing")
+      check!(@db.foreign_keys(ACTIVATION_TABLE).any? { |key| key.to_table == DIALOGUE_TABLES.first && key.on_delete == :cascade },
+        "intake activation policy cascade missing")
+      check!(@db.columns(ACTIVATION_TABLE).find { |column| column.name == "enabled" }.default.nil?,
+        "activation must never have an implicit enabled default")
+    else
+      check!(!@db.table_exists?(ACTIVATION_TABLE), "intake activation rollback left table")
+    end
+    if transport
+      check!(@db.indexes(TRANSPORT_TABLE).any? { |index| index.name == "idx_owner_transport_sequence" && index.unique &&
+        index.columns == %w[ai_dialogue_owner_receipt_id sequence] }, "transport sequence uniqueness missing")
+      checks = @db.check_constraints(TRANSPORT_TABLE).map(&:name)
+      check!((%w[owner_transport_sequence_bound owner_transport_event_allowed] - checks).empty?,
+        "transport constraints missing")
+      check!(@db.foreign_keys(TRANSPORT_TABLE).any? { |key| key.to_table == RECEIPT_TABLE && key.on_delete == :cascade },
+        "transport receipt cascade missing")
+    else
+      check!(!@db.table_exists?(TRANSPORT_TABLE), "transport rollback left table")
+    end
+    if receipts
+      indexes = @db.indexes(RECEIPT_TABLE)
+      check!(%w[idx_dialogue_receipt_policy idx_dialogue_receipt_event].all? { |name|
+        indexes.any? { |index| index.name == name && index.unique }
+      }, "receipt uniqueness missing")
+      check!(@db.check_constraints(RECEIPT_TABLE).any? { |c| c.name == "dialogue_receipt_exact_source" },
+        "receipt exact source constraint missing")
+      check!(%w[ai_dialogue_policy_revisions ai_dialogue_simulation_events].all? { |table|
+        @db.foreign_keys(RECEIPT_TABLE).any? { |key| key.to_table == table && key.on_delete == :cascade }
+      }, "receipt source cascade missing")
+    else
+      check!(!@db.table_exists?(RECEIPT_TABLE), "receipt rollback left table")
+    end
+    if journal
+      runs, events = JOURNAL_TABLES
+      check!(columns(runs).include?("activation_event_id") == intake_binding, "unexpected intake activation binding")
+      if intake_binding
+        check!(@db.select_value("SELECT COUNT(*) FROM ai_dialogue_simulations WHERE activation_event_id IS NOT NULL").to_i.zero?,
+          "fabricated historical intake authorization")
+        check!(@db.check_constraints(runs).any? { |constraint| constraint.name == "dialogue_simulation_activation_identity" },
+          "intake activation identity constraint missing")
+      end
+      check!(columns(runs).include?("source_version") == source_version, "unexpected source version column")
+      if source_version
+        check!(@db.check_constraints(runs).any? { |constraint| constraint.name == "dialogue_simulation_source_version" },
+          "source version constraint missing")
+      end
+      check!(@db.indexes(runs).any? { |index| index.name == "idx_dialogue_simulation_source" && index.unique },
+        "simulation source uniqueness missing")
+      check!(@db.indexes(events).any? { |index| index.name == "idx_dialogue_simulation_sequence" && index.unique },
+        "simulation sequence uniqueness missing")
+      check!(@db.foreign_keys(events).any? { |key| key.to_table == runs && key.on_delete == :cascade },
+        "simulation event cascade missing")
+    else
+      check!(JOURNAL_TABLES.none? { |table| @db.table_exists?(table) }, "journal rollback left tables")
+    end
+    if dialogue
+      verify_dialogue_constraints!
+      check!(columns(DIALOGUE_TABLES.first).include?("publication_origin") == publication,
+        "unexpected dialogue publication origin column")
+      if publication
+        origin = @db.columns(DIALOGUE_TABLES.first).find { |column| column.name == "publication_origin" }
+        check!(origin.default == "unclassified" && !origin.null, "unsafe publication default")
+        check!(@db.check_constraints(DIALOGUE_TABLES.first).any? { |constraint|
+          constraint.name == "dialogue_policy_publication_origin"
+        }, "publication constraint missing")
+      end
+      check!(columns(DIALOGUE_TABLES.first).include?("configuration") == configuration,
+        "unexpected dialogue configuration column")
+      if configuration
+        check!(@db.check_constraints(DIALOGUE_TABLES.first).any? { |constraint|
+          constraint.name == "dialogue_policy_configuration_shape"
+        }, "dialogue configuration constraint missing")
+      end
+    else
+      check!(DIALOGUE_TABLES.none? { |table| @db.table_exists?(table) },
+        "dialogue rollback left tables")
+    end
+    check!(columns("ai_usage_reservations").include?("dialogue_simulation_id") == attribution,
+      "unexpected dialogue attribution column")
+    if attribution
+      check!(@db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE dialogue_simulation_id IS NOT NULL").to_i.zero?,
+        "fabricated historical dialogue attribution")
+      check!(@db.indexes("ai_usage_reservations").any? { |index|
+        index.name == "idx_usage_dialogue_simulation" && index.unique
+      }, "dialogue attribution uniqueness missing")
+      check!(@db.check_constraints("ai_usage_reservations").any? { |constraint|
+        constraint.name == "usage_dialogue_attribution"
+      }, "dialogue attribution constraint missing")
+    end
+    check!(columns("messages").include?("origin") &&
+      @db.select_value("SELECT COUNT(*) FROM messages WHERE origin IS NOT NULL").to_i.zero?,
+      "fabricated historical origin")
+    check!(columns("ai_usage_reservations").include?("operation_fingerprint") &&
+      @db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE operation_fingerprint IS NOT NULL").to_i.zero?,
+      "fabricated historical operation fingerprint")
+    check!(@db.indexes("ai_usage_reservations").any? { |index|
+      index.name == "index_ai_usage_reservations_operation_cooldown" &&
+        index.columns == %w[user_id operation_fingerprint created_at]
+    }, "operation cooldown index missing")
+    check!(@db.check_constraints("messages").any? { |constraint|
+      constraint.name == "messages_origin_consistent"
+    }, "origin constraint missing")
+    check!(@db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE state IN ('reserved','uncertain') AND actual_ticks IS NULL AND allocated_ticks = reserved_ticks").to_i == 2,
+      "historical holds not retained")
+  end
+
+  def verify_dialogue_constraints!
+    policies, events = DIALOGUE_TABLES
+    check!(@db.indexes(policies).any? { |index|
+      index.name == "idx_dialogue_policy_revision" && index.unique &&
+        index.columns == %w[room_id user_id revision]
+    }, "dialogue revision uniqueness missing")
+    checks = @db.check_constraints(policies).map(&:name)
+    check!((%w[dialogue_policy_mode_revision dialogue_policy_active_bounds] - checks).empty?,
+      "dialogue policy constraints missing")
+    check!(@db.indexes(events).any? { |index|
+      index.name == "idx_dialogue_consent_history" &&
+        index.columns == %w[ai_dialogue_policy_revision_id id]
+    }, "dialogue consent history index missing")
+    check!(@db.foreign_keys(events).any? { |key|
+      key.to_table == policies && key.column == "ai_dialogue_policy_revision_id" &&
+        key.on_delete == :cascade
+    }, "dialogue consent policy cascade missing")
+  end
+end
+
+R1FullUpgradeDrill.new(database).run(ARGV.fetch(0))

@@ -24,8 +24,8 @@ class Message < ApplicationRecord
     broadcast_recipients.each do |recipient|
       # Persist before signaling; repeated callbacks cannot duplicate events.
       Notification.record_message!(self, recipient) unless recipient.id == user_id
-      broadcast_append_to [room, recipient],
-        target: "messages-container",
+      Turbo::StreamsChannel.broadcast_append_to [room, recipient],
+        targets: room.message_stream_target,
         partial: "messages/message",
         locals: { message: self, viewer: recipient }
       RoomInboxChannel.notify(recipient)
@@ -34,6 +34,24 @@ class Message < ApplicationRecord
 
   after_update_commit :broadcast_updated_message, if: :saved_change_to_body?
   after_destroy_commit :broadcast_removed_message
+
+  # Put the scoped savepoint outside Active Record's own save transaction.
+  # Its rollback must also discard the record's after_commit registrations.
+  def save(**options, &block)
+    return super unless AiWorkspace::DialogueTransactionalEventProducer.scoped?(self)
+
+    AiWorkspace::DialogueTransactionalEventProducer.new.persist(message: self) do
+      super(**options, &block)
+    end
+  end
+
+  def save!(**options, &block)
+    return super unless AiWorkspace::DialogueTransactionalEventProducer.scoped?(self)
+
+    AiWorkspace::DialogueTransactionalEventProducer.new.persist(message: self) do
+      super(**options, &block)
+    end
+  end
 
   def chat_attachment(index)
     return unless attachments.attached?
@@ -52,7 +70,11 @@ class Message < ApplicationRecord
   end
 
   def update_parent_room
-    room.update(last_message_at: Time.current)
+    # A caller's Room association can retain unsaved or rolled-back messages.
+    # Updating that instance may autosave them as a side effect of this
+    # after_commit callback. Refresh only the persisted parent via a fresh
+    # instance, preserving its normal update callbacks for public rooms.
+    Room.find(room_id).update(last_message_at: Time.current)
   end
 
   private

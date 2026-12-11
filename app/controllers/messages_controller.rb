@@ -144,7 +144,8 @@ class MessagesController < ApplicationController
       recheck_versions.each do |id, version|
         message = current[id]
         if message.nil?
-          streams << turbo_stream.remove("message_#{id}")
+          # A forged or delayed recheck may only remove a node in this room.
+          streams << turbo_stream.remove_all("#{room.message_stream_target} > #message_#{id}")
         elsif (message.updated_at.to_r * 1_000_000).to_i != version
           streams << turbo_stream.replace(
             "message_#{id}",
@@ -155,8 +156,8 @@ class MessagesController < ApplicationController
       end
     end
 
-    streams << turbo_stream.append(
-      "messages-container",
+    streams << turbo_stream.append_all(
+      room.message_stream_target,
       partial: "messages/message",
       collection: messages,
       as: :message,

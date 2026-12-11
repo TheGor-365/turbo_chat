@@ -147,7 +147,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
-  test "390px light and dark keep six task routes and distinct conversation gradients" do
+  test "390px light and dark keep six task routes and a seamless rounded conversation canvas" do
     page.current_window.resize_to(390, 844)
     sign_in_member
     visit room_path(room)
@@ -168,7 +168,11 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
           container.append(incoming, outgoing)
           const result = {
             canvas: getComputedStyle(document.querySelector("#room_container")).backgroundImage,
+            viewport: getComputedStyle(document.querySelector("#messages")).backgroundImage,
             list: getComputedStyle(container).backgroundImage,
+            listColor: getComputedStyle(container).backgroundColor,
+            rounded: ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomLeftRadius",
+              "borderBottomRightRadius"].every(key => getComputedStyle(document.querySelector("#messages"))[key] === "16px"),
             incoming: getComputedStyle(incoming.firstElementChild).backgroundImage,
             outgoing: getComputedStyle(outgoing.firstElementChild).backgroundImage
           }
@@ -178,7 +182,11 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
         })()
       JS
       assert_includes palette[theme].fetch("canvas"), "linear-gradient"
-      assert_includes palette[theme].fetch("list"), "linear-gradient"
+      assert_includes palette[theme].fetch("viewport"), "linear-gradient"
+      assert_includes palette[theme].fetch("viewport"), "radial-gradient"
+      assert_equal "none", palette[theme].fetch("list")
+      assert_equal "rgba(0, 0, 0, 0)", palette[theme].fetch("listColor")
+      assert_equal true, palette[theme].fetch("rounded")
       assert_includes palette[theme].fetch("incoming"), "linear-gradient"
       assert_includes palette[theme].fetch("outgoing"), "linear-gradient"
       assert_not_equal palette[theme].fetch("incoming"), palette[theme].fetch("outgoing")
@@ -188,8 +196,49 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
       assert_selector "#sd-mobile-workspace [data-workspace-tab='status'][aria-current='page']"
       find("#sd-mobile-workspace [data-workspace-tab='plan']").click
       assert_selector "#sd-ai-effective-plan:not([hidden])", wait: 10
-      find("#sd-ai-effective-plan [data-workspace-tab='context']").click
-      assert_selector "#sd-ai-context-studio[open]", wait: 10
+      # The panel is visible before its cancellable height entrance settles.
+      # Synchronize the real pointer target, as in the 400px B17 scenario.
+      context_tab = "#sd-ai-effective-plan [data-workspace-tab='context']"
+      begin
+        assert_selector "#sd-ai-effective-plan[data-motion='open']", wait: 10
+        find(context_tab).scroll_to(:center)
+        assert_selector context_tab, wait: 5 do |node|
+          page.evaluate_script(<<~JS)
+            (() => {
+              const panel = document.querySelector("#sd-ai-effective-plan")
+              const tab = panel.querySelector("[data-workspace-tab='context']")
+              const rect = tab.getBoundingClientRect()
+              const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+              return panel.dataset.motion === "open" && !panel.hidden &&
+                !tab.disabled && rect.width > 0 && rect.height > 0 &&
+                !!hit && tab.contains(hit)
+            })()
+          JS
+        end
+        find(context_tab).click
+        assert_selector "#sd-ai-context-studio[open]", wait: 10
+      rescue Minitest::Assertion, Selenium::WebDriver::Error::WebDriverError
+        begin
+          warn "B17_PLAN_CONTEXT_DIAGNOSTIC #{page.evaluate_script(<<~JS).inspect}"
+            (() => {
+              const plan = document.querySelector("#sd-ai-effective-plan")
+              const tab = plan?.querySelector("[data-workspace-tab='context']")
+              const rect = tab?.getBoundingClientRect()
+              const hit = rect && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+              return {theme: document.documentElement.dataset.theme,
+                viewport: [innerWidth, innerHeight], motion: plan?.dataset.motion,
+                planHidden: plan?.hidden, tabDisabled: tab?.disabled,
+                hitTab: !!hit && !!tab?.contains(hit),
+                contextOpen: document.querySelector("#sd-ai-context-studio")?.open,
+                activeTabs: Array.from(document.querySelectorAll("[data-workspace-tab][aria-current='page']"),
+                  button => button.dataset.workspaceTab)}
+            })()
+          JS
+        rescue StandardError => diagnostic_error
+          warn "B17_PLAN_CONTEXT_DIAGNOSTIC_UNAVAILABLE #{diagnostic_error.class}"
+        end
+        raise
+      end
       find("#sd-ai-context-studio [data-workspace-tab='instructions']").click
       assert_selector "#ai-room-settings[open][data-view='instructions']", wait: 10
       find("#ai-room-settings [data-workspace-tab='message']").click
@@ -204,6 +253,7 @@ class G1B17UnifiedTaskSheetsSystemTest < ApplicationSystemTestCase
     end
 
     assert_not_equal palette.fetch("dark").fetch("canvas"), palette.fetch("light").fetch("canvas")
+    assert_not_equal palette.fetch("dark").fetch("viewport"), palette.fetch("light").fetch("viewport")
     assert_not_equal palette.fetch("dark").fetch("incoming"), palette.fetch("light").fetch("incoming")
     assert_equal 0, room.messages.count
     assert_equal 0, AiUsageReservation.count

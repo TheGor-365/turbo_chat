@@ -417,7 +417,7 @@
   background: var(--sd-surface-3);
 }
 .sd-app .sd-account-settings .sd-account-save {
-  padding: 8px 0 20px;
+  padding: var(--sd-space-2) 0 var(--sd-space-7);
 }
 /* The addressee / before-send rail is a readable, consistent surface
    in both the room settings and composer rather than a hairline strip. */

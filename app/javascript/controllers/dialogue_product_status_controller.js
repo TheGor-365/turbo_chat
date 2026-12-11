@@ -1,0 +1,544 @@
+import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
+import { PRESET, LOCALES, ESCALATIONS, ticks, usd, minutes, clock, bounded, validSchedule, validTerms, sameTerms, validPeerTerms } from "../lib/dialogue_product_terms"
+
+// Product preview: explicit reviewed setup only, not live runtime.
+// Never expose synthetic IDs, private scripts, runtime grants, dispatch or history.
+const STATES = ["not_configured", "off", "configured", "review_required"]
+const MODES = ["off", "suggest", "auto_limited", "autonomous"]
+const DECISIONS = ["pending", "granted", "revoked", "unavailable"]
+const revision = n => Number.isSafeInteger(n) && n >= 0
+const locked = data => data && data.runtime_status === "unavailable" &&
+  data.activation_available === false && data.paid_authorized === false && data.send_authorized === false
+const snapshot = data => locked(data) && STATES.includes(data.status) && revision(data.revision) &&
+  (data.status !== "configured" || (data.revision > 0 && MODES.includes(data.configured_mode) &&
+    data.configured_mode !== "off" && DECISIONS.includes(data.peer_decision))) &&
+  (data.status !== "off" || data.configured_mode === "off")
+const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-membership:changed", "dialogue-policy:updated"]
+
+export default class extends Controller {
+  static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
+    "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
+    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply",
+    "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw"]
+  static values = { url: String, reviewUrl: String, peerUrl: String, copy: Object, modes: Object }
+
+  connect() {
+    this.fold = this.element.closest("details")
+    this.sheet = this.element.closest("dialog")
+    this.cached = false
+    this.loaded = false
+    this.sync = () => {
+      if (!this.active()) this.clear()
+      else if (!this.loaded && !this.operation) this.load()
+    }
+    this.changed = () => {
+      this.clear()
+      this.sync()
+    }
+    this.close = () => this.clear()
+    this.cache = () => { this.cached = true; this.draft = null; this.clear() }
+    this.fold?.addEventListener("toggle", this.sync)
+    this.sheet?.addEventListener("close", this.close)
+    document.addEventListener("visibilitychange", this.sync)
+    document.addEventListener("turbo:before-cache", this.cache)
+    EVENTS.forEach(event => document.addEventListener(event, this.changed))
+    this.observer = new MutationObserver(this.sync)
+    if (this.sheet) this.observer.observe(this.sheet, { attributes: true, attributeFilter: ["open", "data-view"] })
+    this.clear()
+    this.sync()
+  }
+
+  disconnect() {
+    this.fold?.removeEventListener("toggle", this.sync)
+    this.sheet?.removeEventListener("close", this.close)
+    document.removeEventListener("visibilitychange", this.sync)
+    document.removeEventListener("turbo:before-cache", this.cache)
+    EVENTS.forEach(event => document.removeEventListener(event, this.changed))
+    this.observer?.disconnect()
+    this.draft = null
+    this.clear()
+  }
+
+  active() {
+    return !this.cached && this.element.isConnected && this.fold?.open &&
+      this.sheet?.open && this.sheet.dataset.view === "room" && !document.hidden
+  }
+
+  actions(retry = false, goal = false, configure = false, stop = false) {
+    this.actionsTarget.hidden = !(retry || goal || configure || stop)
+    for (const [button, visible] of [[this.retryTarget, retry], [this.goalTarget, goal],
+      [this.configureTarget, configure], [this.stopTarget, stop]]) {
+      button.hidden = !visible
+      button.disabled = !visible || !!this.operation
+    }
+  }
+
+  // Derive control availability from the current editor, proof and operation,
+  // not from a previous request's mutations of the DOM. A fresh open after
+  // a successful save must not inherit the prior confirmation's disabled
+  // buttons. The native locale select owns its canonical picker state.
+  refreshEditorControls() {
+    const enabled = !this.editorTarget.hidden && !this.operation
+    this.fieldsTarget.inert = !enabled
+    this.localeTarget.disabled = !enabled
+    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    this.cancelEditTarget.disabled = !enabled
+    this.reviewTarget.disabled = !enabled || !!this.proof
+    this.applyTarget.disabled = !enabled || !this.proof
+    this.addWindowTarget.disabled = !enabled || this.windowsTarget.children.length >= 28
+    this.windowsTarget.querySelectorAll("button").forEach(button => button.disabled = !enabled)
+  }
+
+  clearReview() {
+    this.proof = null
+    this.reviewPanelTarget.hidden = true
+    this.reviewFactsTarget.replaceChildren()
+    this.reviewGoalTarget.textContent = ""
+    this.applyTarget.hidden = true
+    this.applyTarget.disabled = true
+    this.reviewTarget.hidden = false
+    this.refreshEditorControls()
+  }
+
+  hideEditor() {
+    this.clearReview()
+    // The language picker can occupy a separate browser top layer. Close
+    // that canonical popup before hiding the editor or entering Turbo cache.
+    this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
+    this.editorTarget.hidden = true
+    this.editorTarget.inert = true
+    this.windowsTarget.replaceChildren()
+    for (const field of [this.localeTarget, this.budgetTarget, this.turnsTarget,
+      this.durationTarget, this.timezoneTarget]) field.value = ""
+    this.refreshEditorControls()
+  }
+
+  clear() {
+    this.operation?.abort()
+    this.operation = null
+    this.loaded = false
+    this.setup = null
+    this.sharedGoal = null
+    this.clearPeer()
+    this.hideEditor()
+    this.modeTarget.dataset.automationMode = "unavailable"
+    this.modeTarget.textContent = this.modesValue.unavailable
+    this.factsTarget.replaceChildren()
+    this.factsTarget.hidden = true
+    this.statusTarget.textContent = ""
+    this.element.removeAttribute("aria-busy")
+    this.actions()
+  }
+
+  current(operation) {
+    return this.operation === operation && !operation.signal.aborted && this.active()
+  }
+
+  async request(url, operation, method = "GET", body = null) {
+    const headers = { Accept: "application/json" }
+    if (method !== "GET") {
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content
+      if (!csrf) throw new Error("permission")
+      headers["Content-Type"] = "application/json"
+      headers["X-CSRF-Token"] = csrf
+    }
+    const response = await fetch(url, { method, headers,
+      ...(body ? {body: JSON.stringify(body)} : {}),
+      credentials: "same-origin", cache: "no-store", redirect: "error", signal: operation.signal })
+    if (!response.ok) {
+      if (response.status === 429) {
+        const header = response.headers.get("Retry-After")
+        const seconds = header && /^\d+$/.test(header) ? Number(header) : 60
+        this.retryAfter = Date.now() + Math.max(1, seconds) * 1000
+      }
+      if (response.status === 422) {
+        const error = (await response.json().catch(() => ({}))).error
+        throw new Error(["prerequisite_consent_required", "source_capacity_exceeded", "shared_goal_required"].includes(error) ? error : "invalid")
+      }
+      throw new Error(response.status === 429 ? "rate" : [401,403].includes(response.status) ? "permission" :
+        response.status === 409 ? "stale" : "unavailable")
+    }
+    return response.json()
+  }
+
+  async load() {
+    if (!this.active() || this.operation) return
+    if (Date.now() < (this.retryAfter || 0)) {
+      this.loaded = true
+      this.statusTarget.textContent = this.copyValue.rate
+      this.actions(true)
+      return
+    }
+    this.clear()
+    const operation = new AbortController()
+    this.operation = operation
+    this.element.setAttribute("aria-busy", "true")
+    this.statusTarget.textContent = this.copyValue.loading
+    try {
+      const [owner, peer] = await Promise.all([this.request(this.urlValue, operation), this.request(this.peerUrlValue, operation)])
+      if (!this.current(operation)) return
+      this.render(owner, peer)
+    } catch (error) {
+      if (!this.current(operation)) return
+      this.clear()
+      this.loaded = true
+      const kind = ["rate", "permission", "stale"].includes(error.message) ? error.message : "unavailable"
+      if (kind === "permission") this.draft = null
+      this.statusTarget.textContent = this.copyValue[kind]
+      this.actions(kind !== "permission")
+    } finally {
+      // Rendering occurs while GET is busy. Only the current completed
+      // operation may unlock controls; stale/aborted responses cannot.
+      this.end(operation)
+    }
+  }
+
+  retry() { return this.load() }
+
+  guardEnter(event) {
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault()
+  }
+
+  configure() {
+    if (!this.active() || this.operation || !this.setup || this.sharedGoal?.status !== "configured") return
+    const saved = validTerms(this.setup) ? this.setup : null
+    const draft = this.draft || (saved ? {locale: saved.locale, budget: usd(saved.max_spend_ticks),
+      turns: String(saved.max_turns), duration: String(saved.max_duration_seconds),
+      timezone: saved.schedule.timezone, windows: saved.schedule.windows.map(w => [String(w[0]), clock(w[1]), clock(w[2])])}
+      : {locale: "", budget: "", turns: "", duration: "", timezone: "", windows: [["", "", ""]]})
+    for (const name of ["locale", "budget", "turns", "duration", "timezone"]) this[name + "Target"].value = draft[name]
+    this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    this.windowsTarget.replaceChildren()
+    draft.windows.forEach(w => this.appendWindow(w))
+    this.clearReview()
+    this.editorTarget.hidden = false
+    this.editorTarget.inert = false
+    this.refreshEditorControls()
+    this.statusTarget.textContent = ""
+    this.actions()
+    this.refreshPeerControls()
+    this.capture()
+    this.budgetTarget.focus()
+  }
+
+  appendWindow(values = ["", "", ""]) {
+    const fragment = this.windowTemplateTarget.content.cloneNode(true)
+    ;["day", "from", "until"].forEach((name, i) => fragment.querySelector("[data-window-" + name + "]").value = values[i])
+    this.windowsTarget.append(fragment)
+    this.addWindowTarget.disabled = this.windowsTarget.children.length >= 28
+  }
+
+  addWindow() {
+    if (this.operation || this.editorTarget.hidden || this.windowsTarget.children.length >= 28) return
+    this.appendWindow()
+    this.edited()
+    this.windowsTarget.lastElementChild.querySelector("input")?.focus()
+  }
+
+  removeWindow(event) {
+    if (this.operation || this.editorTarget.hidden) return
+    event.currentTarget.closest("[data-product-window]")?.remove()
+    this.addWindowTarget.disabled = false
+    this.edited()
+    this.addWindowTarget.focus()
+  }
+
+  capture() {
+    this.draft = Object.fromEntries(["locale", "budget", "turns", "duration", "timezone"].map(name => [name, this[name + "Target"].value]))
+    this.draft.windows = Array.from(this.windowsTarget.children, row =>
+      ["day", "from", "until"].map(name => row.querySelector("[data-window-" + name + "]").value))
+  }
+
+  edited() {
+    if (this.editorTarget.hidden || this.operation) return
+    this.capture()
+    this.clearReview()
+    this.statusTarget.textContent = ""
+  }
+
+  cancelEdit() {
+    if (this.operation || this.editorTarget.hidden) return
+    this.capture()
+    this.hideEditor()
+    this.restoreActions()
+    this.configureTarget.focus()
+  }
+
+  restoreActions() {
+    this.actions(false, this.sharedGoal?.status === "required" && !!this.sheet.querySelector(".sd-room-ai-instructions__fold"),
+      this.sharedGoal?.status === "configured",
+      !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
+    this.refreshPeerControls()
+  }
+
+  clearPeer() {
+    this.peerReview = null
+    this.peerFactsTarget.replaceChildren()
+    this.peerFactsTarget.hidden = true
+    this.peerNoteTarget.textContent = ""
+    this.refreshPeerControls()
+  }
+
+  refreshPeerControls() {
+    const peer = this.peerReview
+    const visible = !!peer && this.editorTarget.hidden
+    this.peerPanelTarget.hidden = !visible
+    this.peerPanelTarget.inert = !visible
+    const grant = visible && peer.grant_available === true
+    const withdraw = visible && peer.withdraw_available === true
+    this.peerActionsTarget.hidden = !(grant || withdraw)
+    this.agreeTarget.hidden = !grant
+    this.agreeTarget.disabled = !grant || !!this.operation
+    this.withdrawTarget.hidden = !withdraw
+    this.withdrawTarget.disabled = !withdraw || !!this.operation
+  }
+
+  renderPeer(peer) {
+    this.clearPeer()
+    if (peer.status === "not_configured") return
+    const c = this.copyValue
+    // Store only the decision authority, not the reviewed goal/source
+    // information or any opaque server payload. Terms are text-only.
+    this.peerReview = Object.freeze({revision: peer.revision, expected_event_id: peer.expected_event_id,
+      peer_decision: peer.peer_decision, grant_available: peer.grant_available,
+      withdraw_available: peer.withdraw_available})
+    this.pair(this.peerFactsTarget, c.revision_label, peer.revision)
+    this.pair(this.peerFactsTarget, c.peer_decision, c.decisions[peer.peer_decision])
+    if (peer.status === "configured") {
+      for (const [label,value] of [[c.mode_label,this.modesValue[peer.configured_mode]],
+        [c.channel_label,c.channel_chat],[c.spend_usd,usd(peer.max_spend_ticks)+" USD"],
+        [c.turns,peer.max_turns],[c.duration,peer.max_duration_seconds],
+        [c.schedule,peer.schedule.timezone+"\n"+peer.schedule.windows.map(w => c.days[String(w[0])]+" "+clock(w[1])+"–"+clock(w[2])).join("\n")],
+        [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.peerFactsTarget,label,value)
+    }
+    this.peerFactsTarget.hidden = false
+    this.peerNoteTarget.textContent = peer.status === "review_required" ? c.peer_stale : c.peer_notice
+    this.refreshPeerControls()
+  }
+
+  agree() { return this.decidePeer(true) }
+  withdraw() { return this.decidePeer(false) }
+
+  async decidePeer(granted) {
+    const viewed = this.peerReview
+    if (!viewed || !this.editorTarget.hidden || this.peerPanelTarget.hidden ||
+        !(granted ? viewed.grant_available : viewed.withdraw_available)) return
+    const operation = this.begin()
+    if (!operation) return
+    const c = this.copyValue
+    const focus = granted ? this.agreeTarget : this.withdrawTarget
+    try {
+      const accepted = await requestConfirmation({title: c.peer_terms,
+        message: (granted ? c.confirm_agree : c.confirm_withdraw)+" "+c.revision_label+" "+viewed.revision+".",
+        action: granted ? c.agree_short : c.withdraw_short, danger: !granted, signal: operation.signal})
+      if (!accepted || !this.current(operation) || this.peerReview !== viewed) return
+      this.statusTarget.textContent = c.saving
+      const result = await this.request(this.peerUrlValue, operation, "PATCH", {consent: {
+        confirmed: true, granted, expected_revision: viewed.revision, expected_event_id: viewed.expected_event_id}})
+      if (!this.current(operation)) return
+      if (!validPeerTerms(result) || result.revision !== viewed.revision ||
+          result.peer_decision !== (granted ? "granted" : "revoked") ||
+          !Number.isSafeInteger(result.expected_event_id) || result.expected_event_id <= 0 ||
+          result.expected_event_id === viewed.expected_event_id) throw new Error("stale")
+      this.clear()
+      document.dispatchEvent(new CustomEvent("dialogue-policy:updated"))
+      this.sync()
+    } catch (error) { this.failed(operation,error) }
+    finally {
+      this.end(operation)
+      if (this.active() && !focus.hidden && !focus.disabled) focus.focus({preventScroll: true})
+    }
+  }
+
+  selection() {
+    this.capture()
+    const d = this.draft
+    const integer = text => /^\d+$/.test(text) && bounded(Number(text)) ? Number(text) : null
+    const max_spend_ticks = ticks(d.budget), max_turns = integer(d.turns), max_duration_seconds = integer(d.duration)
+    const windows = d.windows.map(w => [integer(w[0]), minutes(w[1]), minutes(w[2], true)])
+      .sort((a,b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+    const schedule = {timezone: d.timezone.trim(), windows}
+    if (!LOCALES.includes(d.locale) || !max_spend_ticks || !max_turns || !max_duration_seconds || !validSchedule(schedule)) return null
+    return {expected_revision: this.setup.revision, preset: PRESET, locale: d.locale, max_spend_ticks,
+      max_turns, max_duration_seconds, schedule, goal_source: "room_instructions", use_instruction: true}
+  }
+
+  begin() {
+    if (!this.active() || this.operation) return null
+    if (Date.now() < (this.retryAfter || 0)) {
+      this.statusTarget.textContent = this.copyValue.rate
+      return null
+    }
+    const operation = new AbortController()
+    this.operation = operation
+    this.element.setAttribute("aria-busy", "true")
+    this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
+    this.refreshEditorControls()
+    for (const button of [this.retryTarget, this.goalTarget, this.stopTarget, this.configureTarget]) {
+      button.disabled = true
+    }
+    this.refreshPeerControls()
+    return operation
+  }
+
+  end(operation) {
+    if (this.operation !== operation) return
+    this.operation = null
+    this.element.removeAttribute("aria-busy")
+    this.refreshEditorControls()
+    if (this.editorTarget.hidden) this.restoreActions()
+    else this.refreshPeerControls()
+  }
+
+  failed(operation, error) {
+    if (!this.current(operation)) return
+    const kind = ["rate", "permission", "stale", "invalid", "prerequisite_consent_required",
+      "source_capacity_exceeded", "shared_goal_required"].includes(error.message) ? error.message : "unavailable"
+    // A PATCH can have committed despite transport failure. No repeat write:
+    // discard the proof and require an explicit authoritative reload.
+    this.clear()
+    if (kind === "permission") this.draft = null
+    this.loaded = true
+    this.statusTarget.textContent = this.copyValue[kind]
+    this.actions(kind !== "permission")
+  }
+
+  async review() {
+    if (!this.active() || this.operation || this.editorTarget.hidden || !this.setup) return
+    const selection = this.selection()
+    this.clearReview()
+    if (!selection) { this.statusTarget.textContent = this.copyValue.invalid; return }
+    const operation = this.begin()
+    if (!operation) return
+    this.statusTarget.textContent = this.copyValue.reviewing
+    try {
+      const result = await this.request(this.reviewUrlValue, operation, "POST", {automation: selection})
+      if (!this.current(operation)) return
+      if (!locked(result) || result.status !== "review" || result.revision !== selection.expected_revision ||
+          !sameTerms(result, selection) || result.goal_source !== "room_instructions" ||
+          result.goal_revision !== this.sharedGoal.revision || result.instruction_selected !== true ||
+          typeof result.goal?.purpose !== "string" || !result.goal.purpose.trim() ||
+          typeof result.question !== "string" || !result.question.trim() ||
+          !revision(result.knowledge_count) || typeof result.review_token !== "string" ||
+          !result.review_token.length || result.review_token.length > 4096) throw new Error("stale")
+      const c = this.copyValue
+      this.reviewFactsTarget.replaceChildren()
+      for (const [label, value] of [[c.preset,c.preset_clarify],[c.goal_revision,result.goal_revision],
+        [c.answer_language,c.languages[result.locale]],[c.spend_usd,usd(result.max_spend_ticks)+" USD"],
+        [c.turns,result.max_turns],[c.duration,result.max_duration_seconds],
+        [c.schedule,result.schedule.timezone+"\n"+result.schedule.windows.map(w => c.days[String(w[0])]+" "+clock(w[1])+"–"+clock(w[2])).join("\n")],
+        [c.sources,result.knowledge_count],[c.question,result.question],
+        [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.reviewFactsTarget,label,value)
+      this.reviewGoalTarget.textContent = result.goal.purpose
+      this.proof = {selection, token: result.review_token, expires: Date.now() + 9 * 60 * 1000}
+      this.reviewPanelTarget.hidden = false
+      this.reviewTarget.hidden = true
+      this.applyTarget.hidden = false
+      this.statusTarget.textContent = ""
+    } catch (error) { this.failed(operation,error) }
+    finally { this.end(operation) }
+    if (this.active() && this.proof) this.applyTarget.focus()
+  }
+
+  async apply() {
+    const proof = this.proof
+    if (!this.active() || this.operation || this.editorTarget.hidden || !proof) return
+    if (Date.now() >= proof.expires || JSON.stringify(this.selection()) !== JSON.stringify(proof.selection)) {
+      this.clearReview()
+      this.statusTarget.textContent = this.copyValue.stale
+      return
+    }
+    await this.commitSetup({automation: {...proof.selection, confirmed: true, review_token: proof.token}}, false)
+  }
+
+  async stop() {
+    if (!this.active() || this.operation || this.stopTarget.disabled || !this.setup) return
+    await this.commitSetup({automation: {mode: "off", expected_revision: this.setup.revision, confirmed: true}}, true)
+  }
+
+  async commitSetup(body, stopping) {
+    const operation = this.begin()
+    if (!operation) return
+    const c = this.copyValue
+    const focus = stopping ? this.stopTarget : this.applyTarget
+    try {
+      const accepted = await requestConfirmation({title: stopping ? c.stop : c.apply,
+        message: stopping ? c.confirm_stop : c.confirm_apply,
+        action: stopping ? c.stop_short : c.apply_short, danger: stopping, signal: operation.signal})
+      if (!this.current(operation) || !accepted) return
+      if (!stopping && (!this.proof || Date.now() >= this.proof.expires)) {
+        this.clearReview()
+        this.statusTarget.textContent = c.stale
+        return
+      }
+      this.statusTarget.textContent = c.saving
+      const result = await this.request(this.urlValue, operation, "PATCH", body)
+      if (!this.current(operation)) return
+      if (!snapshot(result.setup) || !revision(result.applied_revision) ||
+          result.applied_revision <= body.automation.expected_revision ||
+          result.setup.revision !== result.applied_revision ||
+          (stopping ? result.setup.status !== "off" : result.setup.status !== "configured")) throw new Error("stale")
+      this.draft = null
+      this.clear()
+      document.dispatchEvent(new CustomEvent("dialogue-policy:updated"))
+      this.sync()
+    } catch (error) { this.failed(operation,error) }
+    finally {
+      this.end(operation)
+      if (this.active() && !focus.hidden && !focus.disabled) focus.focus({preventScroll: true})
+    }
+  }
+
+  pair(facts, label, value) {
+    const dt = document.createElement("dt")
+    const dd = document.createElement("dd")
+    dt.textContent = label
+    dd.textContent = String(value)
+    facts.append(dt, dd)
+  }
+
+  render(owner, peer) {
+    const setup = owner?.setup
+    const goal = owner?.goal_prerequisite
+    const ready = owner?.readiness
+    const copy = this.copyValue
+    if (!snapshot(setup) || !validPeerTerms(peer) || !locked(ready) ||
+        !Object.hasOwn(copy.blockers, ready.blocker) ||
+        goal?.source !== "room_instructions" ||
+        !(goal.status === "configured" && revision(goal.revision) && goal.revision > 0 ||
+          goal.status === "required" && goal.revision === null)) throw new Error("unavailable")
+    // Separately observed server snapshots must not mix different revisions.
+    if ((ready.revision != null && ready.revision !== setup.revision) ||
+        (setup.status === "configured" && setup.goal_source === "room_instructions" &&
+          (goal.status !== "configured" || setup.goal_revision !== goal.revision))) throw new Error("stale")
+    const facts = this.factsTarget
+    const pair = (label, value) => this.pair(facts, label, value)
+    if (["configured", "off"].includes(setup.status)) {
+      this.modeTarget.dataset.automationMode = setup.configured_mode
+      this.modeTarget.textContent = this.modesValue[setup.configured_mode]
+    }
+    pair(copy.setup, copy.states[setup.status])
+    pair(copy.goal, goal.status === "configured" ? copy.goal_current : copy.goal_required)
+    if (goal.status === "configured") pair(copy.goal_revision, goal.revision)
+    if (setup.status === "configured") {
+      if (setup.preset === "clarify_and_handoff_v1") pair(copy.preset, copy.preset_clarify)
+      if (["room_instructions", "personal_goal"].includes(setup.goal_source)) {
+        pair(copy.saved_goal, copy[setup.goal_source])
+      }
+      pair(copy.owner_decision, copy.decisions[setup.peer_decision])
+    }
+    pair(copy.readiness, copy.blockers[ready.blocker])
+    if (peer.status !== "not_configured") {
+      pair(copy.peer_setup, copy.states[peer.status])
+      if (DECISIONS.includes(peer.peer_decision)) pair(copy.peer_decision, copy.decisions[peer.peer_decision])
+    }
+    facts.hidden = false
+    this.statusTarget.textContent = ""
+    this.loaded = true
+    this.setup = setup
+    this.sharedGoal = goal
+    this.renderPeer(peer)
+    this.restoreActions()
+  }
+}

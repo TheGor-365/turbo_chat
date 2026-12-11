@@ -157,4 +157,57 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     assert_equal 0, @room.messages.count
     assert_equal 0, AiRoomContextConsent.where(room: @room).count
   end
+
+  test "room dialogue automation disclosure is read only and keeps the unsent staging draft" do
+    visit room_path(@room, ui_locale: :en)
+    draft = "The staging POST /orders returns HTTP 422. No production change or price is approved."
+    fill_in "chat-text", with: draft
+    before = [@room.messages.count, AiUsageReservation.count, AiDialogueOwnerReceipt.count]
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    assert_selector "#ai-room-settings[open][data-view='room']", wait: 10
+    selector = "#sd-room-dialogue-automation"
+    assert_selector "#{selector}[data-runtime-status='unavailable']"
+    assert_no_selector "#{selector}[open]"
+    find("#{selector} summary").send_keys(:space)
+    assert_selector "#{selector}[open] .sd-room-automation-summary", text: "Automatic sending"
+    assert_selector "#{selector} dd[data-automation-mode='unavailable']", text: "Not available"
+    assert_selector "#{selector} [data-dialogue-product-status-target='facts']", text: "Required"
+    assert_selector "#{selector} button[data-dialogue-product-status-target='goal']:not([disabled])"
+    assert_no_selector "#{selector} form, #{selector} #sd-dialogue-owner-editor, #{selector} #sd-dialogue-peer-review", visible: :all
+    assert_no_selector "#{selector} [data-dialogue-product-status-target='configure']:not([hidden]), #{selector} [data-dialogue-product-status-target='stop']:not([hidden])", visible: :all
+    assert_selector "#{selector} [data-dialogue-product-status-target='editor'][hidden][inert]", visible: :all
+    metrics = page.evaluate_script(<<~JS)
+      (() => {
+        const section = document.querySelector("#sd-room-dialogue-automation")
+        const summary = section.querySelector("summary")
+        const root = document.documentElement
+        const original = root.getAttribute("data-theme")
+        try {
+          return ["dark", "light", "system"].map(theme => {
+            root.setAttribute("data-theme", theme)
+            const body = section.querySelector(".sd-room-automation-summary")
+            return {target: summary.getBoundingClientRect().height >= 44,
+              contained: body.scrollWidth <= body.clientWidth + 1,
+              text: getComputedStyle(body).color,
+              surface: getComputedStyle(body).backgroundColor}
+          })
+        } finally {
+          if (original === null) root.removeAttribute("data-theme")
+          else root.setAttribute("data-theme", original)
+        }
+      })()
+    JS
+    metrics.each do |row|
+      assert row.fetch("target"), row.inspect
+      assert row.fetch("contained"), row.inspect
+    end
+    refute_equal metrics[0].fetch("surface"), metrics[1].fetch("surface")
+    find("#{selector} summary").send_keys(:space)
+    assert_no_selector "#{selector}[open]"
+    click_button "Close writing settings"
+    assert_no_selector "#ai-room-settings[open]", wait: 10
+    assert_field "chat-text", with: draft
+    assert_equal before, [@room.messages.count, AiUsageReservation.count, AiDialogueOwnerReceipt.count]
+  end
 end

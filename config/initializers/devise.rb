@@ -323,3 +323,24 @@ Devise.setup do |config|
   # changed. Defaults to true, so a user is signed in automatically after changing a password.
   # config.sign_in_after_change_password = true
 end
+
+
+# Rotate browser-local composer namespaces on actual authentication, including
+# rememberable and account changes, but not on routine session deserialization.
+Warden::Manager.after_set_user(except: :fetch) do |_user, auth, options|
+  ComposerDraftScope.clear(auth.raw_session) if options[:scope] == :user
+end
+
+Warden::Manager.before_logout do |_user, auth, options|
+  ComposerDraftScope.clear(auth.raw_session) if options[:scope] == :user
+end
+
+# Session fetch is an authentication boundary, including Warden used by
+# ActionCable. A previously issued CookieStore cookie cannot authorize after
+# explicit logout, even if a concurrent response reinstalled it in the browser.
+Warden::Manager.after_set_user(only: :fetch) do |_user, auth, options|
+  if options[:scope] == :user && RevokedLoginSession.revoked?(session: auth.raw_session)
+    auth.logout(:user)
+    throw :warden, scope: :user, message: :unauthenticated
+  end
+end

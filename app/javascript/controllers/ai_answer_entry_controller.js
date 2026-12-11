@@ -1,4 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
+import { readPreparedSpendReview } from "../lib/prepared_spend_review"
 import { renderPromptTree } from "../lib/generation_prompt_tree"
 import { prependLanguageFlag } from "../lib/language_flag"
 
@@ -20,6 +22,14 @@ export default class extends Controller {
     this.planFullSources = null
     this.planSourceToken = null
     this.answerSelection = null
+    // Only IDs and reviewed revisions; never cache the knowledge text here.
+    this.answerKnowledge = Object.freeze([])
+    this.answerOverrides = Object.freeze({})
+    this.answerReview = null
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
+    this.openingAnswer = false
+    this.contextRefresh = null
     this.pending = false
     this.goal = null
     this.access = null
@@ -44,20 +54,80 @@ export default class extends Controller {
     ]) {
       if (element) this.sizeObserver?.observe(element)
     }
-    this.boundContextUpdated = () => this.refresh()
-    this.element.addEventListener("ai-room-context:updated", this.boundContextUpdated)
+    this.boundContextUpdated = event => {
+      this.visibleAnswerPlan = null
+      this.visibilityRestore = null
+      // Local acknowledged Knowledge mutation: withdraw the applied K set
+      // immediately. Other context changes retain the explicit stale-review
+      // rejection path; history selection remains independent.
+      const changedKnowledgeId = event?.detail?.changedKnowledgeId
+      if (this.answerKnowledge.some(row => row.id === changedKnowledgeId)) {
+        this.answerKnowledge = Object.freeze([])
+      }
+      this.planNotice = null
+      this.planFullSources = null
+      this.planSourceToken = null
+      this.planBodyTarget.replaceChildren()
+      if (this.planOpen) this.planStatusTarget.textContent = this.planCopyValue.invalid
+      this.invalidateAnswerReview()
+      if (this.generated) {
+        this.needsRegeneration = true
+        this.updateAiActions()
+      }
+      if (this.resultTarget.dataset.mode === "preview") {
+        this.resultTextTarget.textContent = ""
+        this.resultTarget.hidden = true
+      }
+      this.contextRefresh = this.refresh()
+    }
+    document.addEventListener("ai-room-context:updated", this.boundContextUpdated)
+    this.boundKnowledgeVisibility = () => {
+      if (!document.hidden) {
+        void this.restoreVisibleAnswerPlan()
+        return
+      }
+      if (!this.answerKnowledge.length && !this.generated?.details?.knowledge_refs?.length) return
+      const previous = this.visibleAnswerPlan || this.visibilityRestore
+      const resume = this.planOpen && this.planKind === "prepared" &&
+        !this.pending && !this.generated && !this.editor().value.trim() && previous
+        ? {...previous, scrollTop: this.visibleAnswerPlan ? this.planBodyTarget.scrollTop : previous.scrollTop}
+        : null
+      // Clear disclosed text and invalidate spend review synchronously.
+      // Only the exact, in-memory selection metadata may survive this event.
+      this.boundContextUpdated()
+      this.visibilityRestore = resume
+    }
+    document.addEventListener("visibilitychange", this.boundKnowledgeVisibility)
+    this.boundPlanCache = () => {
+      this.visibleAnswerPlan = null
+      this.visibilityRestore = null
+      this.clearPlanSourceReview()
+      this.planFullSources = null
+      this.planSourceToken = null
+      this.answerSelection = null
+      this.answerKnowledge = Object.freeze([])
+      this.invalidateAnswerReview()
+    }
+    document.addEventListener("turbo:before-cache", this.boundPlanCache)
     this.changed()
     this.refresh()
   }
 
   disconnect() {
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
+    this.confirmAbort?.abort()
     this.epoch += 1
     this.planEpoch += 1
+    this.answerReview = null
     this.planMotionId += 1
     this.planMotion?.cancel()
     this.planMotion = null
     this.form?.removeEventListener("formdata", this.boundFormData)
-    this.element.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
+    document.removeEventListener("ai-room-context:updated", this.boundContextUpdated)
+    document.removeEventListener("visibilitychange", this.boundKnowledgeVisibility)
+    document.removeEventListener("turbo:before-cache", this.boundPlanCache)
+    this.clearPlanSourceReview()
     window.removeEventListener("resize", this.boundResize)
     document.removeEventListener("pointerdown", this.boundPlanOutside)
     document.removeEventListener("keydown", this.boundPlanKeydown)
@@ -76,15 +146,21 @@ export default class extends Controller {
     // changes the next generation action to Beautify, but does NOT delete the
     // already reviewed AI candidate or steal its separate Send.
     if (this.pending) ++this.epoch
+    this.invalidateAnswerReview()
     this.hidePlan()
-    if (this.editor().value.trim()) this.hideReadiness()
+    if (this.editor().value.trim()) {
+      this.hideReadiness()
+      if (!this.generated) this.answerOverrides = Object.freeze({})
+    }
     this.element.dataset.aiComposerMode =
       this.editor().value.trim() ? "beautify" : "answer"
     this.render()
   }
 
-  async refresh() {
+  async refresh({preserveReview = false} = {}) {
+    if (!preserveReview) this.invalidateAnswerReview()
     const epoch = ++this.epoch
+    const previousRevision = this.goal?.current_revision
     this.goal = null
     this.access = null
     this.render()
@@ -106,6 +182,10 @@ export default class extends Controller {
       this.goal = goal
       this.access = access
       if (this.generated && !access.ready) this.discard()
+      if (!access.ready || (previousRevision != null && previousRevision !== goal.current_revision)) {
+        this.invalidateAnswerReview()
+        this.answerOverrides = Object.freeze({})
+      }
       if (!access.ready || (this.answerSelection &&
           goal.current_revision !== this.answerSelection.goalRevision)) {
         this.answerSelection = null
@@ -157,8 +237,10 @@ export default class extends Controller {
     this.statusTarget.dataset.state = state
     const hint = !this.hasGenerateUrlValue ? "buttonHint" :
       (this.syntheticValue ? "syntheticButtonHint" : "paidButtonHint")
-    this.triggerTarget.title = this.text(hint) + " · " + label
-    this.triggerTarget.setAttribute("aria-label", this.text("button") + " · " + label)
+    const temporary = this.answerOverrideSummary()
+    const suffix = temporary ? " · " + temporary : ""
+    this.triggerTarget.title = this.text(hint) + " · " + label + suffix
+    this.triggerTarget.setAttribute("aria-label", this.text("button") + " · " + label + suffix)
     this.triggerTarget.dataset.state = state
     this.element.dataset.aiComposerMode =
       this.editor().value.trim() ? "beautify" : "answer"
@@ -224,6 +306,16 @@ export default class extends Controller {
   }
 
   async open() {
+    if (this.pending || this.planSaving || this.generated || this.openingAnswer) return
+    this.openingAnswer = true
+    try {
+      await this.reviewOrGenerateAnswer()
+    } finally {
+      this.openingAnswer = false
+    }
+  }
+
+  async reviewOrGenerateAnswer() {
     if (this.pending || this.planSaving || this.generated) return
     if (this.element.dataset.personalAiEnabled !== "true") {
       this.application.getControllerForElementAndIdentifier(
@@ -236,8 +328,17 @@ export default class extends Controller {
       return
     }
     // Read the current goal and grants on EVERY user click, not only on mount.
-    await this.refresh()
-    if (!this.goal || !this.access) return
+    const clickEpoch = this.epoch + 1
+    await this.refresh({preserveReview: true})
+    const superseded = clickEpoch !== this.epoch
+    if (superseded) {
+      // A concurrent invalidation can supersede the click's metadata read.
+      // Await the latest read solely to explain a blocking gate. A superseded
+      // intent can never open a new review, spend confirmation or generation.
+      await this.contextRefresh
+    }
+    if (!this.element.isConnected || !this.goal || !this.access ||
+        this.editor().value.trim() || this.element.dataset.personalAiEnabled !== "true") return
     if (!this.goal.configured) {
       this.showReadiness("goal", this.text("missingGoal"))
       return
@@ -251,9 +352,32 @@ export default class extends Controller {
       this.showReadiness("provider", this.text("modelOff"))
       return
     }
+    if (superseded) return
     this.hideReadiness()
-    if (!window.confirm(this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend"))) return
-    await this.generate()
+    if (!this.currentAnswerReview()) {
+      // Never dispatch from the same click that creates a review.
+      // Reuse the canonical Plan rather than a new prompt or dialog.
+      if (this.planOpen && this.planKind === "prepared") await this.reloadPlan()
+      else {
+        if (this.planOpen) this.hidePlan()
+        await this.inspectPlan()
+      }
+      return
+    }
+    const temporary = this.answerOverrideSummary()
+    const confirmation = this.text(this.syntheticValue ? "confirmSynthetic" : "confirmSpend") +
+      (temporary ? "\n\n" + temporary : "")
+    const review = this.currentAnswerReview()
+    const abort = new AbortController()
+    this.confirmAbort = abort
+    try {
+      const accepted = await requestConfirmation({message: confirmation, kind: "generate", signal: abort.signal})
+      if (!accepted || abort.signal.aborted || !this.element.isConnected ||
+          this.currentAnswerReview() !== review) return
+      await this.generate()
+    } finally {
+      if (this.confirmAbort === abort) this.confirmAbort = null
+    }
   }
 
   async toggleConsent() {
@@ -357,9 +481,14 @@ export default class extends Controller {
   }
 
   hidePlan() {
+    this.visibleAnswerPlan = null
+    this.visibilityRestore = null
     if (!this.planOpen) return
     this.planOpen = false
     this.planEpoch += 1
+    // Review text is transient; keep the signed identity for the explicit
+    // next click, not a hidden copy of the reviewed historical excerpts.
+    this.clearPlanSourceReview()
     this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
       ?.setAttribute("aria-expanded", "false")
     if (this.hasPlanPanelTarget) this.animatePlan(false)
@@ -373,7 +502,7 @@ export default class extends Controller {
     if (!this.planOpen || !this.hasPlanPanelTarget) return
     if (this.planPanelTarget.contains(event.target) ||
         this.planButtonTarget.contains(event.target) ||
-        event.target.closest?.('.sd-ai-context-launch, .sd-next-generation-options, [data-quick-beautify-target="settingsToggle"]')) return
+        event.target.closest?.('.sd-ai-context-launch, .sd-g1-workspace-launch, [data-quick-beautify-target="settingsToggle"]')) return
     this.hidePlan()
   }
 
@@ -383,7 +512,7 @@ export default class extends Controller {
     event.preventDefault()
     const trigger = this.planKind === "beautify_receipt"
       ? this.element.querySelector('[data-quick-beautify-target="settingsToggle"]')
-      : this.planButtonTarget
+      : this.element.querySelector('.sd-g1-workspace-launch') || this.planButtonTarget
     this.hidePlan()
     trigger?.focus({preventScroll: true})
   }
@@ -496,6 +625,195 @@ export default class extends Controller {
     parent.append(button)
   }
 
+  answerOverrideSummary() {
+    const entries = Object.entries(this.answerOverrides || {})
+    if (!entries.length || this.editor().value.trim()) return ""
+    const groups = {writing_style: "styles", language: "languages", tone: "tones"}
+    return this.inspectorCopyValue.answerOneShotTitle + ": " +
+      entries.map(([key, value]) => this.planOptionLabel(groups[key], value)).join(" · ")
+  }
+
+  answerOverridePayload() {
+    return Object.keys(this.answerOverrides).length ?
+      {writing_overrides: this.answerOverrides} : {}
+  }
+
+  invalidateAnswerReview() {
+    this.confirmAbort?.abort()
+    this.answerReview = null
+    ++this.planEpoch
+  }
+
+  answerReviewInput(selection = this.answerSelection, knowledge = this.answerKnowledge) {
+    const goalRevision = this.goal?.current_revision
+    const selected = selection?.goalRevision === goalRevision ? selection : null
+    return {mode: "answer", draft_text: "", goal_source: "room_instructions",
+      expected_goal_revision: goalRevision, ...this.answerOverridePayload(),
+      ...(knowledge.length ? {knowledge_ids: knowledge.map(row => row.id)} : {}),
+      ...(selected ? {selected_ids: selected.ids,
+        ...(selected.sourceToken ? {source_token: selected.sourceToken} : {}),
+        ...(selected.targetId ? {reply_target_id: selected.targetId} : {})} : {})}
+  }
+
+  canSelectKnowledge() {
+    return this.canChangeAnswerOverrides() && !this.planOpen
+  }
+
+  clearKnowledgeSelection() {
+    if (this.pending || this.planSaving) return false
+    this.answerKnowledge = Object.freeze([])
+    this.invalidateAnswerReview()
+    this.clearPlanSourceReview()
+    if (this.generated) {
+      this.needsRegeneration = true
+      this.updateAiActions()
+    }
+    return true
+  }
+
+  async applyKnowledgeSelection(rows, accept = () => true, onCapacityExceeded = () => {}) {
+    if (!this.canSelectKnowledge() || !Array.isArray(rows) || rows.length < 1 ||
+        rows.length > 16 || new Set(rows.map(row => row?.id)).size !== rows.length ||
+        !rows.every(row => row && Number.isSafeInteger(row.id) && row.id > 0 &&
+          Number.isSafeInteger(row.revision) && row.revision >= 0)) return false
+    const knowledge = Object.freeze(rows.map(row => Object.freeze({id: row.id, revision: row.revision})))
+    return await this.reloadPlan(null, {allowClosed: true, proposedKnowledge: knowledge, accept, onCapacityExceeded})
+  }
+
+  validKnowledgeReview(data, expected) {
+    if (!expected.length) return data.knowledge_ids === undefined && data.knowledge_sources === undefined
+    const ids = data.knowledge_ids, rows = data.knowledge_sources
+    if (!Array.isArray(ids) || !Array.isArray(rows) ||
+        ids.length !== expected.length || rows.length !== expected.length ||
+        !expected.every((entry, i) => ids[i] === entry.id &&
+          rows[i]?.ref === "K" + entry.id && rows[i]?.revision === entry.revision &&
+          typeof rows[i].text === "string" && rows[i].text.trim().length > 0)) return false
+    const count = data.source_ids.length + rows.length
+    const chars = [...data.sources, ...rows].reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    if (count > 16 || chars > 2400) return false
+    if (data.mode === "beautify") return data.knowledge_limits?.combined_max_sources === 16 &&
+      data.knowledge_limits?.combined_max_characters === 2400
+    return data.effective_plan?.knowledge?.selected === expected.length &&
+      data.effective_plan?.knowledge?.included === expected.length &&
+      data.effective_plan?.knowledge?.combined_max_sources === 16 &&
+      data.effective_plan?.knowledge?.combined_max_characters === 2400
+  }
+
+  currentAnswerReview() {
+    const review = this.answerReview
+    if (!review || !this.goal?.configured || !this.access?.ready ||
+        this.element.dataset.personalAiEnabled !== "true" || this.editor().value.trim() ||
+        Date.now() >= review.expiresAt ||
+        review.key !== JSON.stringify(this.answerReviewInput())) return null
+    return review
+  }
+
+  canChangeAnswerOverrides() {
+    return this.element.dataset.personalAiEnabled === "true" &&
+      !this.pending && !this.planSaving && !this.generated &&
+      !this.editor().value.trim() && this.goal?.configured && this.access?.ready
+  }
+
+  setAnswerOverrides(delta) {
+    if (!this.canChangeAnswerOverrides() || !delta || typeof delta !== "object") return false
+    const groups = {writing_style: "styles", language: "languages", tone: "tones"}
+    if (!Object.entries(delta).every(([key, value]) =>
+        Object.hasOwn(groups, key) && this.preferenceOptionsValue[groups[key]]?.some(item => item.id === value))) return false
+    this.invalidateAnswerReview()
+    this.answerOverrides = Object.freeze({...delta})
+    this.render()
+    return true
+  }
+
+  // Reuse one renderer for the two independent in-memory request owners.
+  planBeautifyOverrides(parent, quick, copy) {
+    if (!quick?.canChangeRequestOverrides()) return
+    this.planRequestOverrides(parent, {mode: "beautify", labels: quick.copyValue,
+      title: quick.copyValue.oneShotTitle, help: quick.copyValue.oneShotHelp,
+      delta: quick.requestOverrides, saved: quick.savedOptions(),
+      fields: [["preset", "styles", copy.preset], ["language", "languages", copy.language], ["tone", "tones", copy.tone]],
+      commit: delta => quick.setRequestOverrides(delta)})
+  }
+
+  planAnswerOverrides(parent, plan, copy) {
+    if (!this.canChangeAnswerOverrides()) return
+    const labels = this.inspectorCopyValue
+    this.planRequestOverrides(parent, {mode: "answer", labels,
+      title: labels.answerOneShotTitle, help: labels.answerOneShotHelp,
+      delta: this.answerOverrides, saved: plan.saved_writing_preferences || plan.writing_preferences,
+      fields: [["writing_style", "styles", copy.style], ["language", "languages", copy.language], ["tone", "tones", copy.tone]],
+      commit: delta => this.setAnswerOverrides(delta)})
+  }
+
+  planRequestOverrides(parent, {mode, labels, title, help, delta, saved, fields, commit}) {
+    const details = this.planElement("details", "sd-ai-plan-task-details sd-ai-plan-one-shot")
+    details.dataset.requestMode = mode
+    details.open = Object.keys(delta).length > 0
+    details.append(this.planElement("summary", "", title),
+      this.planElement("p", "sd-ai-plan-tip", help))
+    const inputs = {}
+    const grid = this.planElement("div", "sd-ai-plan-one-shot__grid")
+    for (const [key, group, label] of fields) {
+      const row = this.planElement("div", "sd-ai-plan-one-shot__row")
+      const select = this.planElement("select", "")
+      select.id = "sd-next-" + mode + "-" + key
+      select.setAttribute("aria-label", label)
+      select.dataset.controller = "ui-select"
+      if (key === "language") select.setAttribute("data-language-select", "")
+      const inherited = this.planElement("option", "", labels.oneShotInherit)
+      inherited.value = ""
+      select.append(inherited)
+      for (const item of this.preferenceOptionsValue[group] || []) {
+        const option = this.planElement("option", "", item.label)
+        option.value = item.id
+        select.append(option)
+      }
+      select.value = delta[key] || ""
+      inputs[key] = select
+      const caption = this.planElement("label", "", label)
+      caption.htmlFor = select.id
+      const hint = this.planElement("small", "sd-ai-plan-tip",
+        labels.oneShotSaved + ": " + this.planOptionLabel(group, saved[key]))
+      if (key === "language") {
+        hint.textContent = labels.oneShotSaved + ": "
+        const value = this.planElement("span", "", this.planOptionLabel(group, saved[key]))
+        prependLanguageFlag(value, saved[key])
+        hint.append(value)
+      }
+      row.append(caption, select, hint)
+      grid.append(row)
+    }
+    details.append(grid)
+    const actionButton = (icon, label, caption) => {
+      const button = this.planElement("button", "sd-ai-plan-open-canonical")
+      button.type = "button"
+      button.setAttribute("aria-label", label)
+      button.title = label
+      const short = this.planElement("span", "sd-mobile-action-caption", caption)
+      short.setAttribute("aria-hidden", "true")
+      button.append(this.planIcon(icon),
+        this.planElement("span", "sd-mobile-action-full", label), short)
+      return button
+    }
+    const apply = actionButton("check", labels.oneShotApply, labels.oneShotMobileApply)
+    apply.classList.add("sd-ai-one-shot-primary")
+    const reset = actionButton("refresh-cw", labels.oneShotReset, labels.oneShotMobileSaved)
+    const applyDelta = value => {
+      if (!commit(value)) return
+      // The previous preview is no longer valid. Don't display old compiled
+      // settings if the new free preview fails or a response arrives late.
+      this.planBodyTarget.replaceChildren()
+      void this.reloadPlan()
+    }
+    apply.addEventListener("click", () => applyDelta(Object.fromEntries(
+      Object.entries(inputs).filter(([, input]) => input.value).map(([key, input]) => [key, input.value]))))
+    reset.addEventListener("click", () => applyDelta({}))
+    const actions = this.planElement("div", "sd-ai-plan-one-shot__actions")
+    actions.append(apply, reset)
+    details.append(actions)
+    parent.append(details)
+  }
+
   planInstructionsPreview(parent, mode, plan, copy) {
     const section = this.element.querySelector(".sd-room-ai-instructions")
     const revision = mode === "answer" ? plan.room_goal_revision :
@@ -512,11 +830,12 @@ export default class extends Controller {
     this.planInstructionsLink(parent, copy.openInstructionEditor)
   }
 
-  planTaskDetails(parent, task, mode, copy) {
+  planTaskDetails(parent, task, mode, copy, contextual = false) {
     const details = this.planElement("details", "sd-ai-plan-task-details")
     const summary = this.planElement("summary", "", copy.taskDetails)
     const explanation = this.planElement("p", "",
-      mode === "answer" ? copy.taskAnswerDescription : copy.taskBeautifyDescription)
+      mode === "answer" ? copy.taskAnswerDescription :
+        contextual ? copy.taskContextualDescription : copy.taskBeautifyDescription)
     const id = this.planElement("code", "", task || "")
     details.append(summary, explanation, id)
     parent.append(details)
@@ -542,7 +861,200 @@ export default class extends Controller {
     return labels[raw] || (raw == null ? "—" : String(raw))
   }
 
-  renderPlanCards(data) {
+  clearPlanSourceReview() {
+    if (!this.hasPlanBodyTarget) return
+    this.planBodyTarget.querySelectorAll("[data-plan-reviewed-sources], [data-plan-reviewed-knowledge], [data-plan-reviewed-instruction], [data-plan-instruction-choice], [data-plan-capacity]").forEach(node => node.remove())
+  }
+
+  // Only the actual free server response is rendered here. This is a
+  // read-only projection, not another selection editor or DOM retrieval.
+  planReviewedSources(parent, data, copy) {
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedSources = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.sources))
+    for (const row of data.sources) {
+      const target = row.ref === data.effective_plan.context.reply_to_ref
+      const details = this.planElement("details", "sd-ai-plan-source" +
+        (target ? " sd-ai-plan-source--target" : ""))
+      details.dataset.sourceRef = row.ref
+      // Keep the default automatic history compact. Explicit selections
+      // open by default so the operator can see the actual excerpts.
+      details.open = data.mode === "beautify" || Boolean(this.answerSelection)
+      const summary = this.planElement("summary", "sd-ai-plan-source__summary")
+      summary.append(this.planElement("span", "sd-ai-plan-source__ref", row.ref),
+        this.planElement("span", "sd-ai-plan-source__speaker", this.planSpeakerLabel(row.speaker, copy)))
+      if (target) summary.append(this.planElement("span", "sd-ai-plan-source__target", copy.currentTarget))
+      const body = this.planElement("div", "sd-ai-plan-source__text")
+      if (row.truncated === true) {
+        body.append(this.planElement("p", "sd-ai-plan-tip", copy.sourceExcerptShortened))
+      }
+      body.append(this.planElement("p", "sd-ai-plan-source__exact", row.text))
+      details.append(summary, body)
+      section.append(details)
+    }
+    parent.append(section)
+  }
+
+  planReviewedKnowledge(parent, data, copy) {
+    if (!data.knowledge_sources?.length) return
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedKnowledge = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.knowledgeSources))
+    section.append(this.planElement("p", "sd-ai-plan-tip", copy.knowledgeCaution))
+    for (const row of data.knowledge_sources) {
+      const details = this.planElement("details", "sd-ai-plan-source")
+      details.dataset.sourceRef = row.ref
+      details.open = true
+      const summary = this.planElement("summary", "sd-ai-plan-source__summary")
+      summary.append(this.planElement("span", "sd-ai-plan-source__ref", row.ref),
+        this.planElement("span", "sd-ai-plan-source__speaker", copy.knowledgeVersion.replace("{revision}", String(row.revision))))
+      const body = this.planElement("div", "sd-ai-plan-source__text")
+      body.append(this.planElement("p", "sd-ai-plan-source__exact", row.text))
+      details.append(summary, body)
+      section.append(details)
+    }
+    parent.append(section)
+  }
+
+  // Current room text is obtained from the canonical member-scoped endpoint,
+  // never from the unsaved Instructions editor or another local cache.
+  async currentInstructionForPlan() {
+    try {
+      const response = await fetch(this.instructionsUrlValue, {
+        credentials: "same-origin", cache: "no-store", headers: {Accept: "application/json"}
+      })
+      if (!response.ok) return null
+      const data = await response.json()
+      const revision = data.current_revision
+      if (!Number.isSafeInteger(revision) || revision < 0 || revision > 1000000000) return null
+      if (revision === 0) return {revision, text: ""}
+      if (data.current?.revision_number !== revision || typeof data.current.content !== "string") return null
+      return {revision, text: data.current.content}
+    } catch (_) { return null }
+  }
+
+  planReviewedInstruction(parent, row, copy) {
+    const section = this.planElement("div", "")
+    section.dataset.planReviewedInstruction = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.instructionsIncluded))
+    this.planPair(section, copy.goalRevision, row.revision_number, true)
+    section.append(this.planElement("pre", "sd-ai-plan-instruction-text", row.text),
+      this.planElement("p", "sd-ai-plan-tip", copy.instructionsScope))
+    parent.append(section)
+  }
+
+  planInstructionChoice(grid, quick, saved, reviewed, copy) {
+    if (!quick?.usesContext()) return
+    const card = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
+    card.dataset.planInstructionChoice = ""
+    const selected = quick.beautifyInstructionRevision
+    if (reviewed) this.planReviewedInstruction(card, reviewed, copy)
+    else if (selected !== null) {
+      this.planPair(card, copy.goalRevision, selected, true)
+      card.append(this.planElement("p", "sd-ai-plan-warning", copy.instructionsStale))
+    } else card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsExcluded))
+    if (!saved) card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsUnavailable))
+    else if (!saved.text.trim()) card.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsEmpty))
+    else if (!reviewed || saved.revision !== reviewed.revision_number) {
+      this.planPair(card, copy.goalRevision, saved.revision, true)
+      card.append(this.planElement("pre", "sd-ai-plan-instruction-text", saved.text))
+      const withinLimit = Array.from(saved.text).length <= 1200 &&
+        new TextEncoder().encode(saved.text).length <= 4800
+      if (!withinLimit) card.append(this.planElement("p", "sd-ai-plan-warning", copy.instructionsLimit))
+      else if (quick.usesContext() && saved.revision !== selected) {
+        const apply = this.planElement("button", "sd-ai-plan-open-canonical", copy.instructionsInclude)
+        apply.type = "button"
+        apply.dataset.planInstructionApply = ""
+        apply.addEventListener("click", () => {
+          if (!quick.setInstructionRevision(saved.revision)) return
+          this.planBodyTarget.replaceChildren()
+          void this.reloadPlan().then(() => {
+            if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-instruction-clear]")?.focus()
+          })
+        })
+        card.append(apply)
+      }
+    }
+    if (selected !== null) {
+      const clear = this.planElement("button", "sd-ai-plan-open-canonical", copy.instructionsClear)
+      clear.type = "button"
+      clear.dataset.planInstructionClear = ""
+      clear.addEventListener("click", () => {
+        if (!quick.setInstructionRevision(null)) return
+        this.planBodyTarget.replaceChildren()
+        void this.reloadPlan().then(() => {
+          if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-instruction-apply]")?.focus()
+        })
+      })
+      card.append(clear)
+    }
+    this.planInstructionsLink(card, copy.openInstructionEditor)
+  }
+
+  validPlanSources(data) {
+    const ids = data.source_ids
+    const rows = data.sources
+    if (ids.length < 1 || ids.length > 16 || rows.length !== ids.length ||
+        new Set(ids).size !== ids.length ||
+        !ids.every(id => Number.isSafeInteger(id) && id > 0)) return false
+    if (!rows.every((row, index) => row && row.ref === "M" + ids[index] &&
+        typeof row.speaker === "string" && /^(you|participant_[1-9]\d*)$/.test(row.speaker) &&
+        typeof row.text === "string" && row.text.length > 0)) return false
+    return rows.reduce((sum, row) => sum + Array.from(row.text).length, 0) <= 2400 &&
+      rows.some(row => row.ref === data.effective_plan.context?.reply_to_ref && row.speaker !== "you")
+  }
+
+  planBeautifyScope(parent, quick, copy) {
+    if (!quick?.canChangeRequestOverrides() || !quick.element.dataset.quickBeautifyContextPreviewUrl) return
+    const contextual = quick.usesContext()
+    parent.append(this.planElement("p", "sd-ai-plan-tip",
+      contextual ? copy.scopeContext : copy.scopeOwn))
+    if (!quick.supportsContext() && !quick.ownDraftOnly) {
+      parent.append(this.planElement("p", "sd-ai-plan-tip", copy.scopePresetOwn))
+    }
+    if (!quick.supportsContext() && quick.ownDraftOnly) return
+    const action = this.planElement("button", "sd-ai-plan-open-canonical",
+      contextual || !quick.ownDraftOnly ? copy.scopeChooseOwn : copy.scopeChooseContext)
+    action.type = "button"
+    action.dataset.planBeautifyScope = ""
+    action.addEventListener("click", () => {
+      if (!quick.setOwnDraftOnly(!quick.ownDraftOnly)) return
+      this.planBodyTarget.replaceChildren()
+      void this.reloadPlan().then(() => {
+        if (this.planOpen) this.planBodyTarget.querySelector("[data-plan-beautify-scope]")?.focus()
+      })
+    })
+    parent.append(action)
+  }
+
+  // Display only exact server projection consistent with the reviewed excerpts.
+  // No cached estimate, extra request, or authorization decision here.
+  planCapacity(parent, data, copy) {
+    const capacity = data.effective_plan?.context?.capacity
+    const messages = data.sources, knowledge = data.knowledge_sources || []
+    if (capacity?.policy !== "bounded_m_k_v1" || !Array.isArray(messages) ||
+        !Array.isArray(knowledge) ||
+        ![...messages, ...knowledge].every(row => typeof row?.text === "string")) return
+    const m = messages.reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    const k = knowledge.reduce((sum, row) => sum + Array.from(row.text).length, 0)
+    const used = messages.length + knowledge.length
+    const expected = {message_sources: messages.length, knowledge_sources: knowledge.length,
+      message_characters: m, knowledge_characters: k, used_sources: used, used_characters: m + k,
+      max_sources: 16, max_characters: 2400, remaining_sources: 16 - used,
+      remaining_characters: 2400 - m - k}
+    if (!Object.entries(expected).every(([key, value]) => value >= 0 && capacity[key] === value)) return
+    const section = this.planElement("div", "")
+    section.dataset.planCapacity = ""
+    section.append(this.planElement("h4", "sd-ai-plan-markdown__heading", copy.capacityTitle))
+    this.planPair(section, copy.capacitySources, capacity.used_sources + " / " + capacity.max_sources)
+    this.planPair(section, copy.capacityCharacters, capacity.used_characters + " / " + capacity.max_characters)
+    this.planPair(section, copy.capacityMessages, capacity.message_sources + " · " + capacity.message_characters)
+    this.planPair(section, copy.capacityKnowledge, capacity.knowledge_sources + " · " + capacity.knowledge_characters)
+    this.planPair(section, copy.capacityRemaining, capacity.remaining_sources + " · " + capacity.remaining_characters)
+    parent.append(section)
+  }
+
+  renderPlanCards(data, quickOptions = null, savedInstruction = null) {
     const copy = this.planCopyValue
     const plan = data.effective_plan
     const ctx = plan.context || {}
@@ -553,9 +1065,12 @@ export default class extends Controller {
 
     const overview = this.planCard(grid, "file-text", copy.mode, "blue")
     this.planPair(overview, copy.mode, mode === "answer" ? copy.modeAnswer : copy.modeBeautify)
+    const contextual = mode === "beautify" && ctx.policy === "draft_reference_context"
+    const emptyContext = contextual && data.context_status === "no_relevant_context"
     this.planPair(overview, copy.task,
-      mode === "answer" ? copy.taskReadableAnswer : copy.taskReadableBeautify)
-    this.planTaskDetails(overview, plan.task, mode, copy)
+      mode === "answer" ? copy.taskReadableAnswer :
+        contextual ? copy.taskReadableContextual : copy.taskReadableBeautify)
+    if (!emptyContext) this.planTaskDetails(overview, plan.task, mode, copy, contextual)
     if (mode === "answer") {
       this.planPair(overview, copy.preferenceSource,
         this.planPreferenceOrigin(plan.preference_origin, copy))
@@ -566,6 +1081,7 @@ export default class extends Controller {
       this.planPair(settings, copy.language, this.planOptionLabel("languages", prefs.language), false, prefs.language)
       this.planPair(settings, copy.tone, this.planOptionLabel("tones", prefs.tone))
       this.planMessageSettingsLink(settings, copy.openMessageSettings)
+      this.planAnswerOverrides(settings, plan, copy)
 
       const goal = this.planCard(grid, "messages", copy.instructionsTitle, "blue")
       this.planInstructionsPreview(goal, mode, plan, copy)
@@ -573,14 +1089,20 @@ export default class extends Controller {
       const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
       this.planPair(coverage, copy.replyTarget, ctx.reply_to_ref, true)
       this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
-      this.planPair(coverage, copy.candidateLimit, ctx.candidate_limit)
+      if (ctx.candidate_limit != null) this.planPair(coverage, copy.candidateLimit, ctx.candidate_limit)
       this.planPair(coverage, copy.omitted, ctx.omitted_within_scan)
       this.planPair(coverage, copy.truncated, ctx.truncated)
       coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
+      this.planCapacity(coverage, data, copy)
+      this.planReviewedSources(coverage, data, copy)
+      this.planReviewedKnowledge(coverage, data, copy)
 
     } else {
-      const options = plan.one_shot_options || {}
-      overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
+      const options = plan.one_shot_options || (quickOptions ? {
+        preset_id: quickOptions.preset, writing_language: quickOptions.language,
+        writing_tone: quickOptions.tone} : {})
+      if (!data.room_instruction && ctx.policy === "own_draft_only")
+        overview.append(this.planElement("p", "sd-ai-plan-tip", copy.instructionsNotApplied))
       const current = this.planCard(grid, "palette", copy.preferences, "violet")
       this.planPair(current, copy.preset, this.planOptionLabel("styles", options.preset_id))
       this.planPair(current, copy.language,
@@ -590,6 +1112,19 @@ export default class extends Controller {
       const draft = this.planCard(grid, "pencil", copy.draft, "blue")
       this.planMarkdown(draft, data.draft_preview)
       this.planMessageSettingsLink(current, copy.openMessageSettings)
+      const quick = this.application.getControllerForElementAndIdentifier(this.element, "quick-beautify")
+      this.planBeautifyScope(overview, quick, copy)
+      this.planBeautifyOverrides(current, quick, copy)
+      this.planInstructionChoice(grid, quick, savedInstruction, data.room_instruction, copy)
+      if (contextual) {
+        const coverage = this.planCard(grid, "filter", copy.coverage, "amber")
+        this.planPair(coverage, copy.included, ctx.included + " / " + ctx.scanned)
+        coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.fullHistoryWarning))
+        if (emptyContext) coverage.append(this.planElement("p", "sd-ai-plan-warning", copy.scopeEmpty))
+        this.planCapacity(coverage, data, copy)
+        if (data.sources.length) this.planReviewedSources(coverage, data, copy)
+        this.planReviewedKnowledge(coverage, data, copy)
+      }
       const provider = plan.provider_request
       if (provider?.request_metadata) {
         const labels = this.inspectorCopyValue.inspectorLabels || {}
@@ -607,9 +1142,11 @@ export default class extends Controller {
       }
     }
 
-    const cost = this.planCard(grid, "wallet", copy.budget, "amber")
-    this.planPair(cost, copy.reservation, plan.on_paid_request_reservation_usd + " USD", true)
-    cost.append(this.planElement("p", "sd-ai-plan-tip", copy.noEstimate))
+    if (!emptyContext) {
+      const cost = this.planCard(grid, "wallet", copy.budget, "amber")
+      this.planPair(cost, copy.reservation, plan.on_paid_request_reservation_usd + " USD", true)
+      cost.append(this.planElement("p", "sd-ai-plan-tip", copy.noEstimate))
+    }
 
     const safety = this.planCard(grid, "shield-check", copy.safety, "green")
     safety.append(this.planElement("p", "sd-ai-plan-tip", copy.noSend))
@@ -655,6 +1192,8 @@ export default class extends Controller {
     this.planPair(overview, labels.mode, display(details?.mode))
     this.planPair(overview, labels.model, display(details?.model))
     this.planPair(overview, labels.source_count, display(details?.source_count))
+    if (details?.instruction_revision != null)
+      this.planPair(overview, this.planCopyValue.goalRevision, details.instruction_revision, true)
     const prefs = this.planCard(grid, "palette", this.planCopyValue.preferences, "violet")
     for (const field of ["preset_id", "writing_language", "writing_tone"]) {
       this.planPair(prefs, labels[field], display(details?.[field]), false,
@@ -708,41 +1247,97 @@ export default class extends Controller {
     await this.reloadPlan()
   }
 
-  async reloadPlan(proposedSelection = null, {allowClosed = false} = {}) {
+  async restoreVisibleAnswerPlan() {
+    const resume = this.visibilityRestore
+    if (!resume || document.hidden || !this.planOpen || this.planKind !== "prepared" ||
+        this.pending || this.planSaving || this.generated || this.editor().value.trim()) return
+    const epoch = this.planEpoch
+    const current = () => this.visibilityRestore === resume && !document.hidden &&
+      this.element.isConnected && this.planOpen && this.planKind === "prepared" &&
+      !this.pending && !this.generated && !this.editor().value.trim() &&
+      this.answerSelection === resume.selection && this.answerKnowledge === resume.knowledge &&
+      this.answerOverrides === resume.overrides
+    this.planStatusTarget.textContent = this.planCopyValue.checking
+    await this.refresh({preserveReview: true})
+    if (!current() || epoch !== this.planEpoch || !this.access?.ready ||
+        this.goal?.current_revision !== resume.goalRevision) {
+      if (this.visibilityRestore === resume && !document.hidden) {
+        this.visibilityRestore = null
+        if (this.planOpen) this.planStatusTarget.textContent = this.planCopyValue.invalid
+      }
+      return
+    }
+    const ok = await this.reloadPlan(null, {expectedPlan: resume, accept: current})
+    if (this.visibilityRestore !== resume) return
+    this.visibilityRestore = null
+    if (ok && this.planOpen) this.planBodyTarget.scrollTop = resume.scrollTop
+  }
+
+  async reloadPlan(proposedSelection = null, {allowClosed = false, defaultContext = false,
+    resetSelection = false, proposedKnowledge = null, expectedPlan = null, accept = () => true,
+    onCapacityExceeded = () => {}} = {}) {
     if ((!this.planOpen && !allowClosed) || this.pending ||
         (this.planOpen && this.planKind === "beautify_receipt")) return false
+    this.answerReview = null
+    this.visibleAnswerPlan = null
+    if (!expectedPlan) this.visibilityRestore = null
     const nonce = ++this.planEpoch
+    const startedAt = Date.now()
     const draft = this.editor().value
     const mode = draft.trim() ? "beautify" : "answer"
+    if (proposedKnowledge && mode !== "answer") return false
+    const knowledge = proposedKnowledge || this.answerKnowledge
     const copy = this.planCopyValue
     // Preserve the current working controls while checking the next plan.
     // Replacing them with an empty panel caused a disruptive visible flash.
     const scrollTop = this.planBodyTarget.scrollTop
     const previousNotice = this.planNotice
+    // On a fresh check, never continue showing stale source text.
+    this.clearPlanSourceReview()
     this.planStatusTarget.textContent = proposedSelection ?
       copy.sourcesSaving : copy.checking
+    let quick = null
+    let savedInstruction = null
     try {
+      let quickKey = null
+      let quickOptions = null
+      let quickKnowledge = null
+      let quickKnowledgeKey = null
+      let contextualBeautify = false
       let preview = {mode, draft_text: draft}
       if (mode === "answer") {
-        if (!this.goal || !this.access) await this.refresh()
+        if (!this.goal || !this.access) await this.refresh({preserveReview: true})
         if (nonce !== this.planEpoch || this.editor().value !== draft) return
         if (!this.goal?.configured) throw new Error("goalMissing")
         if (!this.access?.ready) throw new Error("consentMissing")
-        preview = {...preview, goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision}
-        const selected = proposedSelection || this.answerSelection
-        if (selected) {
-          preview.source_token = selected.sourceToken
-          preview.selected_ids = selected.ids
-          preview.reply_target_id = selected.targetId
-        }
+        const selected = defaultContext ? null : proposedSelection || this.answerSelection
+        if (selected && selected.goalRevision !== this.goal.current_revision) throw new Error("invalid")
+        preview = this.answerReviewInput(selected, knowledge)
       } else {
-        const quick = this.application.getControllerForElementAndIdentifier(
+        quick = this.application.getControllerForElementAndIdentifier(
           this.element, "quick-beautify")
         const options = quick?.currentOptions() || {}
+        quickOptions = options
+        quickKey = quick?.optionsKey(options)
         preview = {...preview, preset_id: options.preset || "polish_clarity",
           writing_language: options.language || "auto",
           writing_tone: options.tone || "neutral"}
+        quickKnowledgeKey = quick?.knowledgeKey()
+        contextualBeautify = Boolean(quick?.usesContext(options))
+        if (contextualBeautify) {
+          quickKnowledge = quick.beautifyKnowledge
+          if (this.planOpen) {
+            savedInstruction = await this.currentInstructionForPlan()
+            if (nonce !== this.planEpoch || this.editor().value !== draft ||
+                quick.optionsKey() !== quickKey || quick.knowledgeKey() !== quickKnowledgeKey) return false
+          }
+          preview = {...preview, contextual: true, ...quick.knowledgePayload(quickKnowledge),
+            ...quick.historyPayload(), ...quick.instructionPayload()}
+        } else {
+          if (!quick?.ownDraftOnly && (quick?.beautifyKnowledge?.length || quick?.beautifyHistory ||
+              quick?.beautifyInstructionRevision != null)) throw new Error("invalid")
+          if (quick?.element.dataset.aiDraftWorkingPreviewUrl) preview.working_copy = true
+        }
       }
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content
       if (!csrf) throw new Error("unavailable")
@@ -754,10 +1349,17 @@ export default class extends Controller {
       })
       const data = await response.json().catch(() => ({}))
       if (nonce !== this.planEpoch || !this.element.isConnected ||
-          this.editor().value !== draft) return
-      if (!response.ok) throw new Error(data.error === "context_consent_required" ?
-        "consentMissing" : data.error === "invalid_or_stale_input" ?
-          "invalid" : "unavailable")
+          this.editor().value !== draft || (quick && quick.optionsKey() !== quickKey) ||
+          (quick && quick.knowledgeKey() !== quickKnowledgeKey) ||
+          (mode === "answer" && knowledge.length && document.hidden) || !accept()) return false
+      if (!response.ok) {
+        if (response.status === 422 && data.error === "context_capacity_exceeded") {
+          onCapacityExceeded()
+          throw new Error("capacityExceeded")
+        }
+        throw new Error(data.error === "context_consent_required" ?
+          "consentMissing" : data.error === "invalid_or_stale_input" ? "invalid" : "unavailable")
+      }
       const plan = data.effective_plan
       if (data.mode !== mode || !plan || plan.schema_version !== 1 ||
           plan.provider_called !== false || plan.budget_reserved !== false ||
@@ -765,13 +1367,53 @@ export default class extends Controller {
           !Array.isArray(data.sources) || !Array.isArray(data.source_ids)) {
         throw new Error("unavailable")
       }
-      if (mode === "answer") {
-        if (!this.planFullSources || !preview.source_token) {
-          this.planFullSources = data.sources.map(row => ({...row}))
+      if (contextualBeautify) {
+        if (data.context_status === "no_relevant_context") {
+          if (!quick.validEmptyContextPreview(data, draft, quickOptions)) throw new Error("invalid")
+        } else {
+          if (!quick.validKnowledgePreview(data, draft, quickKnowledge)) throw new Error("invalid")
+          readPreparedSpendReview(data)
         }
-        this.planSourceToken = data.source_token
-        if (proposedSelection) this.answerSelection = {
-          ...proposedSelection, goalRevision: data.goal_revision
+      } else if (mode === "beautify" && quick?.element.dataset.aiDraftWorkingPreviewUrl) {
+        quick.ownReview(data, draft, quickOptions, startedAt)
+      }
+      let review = null
+      if (mode === "answer") {
+        review = readPreparedSpendReview(data)
+        if (data.goal_revision !== preview.expected_goal_revision ||
+            !this.validPlanSources(data) || !this.validKnowledgeReview(data, knowledge) ||
+            typeof data.source_token !== "string" || !data.source_token || !review) {
+          throw new Error("invalid")
+        }
+        if (expectedPlan && (data.goal_revision !== expectedPlan.goalRevision ||
+            data.effective_plan.context?.reply_to_ref !== expectedPlan.target ||
+            data.source_ids.length !== expectedPlan.ids.length ||
+            data.source_ids.some((id, index) => id !== expectedPlan.ids[index]))) {
+          throw new Error("invalid")
+        }
+        // A new exact selection gets its own server receipt. Keep the
+        // automatic subset cache separate; never reuse an exact token as
+        // permission to enlarge a later selection.
+        if (proposedSelection) {
+          const ids = data.source_ids
+          const targetRef = plan.context?.reply_to_ref
+          const target = data.sources.find(row => row.ref === targetRef && row.speaker !== "you")
+          const targetId = Number(targetRef?.slice(1))
+          if (!review || ids.length !== proposedSelection.ids.length ||
+              new Set(ids).size !== ids.length ||
+              ids.some(id => !Number.isSafeInteger(id) || !proposedSelection.ids.includes(id)) ||
+              !target || !ids.includes(targetId) ||
+              (proposedSelection.targetId && proposedSelection.targetId !== targetId)) {
+            throw new Error("invalid")
+          }
+          this.answerSelection = {sourceToken: data.source_token, ids: [...ids],
+            targetId, goalRevision: data.goal_revision}
+        }
+        if (proposedKnowledge) this.answerKnowledge = proposedKnowledge
+        if (!preview.selected_ids) {
+          this.planFullSources = data.sources.map(row => ({...row}))
+          this.planSourceToken = data.source_token
+          if (resetSelection) this.answerSelection = null
         }
       }
       if (proposedSelection) {
@@ -779,35 +1421,57 @@ export default class extends Controller {
           .replace("{count}", String(data.source_ids.length))
           .replace("{target}", data.effective_plan.context.reply_to_ref)}
       }
-      if (this.planOpen) this.renderPlanCards(data)
+      if (this.planOpen) {
+        this.renderPlanCards(data, quickOptions, savedInstruction)
+        if (mode === "answer" && knowledge.length && !defaultContext) {
+          this.visibleAnswerPlan = {ids: [...data.source_ids], target: plan.context.reply_to_ref,
+            goalRevision: data.goal_revision, selection: this.answerSelection,
+            knowledge: this.answerKnowledge, overrides: this.answerOverrides}
+        }
+        if (mode === "beautify" && !contextualBeautify) quick?.cacheOwnPlan(data, draft, quickOptions, startedAt)
+        // A background Context Studio validation is not a displayed spend
+        // review. Only the canonical Plan can arm the explicit next click.
+        if (review && !defaultContext && JSON.stringify(preview) === JSON.stringify(this.answerReviewInput())) {
+          this.answerReview = {identity: review, key: JSON.stringify(preview),
+            expiresAt: startedAt + 540000}
+        }
+      }
       this.planBodyTarget.scrollTop = scrollTop
       this.planStatusTarget.textContent = copy.ready
       return true
     } catch (error) {
       if (nonce !== this.planEpoch || !this.element.isConnected) return false
-      const key = ["goalMissing", "consentMissing", "invalid"].includes(error.message) ?
+      const key = ["goalMissing", "consentMissing", "invalid", "capacityExceeded"].includes(error.message) ?
         error.message : "unavailable"
-      this.planStatusTarget.textContent = proposedSelection ?
-        copy.sourceApplyFailed : copy[key]
+      this.planStatusTarget.textContent = key === "capacityExceeded" ? copy.capacityExceeded :
+        proposedSelection ? copy.sourceApplyFailed : copy[key]
       // On failure preserve the old selection, the existing checkboxes and
       // the exact user choices; the server has not accepted any new contract.
       this.planNotice = previousNotice
+      // A stale selected revision is never replaced or silently omitted.
+      // Retain a path to explicit clear/reselect even if the preview failed.
+      if (this.planOpen && quick?.element.dataset.quickBeautifyContextPreviewUrl) {
+        const grid = this.planElement("div", "sd-ai-plan-grid sd-ai-plan-grid--beautify")
+        const scope = this.planCard(grid, "file-text", copy.mode, "blue")
+        this.planBeautifyScope(scope, quick, copy)
+        this.planInstructionChoice(grid, quick, savedInstruction, null, copy)
+        this.planBodyTarget.replaceChildren(grid)
+      }
       return false
     }
   }
 
   // Context Studio is the ONLY source-selection editor. This controller
   // remains the single owner of the signed, revalidated Answer contract.
-  async clearContextSelection() {
-    this.answerSelection = null
-    this.planFullSources = null
-    this.planSourceToken = null
-    return await this.reloadPlan(null, {allowClosed: true})
+  async clearContextSelection(accept = () => true, onCapacityExceeded = () => {}) {
+    if (this.pending || this.editor().value.trim()) return false
+    return await this.reloadPlan(null, {allowClosed: true, defaultContext: true,
+      resetSelection: true, accept, onCapacityExceeded})
   }
 
-  async applyContextSelection(selection) {
+  async applyContextSelection(selection, accept = () => true, onCapacityExceeded = () => {}) {
     if (!selection || this.pending || this.editor().value.trim()) return false
-    return await this.reloadPlan(selection, {allowClosed: true})
+    return await this.reloadPlan(selection, {allowClosed: true, accept, onCapacityExceeded})
   }
 
   // Same top-edge drag direction as both independent message editor grips.
@@ -858,7 +1522,7 @@ export default class extends Controller {
     const original = this.editor().value
     this.pending = true
     this.render()
-    this.discard()
+    this.discard({preserveOverrides: true})
     this.resultHeadingTarget.textContent = this.text("privacy")
     this.statusTarget.textContent = this.text("preparing")
     try {
@@ -866,9 +1530,7 @@ export default class extends Controller {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: {"Content-Type": "application/json", Accept: "application/json",
           "X-CSRF-Token": csrf},
-        body: JSON.stringify({preview: {mode: "answer", draft_text: original,
-          goal_source: "room_instructions",
-          expected_goal_revision: this.goal.current_revision}})
+        body: JSON.stringify({preview: this.answerReviewInput()})
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "unavailable")
@@ -878,10 +1540,16 @@ export default class extends Controller {
           data.budget_reserved !== false || data.message_sent !== false ||
           data.automatic_send_active !== false || !Array.isArray(data.sources) ||
           !Array.isArray(data.source_ids)) throw new Error("unavailable")
+      if (!this.validPlanSources(data) || !this.validKnowledgeReview(data, this.answerKnowledge)) {
+        throw new Error("invalid_or_stale_input")
+      }
       const lines = [this.text("goal") + ": " + data.goal_purpose,
         this.text("sources") + ": " + data.source_ids.length]
       for (const item of data.sources) {
         lines.push(item.ref + " · " + item.speaker + "\n" + item.text)
+      }
+      for (const row of data.knowledge_sources || []) {
+        lines.push(row.ref + " · " + this.planCopyValue.knowledgeVersion.replace("{revision}", String(row.revision)) + "\n" + row.text)
       }
       this.resultTextTarget.textContent = lines.join("\n\n")
       this.resultTarget.dataset.mode = "preview"
@@ -924,6 +1592,7 @@ export default class extends Controller {
 
   // Persisted preference changes invalidate Send, not the historical snapshot.
   settingsChanged() {
+    this.invalidateAnswerReview()
     if (this.planOpen && this.planKind === "prepared" && !this.planSaving) void this.reloadPlan()
     if (this.generated) {
       this.needsRegeneration = true
@@ -1030,7 +1699,12 @@ export default class extends Controller {
     this.setAiHeight(next)
   }
 
-  discard() {
+  discard({preserveOverrides = false} = {}) {
+    if (!preserveOverrides) {
+      this.invalidateAnswerReview()
+      this.answerOverrides = Object.freeze({})
+      if (this.planOpen && this.planKind === "prepared") this.hidePlan()
+    }
     this.generated = null
     if (this.hasInspectorTarget) {
       this.inspectorTarget.hidden = true
@@ -1059,18 +1733,25 @@ export default class extends Controller {
       this.resultTarget.hidden = true
       delete this.resultTarget.dataset.mode
     }
+    if (!preserveOverrides) this.render()
   }
 
   async generate() {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content
-    if (this.element.dataset.personalAiEnabled !== "true" || !csrf || !globalThis.crypto?.randomUUID || !this.hasGenerateUrlValue ||
-        this.planSaving || !this.goal?.configured || !this.access?.ready) return
+    if (this.element.dataset.personalAiEnabled !== "true" || !csrf || !this.hasGenerateUrlValue ||
+        this.pending || this.planSaving || !this.goal?.configured || !this.access?.ready) return
+    const review = this.currentAnswerReview()
+    if (!review) return
+    this.answerReview = null
     const goalRevision = this.goal.current_revision
     const selection = this.answerSelection?.goalRevision === goalRevision ?
       {...this.answerSelection} : null
+    const overrides = this.answerOverridePayload()
+    const knowledgeIds = this.answerKnowledge.map(row => row.id)
     const epoch = ++this.epoch
     this.pending = true
-    this.discard()
+    this.discard({preserveOverrides: true})
+    this.hidePlan()
     this.render()
     this.statusTarget.textContent = this.text("generating")
     try {
@@ -1080,7 +1761,10 @@ export default class extends Controller {
           "X-CSRF-Token": csrf},
         body: JSON.stringify({answer: {
           confirmed: "1", draft_text: "", goal_source: "room_instructions",
-          expected_goal_revision: goalRevision, request_id: crypto.randomUUID(),
+          expected_goal_revision: goalRevision, request_id: review.identity.requestId,
+          prepared_review_token: review.identity.token,
+          ...overrides,
+          ...(knowledgeIds.length ? {knowledge_ids: knowledgeIds} : {}),
           ...(selection ? {source_token: selection.sourceToken,
             selected_ids: selection.ids, reply_target_id: selection.targetId} : {})
         }})
@@ -1103,6 +1787,18 @@ export default class extends Controller {
       if (!this.syntheticValue &&
           (data.provider_called !== true || data.budget_reserved !== true)) {
         throw new Error("provider_unavailable")
+      }
+      const knowledgeRefs = data.generation_details?.knowledge_refs
+      if (knowledgeIds.length ? (!Array.isArray(knowledgeRefs) ||
+          knowledgeRefs.length !== knowledgeIds.length ||
+          !knowledgeIds.every((id, i) => knowledgeRefs[i] === "K" + id)) :
+          knowledgeRefs !== undefined) throw new Error("invalid_or_stale_input")
+      if (overrides.writing_overrides) {
+        const returned = data.generation_details?.writing_overrides
+        if (!returned || Object.keys(returned).length !== Object.keys(overrides.writing_overrides).length ||
+            !Object.entries(overrides.writing_overrides).every(([key, value]) => returned[key] === value)) {
+          throw new Error("invalid_or_stale_input")
+        }
       }
       this.generated = {source: data.text, proof: data.provenance_token,
         goalRevision, sourceIds: data.source_ids,

@@ -1,0 +1,36 @@
+en:
+  ui:
+    confirmation:
+      cancel: "Cancel"
+      title: "Confirm action"
+      confirm: "Confirm"
+      generate: "Generate"
+      delete: "Delete"
+      replace: "Replace draft"
+ru:
+  ui:
+    confirmation:
+      cancel: "Отмена"
+      title: "Подтвердите действие"
+      confirm: "Подтвердить"
+      generate: "Сгенерировать"
+      delete: "Удалить"
+      replace: "Заменить черновик"
+hy:
+  ui:
+    confirmation:
+      cancel: "Չեղարկել"
+      title: "Հաստատեք գործողությունը"
+      confirm: "Հաստատել"
+      generate: "Ստեղծել"
+      delete: "Ջնջել"
+      replace: "Փոխարինել սևագիրը"
+es:
+  ui:
+    confirmation:
+      cancel: "Cancelar"
+      title: "Confirmar acción"
+      confirm: "Confirmar"
+      generate: "Generar"
+      delete: "Eliminar"
+      replace: "Reemplazar borrador"

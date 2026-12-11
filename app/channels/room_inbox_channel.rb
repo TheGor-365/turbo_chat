@@ -18,6 +18,23 @@ class RoomInboxChannel < ApplicationCable::Channel
     ActionCable.server.broadcast(stream_name(user.id), { type: "changed" })
   end
 
+  # Post-commit invalidation only. Private edits notify their owner alone;
+  # a shared version change or membership/consent change may invalidate
+  # every current member's receipt. No room/asset ID, text or revision on wire.
+  def self.notify_ai_context(room_id:, owner_id:, shared:)
+    return unless Room.where(id: room_id, is_private: true).exists?
+
+    ids = shared ? Participant.where(room_id: room_id).distinct.pluck(:user_id) : []
+    User.where(id: (ids + [owner_id]).uniq).pluck(:id).each do |id|
+      ActionCable.server.broadcast(stream_name(id), { type: "ai_context_changed" })
+    end
+  rescue StandardError => error
+    # Commit has already happened. Never make the client retry a committed
+    # mutation because a transient signal failed. HTTP authorization and
+    # signed request/Send revalidation remain authoritative.
+    Rails.logger.warn("AI context invalidation delivery failed: #{error.class.name}")
+  end
+
   # Membership invalidation is private to each existing room member's own
   # inbox stream. Never put a room ID, roster or personal data on the wire.
   def self.notify_membership(room)

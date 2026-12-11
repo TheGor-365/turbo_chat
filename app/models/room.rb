@@ -35,6 +35,7 @@ class Room < ApplicationRecord
   has_many :ai_evidence_review_events, dependent: :delete_all
   has_many :conversation_read_states, dependent: :destroy
   has_many :ai_room_writing_preferences, dependent: :destroy
+  has_many :ai_room_custom_writing_preferences, dependent: :destroy
   has_many :ai_conversation_goals, dependent: :destroy
   has_many :ai_instruction_revisions, class_name: "RoomAiInstructionRevision", dependent: :destroy
   has_many :notifications, dependent: :destroy
@@ -47,6 +48,16 @@ class Room < ApplicationRecord
   def accessible_to?(user)
     return false unless user
     is_private? ? participants.exists?(user_id: user.id) : joinables.exists?(user_id: user.id)
+  end
+
+  # Existing DOM IDs remain stable for layout, but a delayed Turbo stream
+  # must never address another conversation's identical IDs.
+  def message_stream_target
+    "#messages-container[data-room-id='#{id}']"
+  end
+
+  def history_pager_stream_target
+    "#pager[data-room-id='#{id}']"
   end
 
   def broadcast_if_public

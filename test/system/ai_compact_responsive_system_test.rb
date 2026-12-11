@@ -69,6 +69,69 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "mobile task sheets reclaim long draft height and restore manual composer size without sending" do
+    AiWorkspace::ManualDraftGeneration.stub(:enabled?, true) do
+      sign_in_jack
+      [ [360, 800, "light"], [400, 793, "dark"] ].each do |width, height, theme|
+        page.current_window.resize_to(width, height)
+        visit room_path(room)
+        page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+        draft = "Eric, verify that quantity 2 creates an order and missing, zero or negative quantities fail validation. " \
+          "Separate confirmed QA findings from production assumptions. The proposed USD 1,200 budget and Friday report are not approved. " \
+          "The catalogue remains outside phase one.\n\n" \
+          "Please document reproduction steps, automated tests, remaining risks and estimated effort before implementation."
+        fill_in "chat-text", with: draft
+        page.execute_script(<<~JS)
+          const field = document.querySelector("#chat-text")
+          field.dataset.manualHeight = "true"
+          field.style.height = "175px"
+          field.setSelectionRange(6, 18)
+        JS
+        reservations = AiUsageReservation.count
+        expanded = page.evaluate_script("document.querySelector('#chat-text').getBoundingClientRect().height")
+        assert_operator expanded, :>=, 170
+
+        find(".sd-g1-workspace-launch").click
+        find("#sd-mobile-workspace .sd-workspace-tabs [data-workspace-tab='message']").click
+        assert_selector "#ai-draft-panel[open]"
+        assert_selector "#chat-text", wait: 10 do
+          page.evaluate_script("document.querySelector('#chat-text').getBoundingClientRect().height") <= 45
+        end
+        assert_selector "#ai-draft-panel[open]", wait: 10 do
+          page.evaluate_script(<<~JS)
+            (() => {
+              const panel = document.querySelector("#ai-draft-panel").getBoundingClientRect()
+              const dock = document.querySelector(".composer-controls").getBoundingClientRect()
+              return panel.height >= innerHeight * .58 &&
+                panel.bottom <= dock.top + 2 && panel.left >= -1 && panel.right <= innerWidth + 1
+            })()
+          JS
+        end
+        assert_field "chat-text", with: draft
+        assert_field "Editable working copy", with: draft
+        assert_equal "175px", page.evaluate_script("document.querySelector('#chat-text').style.height")
+        find("#ai-draft-panel [data-workspace-tab='room']").click
+        assert_selector "#ai-room-settings[open]"
+        assert_selector "#chat-text", wait: 10 do
+          page.evaluate_script("document.querySelector('#chat-text').getBoundingClientRect().height") <= 45
+        end
+        find("#ai-room-settings [data-workspace-tab='message']").click
+        assert_selector "#ai-draft-panel[open]"
+        find("#ai-draft-panel .sd-ai-sheet-close").click
+        assert_no_selector "#ai-draft-panel[open]"
+        assert_selector "#chat-text", wait: 10 do
+          page.evaluate_script("document.querySelector('#chat-text').getBoundingClientRect().height") >= expanded - 1
+        end
+        assert_field "chat-text", with: draft
+        assert_equal "true", page.evaluate_script("document.querySelector('#chat-text').dataset.manualHeight")
+        assert_equal 0, room.messages.count
+        assert_equal reservations, AiUsageReservation.count
+      end
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "narrow mobile composer has one six-sheet entry beside input and human Send" do
     page.current_window.resize_to(390, 844)
     sign_in_jack
@@ -121,13 +184,27 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
         const sheet = document.querySelector("#sd-mobile-workspace")
         const pills = [...sheet.querySelectorAll(".sd-composer-status-pill")]
         const rectangles = pills.map(p => p.getBoundingClientRect())
-        return {aligned:rectangles.every(r => Math.abs(r.left - rectangles[0].left) < 2 &&
-          Math.abs(r.width - rectangles[0].width) < 2),
-          minTap:rectangles.every(r => r.height >= 43.5),
+        const rail = sheet.querySelector(".sd-composer-status-strip")
+        const bounds = rail.getBoundingClientRect()
+        const equalRow = rectangles.every(r => Math.abs(r.top - rectangles[0].top) < 2 &&
+          Math.abs(r.width - rectangles[0].width) < 2 &&
+          Math.abs(r.height - rectangles[0].height) < 2)
+        const reachable = pills.every(p => {
+          p.scrollIntoView({block:"nearest",inline:"nearest"})
+          const r = p.getBoundingClientRect()
+          return r.left >= bounds.left - 2 && r.right <= bounds.right + 2
+        })
+        rail.scrollLeft = 0
+        return {aligned:equalRow, reachable,
+          localScroll:["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
+            document.documentElement.scrollWidth <= innerWidth + 1,
+          minTap:rectangles.every(r => r.height >= 43.5 && r.width >= 43.5),
           radius:parseFloat(getComputedStyle(pills[0]).borderTopLeftRadius)}
       })()
     JS
     assert_equal true, appearance.fetch("aligned")
+    assert_equal true, appearance.fetch("reachable")
+    assert_equal true, appearance.fetch("localScroll")
     assert_equal true, appearance.fetch("minTap")
     assert_operator appearance.fetch("radius"), :>=, 9
     find("#sd-mobile-workspace .sd-mobile-workspace__close").click
@@ -279,7 +356,23 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-room-settings .sd-ai-members-permission > summary").click
       assert_selector "#ai-room-settings .sd-ai-member-list", visible: true
 
-      find("#ai-room-settings .sd-ai-option-disclosure--spell > summary").click
+      # The members disclosure changes the geometry above Spell. As with
+      # the Auto disclosure below, wait for the real unobscured hit area.
+      spell = "#ai-room-settings .sd-ai-option-disclosure--spell > summary"
+      find(spell).scroll_to(:center)
+      assert_selector spell, wait: 5 do |node|
+        page.evaluate_script(<<~JS)
+          (() => {
+            const summary = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--spell > summary")
+            const members = document.querySelector("#ai-room-settings .sd-ai-members-permission")
+            const rect = summary.getBoundingClientRect()
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return members.open && !members.getAnimations({subtree:true}).some(a => a.playState === "running") &&
+              !!hit && summary.contains(hit)
+          })()
+        JS
+      end
+      find(spell).click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure--spell[open]"
       assert_selector "#ai-room-settings .sd-ai-room-option-description",
         text: /Built-in browser dictionary/
@@ -297,10 +390,49 @@ class AiCompactResponsiveSystemTest < ApplicationSystemTestCase
       find("#ai-room-settings .sd-ai-option-disclosure--smart > summary").click
       assert_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
       find("#ai-room-settings .sd-ai-option-disclosure--smart > summary").click
+      assert_selector "#ai-room-settings .sd-ai-option-disclosure--smart:not([open])"
+      assert_no_selector "#ai-room-settings .sd-ai-smart-consent-note", visible: true
 
-      find("#ai-room-settings .sd-ai-option-disclosure--auto > summary").click
-      assert_selector "#ai-room-settings #ai-room-auto-explanation",
-        text: /Automatic AI editing is not implemented/
+      # Native details-content close animates layout. Scroll the next real
+      # target into the unobscured viewport, then verify its hit area is not
+      # behind the sticky workspace header or a still-moving disclosure.
+      auto = "#ai-room-settings .sd-ai-option-disclosure--auto > summary"
+      find(auto).scroll_to(:center)
+      assert_selector auto, wait: 5 do |node|
+        page.evaluate_script(<<~JS)
+          (() => {
+            const summary = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--auto > summary")
+            const smart = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--smart")
+            const rect = summary.getBoundingClientRect()
+            const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+            return !smart.open && !smart.getAnimations({subtree:true}).some(a => a.playState === "running") &&
+              !!hit && summary.contains(hit)
+          })()
+        JS
+      end
+      # One genuine pointer activation; no JS toggle, retry or forced state.
+      find(auto).click
+      begin
+        assert_selector "#ai-room-settings #ai-room-auto-explanation",
+          text: /Automatic AI editing is not implemented/
+      rescue Minitest::Assertion
+        # Keep the original assertion; capture disclosure state for the
+        # isolated c599fc81 failure instead of assuming a timing flake.
+        diagnostic = page.evaluate_script(<<~JS)
+          (() => {
+            const detail = document.querySelector("#ai-room-settings .sd-ai-option-disclosure--auto")
+            const explanation = document.querySelector("#ai-room-settings #ai-room-auto-explanation")
+            const style = explanation && getComputedStyle(explanation)
+            return { open: detail?.open, text: explanation?.textContent,
+              visibleText: explanation?.innerText, hidden: explanation?.hidden,
+              display: style?.display, visibility: style?.visibility,
+              height: explanation?.getBoundingClientRect().height,
+              activeTag: document.activeElement?.tagName }
+          })()
+        JS
+        warn "AUTO_EXPLANATION_DIAGNOSTIC #{diagnostic.to_json}"
+        raise
+      end
       find("#ai-room-settings .sd-ai-option-disclosure--auto > summary").click
       assert_selector "#ai-room-settings .sd-ai-option-disclosure:not([open])", count: 3
       assert_equal 0, room.messages.count

@@ -67,21 +67,35 @@
   display:none!important;
 }
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-strip {
-  display:grid!important;
-  grid-template-columns:repeat(3,minmax(0,1fr));
+  display:flex!important;flex-flow:row nowrap!important;align-items:stretch;
   gap:8px!important;
-  width:100%;overflow:visible!important;
-  padding:9px 0 0!important;margin:0!important;
+  min-width:0;width:100%;max-width:100%;
+  overflow-x:auto!important;overflow-y:hidden!important;
+  scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
+  padding:8px 4px!important;margin:0!important;
+  scroll-padding-inline:4px;
 }
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill {
-  display:flex!important;align-items:center;justify-content:flex-start;
-  min-width:0;width:100%!important;min-height:44px;
-  border-radius:10px!important;padding:9px 11px!important;
-  gap:6px;overflow-wrap:anywhere;
-  background:var(--sd-surface-3);
+  display:grid!important;grid-template-columns:auto auto;
+  grid-template-rows:24px 1fr auto;align-items:center;justify-content:center;
+  flex:1 0 112px;min-width:112px;width:auto!important;min-height:88px;
+  border-radius:10px!important;padding:8px!important;
+  gap:4px;white-space:normal;overflow-wrap:normal;
+  text-align:center;background:var(--sd-surface-3);
 }
 .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill__value {
-  margin-left:auto;white-space:nowrap;
+  margin:0;white-space:nowrap;font-size:12px;font-weight:500;
+}
+
+/* F2.5a: icon-first equal status tiles; retain real state text and glyph. */
+.sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill > svg:first-child {
+  grid-column:1/-1;justify-self:center;width:22px;height:22px;
+}
+.sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill__label {
+  grid-column:1/-1;font-size:12px;font-weight:500;line-height:1.25;
+}
+.sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-pill:focus-visible {
+  outline-offset:-2px;
 }
 
 /* Room identity, owner and roster belong only to the header dropdown.
@@ -194,8 +208,7 @@
     border-radius:14px 14px 0 0;
   }
   .sd-app #sd-mobile-workspace[data-mode="status"] .sd-composer-status-strip {
-    grid-template-columns:minmax(0,1fr)!important;
-    gap:5px!important;
+    gap:8px!important;
   }
   .sd-app .sd-private-group-details__popover {
     left:auto;right:0;width:min(320px,calc(100vw - 18px));

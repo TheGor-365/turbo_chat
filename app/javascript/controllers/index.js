@@ -81,14 +81,14 @@ application.register("ai-evidence", AiEvidenceController)
 import QuickBeautifyController from "./quick_beautify_controller"
 application.register("quick-beautify", QuickBeautifyController)
 
-import SimpleChatController from "./simple_chat_controller"
-application.register("simple-chat", SimpleChatController)
-
 import IncomingTranslationController from "./incoming_translation_controller"
 application.register("incoming-translation", IncomingTranslationController)
 
 import ConversationToolsController from "./conversation_tools_controller"
 application.register("conversation-tools", ConversationToolsController)
+
+import RoomSwitcherController from "./room_switcher_controller"
+application.register("room-switcher", RoomSwitcherController)
 
 import ArchiveFilterController from "./archive_filter_controller"
 application.register("archive-filter", ArchiveFilterController)
@@ -112,7 +112,9 @@ import AiAnswerEntryController from "./ai_answer_entry_controller"
 application.register("ai-answer-entry", AiAnswerEntryController)
 
 import AiContextStudioController from "./ai_context_studio_controller"
+import AiKnowledgeManagerController from "./ai_knowledge_manager_controller"
 application.register("ai-context-studio", AiContextStudioController)
+application.register("ai-knowledge-manager", AiKnowledgeManagerController)
 
 import ComposerSettingsHubController from "./composer_settings_hub_controller"
 application.register("composer-settings-hub", ComposerSettingsHubController)
@@ -137,3 +139,18 @@ application.register("shared-writing-defaults", SharedWritingDefaultsController)
 
 import PersonalAiReadinessController from "./personal_ai_readiness_controller"
 application.register("personal-ai-readiness", PersonalAiReadinessController)
+
+import DialoguePeerReviewController from "./dialogue_peer_review_controller"
+application.register("dialogue-peer-review", DialoguePeerReviewController)
+
+import DialogueOwnerEditorController from "./dialogue_owner_editor_controller"
+application.register("dialogue-owner-editor", DialogueOwnerEditorController)
+
+import DialogueOwnerObservationController from "./dialogue_owner_observation_controller"
+application.register("dialogue-owner-observation", DialogueOwnerObservationController)
+
+import DialogueOwnerControlController from "./dialogue_owner_control_controller"
+application.register("dialogue-owner-control", DialogueOwnerControlController)
+
+import DialogueProductStatusController from "./dialogue_product_status_controller"
+application.register("dialogue-product-status", DialogueProductStatusController)

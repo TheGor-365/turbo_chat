@@ -7,7 +7,7 @@ module AiWorkspace
     SCHEMA_VERSION = 1
     KEYS = %w[schema_version id version operation label locale intent audience tone style constraints context output].freeze
     OPERATIONS = %w[beautify summarize translate suggest_reply].freeze
-    LOCALES = %w[en ru hy].freeze
+    LOCALES = %w[en ru hy es].freeze
     INTENTS = %w[improve_clarity clarify_next_step explain summarize translate].freeze
     AUDIENCES = %w[client teammate general].freeze
     TONES = %w[professional friendly neutral technical].freeze

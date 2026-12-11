@@ -141,4 +141,64 @@ class RoomAiWritingPreferencesControllerTest < ActionDispatch::IntegrationTest
     assert_equal 0, @room.messages.count
   end
 
+
+  test "server Custom survives named profiles and reset and rejects stale writes atomically" do
+    sign_in @alice
+    path = room_ai_writing_preference_path(@room)
+    custom = preference(profile_id: nil, writing_style: "technical_summary", tone: "warm")
+    business = preference(language: "en")
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiRoomContextConsent.count"] do
+      patch path, params: { preference: custom, custom_revision: 0 }, as: :json
+      assert_response :success
+      assert_equal 1, response.parsed_body.dig("custom", "revision")
+      patch path, params: { preference: business, custom_revision: 1 }, as: :json
+      assert_response :success
+      assert_equal custom.stringify_keys, response.parsed_body.dig("custom", "preference")
+      patch path, params: { preference: custom.merge(language: "hy"), custom_revision: 1 }, as: :json
+      assert_response :success
+      assert_equal 2, response.parsed_body.dig("custom", "revision")
+      patch path, params: { preference: business, custom_revision: 1 }, as: :json
+      assert_response :conflict
+      patch path, params: { preference: custom, custom_revision: "2" }, as: :json
+      assert_response :unprocessable_entity
+      patch path, params: { preference: custom }, as: :json
+      assert_response :conflict
+      assert_equal "hy", AiRoomWritingPreference.find_by!(user: @alice, room: @room).language
+      delete path, params: { custom_revision: 1 }, as: :json
+      assert_response :conflict
+      delete path, params: { custom_revision: 2 }, as: :json
+      assert_response :success
+      assert_equal false, response.parsed_body.fetch("configured")
+      assert_equal "hy", response.parsed_body.dig("custom", "preference", "language")
+      get path
+      assert_response :success
+      assert_nil response.parsed_body.fetch("preference")
+      assert_equal 2, response.parsed_body.dig("custom", "revision")
+    end
+    sign_out @alice
+    sign_in @bob
+    get path
+    assert_response :success
+    assert_equal false, response.parsed_body.dig("custom", "configured")
+    assert_nil response.parsed_body.dig("custom", "preference")
+  end
+
+  test "verified legacy active Custom is retained when switching named profiles or inheriting" do
+    custom = preference(profile_id: nil, writing_style: "technical_summary", tone: "warm")
+    AiRoomWritingPreference.create!(user: @alice, room: @room, **custom)
+    sign_in @alice
+    path = room_ai_writing_preference_path(@room)
+    get path
+    assert_response :success
+    assert_equal 0, response.parsed_body.dig("custom", "revision")
+    assert_equal 0, AiRoomCustomWritingPreference.count
+    patch path, params: { preference: preference, custom_revision: 0 }, as: :json
+    assert_response :success
+    assert_equal custom.stringify_keys, response.parsed_body.dig("custom", "preference")
+    assert_equal 1, AiRoomCustomWritingPreference.count
+    delete path, params: { custom_revision: 1 }, as: :json
+    assert_response :success
+    assert_equal custom.stringify_keys, response.parsed_body.dig("custom", "preference")
+  end
+
 end

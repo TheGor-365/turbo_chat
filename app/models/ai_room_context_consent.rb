@@ -9,6 +9,7 @@ class AiRoomContextConsent < ApplicationRecord
 
   validates :user_id, uniqueness: { scope: :room_id }
   validate :member_can_grant, if: -> { granted_at.present? }
+  after_commit :notify_context_change, on: %i[create update destroy]
 
   def enabled?
     granted_at.present? && revoked_at.nil?
@@ -30,6 +31,12 @@ class AiRoomContextConsent < ApplicationRecord
   end
 
   private
+
+  def notify_context_change
+    return unless destroyed? || (previous_changes.keys & %w[id granted_at revoked_at]).any?
+
+    RoomInboxChannel.notify_ai_context(room_id: room_id, owner_id: user_id, shared: true)
+  end
 
   def eligible_member?
     room&.is_private? && room.accessible_to?(user)

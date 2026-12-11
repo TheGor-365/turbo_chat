@@ -6,6 +6,10 @@ Rails.application.routes.draw do
   get 'chat-attachments/:id', to: 'chat_attachments#show', as: 'chat_attachment'
   get 'chat-attachments/:id/poster', to: 'chat_attachments#poster', as: 'chat_attachment_poster'
 
+  # Read-only revalidation of an existing authorized composer namespace.
+  get "rooms/:id/composer_draft_context", to: "rooms#composer_draft_context",
+    defaults: { format: :json }, as: :room_composer_draft_context
+
   # Room-scoped, membership-authorized AI scope review. Provider transport is
   # deliberately unavailable until consent, privacy and cost gates are approved.
   get "rooms/:room_id/ai", to: "room_ai_workspaces#show", as: :room_ai_workspace
@@ -40,6 +44,13 @@ Rails.application.routes.draw do
   patch "rooms/:room_id/ai/shared-writing-preference", to: "room_ai_shared_writing_preferences#update"
 
   # Human-authored room context metadata, no automatic provider call.
+  get "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#index", as: :room_ai_knowledge_assets
+  post "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#create"
+  get "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#show", as: :room_ai_knowledge_asset
+  patch "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#update"
+  delete "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#destroy"
+  post "rooms/:room_id/ai/knowledge/:id/share", to: "room_ai_knowledge_assets#share", as: :share_room_ai_knowledge_asset
+  post "rooms/:room_id/ai/knowledge/:id/revoke", to: "room_ai_knowledge_assets#revoke", as: :revoke_room_ai_knowledge_asset
   get "rooms/:room_id/ai/instructions", to: "room_ai_instructions#show",
     as: :room_ai_instructions
   patch "rooms/:room_id/ai/instructions", to: "room_ai_instructions#update"
@@ -53,6 +64,39 @@ Rails.application.routes.draw do
   # H3g explicit room-by-room member consent; contextual provider calls are
   # independently disabled until XAI_CONTEXT_REPLIES_ENABLED=1 in development.
   # Per-member goal does not imply consent or authorize AI spending.
+  # Product setup preview only: normal authenticated account boundary, never
+  # the synthetic scope. Controller denies production until release approval.
+  get "rooms/:room_id/ai/dialogue-setup", to: "room_ai_dialogue_setups#show",
+    as: :room_ai_dialogue_setup, defaults: {format: :json}
+  post "rooms/:room_id/ai/dialogue-setup/review", to: "room_ai_dialogue_setups#review",
+    as: :review_room_ai_dialogue_setup, defaults: {format: :json}
+  patch "rooms/:room_id/ai/dialogue-setup", to: "room_ai_dialogue_setups#update", defaults: {format: :json}
+  get "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#peer",
+    as: :peer_room_ai_dialogue_setup, defaults: {format: :json}
+  patch "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#decide", defaults: {format: :json}
+  # Synthetic setup cannot be routed in development or production.
+  if Rails.env.test?
+    get "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#show",
+      as: :room_ai_dialogue_configuration, defaults: {format: :json}
+    patch "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#update",
+      defaults: {format: :json}
+    post "rooms/:room_id/ai/dialogue-dependencies", to: "room_ai_dialogue_configurations#review_dependencies",
+      as: :room_ai_dialogue_dependencies, defaults: {format: :json}
+    get "rooms/:room_id/ai/dialogue-control", to: "room_ai_dialogue_configurations#control_state",
+      as: :room_ai_dialogue_control, defaults: {format: :json}
+    post "rooms/:room_id/ai/dialogue-control", to: "room_ai_dialogue_configurations#control",
+      defaults: {format: :json}
+    get "rooms/:room_id/ai/dialogue-history", to: "room_ai_dialogue_configurations#history",
+      as: :room_ai_dialogue_history, defaults: {format: :json}
+    get "rooms/:room_id/ai/dialogue-simulation", to: "room_ai_dialogue_configurations#simulation_inputs",
+      as: :room_ai_dialogue_simulation, defaults: {format: :json}
+    post "rooms/:room_id/ai/dialogue-simulation", to: "room_ai_dialogue_configurations#simulate",
+      defaults: {format: :json}
+    get "rooms/:room_id/ai/dialogue-consent", to: "room_ai_dialogue_configurations#review",
+      as: :room_ai_dialogue_consent, defaults: {format: :json}
+    patch "rooms/:room_id/ai/dialogue-consent", to: "room_ai_dialogue_configurations#decide",
+      defaults: {format: :json}
+  end
   get "rooms/:room_id/ai/conversation-goal",
     to: "room_ai_conversation_goals#show", as: :room_ai_conversation_goal
   patch "rooms/:room_id/ai/conversation-goal",
@@ -82,6 +126,9 @@ Rails.application.routes.draw do
   # consent-bound pagination. Never an AI generation or source selection API.
   get "rooms/:room_id/ai/coverage-preview/messages/:message_id",
     to: "room_ai_coverage_previews#message", as: :room_ai_coverage_message_preview
+  # C1/T5: local extractive history blocks; never a spend or source-selection token.
+  post "rooms/:room_id/ai/coverage-preview/summary",
+    to: "room_ai_coverage_previews#summary", as: :room_ai_coverage_summary_preview
   post "rooms/:room_id/ai/evidence-search",
     to: "room_ai_evidence_searches#create", as: :room_ai_evidence_search
   post "rooms/:room_id/ai/evidence-reviews",
@@ -121,6 +168,7 @@ Rails.application.routes.draw do
     collection do
       post :search
       get :inbox
+      get :switcher, defaults: { format: :json }
     end
   end
 

@@ -323,7 +323,8 @@
 .sd-app .sd-ai-context-studio__scope[aria-pressed="true"] {
   border-color:color-mix(in srgb,var(--sd-accent) 36%,transparent);
 }
-.sd-app .sd-ai-context-studio__scope[data-custom="true"] {
+/* Owner: uniform decorative edge; custom/inherited state is conveyed by labels. */
+.sd-app .sd-ai-context-studio__scope {
   box-shadow:inset 0 -2px 0 color-mix(in srgb,var(--sd-ai) 58%,transparent);
 }
 .sd-app .sd-ai-context-studio__scope small {
@@ -435,7 +436,13 @@
   background:color-mix(in srgb,var(--sd-ai) 8%,transparent);
 }
 .sd-app .sd-ai-context-studio__saved {
-  gap:0;padding:0;overflow:hidden;
+  gap:0;padding:0;overflow:hidden;min-width:0;
+  grid-template-columns:minmax(0,1fr);
+}
+.sd-app #sd-ai-context-saved-library,
+.sd-app #sd-ai-context-saved-library .sd-ai-context-studio__reveal,
+.sd-app #sd-ai-context-saved-library .sd-ai-context-studio__reveal-inner {
+  min-width:0;max-width:100%;
 }
 .sd-app .sd-ai-context-studio__accordion-toggle {
   display:flex;align-items:center;justify-content:space-between;
@@ -464,7 +471,8 @@
   transform:translateY(-5px);
 }
 .sd-app .sd-ai-context-studio__saved[data-open="true"] > .sd-ai-context-studio__reveal,
-.sd-app .sd-ai-context-saved__entry[data-open="true"] > .sd-ai-context-studio__reveal {
+.sd-app .sd-ai-context-saved__entry[data-open="true"] > .sd-ai-context-studio__reveal,
+.sd-app .sd-ai-knowledge__surface[data-open="true"] > .sd-ai-context-studio__reveal {
   grid-template-rows:1fr;opacity:1;transform:none;
 }
 .sd-app .sd-ai-context-studio__reveal-inner {
@@ -475,31 +483,32 @@
   padding-bottom:17px;
 }
 .sd-app .sd-ai-context-saved__items {
-  flex-direction:column;gap:7px;
+  flex-direction:column;flex-wrap:nowrap;gap:7px;min-width:0;
 }
 .sd-app .sd-ai-context-saved__entry {
-  display:grid;gap:0;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:0;min-width:0;max-width:100%;
   background:var(--sd-surface);border-radius:11px;
   border:1px solid var(--sd-stroke-subtle,var(--sd-border));
   overflow:hidden;
 }
 .sd-app .sd-ai-context-saved__header {
   display:flex;align-items:center;gap:9px;text-align:start;
-  width:100%;border:0;padding:11px 12px;min-height:44px;
+  width:100%;min-width:0;box-sizing:border-box;border:0;padding:11px 12px;min-height:44px;
   background:transparent;color:var(--sd-text);
 }
 .sd-app .sd-ai-context-saved__header:hover {background:var(--sd-surface-hover);}
 .sd-app .sd-ai-context-saved__header .sd-icon {flex:0 0 16px;color:var(--sd-ai);}
 .sd-app .sd-ai-context-saved__title {
-  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  flex:1 1 0;min-width:0;white-space:normal;overflow-wrap:anywhere;
   font-size:12px;
 }
 .sd-app .sd-ai-context-saved__count {
-  flex:0 0 auto;font-size:11px;color:var(--sd-text-secondary);
+  flex:0 1 auto;min-width:0;max-width:38%;white-space:normal;overflow-wrap:anywhere;
+  font-size:11px;color:var(--sd-text-secondary);
   font-variant-numeric:tabular-nums;
 }
 .sd-app .sd-ai-context-saved__header::after {
-  content:"⌄";color:var(--sd-muted);font-size:17px;
+  content:"⌄";flex:none;color:var(--sd-muted);font-size:17px;
   transition:transform 230ms ease;
 }
 .sd-app .sd-ai-context-saved__entry[data-open="true"] .sd-ai-context-saved__header::after {
@@ -584,3 +593,382 @@
   background:var(--sd-surface);color:var(--sd-text);
 }
 .sd-app .sd-ai-context-studio__preset-person[hidden] {display:none!important;}
+
+/* Extractive review: reuse the existing disclosure, messages and action row. */
+/* Keep the review disclosure at its natural height inside the shared scroll body. */
+.sd-app :is(.sd-ai-context-summary,.sd-ai-context-studio__conversation) {flex:0 0 auto;}
+.sd-app .sd-ai-context-summary .sd-ai-context-studio__messages {min-height:0;}
+.sd-app .sd-ai-context-summary .sd-ai-context-message {max-width:100%;}
+.sd-app .sd-ai-context-summary :is(.sd-ai-context-message__solo,.sd-ai-context-message__switch) {
+  min-height:44px;min-width:44px;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-message__switch[hidden] {display:none;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-context-summary__link {
+  min-height:44px;transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation {
+  gap:var(--sd-space-2);margin-block-start:var(--sd-space-3);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button {
+  gap:var(--sd-space-2);min-height:var(--sd-hit);
+  max-width:100%;padding-inline:var(--sd-space-3);
+  border-radius:var(--sd-radius-input);
+  background:var(--sd-surface-raised);color:var(--sd-text);
+  font-weight:600;white-space:normal;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button .sd-icon {
+  flex:none;color:var(--sd-accent);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation [data-ai-context-studio-target="summaryNext"] .sd-icon {
+  transform:rotate(180deg);
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-summary__navigation button:not(:disabled):focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app .sd-ai-context-summary__link {
+  display:inline-flex;align-items:center;padding:0 8px;
+  color:var(--sd-accent);overflow-wrap:anywhere;border-radius:var(--sd-radius-input);
+}
+.sd-app .sd-ai-context-summary__link:hover,
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app .sd-ai-context-summary__link:focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button[hidden] {display:none;}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-context-summary__link,
+  .sd-app .sd-ai-context-summary .sd-ai-context-saved__actions button {transition:none;}
+}
+
+/* S5: one disclosure inside the current Context Studio scroll region. */
+.sd-app #sd-ai-context-studio :is(.sd-ai-knowledge,.sd-ai-context-instructions) {flex:0 0 auto;min-width:0;}
+.sd-app .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  gap:var(--sd-space-4);padding-inline:var(--sd-space-2);
+}
+.sd-app .sd-ai-knowledge[data-open="true"] > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  padding-bottom:var(--sd-space-2);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-studio__hint {font-size:13px;max-width:72ch;}
+.sd-app .sd-ai-knowledge__items,
+.sd-app .sd-ai-knowledge__editor {display:grid;gap:var(--sd-space-2);min-width:0;}
+.sd-app .sd-ai-knowledge__items:empty,
+.sd-app .sd-ai-knowledge [role="status"]:empty {display:none;}
+.sd-app .sd-ai-knowledge__entry {
+  display:grid;gap:var(--sd-space-3);min-width:0;
+}
+.sd-app .sd-ai-knowledge__items {gap:var(--sd-space-5);}
+.sd-app .sd-ai-knowledge__surface {
+  display:grid;gap:var(--sd-space-3);min-width:0;padding:var(--sd-space-3);
+  background:var(--sd-surface);border-radius:var(--sd-radius-card);
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge__entry[data-chosen="true"] .sd-ai-knowledge__surface {
+  background:color-mix(in srgb,var(--sd-ai) 8%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__heading {
+  display:flex;align-items:center;justify-content:space-between;gap:var(--sd-space-2);flex-wrap:wrap;
+}
+.sd-app .sd-ai-knowledge__heading strong {font-size:14px;font-weight:600;overflow-wrap:anywhere;}
+.sd-app .sd-ai-knowledge__surface--compact {gap:0;}
+.sd-app .sd-ai-knowledge__disclosure {
+  width:100%;min-height:44px;border:0;border-radius:var(--sd-radius-control);
+  padding:var(--sd-space-1);background:transparent;color:var(--sd-text);text-align:start;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge__disclosure strong {flex:1;min-width:0;}
+/* A disclosure is not a selected card. Keep the heading quiet even
+   after touch/pointer activation; the chevron and aria-expanded convey state. */
+.sd-app .sd-ai-knowledge__disclosure:is(:hover,:active,[aria-expanded="true"]) {background:transparent;}
+.sd-app .sd-ai-knowledge__disclosure:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge__disclosure > .sd-icon {flex:none;color:var(--sd-ai);transition:transform var(--sd-duration-base) var(--sd-ease-standard);}
+.sd-app .sd-ai-knowledge__disclosure[aria-expanded="true"] > .sd-icon {transform:rotate(180deg);}
+.sd-app .sd-ai-knowledge__surface .sd-ai-knowledge__excerpt {
+  padding:0 var(--sd-space-1);color:var(--sd-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.sd-app .sd-ai-knowledge__excerpt[hidden] {display:none;}
+.sd-app .sd-ai-knowledge__surface--compact > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+  padding:0 var(--sd-space-1);gap:0;
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-knowledge__disclosure > .sd-icon {transition:none;}
+}
+.sd-app .sd-ai-knowledge__entry p {
+  margin:0;font-size:14px;line-height:1.6;max-width:72ch;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.sd-app .sd-ai-knowledge__entry small {color:var(--sd-muted);font-size:13px;}
+.sd-app .sd-ai-knowledge__state {
+  display:inline-flex;align-items:center;padding:var(--sd-space-1) var(--sd-space-2);
+  background:var(--sd-surface-raised);border-radius:999px;font-weight:600;
+}
+.sd-app .sd-ai-knowledge__state {
+  gap:var(--sd-space-1);
+  transition:background-color var(--sd-duration-fast) ease,color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge__ack {display:none;}
+.sd-app .sd-ai-knowledge__state[data-apply-feedback="success"] .sd-ai-knowledge__ack {
+  display:inline-flex;
+}
+.sd-app .sd-ai-knowledge__state[data-apply-feedback="success"] {
+  color:var(--sd-success);background:color-mix(in srgb,var(--sd-success) 16%,var(--sd-surface));
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-knowledge__state {transition:none;}
+}
+.sd-app .sd-ai-knowledge__state[data-state="shared"] {
+  color:var(--sd-success);background:color-mix(in srgb,var(--sd-success) 10%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__state[data-state="withheld"] {
+  color:var(--sd-warning);background:color-mix(in srgb,var(--sd-warning) 10%,var(--sd-surface));
+}
+.sd-app .sd-ai-knowledge__editor label {font-size:14px;font-weight:500;color:var(--sd-text-secondary);}
+.sd-app .sd-ai-knowledge textarea {
+  box-sizing:border-box;display:block;width:100%;min-width:0;min-height:var(--sd-hit);
+  max-height:12rem;resize:vertical;padding:var(--sd-space-2) var(--sd-space-3);
+  overflow-y:auto;font-size:16px;line-height:1.5;color:var(--sd-text);background:var(--sd-field);
+  border:1px solid var(--sd-control-boundary);border-radius:var(--sd-radius-input);box-shadow:none;
+  transition:height var(--sd-duration-base) var(--sd-ease-standard),
+    background-color var(--sd-duration-fast) ease,border-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-ai-knowledge textarea:focus {box-shadow:none;border-color:var(--sd-control-boundary);}
+.sd-app .sd-ai-knowledge textarea:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions {flex-wrap:wrap;gap:var(--sd-space-2);}
+.sd-app .sd-ai-knowledge__row-actions {padding-inline:var(--sd-space-1);}
+.sd-app .sd-ai-knowledge__toolbar {padding-block:var(--sd-space-2);}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__new .sd-icon {color:var(--sd-ai);}
+.sd-app .sd-ai-knowledge__row-actions .sd-icon,
+.sd-app .sd-ai-knowledge__selection .sd-icon {flex:none;color:var(--sd-accent);}
+.sd-app .sd-ai-knowledge__row-actions .sd-ai-knowledge__delete .sd-icon {color:currentColor;}
+.sd-app .sd-ai-knowledge__selection .sd-ai-knowledge__apply:not(:disabled) .sd-icon {color:currentColor;}
+.sd-app .sd-ai-knowledge__selection {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sd-space-2);
+}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button,
+.sd-app .sd-ai-knowledge .sd-ai-context-studio__more {
+  min-height:44px;min-width:44px;white-space:normal;overflow-wrap:anywhere;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) .sd-ai-context-saved__actions button:not(:disabled):hover {
+  background:var(--sd-surface-hover);
+}
+.sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button:disabled {opacity:.5;cursor:default;}
+.sd-app .sd-ai-context-instructions button[hidden] {display:none;}
+.sd-app .sd-ai-context-instructions button:focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button {
+  gap:var(--sd-space-2);font-size:14px;font-weight:600;border-radius:var(--sd-radius-control);
+  padding-inline:var(--sd-space-3);
+  background:var(--sd-surface-raised);color:var(--sd-text);
+  transition:background-color var(--sd-duration-fast) ease,color var(--sd-duration-fast) ease,
+    box-shadow var(--sd-duration-base) var(--sd-ease-standard);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__quiet {
+  background:transparent;color:var(--sd-text-secondary);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__new {
+  background:color-mix(in srgb,var(--sd-ai) 16%,var(--sd-surface-raised));color:var(--sd-text);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__new:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sd-ai) 25%,var(--sd-surface-raised));
+}
+.sd-app .sd-ai-knowledge .sd-ai-knowledge__save:not(:disabled),
+.sd-app .sd-ai-knowledge[data-editing="false"] .sd-ai-knowledge__apply:not(:disabled) {
+  background:var(--sd-accent-strong);color:var(--sd-on-accent);
+}
+.sd-app .sd-ai-knowledge .sd-ai-knowledge__save:not(:disabled):hover,
+.sd-app .sd-ai-knowledge[data-editing="false"] .sd-ai-knowledge__apply:not(:disabled):hover {
+  background:var(--sd-accent-strong);filter:brightness(1.08);
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__delete {
+  color:var(--sd-danger);background:transparent;
+}
+.sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button.sd-ai-knowledge__delete:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sd-danger) 10%,var(--sd-surface));
+}
+@media(max-width:599px) {
+  .sd-app .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {
+    padding-inline:var(--sd-space-1);
+  }
+  .sd-app .sd-ai-knowledge__selection {align-items:flex-start;}
+  .sd-app .sd-ai-knowledge__selection > .sd-ai-context-saved__actions {width:100%;}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app :is(.sd-ai-knowledge,.sd-ai-context-instructions) button,
+  .sd-app .sd-ai-knowledge .sd-ai-context-saved__actions button,
+  .sd-app .sd-ai-knowledge textarea,
+  .sd-app .sd-ai-knowledge__surface {transition:none;}
+}
+
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"] {
+  background:color-mix(in srgb,var(--sd-ai) 18%,var(--sd-surface));
+  color:var(--sd-text);box-shadow:inset 0 0 0 1px var(--sd-ai);
+}
+.sd-app .sd-ai-knowledge [data-select-knowledge][aria-pressed="true"]:not(:disabled):hover {
+  background:color-mix(in srgb,var(--sd-ai) 24%,var(--sd-surface));
+}
+
+/* V2.2: reuse the existing disclosure motion and keep the selection summary
+   readable at narrow widths. No second message list or scroll region. */
+.sd-app .sd-ai-context-studio__conversation .sd-ai-context-studio__conversation-heading {
+  flex-wrap:wrap;min-width:0;gap:var(--sd-space-2);
+}
+.sd-app .sd-ai-context-studio__conversation-count {
+  color:var(--sd-text-secondary);font-weight:500;font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.sd-app .sd-ai-context-studio__conversation-count strong {color:var(--sd-text);}
+.sd-app .sd-ai-context-studio__conversation .sd-ai-context-studio__accordion-toggle > .sd-icon {flex:none;}
+
+/* Apply acknowledgement: transient, server-confirmed, never a durable grant. */
+.sd-app .sd-ai-context-studio button.sd-ai-context-studio__apply[data-apply-feedback="success"],
+.sd-app .sd-ai-knowledge[data-editing] .sd-ai-context-saved__actions button.sd-ai-knowledge__apply[data-apply-feedback="success"] {
+  color:var(--sd-success);
+  background:color-mix(in srgb,var(--sd-success) 16%,var(--sd-surface-raised));
+  box-shadow:inset 0 0 0 1px var(--sd-success);
+  transition:background-color var(--sd-duration-fast) ease,color var(--sd-duration-fast) ease;
+}
+.sd-app :is(.sd-ai-context-studio__apply,.sd-ai-knowledge__apply)[data-apply-feedback="success"] .sd-icon {
+  color:var(--sd-success);
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app :is(.sd-ai-context-studio__apply,.sd-ai-knowledge__apply)[data-apply-feedback="success"] {transition:none;}
+}
+
+/* Local-only save acknowledgement: not the server-confirmed Apply state. */
+.sd-app .sd-ai-context-local-save {
+  display:inline-flex;align-items:center;gap:var(--sd-space-2);
+  max-width:100%;color:var(--sd-text-secondary);
+  font-weight:600;overflow-wrap:anywhere;
+  animation:sd-context-local-save-in var(--sd-duration-base) var(--sd-ease-standard) both;
+}
+.sd-app .sd-ai-context-local-save .sd-icon {flex:none;color:var(--sd-success);}
+@keyframes sd-context-local-save-in {
+  from {opacity:0;transform:translateY(4px);}
+  to {opacity:1;transform:translateY(0);}
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-ai-context-local-save {animation:none;}
+}
+
+.sd-app .sd-ai-context-instructions .sd-ai-context-saved__actions button {
+  gap:var(--sd-space-2);
+}
+.sd-app .sd-ai-context-instructions .sd-ai-context-saved__actions button .sd-icon {
+  flex:none;color:var(--sd-accent);
+}
+
+/* F2: compact existing groups, never content or permission status. */
+@media(max-width:620px) {
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge .sd-ai-context-saved__actions,
+  .sd-app #sd-ai-context-studio .sd-ai-context-summary .sd-ai-context-saved__actions,
+  .sd-app #sd-ai-context-studio .sd-ai-context-instructions .sd-ai-context-saved__actions,
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions {
+    display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;
+    justify-content:flex-start;gap:var(--sd-space-1);min-width:0;max-width:100%;
+    width:100%;overflow-x:auto;overflow-y:hidden;
+    scrollbar-width:thin;scrollbar-color:var(--sd-scroll-thumb) transparent;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge .sd-ai-context-saved__actions > button,
+  .sd-app #sd-ai-context-studio .sd-ai-context-summary .sd-ai-context-saved__actions > button,
+  .sd-app #sd-ai-context-studio .sd-ai-context-instructions .sd-ai-context-saved__actions > button,
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button {
+    display:inline-flex;flex:0 0 auto;flex-direction:column;justify-content:center;
+    align-items:center;gap:var(--sd-space-1);width:auto;max-width:none;
+    min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
+    padding:var(--sd-space-1) var(--sd-space-2);outline-offset:-2px;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-summary .sd-ai-context-saved__actions,.sd-ai-context-instructions .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-icon {
+    width:22px;height:22px;flex:none;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-summary .sd-ai-context-saved__actions,.sd-ai-context-instructions .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-mobile-action-full {display:none;}
+  .sd-app #sd-ai-context-studio :is(.sd-ai-knowledge .sd-ai-context-saved__actions,.sd-ai-context-summary .sd-ai-context-saved__actions,.sd-ai-context-instructions .sd-ai-context-saved__actions,.sd-ai-context-studio__footer-actions) > button > .sd-mobile-action-caption {
+    display:block;font-size:12px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-context-summary,.sd-ai-context-instructions) .sd-ai-context-saved__actions > button[hidden] {display:none;}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge > .sd-ai-context-studio__reveal > .sd-ai-context-studio__reveal-inner {gap:var(--sd-space-2);}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__toolbar {padding-block:0;}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__selection {gap:var(--sd-space-1);min-width:0;}
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge__row-actions {padding-inline:0;}
+}
+
+/* F2.5c1 — equal choice rails. Keep the canonical scope/preset controls,
+   real state/permission notes and selection registry; only change geometry.
+   Narrow panels scroll the rail, never the dialog horizontally. */
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scopes,.sd-ai-context-studio__presets) {
+  display:grid;align-items:stretch;gap:var(--sd-space-2);min-width:0;max-width:100%;
+  overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;
+  scroll-behavior:auto;scroll-padding-inline:var(--sd-space-1);
+  padding:var(--sd-space-1);scrollbar-width:thin;
+  scrollbar-color:var(--sd-scroll-thumb) transparent;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scopes {
+  grid-template-columns:repeat(5,minmax(128px,1fr));
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__presets {
+  grid-template-columns:repeat(4,minmax(96px,1fr));
+}
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset) {
+  min-width:0;min-height:var(--sd-hit,44px);height:100%;box-sizing:border-box;
+  border-radius:var(--sd-radius-control);overflow-wrap:anywhere;
+}
+.sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset):focus-visible {
+  outline-offset:-2px;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scope .sd-ai-context-studio__scope-note {
+  font-size:12px;line-height:1.3;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__save-row button,
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__scope-help button,
+.sd-app #sd-ai-context-studio .sd-ai-context-studio__library-shortcut {
+  min-height:var(--sd-hit,44px);
+}
+@media(max-width:899px) {
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__scope {
+    justify-content:flex-start;gap:var(--sd-space-1);padding:var(--sd-space-2);
+    font-size:12px;font-weight:500;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__scope small {
+    font-size:12px;line-height:1.3;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__preset {
+    flex-direction:column;gap:var(--sd-space-1);padding:var(--sd-space-2);
+    font-size:12px;font-weight:500;
+  }
+  .sd-app #sd-ai-context-studio :is(.sd-ai-context-studio__scope,.sd-ai-context-studio__preset) > .sd-icon {
+    width:22px;height:22px;flex:none;
+  }
+}
+@media(max-width:620px) {
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions {
+    display:grid;grid-template-columns:repeat(2,minmax(var(--sd-hit,44px),1fr));align-items:stretch;
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button {
+    width:100%;min-width:0;min-height:var(--sd-hit,44px);
+    box-sizing:border-box;align-self:stretch;justify-self:stretch;
+    padding:var(--sd-space-2);
+  }
+  .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions > button > .sd-mobile-action-caption {
+    white-space:normal;overflow-wrap:anywhere;text-align:center;
+  }
+}
+
+/* F2.5c2 — local saved-set disclosure actions share the existing icon
+   vocabulary and one equal, keyboard-reachable action rail. */
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions {
+  display:grid;grid-template-columns:repeat(2,minmax(var(--sd-hit,44px),1fr));
+  gap:var(--sd-space-2);min-width:0;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions > button {
+  min-width:0;min-height:var(--sd-hit,44px);gap:var(--sd-space-1);
+  padding:var(--sd-space-2);white-space:normal;overflow-wrap:anywhere;
+  border-radius:var(--sd-radius-control);font-size:12px;font-weight:500;
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__delete {
+  color:var(--sd-danger);
+}
+.sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions .sd-icon {
+  flex:none;width:20px;height:20px;
+}

@@ -61,6 +61,7 @@ module AiWorkspace
         ).freeze
         {
           body: body, draft: draft.freeze, model: MODEL,
+          request_envelope: request_envelope!(body),
           request_metadata: draft_request_metadata(prepared, effort, system_instruction: prompt)
         }.freeze
       end
@@ -105,28 +106,40 @@ module AiWorkspace
         fail_provider!("transport_error")
       end
 
-      # Internal adapter only. Caller must enforce current author grants,
-      # budget, explicit request consent and post-response revalidation.
-      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:)
+      # Pure contextual transport compiler, shared by review and dispatch.
+      def self.compile_contextual_draft(prepared, bundle:, room_id:, actor_id:, knowledge: nil, room_instruction: nil)
         input = DraftPromptV1.contextual_input(prepared: prepared, bundle: bundle,
-          room_id: room_id, actor_id: actor_id)
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(model: MODEL,
+          room_id: room_id, actor_id: actor_id, knowledge: knowledge, room_instruction: room_instruction)
+        body = JSON.generate(model: MODEL,
           input: [
             { role: "system", content: input.fetch(:system_instruction) },
             { role: "user", content: input.fetch(:user_content) }
           ],
           store: false, tools: [], max_output_tokens: OUTPUT_TOKENS,
-          reasoning: { effort: "none" })
+          reasoning: { effort: "none" }).freeze
+        { body: body, model: MODEL,
+          request_envelope: request_envelope!(body),
+          request_metadata: draft_request_metadata(prepared, "none",
+            contextual: true, knowledge: !knowledge.nil?, room_instruction: !room_instruction.nil?,
+            system_instruction: input.fetch(:system_instruction)) }.freeze
+      end
+
+      # Internal adapter only. Caller must enforce current author grants,
+      # budget, explicit request consent and post-response revalidation.
+      def generate_contextual_draft!(prepared, bundle:, room_id:, actor_id:, knowledge: nil, room_instruction: nil)
+        transport = self.class.compile_contextual_draft(prepared, bundle: bundle,
+          room_id: room_id, actor_id: actor_id, knowledge: knowledge, room_instruction: room_instruction)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body), request_metadata: self.class.draft_request_metadata(prepared, "none", contextual: true, system_instruction: input.fetch(:system_instruction)))
+        parse_response(JSON.parse(body), request_metadata: transport.fetch(:request_metadata))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -135,16 +148,13 @@ module AiWorkspace
       # Context is supplied only by server-side, membership-scoped retrieval.
       # The model sees bounded excerpts as untrusted user data, not tools or
       # independent authority over the conversation.
-      def generate_reply!(bundle, hint: nil, room_instruction: nil)
+      # Pure legacy transport compiler: the eventual spend review and the
+      # actual dispatch must consume the identical code-owned request body.
+      def self.compile_reply(bundle, hint: nil, room_instruction: nil)
         validate_context_bundle!(bundle)
-
         user_content = AiWorkspace::ContextReplyPromptV1.user_input(bundle: bundle, hint: hint,
           room_instruction: room_instruction)
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: AiWorkspace::ContextReplyPromptV1::SYSTEM },
@@ -152,7 +162,19 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: 384,
           reasoning: { effort: "none" }
-        )
+        ).freeze
+        { body: body, model: MODEL, request_envelope: request_envelope!(body) }.freeze
+      rescue AiWorkspace::Errors::InvalidSelection
+        raise ProviderUnavailable, "Provider unavailable."
+      end
+
+      def generate_reply!(bundle, hint: nil, room_instruction: nil)
+        transport = self.class.compile_reply(bundle, hint: hint, room_instruction: room_instruction)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
@@ -167,17 +189,13 @@ module AiWorkspace
       # Only a tiny set of code-owned, versioned business tasks may use
       # the same approved context. No user-provided prompt, arbitrary URLs,
       # model selection, external tools, or automatic publishing.
-      def generate_context_task!(bundle, kind:, hint: nil, room_instruction: nil)
+      def self.compile_context_task(bundle, kind:, hint: nil, room_instruction: nil)
         validate_context_bundle!(bundle)
         spec = AiWorkspace::ConversationTaskV1.fetch!(kind)
         user_content = AiWorkspace::ConversationTaskV1.user_input(
           bundle: bundle, kind: kind, hint: hint, room_instruction: room_instruction
         )
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(
+        body = JSON.generate(
           model: MODEL,
           input: [
             { role: "system", content: spec.fetch(:system) },
@@ -185,7 +203,19 @@ module AiWorkspace
           ],
           store: false, tools: [], max_output_tokens: spec.fetch(:max_output_tokens),
           reasoning: { effort: "none" }
-        )
+        ).freeze
+        { body: body, model: MODEL, request_envelope: request_envelope!(body) }.freeze
+      rescue AiWorkspace::Errors::InvalidSelection
+        raise ProviderUnavailable, "Provider unavailable."
+      end
+
+      def generate_context_task!(bundle, kind:, hint: nil, room_instruction: nil)
+        transport = self.class.compile_context_task(bundle, kind: kind, hint: hint, room_instruction: room_instruction)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
@@ -199,34 +229,41 @@ module AiWorkspace
 
       # The S3 contract supplies code-owned instructions and approved excerpts.
       # Never accept raw browser model prompts. No server tools or auto-send.
-      def generate_compiled!(compiled)
+      # Pure Answer transport compiler shared by preview review and dispatch.
+      def self.compile_answer(compiled)
         unless compiled.is_a?(AiWorkspace::GenerationInputContract::Compiled) &&
             compiled.mode == "answer" && compiled.provider_called == false &&
             compiled.message_sent == false &&
             compiled.source_ids.is_a?(Array) && compiled.source_ids.any?
           raise ProviderUnavailable, "Invalid compiled generation request."
         end
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
-        request["Authorization"] = "Bearer #{@api_key}"
-        request["Content-Type"] = "application/json"
-        request["Accept"] = "application/json"
-        request.body = JSON.generate(model: MODEL,
+        body = JSON.generate(model: MODEL,
           input: [
             { role: "system", content: compiled.system_instruction },
             { role: "user", content: compiled.user_content }
           ],
           store: false, tools: [], max_output_tokens: 384,
-          reasoning: { effort: "none" })
+          reasoning: { effort: "none" }).freeze
+        { body: body, model: MODEL, request_envelope: request_envelope!(body), request_metadata: {
+          reasoning_effort: "none", max_output_tokens: 384,
+          prompt_version: compiled.version, provider_storage: false,
+          external_tools: false, room_instructions_included: true
+        }.freeze }.freeze
+      end
+
+      def generate_compiled!(compiled)
+        transport = self.class.compile_answer(compiled)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = transport.fetch(:body)
         response = @transport ? @transport.call(request) : send_request(request)
         raise ProviderUnavailable, "Provider unavailable." unless response.code.to_s == "200"
         body = response.body
         raise ProviderUnavailable, "Provider unavailable." unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body), request_metadata: {
-          reasoning_effort: "none", max_output_tokens: 384,
-          prompt_version: compiled.version, provider_storage: false,
-          external_tools: false, room_instructions_included: true
-        }.freeze)
+        parse_response(JSON.parse(body), request_metadata: transport.fetch(:request_metadata))
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError
         raise ProviderUnavailable, "Provider unavailable."
@@ -234,7 +271,16 @@ module AiWorkspace
 
       private
 
-      def validate_context_bundle!(bundle)
+      def self.request_envelope!(body)
+        ProviderRequestEnvelope.inspect!(body: body, expected_model: MODEL)
+      rescue Errors::InvalidSelection
+        # Compilation is local; this specific failure proves no transport.
+        raise ProviderUnavailable.new("Request envelope unavailable.",
+          reason: "invalid_request_envelope", request_not_sent: true)
+      end
+      private_class_method :request_envelope!
+
+      def self.validate_context_bundle!(bundle)
         raise ProviderUnavailable, "Provider unavailable." unless
           bundle.is_a?(AiWorkspace::ReplyContextBuilder::Bundle) &&
           bundle.version == AiWorkspace::ReplyContextBuilder::VERSION &&
@@ -253,6 +299,8 @@ module AiWorkspace
         end
 
       end
+
+      private_class_method :validate_context_bundle!
 
       def self.validate_prepared!(prepared)
         unless prepared.is_a?(AiWorkspace::ContentPipeline::Prepared) &&
@@ -295,18 +343,18 @@ module AiWorkspace
           request_not_sent: !dispatch_entered)
       end
 
-      def self.draft_request_metadata(prepared, effort, contextual: false, system_instruction:)
+      def self.draft_request_metadata(prepared, effort, contextual: false, knowledge: false, room_instruction: false, system_instruction:)
         preset = PresetRegistry.bundled.fetch(prepared.preset_snapshot.fetch("id"))
         sections = DraftPromptV1.sections(preset: preset, target_locale: prepared.target_locale,
           writing_language: prepared.writing_language, writing_tone: prepared.writing_tone,
-          contextual: contextual)
+          contextual: contextual, knowledge: knowledge, room_instruction: room_instruction)
         # A receipt may never describe rules different from the actual wire prompt.
         raise ProviderUnavailable, "Provider unavailable." unless
           sections.map { |section| section.fetch(:text) }.join(" ") == system_instruction
         {
           reasoning_effort: effort, max_output_tokens: OUTPUT_TOKENS,
           prompt_version: DraftPromptV1.prompt_revision(preset.id), provider_storage: false,
-          external_tools: false, room_instructions_included: false,
+          external_tools: false, room_instructions_included: room_instruction,
           editorial_instruction: DraftPromptV1::RULES.fetch(prepared.preset_snapshot.fetch("id")).fetch(1),
           context_instruction: contextual ? DraftPromptV1::CONTEXT_RULE : nil,
           system_instruction: system_instruction.dup.freeze,

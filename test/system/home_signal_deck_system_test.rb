@@ -116,9 +116,11 @@ class HomeSignalDeckSystemTest < ApplicationSystemTestCase
     find("#private-group-details > summary").click
     assert_selector "#private-group-details[open]"
     assert_selector "#private-group-details .sd-private-group-member-avatar", count: 1
-    find(".sd-conversation-name").click
+    click_button "Switch conversation"
     assert_no_selector "#private-group-details[open]"
+    assert_selector "#room-switcher-panel"
     find("#private-group-details > summary").click
+    assert_no_selector "#room-switcher-panel"
     assert_selector "#private-group-details[open]"
     find("#private-group-details > summary").send_keys(:escape)
     assert_no_selector "#private-group-details[open]"

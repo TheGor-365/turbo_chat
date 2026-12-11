@@ -12,17 +12,24 @@ export default class extends Controller {
     this.request = null
     this.timer = null
     this.subscriptionRejected = false
+    this.everConnected = false
+    this.contextConnectionLost = false
 
     // No background polling while ActionCable is healthy. If the socket is
     // unavailable in a visible tab, a bounded HTTP snapshot recovers missed
     // unread badges and notification counts without a reload or new focus.
     this.fallbackPoller = window.setInterval(() => {
       if (this.element.dataset.inboxSyncConnected !== "true" &&
-          !this.subscriptionRejected && navigator.onLine !== false) this.schedule(0)
+          !this.subscriptionRejected && navigator.onLine !== false) {
+        if (document.visibilityState === "visible") this.invalidateContext(true)
+        this.schedule(0)
+      }
     }, 12000)
 
-    this.onOnline = () => this.schedule(0)
+    this.onOnline = () => { this.invalidateContext(true); this.schedule(0) }
+    this.onOffline = () => { this.contextConnectionLost = true; this.invalidateContext(true) }
     window.addEventListener("online", this.onOnline)
+    window.addEventListener("offline", this.onOffline)
 
     this.onVisibility = () => {
       if (document.visibilityState === "visible") this.schedule(0)
@@ -37,18 +44,26 @@ export default class extends Controller {
         connected: () => {
           this.subscriptionRejected = false
           this.element.dataset.inboxSyncConnected = "true"
+          if (this.everConnected || this.contextConnectionLost) this.invalidateContext(true)
+          this.everConnected = true
+          this.contextConnectionLost = false
           this.schedule(0)
         },
         disconnected: () => {
           this.element.dataset.inboxSyncConnected = "false"
+          this.contextConnectionLost = true
+          this.invalidateContext(true)
         },
         rejected: () => {
           // Rejected subscriptions should not continuously poll a potentially
           // unauthorized inbox. A fresh authenticated page reconnects normally.
           this.subscriptionRejected = true
           this.element.dataset.inboxSyncConnected = "false"
+          this.contextConnectionLost = true
+          this.invalidateContext(true)
         },
         received: (payload) => {
+          if (payload?.type === "ai_context_changed") this.invalidateContext(false)
           if (payload?.type === "changed" ||
               payload?.type === "membership_changed") this.schedule(150)
           if (payload?.type === "membership_changed") {
@@ -71,7 +86,18 @@ export default class extends Controller {
     document.removeEventListener("visibilitychange", this.onVisibility)
     window.removeEventListener("focus", this.onFocus)
     window.removeEventListener("online", this.onOnline)
+    window.removeEventListener("offline", this.onOffline)
     delete this.element.dataset.inboxSyncConnected
+  }
+
+  invalidateContext(recovery) {
+    if (this.stopped) return
+    // Account-scoped signal, deliberately no room identifier. Conservatively
+    // invalidate any open room's transient AI review; never fetch a room
+    // or an asset named by the wire event.
+    document.dispatchEvent(new CustomEvent("ai-room-context:updated", {
+      detail: { origin: "realtime", recovery: recovery === true }
+    }))
   }
 
   schedule(delay = 150) {

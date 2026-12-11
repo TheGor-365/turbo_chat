@@ -44,6 +44,29 @@ class PrivateGroupJourneySystemTest < ApplicationSystemTestCase
     within "#private-group-details" do
       find(".sd-private-group-invite-form button[role='combobox']").click
       find(".sd-private-group-invite-form [role='option']", text: "Eric Test").click
+      # Distinguish roster dismissal from a replaced/reset native picker.
+      assert_equal bob.id.to_s, find("select[name='user_id']", visible: :all).value
+      # Report only geometry/state (no user data) if the hosted regression
+      # recurs. The actual pointer submission and ACL journey stay mandatory.
+      geometry = page.evaluate_script(<<~JS)
+        (() => {
+          const details = document.querySelector("#private-group-details")
+          const panel = details.querySelector(".sd-private-group-details__popover")
+          const button = details.querySelector(".sd-group-invite-submit")
+          const rect = el => {
+            const r = el.getBoundingClientRect(), s = getComputedStyle(el)
+            return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom,
+              display:s.display,visibility:s.visibility,scrollLeft:el.scrollLeft,scrollTop:el.scrollTop}
+          }
+          return {open:details.open, topLayer:panel.matches(":popover-open"),
+            viewport:[innerWidth,innerHeight], panel:rect(panel), button:rect(button)}
+        })()
+      JS
+      puts "QA_PRIVATE_INVITE_GEOMETRY #{geometry.inspect}"
+      assert geometry["open"], "Roster closed after selecting invitee: #{geometry.inspect}"
+      assert geometry["panel"]["x"] >= -1 && geometry["panel"]["right"] <= geometry["viewport"][0] + 1,
+        "Roster exceeds viewport: #{geometry.inspect}"
+      assert_selector ".sd-private-group-invite-form button[aria-label='Send private group invitation']"
       find(".sd-private-group-invite-form button[aria-label='Send private group invitation']").click
     end
     # The Invite form navigates back to the same URL. Checking only the path

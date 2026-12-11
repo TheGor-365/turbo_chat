@@ -1,3 +1,4 @@
+import { MAX_CONTEXT_SOURCES } from "./context_source_limits"
 // Rendering never interprets model HTML, URLs, scripts or arbitrary Markdown
 // links. Only server-verified message IDs become same-room navigation.
 function appendInline(parent, line, links, roomPath) {
@@ -106,7 +107,7 @@ export function renderDeliverablePreview(container, sourcesContainer, text, sour
   container.replaceChildren(root)
 
   const nav = document.createDocumentFragment()
-  Object.keys(links).filter(id => /^[1-9]\d{0,17}$/.test(id)).slice(0, 9).forEach(id => {
+  Object.keys(links).filter(id => /^[1-9]\d{0,17}$/.test(id)).slice(0, MAX_CONTEXT_SOURCES).forEach(id => {
     const href = safeSourceLink(links[id], roomPath, id)
     if (!href) return
     const link = document.createElement("a")
