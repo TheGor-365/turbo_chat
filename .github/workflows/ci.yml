@@ -344,7 +344,7 @@ jobs:
   # Production's last inspected PostgreSQL major was 18; do not connect to it.
   r1-full-upgrade-drill:
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 18
     services:
       postgres:
         image: postgres:18
@@ -414,7 +414,9 @@ jobs:
           bin/rails db:migrate VERSION=20261211210000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
       - name: DIA3 independent PostgreSQL process recovery and contention
-        timeout-minutes: 5
+        # 64 independent scenarios exceeded the former 240s outer cap
+        # after 60 PASS markers. Per-child/lock timeouts stay unchanged.
+        timeout-minutes: 7
         env:
           DIA3_DRILL_DB: turbo_chat_dia3_process_drill
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/turbo_chat_dia3_process_drill
@@ -427,4 +429,4 @@ jobs:
           trap 'dropdb --if-exists --force "$DIA3_DRILL_DB"' EXIT
           createdb "$DIA3_DRILL_DB"
           bin/rails db:migrate
-          timeout 240s bundle exec ruby script/dia3_process_drill.rb
+          timeout 360s bundle exec ruby script/dia3_process_drill.rb
