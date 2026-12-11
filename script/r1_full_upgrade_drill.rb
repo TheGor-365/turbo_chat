@@ -18,7 +18,9 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000].freeze
+  REVOCATION_VERSION = "20261211130000"
+  REVOCATION_TABLE = "revoked_login_sessions"
   TRANSPORT_VERSION = "20261210234500"
   TRANSPORT_TABLE = "ai_dialogue_owner_transport_events"
   RECEIPT_VERSION = "20261210233000"
@@ -49,13 +51,14 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
-    when "verify_transport_down" then verify_up!(transport: false)
-    when "verify_receipt_down" then verify_up!(receipts: false, transport: false)
-    when "verify_dialogue_down" then verify_up!(dialogue: false, configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false)
-    when "verify_configuration_down" then verify_up!(configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false)
-    when "verify_journal_down" then verify_up!(journal: false, source_version: false, attribution: false, receipts: false, transport: false)
-    when "verify_source_version_down" then verify_up!(source_version: false, attribution: false, receipts: false, transport: false)
-    when "verify_attribution_down" then verify_up!(attribution: false, receipts: false, transport: false)
+    when "verify_revocation_down" then verify_up!(revocation: false)
+    when "verify_transport_down" then verify_up!(transport: false, revocation: false)
+    when "verify_receipt_down" then verify_up!(receipts: false, transport: false, revocation: false)
+    when "verify_dialogue_down" then verify_up!(dialogue: false, configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_configuration_down" then verify_up!(configuration: false, journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_journal_down" then verify_up!(journal: false, source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_source_version_down" then verify_up!(source_version: false, attribution: false, receipts: false, transport: false, revocation: false)
+    when "verify_attribution_down" then verify_up!(attribution: false, receipts: false, transport: false, revocation: false)
     else abort "Unknown R1 drill stage"
     end
     puts "R1_FULL_UPGRADE_DRILL #{stage} PASS"
@@ -137,13 +140,20 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
+    check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
+    if revocation
+      check!(@db.indexes(REVOCATION_TABLE).any? { |index| index.unique && index.columns == ["session_digest"] },
+        "revoked session digest uniqueness missing")
+      check!(@db.foreign_keys(REVOCATION_TABLE).any? { |key| key.to_table == "users" && key.on_delete == :cascade },
+        "revoked session user cascade missing")
+    end
     check!(baseline(saved.fetch("columns")) == saved.fetch("rows"), "historical rows changed")
     expected_tables.each do |table|
       check!(@db.table_exists?(table), "missing #{table}")

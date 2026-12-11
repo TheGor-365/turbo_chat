@@ -387,8 +387,10 @@ jobs:
           # A second migrate must be a no-op, without mutating historical data.
           bin/rails db:migrate
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
-          # Roundtrip the new dialogue tables only. Keep all earlier migrations
-          # and historical rows intact. This is a disposable CI database.
+          # Roundtrip the new revocation and dialogue tables only. Keep all
+          # historical rows intact. This is a disposable CI database.
+          bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_revocation_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_transport_down
           bin/rails db:rollback STEP=1
@@ -403,7 +405,7 @@ jobs:
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_configuration_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
-          bin/rails db:migrate VERSION=20261210234500
+          bin/rails db:migrate VERSION=20261211130000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
       - name: DIA3 independent PostgreSQL process recovery and contention
         timeout-minutes: 5
