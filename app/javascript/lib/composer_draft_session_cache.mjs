@@ -6,15 +6,37 @@ const PREFIX = "turbo-chat:composer-draft:v1:"
 const MAX_BYTES = 64 * 1024
 const ID = /^[1-9]\d*$/
 const SCOPE = /^[a-f0-9]{32}$/
+const BINDING = /^[a-f0-9]{64}$/
 
 function namespace(scope, actorId) {
   if (typeof scope !== "string" || !SCOPE.test(scope) || !ID.test(String(actorId))) return null
   return PREFIX + scope + ":" + actorId + ":"
 }
 
-function keyFor(scope, actorId, roomId) {
+function roomPrefix(scope, actorId, roomId) {
   const ns = namespace(scope, actorId)
-  return ns && ID.test(String(roomId)) ? ns + roomId : null
+  return ns && ID.test(String(roomId)) ? ns + roomId + ":" : null
+}
+
+function keyFor(scope, actorId, roomId, binding) {
+  const prefix = roomPrefix(scope, actorId, roomId)
+  return prefix && typeof binding === "string" && BINDING.test(binding) ? prefix + binding : null
+}
+
+// A replacement membership must not recover text from the previous grant.
+export function activateComposerDraftRoom(storage, scope, actorId, roomId, binding) {
+  const prefix = roomPrefix(scope, actorId, roomId)
+  const key = keyFor(scope, actorId, roomId, binding)
+  if (!key || !activateComposerDraftScope(storage, scope, actorId)) return false
+  try {
+    const stale = []
+    for (let i = 0; i < storage.length; i++) {
+      const item = storage.key(i)
+      if (item && (item === prefix.slice(0, -1) || (item.startsWith(prefix) && item !== key))) stale.push(item)
+    }
+    stale.forEach(item => storage.removeItem(item))
+    return true
+  } catch (_) { return false }
 }
 
 function validText(text) {
@@ -38,33 +60,33 @@ export function activateComposerDraftScope(storage, scope, actorId) {
   } catch (_) { return false }
 }
 
-export function discardComposerDraft(storage, scope, actorId, roomId) {
-  const key = keyFor(scope, actorId, roomId)
+export function discardComposerDraft(storage, scope, actorId, roomId, binding) {
+  const key = keyFor(scope, actorId, roomId, binding)
   if (!storage || !key) return false
   try { storage.removeItem(key); return true } catch (_) { return false }
 }
 
-export function saveComposerDraft(storage, scope, actorId, roomId, text) {
-  const key = keyFor(scope, actorId, roomId)
+export function saveComposerDraft(storage, scope, actorId, roomId, binding, text) {
+  const key = keyFor(scope, actorId, roomId, binding)
   if (!storage || !key) return false
-  if (text === "") return discardComposerDraft(storage, scope, actorId, roomId)
+  if (text === "") return discardComposerDraft(storage, scope, actorId, roomId, binding)
   // Do not silently truncate or restore an older successful write after a
   // newer invalid/oversized write. The caller must keep the DOM and report failure.
   if (!validText(text)) {
-    discardComposerDraft(storage, scope, actorId, roomId)
+    discardComposerDraft(storage, scope, actorId, roomId, binding)
     return false
   }
   try {
     storage.setItem(key, JSON.stringify({v: 1, text}))
     return true
   } catch (_) {
-    discardComposerDraft(storage, scope, actorId, roomId)
+    discardComposerDraft(storage, scope, actorId, roomId, binding)
     return false
   }
 }
 
-export function readComposerDraft(storage, scope, actorId, roomId) {
-  const key = keyFor(scope, actorId, roomId)
+export function readComposerDraft(storage, scope, actorId, roomId, binding) {
+  const key = keyFor(scope, actorId, roomId, binding)
   if (!storage || !key) return null
   try {
     const raw = storage.getItem(key)
@@ -75,7 +97,7 @@ export function readComposerDraft(storage, scope, actorId, roomId) {
     if (value?.v !== 1 || !validText(value.text)) throw new Error("Invalid composer draft")
     return value.text
   } catch (_) {
-    discardComposerDraft(storage, scope, actorId, roomId)
+    discardComposerDraft(storage, scope, actorId, roomId, binding)
     return null
   }
 }

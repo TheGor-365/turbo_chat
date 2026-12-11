@@ -1,5 +1,6 @@
 import { Controller } from "@hotwired/stimulus"
 import { requestConfirmation } from "../lib/confirmation_dialog"
+import { armComposerDraftDiscard } from "../lib/composer_draft_browser"
 
 // The directory is a read-only membership snapshot, not an authorization
 // token. The chosen row is rechecked before Turbo visits the normal ACL route.
@@ -104,7 +105,7 @@ export default class extends Controller {
   }
 
   visibility() { if (document.hidden) this.close() }
-  beforeCache() { this.close(); this.releaseVisit(); this.notice("") }
+  beforeCache() { this.close(); this.notice("") }
 
   async page(visibility, currentId, cursor, signal) {
     const url = new URL(this.urlValue, location.origin)
@@ -314,10 +315,15 @@ export default class extends Controller {
       // original DOM remains intact until Turbo renders the new document.
       this.visiting = true
       this.room.inert = true
+      const composer = this.controller("message-composer")
+      if (before.dirty && composer?.draftContext()) {
+        this.cancelDraftDiscard = armComposerDraftDiscard(composer.draftContext(), id, url.href)
+      }
       window.Turbo.visit(url.href, {action: "advance"})
     } catch (_) {
       if (!selection.signal.aborted) {
         this.close()
+        this.cancelDraftDiscard?.()
         this.releaseVisit()
         this.notice(this.copyValue.unavailable)
       }
@@ -333,14 +339,16 @@ export default class extends Controller {
   }
   visitResponse(event) {
     if (this.visiting && event.detail?.fetchResponse?.response?.ok === false) {
+      this.cancelDraftDiscard?.()
       this.releaseVisit()
       this.notice(this.copyValue.unavailable)
     }
   }
   visitError() {
     if (!this.visiting) return
+    this.cancelDraftDiscard?.()
     this.releaseVisit()
     this.notice(this.copyValue.unavailable)
   }
-  visitLoaded() { this.releaseVisit() }
+  visitLoaded() { this.cancelDraftDiscard?.(); this.releaseVisit() }
 }

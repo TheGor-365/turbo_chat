@@ -17,6 +17,46 @@ class AiComposerDraftSystemTest < ApplicationSystemTestCase
     Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
   end
 
+  test "human draft recovers on reload and AI applied edits stay isolated across rooms and actors" do
+    jack, eric = users(:one), users(:two)
+    room = dm_for(jack, eric)
+    other = Room.create!(name: "Staging catalogue scope review")
+    other.joinables.create!(user: jack)
+    original = "Eric, please check whether zero quantity returns HTTP 422 on staging. Friday is proposed, not approved; the USD 1,200 budget is not approved."
+    edited = "Eric, separate the zero-quantity HTTP 422 from the missing-field case at quantity=2. Do not estimate until the controller and tests are reviewed."
+    unrelated = "The product catalogue remains outside phase one. Please record the requested scope separately."
+    peer = "Jack, I will report the staging evidence for zero quantity separately from quantity=2. Production remains unverified."
+    login_user(jack)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count"] do
+      visit room_path(room)
+      fill_in "chat-text", with: original
+      visit room_path(room)
+      assert_field "chat-text", with: original
+      open_message_settings_from_launcher
+      fill_in "Editable working copy", with: edited
+      click_button "Apply to message"
+      assert_field "chat-text", with: edited
+      visit room_path(room)
+      assert_field "chat-text", with: edited
+      visit room_path(other)
+      assert_field "chat-text", with: ""
+      fill_in "chat-text", with: unrelated
+      visit room_path(room)
+      assert_field "chat-text", with: edited
+      visit room_path(other)
+      assert_field "chat-text", with: unrelated
+      login_user(eric)
+      visit room_path(room)
+      assert_field "chat-text", with: ""
+      fill_in "chat-text", with: peer
+      visit room_path(room)
+      assert_field "chat-text", with: peer
+      login_user(jack)
+      visit room_path(room)
+      assert_field "chat-text", with: ""
+    end
+  end
+
   test "offline AI panel never sends, renders input inertly, and preserves draft reply and file" do
     jack, eric = users(:one), users(:two)
     room = dm_for(jack, eric)

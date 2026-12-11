@@ -1,6 +1,7 @@
 en:
   ui:
     chat_compose:
+      draft_recovery_unavailable: "Draft recovery is unavailable in this browser. Copy your text before leaving or reloading."
       write_message: "Write a message..."
       message: "Message"
       send: "Send"

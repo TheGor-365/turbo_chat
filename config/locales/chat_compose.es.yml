@@ -1,6 +1,7 @@
 es:
   ui:
     chat_compose:
+      draft_recovery_unavailable: "La recuperación del borrador no está disponible en este navegador. Copia el texto antes de salir o recargar."
       write_message: "Escribe un mensaje…"
       message: "Mensaje"
       send: "Enviar"
