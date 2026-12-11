@@ -607,6 +607,89 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product evidence selects checked journal source without claim or facts and revalidates exact content and activation" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review the redacted staging order validation evidence before proposing any implementation; no quote is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "The zero-quantity staging request needs review; no implementation or quote is approved.")
+    run = AiDialogueSimulation.find_by!(source_message_id: first.id)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    args = {actor: @owner, room: @room}
+    assert_nil observer.observe_next_product!(**args)
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+      "AiEvidenceReviewEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      original = observer.observe_next_product!(**args)
+      assert_equal [run.id, 1, 4, first.id], [original.run_id, original.policy_revision,
+        original.sequence, original.source_message_id]
+      assert_equal "not_reviewed", original.personal_stance
+      assert original.frozen?
+      assert_not_includes original.inspect, first.body
+      refute original.fact_verified?
+      refute original.paid_authorized?
+      refute original.send_authorized?
+      assert_equal original, observer.revalidate_next_product!(**args, snapshot: original)
+      assert_nil observer.observe_next_product!(actor: @peer, room: @room)
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { observer.observe_next_product!(**args) }
+      end
+      # Timestamp-bypassing change is detectable against an earlier
+      # observation. It cannot establish the original body before capture.
+      first.update_columns(body: "Correction: further staging evidence is required; no estimate is approved.")
+      fresh = observer.observe_next_product!(**args)
+      refute_equal original.fingerprint, fresh.fingerprint
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        observer.revalidate_next_product!(**args, snapshot: original)
+      end
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { observer.observe_next_product!(**args) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        observer.revalidate_next_product!(**args, snapshot: fresh)
+      end
+      assert AiDialogueSimulation.exists?(source_message_id: second.id)
+    end
+  ensure
+    travel_back
+  end
+
+  test "product evidence refuses edited and deleted checked sources without skipping FIFO head" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Confirm the redacted staging validation before any estimate or deployment decision.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    @room.messages.create!(user: @peer,
+      body: "Please review the second redacted staging request before proposing a fix.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    original = observer.observe_next_product!(**args)
+    assert_equal first.id, original.source_message_id
+    travel 1.second
+    first.update!(body: "Correction: the first reproduction is not confirmed; no implementation is approved.")
+    assert_no_difference ["AiDialogueSimulationEvent.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { observer.observe_next_product!(**args) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        observer.revalidate_next_product!(**args, snapshot: original)
+      end
+      first.destroy!
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { observer.observe_next_product!(**args) }
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

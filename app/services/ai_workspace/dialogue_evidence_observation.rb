@@ -60,6 +60,48 @@ module AiWorkspace
       fresh
     end
 
+    # C2-READY-04b.5a: product suggest evidence, not a paid claim.
+    # The server selects the oldest checked run; no source/sequence from
+    # the caller. Keep the room/dependency locks through both canonical
+    # captures. Return the same metadata-only observation, not text.
+    def observe_next_product!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      unless actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+        raise Errors::Unauthorized
+      end
+
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+        current.with_lock do
+          journal = DialogueSimulationJournal.new
+          candidate = journal.observe_next_product_candidate!(actor: actor, room: current)
+          next nil unless candidate
+          run = AiDialogueSimulation.find_by!(id: candidate.id)
+          policy = run.ai_dialogue_policy_revision
+          invalid! unless policy.room_id == current.id && policy.user_id == actor.id &&
+            policy.product_setup? && run.activation_event_id.present? &&
+            policy.revision == candidate.policy_revision
+          first = capture_bound!(actor, current, policy, run, candidate.policy_revision, candidate.sequence,
+            product_activation: run.activation_event_id)
+          second = capture_bound!(actor, current, policy, run, candidate.policy_revision, candidate.sequence,
+            product_activation: run.activation_event_id)
+          invalid! unless first == second &&
+            journal.observe_next_product_candidate!(actor: actor, room: current) == candidate
+          second
+        end
+      end
+    end
+
+    # An old observation cannot authorize a future claim or even a fresh
+    # evidence read. Re-select and rebuild; do not accept its IDs as input.
+    def revalidate_next_product!(actor:, room:, snapshot:)
+      invalid! unless snapshot.instance_of?(Snapshot)
+      fresh = observe_next_product!(actor: actor, room: room)
+      invalid! unless fresh == snapshot
+      fresh
+    end
+
     private
 
     def capture!(actor, room, scope, id, revision, sequence)
@@ -76,6 +118,12 @@ module AiWorkspace
       decision = DialoguePolicyStore.new.observe_claim_dependencies(actor: actor, room: room,
         source_message_id: run.source_message_id, expected_revision: revision)
       invalid! unless decision.status == :observed
+      capture_bound!(actor, room, policy, run, revision, sequence)
+    end
+
+    # Shared canonical evidence compiler; both entry points authenticate
+    # and rederive journal identity before reaching this private method.
+    def capture_bound!(actor, room, policy, run, revision, sequence, product_activation: nil)
       source = room.messages.select(:id, :created_at, :updated_at).find_by(id: run.source_message_id)
       invalid! unless source && run.source_version.present? &&
         source.updated_at.utc.iso8601(6) == run.source_version &&
@@ -111,6 +159,9 @@ module AiWorkspace
         coverage.consent_sha256, row.source_version, row.source_spans, row.truncated,
         config.instruction_revision, config.instruction_sha256, config.knowledge_receipt,
         review && [review.id, review.source_version_sha256, review.stance]]
+      # Preserve existing offline fingerprints. Product evidence has a
+      # separate domain and binds the immutable exact activation event.
+      identity += ["product_suggest", product_activation] if product_activation
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256",
         Rails.application.key_generator.generate_key("ai-dialogue-evidence-observation-v1", 32),
         JSON.generate(identity)).freeze

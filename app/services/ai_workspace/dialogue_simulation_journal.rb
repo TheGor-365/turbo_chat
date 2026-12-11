@@ -155,6 +155,34 @@ module AiWorkspace
       end
     end
 
+    # Product suggest is not an automatic accounting attempt. Select
+    # the oldest checked product run on the server, rederive its authority
+    # under the same locks, and return metadata only. A stale head is
+    # deliberately not skipped or mutated by this read-only observer.
+    def observe_next_product_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+            .where(state: "policy_checked").where(DialogueOfflinePoller::LATEST_ONLY)
+            .order(:ai_dialogue_simulation_id).first
+          next nil unless last
+
+          run = last.ai_dialogue_simulation
+          machine = replay!(run)
+          row = run.ai_dialogue_policy_revision
+          config = row.snapshot.configuration
+          invalid! unless machine.state == :policy_checked && machine.sequence == last.sequence &&
+            row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL
+          invalid! if product_planning_block(run, row, config, actor, current)
+          snapshot(run, machine)
+        end
+      end
+    end
+
     def read(actor:, room:, id:)
       with_room(actor, room) do |current|
         run = owned!(actor, current, id)
