@@ -3,6 +3,12 @@
 > **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
 
 
+### 2026-12-12 — exact checkpoint process proof CLOSED; supervisor/topology contract
+
+Exact a83592fdf55bd6a340ed03ba18b363c2b219aa36 all6 SUCCESS (baseline48992710709, locale48992710762, security48992710686, compose48992710706, image48992710708, focused48992710698). Main job150690707595 Rails1085/21140/0/0/3 Redis2/6 Cable1/5 Chrome290/8305/0/0/0. All six upgrade jobs SUCCESS; R1 job150690707530 original64 + six result markers ALL PASS, five checkpoint markers FIRST_PAGE_PERSISTED, COMPETING_PROCESS_BUSY, CRASH_AFTER_COMMIT_BEFORE_REPLACE, RESTART_RESUMES_DURABLE_CURSOR, COMPLETE_SWEEP_NO_DUPLICATE_EFFECTS and ALL PASS (15:44:28 UTC). 75/75 process scenarios; 6b.2b.1 CLOSED.
+
+04b.6b.2b.2: existing runner/checkpoint/CLI inspected; [supervisor and health contract plus actual Railway read-only inventory](release_control/DIA3_DIALOGUE_QUEUE.md#c2-ready-04b6b2b2--supervisor--health--railway-topology-contract-2026-12-12) recorded. No worker or worker state volume, three online services, Postgres warning unresolved. Contract only, runtime and new CI NOT_RUN. NEXT bounded foreground preview supervisor and health/stop/backoff regressions; no production activation, budget, provider or Send.
+
 ### 2026-12-12 — exact checkpoint CLOSED; real checkpoint process drill candidate
 
 Exact 816cc3feb2e35958ad863deb30a06d9fd8c8c393 all6 SUCCESS (baseline48991504738/image48991504739/security48991504721/locale48991504772/compose48991504762/focused48991504708). Main150686897637 Rails1085/21140/0/0/3 Redis2/6 Cable1/5 Chrome290/8305/0/0/0 checkpoint continuation PASS0.09s and denial PASS0.07s, Composer PASS2.06s; six upgrade jobs SUCCESS R1 150686897651 raw original64 + six result markers ALL PASS. 6b.2a CLOSED.
