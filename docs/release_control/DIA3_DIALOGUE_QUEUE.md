@@ -509,7 +509,7 @@ C2-READY-04b.6d.1 product preview result HTTP contract implemented: existing Roo
 - [x] 6c.3b.2 exact CI.
 - [x] 6d.1 product result HTTP implementation.
 - [x] 6c.3b.3 exact integrated CI.
-- [ ] 6d.1 exact integrated CI.
+- [x] 6d.1 exact integrated CI — f3ebcf7 6/6.
 - [x] Superseded NEXT: 6d.2 UI00 and preview UI implementation below; release gates BLOCKED.
 
 ### 2026-12-12 — 04b.6d.2 compact product preview UI candidate
@@ -520,5 +520,15 @@ C2-READY-04b.6d.2 compact product pending preview UI implemented within existing
 
 - [x] 6c.3b.3 exact CI.
 - [x] 6d.2 UI00 and compact UI implementation.
-- [ ] 6d.1/.2 exact CI.
-- [ ] NEXT 6d.3 actual browser/UI01–UI11 and owner acceptance; real release gates BLOCKED.
+- [x] 6d.1/.2 exact CI — f3ebcf7 and 3f88fde each 6/6.
+- [x] Superseded NEXT: 6d.3a additional browser regression implemented below; local visual/owner acceptance remains open.
+
+### 2026-12-12 — 04b.6d.3a changed-flow browser proof candidate
+
+Exact f3ebcf7ae5b06dc60da42cc05ec20c7d74b9c3f6 all6 SUCCESS (locale49013837153 security49013837134 Compose49013837229 image49013837139 focused49013837179 Baseline49013837140); main150759177142 Rails1123/21877/0/0/3, Redis2/6, Cable1/5, Chrome290/8305/0/0/0, both pending preview HTTP regressions PASS; six migration jobs SUCCESS, R1 150759176848 raw87/87 and six ALL PASS. 6d.1 exact CI CLOSED. Exact 3f88fde2cdd65fdf9f1db61ffa2bc1803056b322 all6 SUCCESS (locale49014592785 security49014592598 Compose49014592550 image49014592594 focused49014592534 Baseline49014592516); main150761594202 Rails1123/21877/0/0/3, Redis2/6, Cable1/5, Chrome291/8551/0/0/0; focused150761593985 147/4845/0/0/0, R1 150761594068 raw87/87 and six ALL PASS; six migration jobs SUCCESS. New pending preview browser test PASS 11.43s, ten widths 320–1920, EN, cancel, stale, discard and draft preservation. 6d.2 exact CI CLOSED. Do not repeat these passed scenarios absent regression or changed runtime.
+
+C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ONLY, no runtime changes. Extract existing pending preview setup into helper without changing its fixtures/assertions. Add one system regression for RU/ES/HY/EN localized labels, accessible names and branded confirmation, independent script language, dark/light/system computed text color and narrow rail geometry, keyboard Escape and focus restore, emulated reduced-motion preference, deterministic Turbo replacement envelope while confirmation is open, cancellation/no journal write, stale content removal, explicit server reload, unsent composer draft and no-spend/no-Send/no activation mutation. New regression NOT_RUN; stream replay tests client invalidation, not cable delivery. UI00 unchanged, read source/tests; UI01 static reuse; UI06 EN ten widths, UI09 cancel/stale/discard/draft and UI10 preview no effects evidenced on 3f88fde; UI07 locale integrity CI PASS, changed result runtime locales/themes/reduced motion/keyboard/stream evidence pending new test; UI02/03/04/05/06/07/08/09/10/11 full visual/accessibility matrix and actual local/owner/deployed proof remain open, no screenshot/contrast/200% zoom or live cable assertion. Local browser tabs were visible at localhost:3001/rooms/5 and 127.0.0.1:3002/rooms/1 but connector read-only; exact running SHA not established, no local DB or browser actions. NEXT 6d.3b exact CI for this test-only candidate, fix observed failures, then remaining local visual/behavior/owner acceptance only, no repeated accepted CI scenarios. Runtime proof from 3f88fde preserved as unchanged app tree; do not claim new SHA CI or local/owner proof. Real dispatch, live grant/claim/intent/settlement, paid lifecycle and commercial release remain BLOCKED; manual xAI evidence collection CLOSED_BY_OWNER. No production, budget, credentials or deployment changes.
+
+- [x] 6d.1/.2 exact integrated CI.
+- [x] 6d.3a additional regression written.
+- [ ] NEXT 6d.3b exact CI and remaining local/UI01–UI11/owner proof; live release prerequisites BLOCKED.

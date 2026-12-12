@@ -331,7 +331,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
-  test "pending product preview is compact localized discard only and clears stale content" do
+  def seed_pending_product_preview!
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Clarify the redacted staging POST /orders HTTP 422 reproduction; no price or production change is approved.")
     store = AiWorkspace::DialoguePolicyStore.new
@@ -357,6 +357,11 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       body: JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
         "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}]))
     question = journal.read_product_result!(**args, id: evidence.run_id).question
+    [source, question]
+  end
+
+  test "pending product preview is compact localized discard only and clears stale content" do
+    source, question = seed_pending_product_preview!
     draft = "Please send the redacted staging request so I can confirm the validation rule before discussing a fix."
     before = [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueConsentEvent.count,
       AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
@@ -403,6 +408,109 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
     click_button "Close writing settings"
     assert_field "chat-text", with: draft
+  ensure
+    travel_back
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  test "pending preview localizes controls follows themes and aborts confirmation on a room stream" do
+    source, question = seed_pending_product_preview!
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
+      AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+    drafts = {
+      "en" => "Please share a redacted staging request for the zero quantity case before we discuss a fix or a price.",
+      "ru" => "Пришлите обезличенный запрос со стенда для нулевого количества, прежде чем обсуждать исправление и цену.",
+      "es" => "Comparte una solicitud anonimizada del entorno de pruebas con cantidad cero antes de hablar de la solución o del precio.",
+      "hy" => "Խնդրում եմ ուղարկել փորձարկման ապանձնավորված հարցումը զրոյական քանակով՝ մինչև շտկումը կամ գինը քննարկելը։"
+    }
+    ns = "ui.dialogue_automation.product"
+    result = "#sd-dialogue-product-result"
+    fold = "#sd-room-dialogue-automation"
+    root = "#sd-dialogue-product-status"
+    discard = "#{result} button[data-dialogue-product-status-target='discard']"
+    page.current_window.resize_to(390, 844)
+    %w[ru es hy en].each do |locale|
+      visit room_path(@room, ui_locale: locale)
+      fill_in "chat-text", with: drafts.fetch(locale)
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      find("#{fold} > summary").click
+      within(result) do
+        assert_text I18n.t("#{ns}.result_title", locale: locale)
+        assert_text I18n.t("#{ns}.result_pending", locale: locale)
+        # The reviewed script language is English, independent of UI locale.
+        assert_text question
+        assert_selector "button[data-dialogue-product-status-target='discard']:not([disabled])",
+          text: I18n.t("#{ns}.discard_result_short", locale: locale)
+      end
+      assert_equal I18n.t("#{ns}.discard_result", locale: locale), find(discard)["aria-label"]
+      original = page.evaluate_script("document.documentElement.getAttribute('data-theme')")
+      colors = []
+      begin
+        %w[dark light system].each do |theme|
+          page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+          assert_product_rail_geometry("pending #{locale} 390px #{theme}")
+          colors << page.evaluate_script("getComputedStyle(document.querySelector(arguments[0])).color", "#{result} [data-dialogue-product-status-target='resultQuestion']")
+        end
+        refute_equal colors[0], colors[1], "#{locale}: pending question dark/light text"
+      ensure
+        page.execute_script("if (arguments[0] === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', arguments[0])", original)
+      end
+      find(discard).send_keys(:space)
+      assert_selector "#sd-confirm-dialog[open] #sd-confirm-message", text: I18n.t("#{ns}.confirm_discard_result", locale: locale)
+      assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]", text: I18n.t("#{ns}.discard_result_short", locale: locale)
+      find("#sd-confirm-dialog [data-confirm-cancel]").send_keys(:escape)
+      assert_no_selector "#sd-confirm-dialog[open]"
+      assert_selector "#{discard}:not([disabled])"
+      assert_equal true, page.evaluate_script("document.activeElement.matches(arguments[0])", discard)
+      if locale == "en"
+        # Emulate the browser media preference, not CSS-only inspection.
+        begin
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia",
+            features: [{name: "prefers-reduced-motion", value: "reduce"}])
+          assert_equal true, page.evaluate_script("matchMedia('(prefers-reduced-motion: reduce)').matches")
+          assert_equal "none", page.evaluate_script("getComputedStyle(document.querySelector(arguments[0])).animationName", result)
+        ensure
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+        end
+        find(discard).click
+        assert_selector "#sd-confirm-dialog[open]"
+        source.update_columns(body: "Correction: the staging reproduction is withdrawn; no implementation or price is approved.")
+        # Deterministic browser-side replay of a real Turbo replacement
+        # envelope; this exercises the stream handler, not cable delivery.
+        page.execute_script(<<~JS, "message_#{source.id}")
+          const id = arguments[0]
+          const stream = document.createElement("turbo-stream")
+          stream.setAttribute("action", "replace")
+          stream.setAttribute("target", id)
+          const template = document.createElement("template")
+          template.content.append(document.getElementById(id).cloneNode(true))
+          stream.append(template)
+          document.body.append(stream)
+        JS
+        assert_no_selector "#sd-confirm-dialog[open]"
+        assert_selector "#{result}[hidden][inert]", visible: :all
+        assert_equal "", find("#{result} [data-dialogue-product-status-target='resultQuestion']", visible: :all).text(:all)
+        within(root) do
+          assert_text I18n.t("#{ns}.stale", locale: locale)
+          product_action("retry", I18n.t("#{ns}.retry", locale: locale))
+        end
+        within(result) do
+          assert_text I18n.t("#{ns}.result_unavailable", locale: locale)
+          assert_no_text question
+          assert_selector "button[data-dialogue-product-status-target='discard']:not([disabled])"
+        end
+      end
+      find("#{fold} > summary").send_keys(:space)
+      assert_selector "#{result}[hidden][inert]", visible: :all
+      find("#ai-room-settings .sd-ai-sheet-close").click
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: drafts.fetch(locale)
+      assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
+        AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count,
+        AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+    end
   ensure
     travel_back
     page.current_window.resize_to(1400, 1000)
