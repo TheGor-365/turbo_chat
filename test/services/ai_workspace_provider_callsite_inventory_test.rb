@@ -12,10 +12,11 @@ class AiWorkspaceProviderCallsiteInventoryTest < ActiveSupport::TestCase
       app/services/ai_workspace/context_task_generation.rb
     ]
     adapter = "app/services/ai_workspace/providers/xai_responses.rb"
+    profile_verifier = "app/services/ai_workspace/xai_account_profile_verifier.rb"
     patterns = {
       construction: [/\bXaiResponses\s*\.\s*new\b/, services],
       dispatch: [/\.\s*generate_(?:reply|context_task|contextual_draft|compiled)!\s*\(|\.\s*generate!\s*\(prepared\)/, services],
-      endpoint: [/api\.x\.ai/i, [adapter]]
+      endpoint: [/api\.x\.ai/i, [adapter, profile_verifier]]
     }
     seen = Hash.new { |hash, key| hash[key] = [] }
     paths = Dir.glob(Rails.root.join("{app,lib,config,script,bin}/**/*").to_s).sort
@@ -33,7 +34,12 @@ class AiWorkspaceProviderCallsiteInventoryTest < ActiveSupport::TestCase
     end
     assert_equal services.sort, seen.fetch(:construction).sort
     assert_equal services.sort, seen.fetch(:dispatch).sort
-    assert_equal [adapter], seen.fetch(:endpoint)
+    assert_equal [adapter, profile_verifier].sort, seen.fetch(:endpoint).sort
+    profile_source = File.read(Rails.root.join(profile_verifier), encoding: "UTF-8")
+    assert_match(/Net::HTTP::Get\.new/, profile_source)
+    %w[/v1/api-key /v1/me /v1/language-models].each { |path| assert_includes profile_source, path }
+    refute_includes profile_source, "/v1/responses"
+    refute_match(/Net::HTTP::Post/, profile_source)
     assert_equal false, AiWorkspace::Gateway.configured?
     assert_raises(AiWorkspace::Gateway::ProviderUnavailable) { AiWorkspace::Gateway.generate! }
   end
