@@ -184,6 +184,22 @@ module AiWorkspace
       end
     end
 
+    # Separate claimed candidate, keeping the normal FIFO and writer locks.
+    def observe_next_claimed_product_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless DialogueProductClaimObservation.test_database?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          invalid! if pending_product_results(actor, current).exists?
+          candidate = checked_product_head(actor, current)
+          next nil unless candidate
+          run, machine, row, config = candidate
+          invalid! if product_planning_block(run, row, config, actor, current, claimed: true)
+          snapshot(run, machine)
+        end
+      end
+    end
+
     # Explicit bounded maintenance, separate from evidence observation.
     # Only the oldest checked product run can be retired. A healthy or
     # temporarily blocked head stays in place; no skip, resume or result.
@@ -542,11 +558,16 @@ module AiWorkspace
       [run, machine, row, config]
     end
 
-    def product_planning_block(run, row, config, actor, room)
+    def product_planning_block(run, row, config, actor, room, claimed: false)
       lock_product_intake_dependencies!(actor, room, config, run.source_message_id)
-      result = DialoguePolicyStore.new.observe_armed_product_inbound(actor: actor, room: room,
-        source_message_id: run.source_message_id, expected_revision: row.revision,
-        expected_activation_event_id: run.activation_event_id)
+      store = DialoguePolicyStore.new
+      result = if claimed
+        store.observe_claimed_product_inbound(actor: actor, room: room, run_id: run.id)
+      else
+        store.observe_armed_product_inbound(actor: actor, room: room,
+          source_message_id: run.source_message_id, expected_revision: row.revision,
+          expected_activation_event_id: run.activation_event_id)
+      end
       return result.reason || :permission_changed unless result.status == :event_observed
       return :permission_changed unless result.revision == row.revision &&
         result.source_message_id == run.source_message_id &&

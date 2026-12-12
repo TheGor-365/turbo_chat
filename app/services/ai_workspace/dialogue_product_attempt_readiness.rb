@@ -16,6 +16,14 @@ module AiWorkspace
       def send_authorized? = false
     end
 
+    def self.fingerprint_for(actor:, room:, policy:, run:)
+      Digest::SHA256.hexdigest(JSON.generate([
+        "turbo_chat.dialogue_product_attempt", VERSION, actor.id, room.id,
+        policy.id, run.id, run.source_message_id, run.source_version,
+        run.consent_event_id, run.activation_event_id, run.script_sha256, PURPOSE
+      ])).freeze
+    end
+
     def observe_next!(actor:, room:)
       return blocked(:runtime_unavailable) unless Rails.env.test? || Rails.env.development?
       return blocked(:permission_required) unless actor.is_a?(User) && actor.persisted? &&
@@ -46,11 +54,7 @@ module AiWorkspace
           # A single durable attempt identity per accepted product run.
           # Separate domain from the offline claim and from the mutable
           # evidence fingerprint: an edited source never earns a retry key.
-          fingerprint = Digest::SHA256.hexdigest(JSON.generate([
-            "turbo_chat.dialogue_product_attempt", VERSION, actor.id, current.id,
-            policy.id, run.id, run.source_message_id, run.source_version,
-            run.consent_event_id, run.activation_event_id, run.script_sha256, PURPOSE
-          ])).freeze
+          fingerprint = self.class.fingerprint_for(actor: actor, room: current, policy: policy, run: run)
 
           next blocked(:already_attributed) if attributed?(run, actor, fingerprint)
           # Existing product financial gate uses the same dialogue and

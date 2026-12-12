@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -312,6 +312,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_140000) do
     t.datetime "updated_at", null: false
     t.string "operation_fingerprint", limit: 64
     t.bigint "dialogue_simulation_id"
+    t.string "product_evidence_fingerprint", limit: 64
     t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
     t.index ["request_key_hash"], name: "index_ai_usage_reservations_unique_request", unique: true
@@ -322,6 +323,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_140000) do
     t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["user_id"], name: "index_ai_usage_reservations_on_user_id"
     t.check_constraint "dialogue_simulation_id IS NULL OR dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_dialogue_attribution"
+    t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND dialogue_simulation_id IS NOT NULL AND dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_product_evidence_binding"
     t.check_constraint "reserved_ticks > 0 AND allocated_ticks >= 0 AND (actual_ticks IS NULL OR actual_ticks >= 0)", name: "ai_usage_reservations_nonnegative_ticks"
   end
 

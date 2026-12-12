@@ -56,6 +56,38 @@ module AiWorkspace
       :usage_unavailable
     end
 
+    # Exact own hold already counts in all accounting sums, no extra turn.
+    # Other unresolved user holds conservatively block this test path.
+    def observe_product_test_hold_capacity(actor:, room:, policy:, run:)
+      return :usage_unavailable unless DialogueProductClaimObservation.test_database?
+      with_reservation_scope(actor, room) do |current|
+        locked_transaction do
+          LegacyBudgetCutover.assert_clear!(path: @legacy_path)
+          hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
+          next :claim_changed unless DialogueProductClaimObservation.exact_hold?(hold,
+            actor: actor, room: current, policy: policy, run: run)
+          now = @clock.call.utc
+          config = policy.snapshot
+          created = current.messages.where(id: run.source_message_id).pick(:created_at)
+          next :event_expired unless created && created >= config.enabled_at && created <= now &&
+            created > DialogueRuntimeLimits.event_cutoff(policy: config, now: now)
+          next :claim_changed unless hold.created_at >= config.enabled_at && hold.created_at <= now &&
+            hold.day_utc == now.to_date && hold.month_utc == now.to_date.beginning_of_month
+          next :outstanding_usage if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain])
+            .where.not(id: hold.id).exists?
+          usage = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: DialogueRuntimeLimits::PURPOSE)
+          current_usage = usage.where("created_at >= ?", config.enabled_at)
+          next :turn_limit_reached if current_usage.count > config.max_turns
+          next :spend_limit_reached if current_usage.sum(:allocated_ticks) > config.max_spend_ticks
+          prior = usage.where.not(id: hold.id).maximum(:created_at)
+          next :cooldown_active if prior && hold.created_at - prior < DialogueRuntimeLimits::COOLDOWN_SECONDS
+          quota_exhausted?(actor, current, now, additional_ticks: 0) ? :shared_budget_unavailable : nil
+        end
+      end
+    rescue Errors::BudgetExceeded, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      :usage_unavailable
+    end
+
     # Synthetic DIA3c.2 accounting rehearsal only. A ledger row is the
     # durable claim, with a unique historical simulation identity. This
     # never returns a provider reservation handle or authorizes dispatch.
@@ -223,7 +255,7 @@ module AiWorkspace
     # User NO KEY UPDATE also serializes the canonical PersonalEnablement
     # writer; compatible with FK key-share checks. Settlement never takes
     # these parent locks or changes the reservation's scope.
-    def quota_exhausted?(actor, room, at)
+    def quota_exhausted?(actor, room, at, additional_ticks: REQUEST_TICKS)
       today = at.to_date
       month = today.beginning_of_month
       scopes = AiUsageReservation
@@ -240,7 +272,7 @@ module AiWorkspace
         [outstanding.where(user_id: actor.id).sum(:allocated_ticks), USER_OUTSTANDING_TICKS],
         [outstanding.sum(:allocated_ticks), GLOBAL_OUTSTANDING_TICKS]
       ]
-      amounts.any? { |used, ceiling| used + REQUEST_TICKS > ceiling }
+      amounts.any? { |used, ceiling| used + additional_ticks > ceiling }
     end
 
     def with_reservation_scope(actor, room)

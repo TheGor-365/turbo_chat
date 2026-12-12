@@ -397,6 +397,11 @@ module AiWorkspace
     end
 
     def observe_product_inbound(actor:, room:, source_message_id:, expected_revision:)
+      observe_product_inbound_with_hold(actor: actor, room: room, source_message_id: source_message_id,
+        expected_revision: expected_revision, claimed_run: nil)
+    end
+
+    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
@@ -429,9 +434,20 @@ module AiWorkspace
             next product_inbound_block(:invalid_event)
           end
           next product_inbound_block(:event_before_consent) if source.created_at < event.created_at
-          reason = DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor, room: current,
-            source_message_id: source.id)
-          reason ||= PostgresUsageLedger.new.observe_capacity(actor: actor, room: current)
+          reason = if claimed_run
+            if claimed_run.ai_dialogue_policy_revision_id != row.id ||
+                claimed_run.source_message_id != source.id ||
+                claimed_run.source_version != source.updated_at.utc.iso8601(6) ||
+                claimed_run.consent_event_id != event.id
+              :claim_changed
+            else
+              PostgresUsageLedger.new.observe_product_test_hold_capacity(actor: actor, room: current,
+                policy: row, run: claimed_run)
+            end
+          else
+            DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor, room: current,
+              source_message_id: source.id) || PostgresUsageLedger.new.observe_capacity(actor: actor, room: current)
+          end
           next product_inbound_block(reason) if reason
           # Source edits are versioned, not silently treated as the original
           # text. This observational identity cannot authorize future reads
@@ -535,6 +551,34 @@ module AiWorkspace
     # locks and rederive it, never accept a caller-supplied result as authority.
     def observe_armed_product_inbound(actor:, room:, source_message_id:,
         expected_revision:, expected_activation_event_id:)
+      observe_armed_product_inbound_with_hold(actor: actor, room: room, source_message_id: source_message_id,
+        expected_revision: expected_revision, expected_activation_event_id: expected_activation_event_id,
+        claimed_run: nil)
+    end
+
+    # Separate test-only path: ordinary callers cannot waive capacity.
+    def observe_claimed_product_inbound(actor:, room:, run_id:)
+      return product_inbound_block(:runtime_unavailable) unless DialogueProductClaimObservation.test_database?
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          run = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .find_by(id: run_id)
+          next product_inbound_block(:claim_changed) unless run&.activation_event_id
+          observe_armed_product_inbound_with_hold(actor: actor, room: current, source_message_id: run.source_message_id,
+            expected_revision: run.ai_dialogue_policy_revision.revision,
+            expected_activation_event_id: run.activation_event_id, claimed_run: run)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      product_inbound_block(:permission_required)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      product_inbound_block(:usage_unavailable)
+    end
+
+    private def observe_armed_product_inbound_with_hold(actor:, room:, source_message_id:,
+        expected_revision:, expected_activation_event_id:, claimed_run:)
       return product_inbound_block(:runtime_unavailable) unless product_intake_preview?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -545,8 +589,13 @@ module AiWorkspace
               expected_activation_event_id.eql?(activation.activation_event_id)
             next product_inbound_block(:stale_activation)
           end
-          observation = observe_product_inbound(actor: actor, room: current,
-            source_message_id: source_message_id, expected_revision: expected_revision)
+          observation = if claimed_run
+            observe_product_inbound_with_hold(actor: actor, room: current,
+              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run)
+          else
+            observe_product_inbound(actor: actor, room: current,
+              source_message_id: source_message_id, expected_revision: expected_revision)
+          end
           next observation unless observation.status == :event_observed
           unless observation.consent_event_id == activation.consent_event_id
             next product_inbound_block(:activation_consent_changed)

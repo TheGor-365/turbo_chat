@@ -65,6 +65,15 @@ module AiWorkspace
     # the caller. Keep the room/dependency locks through both canonical
     # captures. Return the same metadata-only observation, not text.
     def observe_next_product!(actor:, room:)
+      observe_product_evidence!(actor: actor, room: room, claimed: false)
+    end
+
+    def observe_next_claimed_product!(actor:, room:)
+      raise Errors::Unauthorized unless DialogueProductClaimObservation.test_database?
+      observe_product_evidence!(actor: actor, room: room, claimed: true)
+    end
+
+    private def observe_product_evidence!(actor:, room:, claimed:)
       raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
       unless actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
         raise Errors::Unauthorized
@@ -75,7 +84,9 @@ module AiWorkspace
         raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
         current.with_lock do
           journal = DialogueSimulationJournal.new
-          candidate = journal.observe_next_product_candidate!(actor: actor, room: current)
+          select_candidate = -> { claimed ? journal.observe_next_claimed_product_candidate!(actor: actor, room: current) :
+            journal.observe_next_product_candidate!(actor: actor, room: current) }
+          candidate = select_candidate.call
           next nil unless candidate
           run = AiDialogueSimulation.find_by!(id: candidate.id)
           policy = run.ai_dialogue_policy_revision
@@ -87,7 +98,12 @@ module AiWorkspace
           second = capture_bound!(actor, current, policy, run, candidate.policy_revision, candidate.sequence,
             product_activation: run.activation_event_id)
           invalid! unless first == second &&
-            journal.observe_next_product_candidate!(actor: actor, room: current) == candidate
+            select_candidate.call == candidate
+          if claimed
+            hold = AiUsageReservation.find_by(dialogue_simulation_id: run.id)
+            invalid! unless DialogueProductClaimObservation.exact_hold?(hold, actor: actor, room: current,
+              policy: policy, run: run) && hold.product_evidence_fingerprint == second.fingerprint
+          end
           second
         end
       end

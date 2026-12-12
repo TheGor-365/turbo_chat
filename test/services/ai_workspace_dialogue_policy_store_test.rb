@@ -607,6 +607,89 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product post claim observation accounts exact hold once and never enables dispatch or normal intake" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging order validation before an estimate; no deployment is approved.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+    observer = AiWorkspace::DialogueProductClaimObservation.new
+    original = readiness.observe_next!(**args)
+    assert_equal :blocked, observer.observe_next!(**args).status
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    receipt = ledger.reserve_product_test_attempt!(**args, observation: original, confirmed: true)
+    row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count",
+      "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      observed = observer.observe_next!(**args)
+      assert_equal :claim_observed, observed.status
+      assert_equal :dispatch_unproven, observed.reason
+      assert_equal [original.run_id, original.revision, original.sequence, row.id],
+        [observed.run_id, observed.revision, observed.sequence, observed.reservation_id]
+      assert_equal original.evidence_fingerprint, observed.evidence_fingerprint
+      assert_equal original.attempt_fingerprint, observed.attempt_fingerprint
+      refute observed.paid_authorized?
+      refute observed.send_authorized?
+      assert_equal observed, observer.observe_next!(**args)
+      assert_equal :blocked, readiness.observe_next!(**args).status
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+      end
+      assert_equal :blocked, observer.observe_next!(actor: @peer, room: @room).status
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_equal :runtime_unavailable, observer.observe_next!(**args).reason
+      end
+      assert_equal "reserved", row.reload.state
+      assert_nil row.actual_ticks
+    end
+    other = ledger.reserve!(**args, request_id: SecureRandom.uuid, purpose: "beautify")
+    assert_equal :blocked, observer.observe_next!(**args).status
+    ledger.mark_uncertain!(reservation: other)
+    assert_equal :blocked, observer.observe_next!(**args).status
+    ledger.settle!(reservation: other, cost_ticks: 0)
+    assert_equal :claim_observed, observer.observe_next!(**args).status
+  ensure
+    travel_back
+  end
+
+  test "product post claim observation rejects changed evidence and withdrawn authority without refund" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify the staging zero-quantity reproduction; no quote or production fix is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    source = inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    original = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    receipt = AiWorkspace::PostgresUsageLedger.new.reserve_product_test_attempt!(
+      **args, observation: original, confirmed: true)
+    observer = AiWorkspace::DialogueProductClaimObservation.new
+    row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    assert_equal :claim_observed, observer.observe_next!(**args).status
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count", "Notification.count"] do
+      source.update_columns(body: "Correction: more redacted staging evidence is needed; no implementation is approved.")
+      blocked = observer.observe_next!(**args)
+      assert_equal :blocked, blocked.status
+      assert_nil blocked.reservation_id
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_equal :blocked, observer.observe_next!(**args).status
+      assert_equal "reserved", row.reload.state
+      assert_equal original.evidence_fingerprint, row.product_evidence_fingerprint
+      assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, row.allocated_ticks
+      assert_nil row.actual_ticks
+    end
+  ensure
+    travel_back
+  end
+
   test "product test claim binds one exact evidence and attempt to shared ledger without generic settlement authority" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Review the redacted zero-quantity staging request before any estimate or deployment.")
