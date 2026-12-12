@@ -94,8 +94,43 @@ module AiWorkspace
       end
     end
 
+    # C2-READY-04b.6c.2: product-shaped accounting claim, isolated test
+    # databases ONLY. No real provider, budget authorization or Send.
+    # Same ledger, same global lock and unique run attribution. Unlike
+    # the historical synthetic path, persist the exact product evidence.
+    # The returned receipt deliberately cannot settle or dispatch.
+    def reserve_product_test_attempt!(actor:, room:, observation:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.test? && confirmed == true &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless observation.instance_of?(DialogueProductAttemptReadiness::Observation) &&
+        observation.status == :candidate_observed
+
+      with_reservation_scope(actor, room) do |current|
+        db = ActiveRecord::Base.connection
+        raise Errors::Unauthorized unless db.adapter_name == "PostgreSQL" &&
+          db.select_value("SELECT current_database()").to_s.match?(/\Aturbo_chat_(?:test(?:[-_]\d+)?|dia3_process_drill)\z/) &&
+          db.select_value("SELECT pg_is_in_recovery()") == false
+        deny! unless db.column_exists?(:ai_usage_reservations, :product_evidence_fingerprint)
+
+        # Canonical readiness acquires journal dependency locks before
+        # the shared ledger lock; keep them through the INSERT. Do not
+        # take the accounting lock before rederiving source authority.
+        fresh = DialogueProductAttemptReadiness.new.revalidate_next!(
+          actor: actor, room: current, observation: observation)
+        deny! unless fresh.purpose == DialogueRuntimeLimits::PURPOSE &&
+          fresh.reservation_ticks == REQUEST_TICKS
+        key = fresh.attempt_fingerprint[0, 32]
+        request_id = [key[0, 8], key[8, 4], key[12, 4], key[16, 4], key[20, 12]].join("-")
+        reservation = reserve_accounting!(actor: actor, room: current, request_id: request_id,
+          purpose: fresh.purpose, operation_fingerprint: fresh.attempt_fingerprint,
+          dialogue_simulation_id: fresh.run_id, product_evidence_fingerprint: fresh.evidence_fingerprint)
+        {status: :product_test_reserved, reservation_id: reservation.id,
+          paid_authorized: false, send_authorized: false}.freeze
+      end
+    end
+
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
-        dialogue_simulation_id: nil)
+        dialogue_simulation_id: nil, product_evidence_fingerprint: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
       at = @clock.call.utc
@@ -127,6 +162,11 @@ module AiWorkspace
             !AiUsageReservation.exists?(dialogue_simulation_id: dialogue_simulation_id) &&
             !AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: operation_fingerprint)
           attributes[:dialogue_simulation_id] = dialogue_simulation_id
+        end
+        if product_evidence_fingerprint
+          deny! unless Rails.env.test? && dialogue_simulation_id &&
+            product_evidence_fingerprint.is_a?(String) && product_evidence_fingerprint.match?(/\A[0-9a-f]{64}\z/)
+          attributes[:product_evidence_fingerprint] = product_evidence_fingerprint
         end
         row = AiUsageReservation.create!(attributes)
         result = Reservation.new(id: row.id, request_key_hash: key,
@@ -272,7 +312,10 @@ module AiWorkspace
     def find_reservation!(reservation)
       row = AiUsageReservation.lock.find_by(id: reservation.id,
         request_key_hash: reservation.request_key_hash)
-      deny! unless row && row.reserved_ticks == reservation.reserved_ticks
+      # A generic generation handle must never settle or release either
+      # synthetic or product-attributed dialogue holds. Their future
+      # accounting lifecycle requires its own durable dispatch proof.
+      deny! unless row && row.dialogue_simulation_id.nil? && row.reserved_ticks == reservation.reserved_ticks
       row
     end
 

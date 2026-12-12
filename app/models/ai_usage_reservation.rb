@@ -23,7 +23,8 @@ class AiUsageReservation < ApplicationRecord
 
   # Identity and scope are immutable. State/cost may change only in the ledger.
   attr_readonly :request_key_hash, :user_id, :room_id, :purpose,
-    :reserved_ticks, :day_utc, :month_utc, :operation_fingerprint, :dialogue_simulation_id
+    :reserved_ticks, :day_utc, :month_utc, :operation_fingerprint, :dialogue_simulation_id,
+    :product_evidence_fingerprint
 
   private
 

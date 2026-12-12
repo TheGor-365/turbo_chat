@@ -607,6 +607,96 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product test claim binds one exact evidence and attempt to shared ledger without generic settlement authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review the redacted zero-quantity staging request before any estimate or deployment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    first = inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observation = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    assert_equal :candidate_observed, observation.status
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    claim = -> { ledger.reserve_product_test_attempt!(**args, observation: observation, confirmed: true) }
+
+    assert_no_difference ["AiDialogueSimulationEvent.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_no_difference "AiUsageReservation.count" do
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          ledger.reserve_product_test_attempt!(**args, observation: observation, confirmed: false)
+        end
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+          assert_raises(AiWorkspace::Errors::Unauthorized) { claim.call }
+        end
+        ActiveRecord::Base.transaction(requires_new: true) do
+          assert_equal :product_test_reserved, claim.call.fetch(:status)
+          raise ActiveRecord::Rollback
+        end
+      end
+      receipt = nil
+      assert_difference "AiUsageReservation.count", 1 do
+        receipt = claim.call
+      end
+      assert_equal :product_test_reserved, receipt.fetch(:status)
+      refute receipt.fetch(:paid_authorized)
+      refute receipt.fetch(:send_authorized)
+      assert receipt.frozen?
+      row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+      assert_equal AiDialogueSimulation.find_by!(source_message_id: first.id).id, row.dialogue_simulation_id
+      assert_equal observation.attempt_fingerprint, row.operation_fingerprint
+      assert_equal observation.evidence_fingerprint, row.product_evidence_fingerprint
+      assert_equal [@owner.id, @room.id, "reply_unattended", "reserved"],
+        [row.user_id, row.room_id, row.purpose, row.state]
+      assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, row.allocated_ticks
+      assert_nil row.actual_ticks
+      forged = AiWorkspace::PostgresUsageLedger::Reservation.new(id: row.id,
+        request_key_hash: row.request_key_hash, reserved_ticks: row.reserved_ticks, state: row.state)
+      assert_no_difference "AiUsageReservation.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { claim.call }
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { ledger.settle!(reservation: forged, cost_ticks: 0) }
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) { ledger.mark_uncertain!(reservation: forged) }
+        assert_equal "reserved", row.reload.state
+        assert_nil row.actual_ticks
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product test claim rejects changed evidence before creating any reservation" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Confirm the redacted staging order validation; no implementation or cost is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+    observation = readiness.observe_next!(**args)
+    assert_equal :candidate_observed, observation.status
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count", "Notification.count"] do
+      first.update_columns(body: "Correction: the staging reproduction remains unverified; no quote is approved.")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        ledger.reserve_product_test_attempt!(**args, observation: observation, confirmed: true)
+      end
+      fresh = readiness.observe_next!(**args)
+      assert_equal :candidate_observed, fresh.status
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        ledger.reserve_product_test_attempt!(**args, observation: fresh, confirmed: true)
+      end
+    end
+  ensure
+    travel_back
+  end
+
   test "product attempt observation binds exact checked evidence and stable attempt identity without reserving or sending" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Review redacted staging order validation before proposing implementation; no price or deployment is approved.")

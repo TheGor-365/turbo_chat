@@ -18,7 +18,8 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000].freeze
+  PRODUCT_USAGE_BINDING_VERSION = "20261212170000"
   RESULT_BINDING_VERSION = "20261212140000"
   INTAKE_BINDING_VERSION = "20261211210000"
   ACTIVATION_VERSION = "20261211200000"
@@ -56,6 +57,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_product_usage_binding_down" then verify_up!(product_usage_binding: false)
     when "verify_result_binding_down" then verify_up!(result_binding: false)
     when "verify_intake_binding_down" then verify_up!(intake_binding: false)
     when "verify_activation_down" then verify_up!(activation: false)
@@ -149,11 +151,11 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
@@ -259,6 +261,16 @@ class R1FullUpgradeDrill
     else
       check!(DIALOGUE_TABLES.none? { |table| @db.table_exists?(table) },
         "dialogue rollback left tables")
+    end
+    check!(columns("ai_usage_reservations").include?("product_evidence_fingerprint") == product_usage_binding,
+      "unexpected product usage binding column")
+    if product_usage_binding
+      column = @db.columns("ai_usage_reservations").find { |c| c.name == "product_evidence_fingerprint" }
+      check!(column.null && column.default.nil? && column.limit == 64, "unsafe product usage binding")
+      check!(@db.check_constraints("ai_usage_reservations").any? { |c| c.name == "usage_product_evidence_binding" },
+        "product usage binding constraint missing")
+      check!(@db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE product_evidence_fingerprint IS NOT NULL").to_i.zero?,
+        "fabricated historical product claim")
     end
     check!(columns("ai_usage_reservations").include?("dialogue_simulation_id") == attribution,
       "unexpected dialogue attribution column")
