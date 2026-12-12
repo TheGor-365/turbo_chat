@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 
 class RoomAiDialogueSetupsControllerTest < ActionDispatch::IntegrationTest
   include Devise::Test::IntegrationHelpers
@@ -208,6 +209,130 @@ class RoomAiDialogueSetupsControllerTest < ActionDispatch::IntegrationTest
       assert_response :success
       assert_equal "off", response.parsed_body.dig("setup", "status")
     end
+  end
+
+  def seed_pending_product_preview!
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging order validation before any quote or production change.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    args = {actor: @owner, room: @room}
+    selected = selection.merge(locale: "en", goal_source: "room_instructions", use_instruction: true,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+        windows: (1..7).map { |day| [day, 0, 1440] }))
+    review = store.review_product_preset!(**args, **selected)
+    store.apply_product_preset!(**args, **selected, review_token: review.fetch(:review_token), confirmed: true)
+    grant = store.record_product_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    store.set_product_intake_activation!(**args, expected_revision: 1,
+      expected_consent_event_id: grant, expected_activation_event_id: nil, enabled: true, confirmed: true)
+    travel 2.seconds
+    source = @room.messages.create!(user: @peer,
+      body: "Staging POST /orders returns HTTP 422; the reproduction needs clarification and no price is approved.")
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    journal.record_next_product_result!(**args, evidence: evidence, body: payload, confirmed: true)
+    [source, evidence, journal.read_product_result!(**args, id: evidence.run_id).question]
+  end
+
+  test "product pending preview is owner scoped read only and discard is exact explicit and one shot" do
+    url = room_ai_dialogue_setup_result_path(@room)
+    get url, as: :json
+    assert_response :unauthorized
+    sign_in @owner
+    get url, as: :json
+    assert_response :success
+    assert_equal "empty", response.parsed_body.fetch("status")
+    source, evidence, question = seed_pending_product_preview!
+    identity = {id: evidence.run_id, expected_revision: evidence.policy_revision, expected_sequence: 5}
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulation.count",
+      "AiDialogueConsentEvent.count", "AiDialogueIntakeActivationEvent.count",
+      "AiEvidenceReviewEvent.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        get url, as: :json
+        assert_response :success
+        assert_equal "private, no-store", response.headers["Cache-Control"]
+        result = response.parsed_body
+        assert_equal "pending_review", result.fetch("status")
+        assert_equal question, result.fetch("question")
+        assert_equal identity.stringify_keys, result.fetch("discard")
+        assert_equal true, result.fetch("preview_only")
+        assert_equal "unavailable", result.fetch("runtime_status")
+        %w[paid_authorized send_authorized].each { |key| assert_equal false, result.fetch(key) }
+        assert_not_includes response.body, source.body
+        assert_not_includes response.body, evidence.fingerprint
+        get "#{url}?id=#{evidence.run_id}", as: :json
+        assert_response :unprocessable_entity
+        patch url, params: {result: identity.merge(confirmed: false)}, as: :json
+        assert_response :unprocessable_entity
+        patch url, params: {result: identity.merge(confirmed: true, expected_sequence: 4)}, as: :json
+        assert_response :conflict
+        sign_out @owner
+        sign_in @peer
+        get url, as: :json
+        assert_response :success
+        assert_equal "empty", response.parsed_body.fetch("status")
+        assert_nil response.parsed_body.fetch("discard")
+        assert_nil response.parsed_body.fetch("question")
+        patch url, params: {result: identity.merge(confirmed: true)}, as: :json
+        assert_response :conflict
+        sign_out @peer
+        sign_in @owner
+        get room_ai_dialogue_setup_result_path(rooms(:one)), as: :json
+        assert_response :forbidden
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        patch url, params: {result: identity.merge(confirmed: true)}, as: :json
+        assert_response :success
+        assert_equal "discarded", response.parsed_body.fetch("status")
+        assert_equal false, response.parsed_body.fetch("send_authorized")
+      end
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        patch url, params: {result: identity.merge(confirmed: true)}, as: :json
+        assert_response :conflict
+        get url, as: :json
+        assert_equal "empty", response.parsed_body.fetch("status")
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "stale pending preview hides content but permits exact restrictive discard" do
+    source, evidence, question = seed_pending_product_preview!
+    url = room_ai_dialogue_setup_result_path(@room)
+    source.update_columns(body: "Correction: staging reproduction is withdrawn; no estimate or deployment is approved.")
+    sign_in @owner
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueConsentEvent.count", "AiDialogueIntakeActivationEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        get url, as: :json
+        assert_response :success
+        result = response.parsed_body
+        assert_equal "pending_unavailable", result.fetch("status")
+        assert_nil result.fetch("question")
+        assert_not_includes response.body, question
+        assert_equal evidence.run_id, result.dig("discard", "id")
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+          get url, as: :json
+          assert_response :not_found
+          patch url, params: {result: result.fetch("discard").merge("confirmed" => true)}, as: :json
+          assert_response :not_found
+        end
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        patch url, params: {result: {id: evidence.run_id, expected_revision: evidence.policy_revision,
+          expected_sequence: 5, confirmed: true}}, as: :json
+        assert_response :success
+        assert_equal "discarded", response.parsed_body.fetch("status")
+      end
+    end
+  ensure
+    travel_back
   end
 
   test "product API rejects forged sources and owner IDs stale proof wrong media and nonmembers" do

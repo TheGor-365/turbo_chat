@@ -10,8 +10,8 @@ class RoomAiDialogueSetupsController < ApplicationController
   before_action :preview_only
   before_action :authenticate_user!
   before_action :load_room!
-  before_action :limit_reads, only: %i[show peer]
-  before_action :limit_writes, only: %i[review update decide]
+  before_action :limit_reads, only: %i[show peer result]
+  before_action :limit_writes, only: %i[review update decide discard_result]
 
   rescue_from AiWorkspace::Errors::Unauthorized do
     head :forbidden
@@ -64,6 +64,30 @@ class RoomAiDialogueSetupsController < ApplicationController
       applied = store.apply_product_preset!(**actor_room, **selection)
     end
     render json: {applied_revision: applied.revision, setup: store.read_product_setup(**actor_room)}
+  end
+
+  # Explicit read of at most one current owner preview. No caller source
+  # selection, history, synthetic editor controls or runtime activation.
+  def result
+    raise AiWorkspace::Errors::InvalidSelection unless request.query_parameters.empty?
+    render json: AiWorkspace::DialogueSimulationJournal.new.read_pending_product_preview!(**actor_room)
+  end
+
+  # Restrictive action, including an unreadable stale pending result.
+  # Exact optimistic identity; never interprets discard as approval.
+  def discard_result
+    raw = json_payload("result")
+    return if performed?
+    raise AiWorkspace::Errors::InvalidSelection unless raw.keys.sort == %w[confirmed expected_revision expected_sequence id] &&
+      raw["confirmed"] == true && %w[id expected_revision expected_sequence].all? { |key|
+        raw[key].instance_of?(Integer) && raw[key].between?(1, 9_007_199_254_740_991) }
+    begin
+      AiWorkspace::DialogueSimulationJournal.new.discard_product_result!(**actor_room, **raw.symbolize_keys)
+    rescue AiWorkspace::Errors::InvalidSelection
+      return render json: {error: "stale_product_result"}, status: :conflict
+    end
+    render json: {status: :discarded, preview_only: true, runtime_status: :unavailable,
+      paid_authorized: false, send_authorized: false}
   end
 
   def peer

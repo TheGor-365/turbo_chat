@@ -484,7 +484,7 @@ C2-READY-04b.6c.3b.2 independent structured-response observation extends existin
 - [x] 6c.3a.2b.2b.2a exact ACL CI.
 - [x] 6c.3b.2 structured-response observation implemented.
 - [x] 6c.3b.1 exact CI and regression proofs.
-- [ ] 6c.3b.2 exact integrated CI.
+- [x] 6c.3b.2 exact integrated CI — b614994 6/6.
 - [x] Superseded NEXT: distinct test-only post-intent observation implemented below; real prerequisites BLOCKED.
 
 ### 2026-12-12 — 04b.6c.3b.3 distinct TEST post-intent observation
@@ -495,6 +495,18 @@ C2-READY-04b.6c.3b.3 independent TEST-only post-intent observation: named distin
 
 - [x] 6c.3b.1 exact CI.
 - [x] 6c.3b.3 test post-intent observation implementation.
-- [ ] 6c.3b.2/.3 exact CI (separate proof per SHA).
+- [x] 6c.3b.2 exact integrated CI.
+- [ ] 6c.3b.3 exact integrated CI.
 - [ ] BLOCKED real post-intent, grant/claim/settlement.
-- [ ] NEXT independent 04b.6d after UI00.
+- [x] Superseded NEXT: 04b.6d.1 server HTTP contract implemented below, frontend UI00 remains mandatory.
+
+### 2026-12-12 — 04b.6d.1 product pending result HTTP preview
+
+Exact b614994a4435079ebb0727b0cd5588e74c7a680c all6 SUCCESS (locale49012380882 security49012380897 Compose49012380876 image49012380940 focused49012430172 Baseline49012380923); main150754505523 Rails1119/21778/0/0/3, Redis2/6, Cable1/5, Chrome290/8305/0/0/0; both structured response regressions PASS; R1 150754505185 raw87/87 and six ALL PASS. 6c.3b.2 exact CI CLOSED. Exact 2ed08c22918157ac9db44635415034c6560dc7a6 at inspection 4/6 SUCCESS (locale49013262806 security49013262790 Compose49013262856 image49013262809); focused49013262792 and Baseline49013262814 pending; main150757363988 Rails tests step SUCCESS, five upgrade jobs SUCCESS, R1 150757364059 pending. 6c.3b.3 implementation CLOSED, exact integrated proof pending; no inherited PASS.
+
+C2-READY-04b.6d.1 product preview result HTTP contract implemented: existing RoomAiDialogueSetupsController GET/PATCH dialogue-setup/result, same authenticated direct-room/test-or-development/private-no-store/rate/CSRF/JSON boundary. Server selects one pending owner result via existing journal and current evidence reconstruction under canonical room/user locks; return only empty/pending_review/pending_unavailable, canonical script question if readable and exact discard identity. Stale/unreadable content never returned, restrictive discard remains available; strict confirmed CAS, stale 409, no approval, raw body/source/IDs beyond discard identity, worker, inference, budget or Send. No offline QA controls exposed. Two integration regressions written NOT_RUN (owner/peer/nonmember, stale/production, no effects except single terminal journal event). No frontend, schema or activation changes. UI00 preflight partial: actual R02/R05/R06 PNG opened, inspected existing product status/fold/controller/routes/tests, design blob 17b9cb2e unchanged and current 0A read; complete current design document and relevant CSS/helper/locales/controller lifecycle must be verified before frontend code. No UI01–UI11 acceptance claimed. NEXT 04b.6d.2 compact inline preview question/status and explicit discard using existing room settings fold, shared confirmation, existing icon-first action rail, all four locales, full UI00 and browser matrix. Do not recreate existing setup/peer panels or expose test-only controls. Exact CI proof for .3b.3 and .6d.1 pending.
+
+- [x] 6c.3b.2 exact CI.
+- [x] 6d.1 product result HTTP implementation.
+- [ ] 6c.3b.3 and 6d.1 exact CI.
+- [ ] NEXT 6d.2 after complete UI00; real release gates BLOCKED.

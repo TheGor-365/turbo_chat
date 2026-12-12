@@ -389,6 +389,40 @@ module AiWorkspace
       end
     end
 
+    # 04b.6d.1: one owner-facing preview projection, selected by the
+    # canonical pending journal, never by browser run/source IDs. A stale
+    # result retains only the exact restrictive discard identity. No raw
+    # output, source text, evidence fingerprint, provider or Send authority.
+    def read_pending_product_preview!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      flags = {preview_only: true, runtime_status: :unavailable,
+        paid_authorized: false, send_authorized: false}.freeze
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          # Acquire the canonical accounting user lock before journal and
+          # dependency reads, including nested capacity observation.
+          raise Errors::Unauthorized unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          identity = observe_pending_product_result!(actor: actor, room: current)
+          next flags.merge(status: :empty, discard: nil, question: nil).freeze unless identity
+          discard = {id: identity.id, expected_revision: identity.policy_revision,
+            expected_sequence: identity.sequence}.freeze
+          result = begin
+            read_product_result!(actor: actor, room: current, id: identity.id)
+          rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+            nil
+          end
+          # Even on a failed content read, only disclose the currently
+          # authorized owner's pending identity under the same room lock.
+          invalid! unless observe_pending_product_result!(actor: actor, room: current) == identity
+          readable = result && result.id == identity.id && result.state == :awaiting_approval &&
+            result.policy_revision == identity.policy_revision && result.sequence == identity.sequence &&
+            result.question.is_a?(String) && result.question.present?
+          flags.merge(status: readable ? :pending_review : :pending_unavailable,
+            discard: discard, question: (result.question.dup.freeze if readable)).freeze
+        end
+      end
+    end
+
     # Separate, single-step maintenance. Only known authority invalidation
     # or expiry can retire the oldest pending result. In particular, a
     # failed evidence read is NOT proof of permanent invalidation: leave

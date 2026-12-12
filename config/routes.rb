@@ -74,6 +74,10 @@ Rails.application.routes.draw do
   get "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#peer",
     as: :peer_room_ai_dialogue_setup, defaults: {format: :json}
   patch "rooms/:room_id/ai/dialogue-setup/peer", to: "room_ai_dialogue_setups#decide", defaults: {format: :json}
+  get "rooms/:room_id/ai/dialogue-setup/result", to: "room_ai_dialogue_setups#result",
+    as: :room_ai_dialogue_setup_result, defaults: {format: :json}
+  patch "rooms/:room_id/ai/dialogue-setup/result", to: "room_ai_dialogue_setups#discard_result",
+    defaults: {format: :json}
   # Synthetic setup cannot be routed in development or production.
   if Rails.env.test?
     get "rooms/:room_id/ai/dialogue-configuration", to: "room_ai_dialogue_configurations#show",
