@@ -130,6 +130,106 @@ class Dia3ProcessDrill
     ENV.delete(SCOPE_KEY)
   end
 
+  # Separate fresh CI database invocation; never re-run the 64 earlier
+  # scenarios merely to exercise the new result lifecycle.
+  def run_result_lifecycle
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiDialogueSimulationEvent.count.zero? && AiUsageReservation.count.zero?, "not an empty result drill database")
+    ActiveRecord::Base.uncached do
+      grant = seed_product_scope!("product-result")
+      activation = product_activate!(grant)
+      first = source!("The redacted staging POST /orders returns HTTP 422 for zero quantity; no price is approved.")
+      second = source!("The same staging validation affects a second request; no production change is approved.")
+      first_run, second_run = [first, second].map { |source| AiDialogueSimulation.find_by!(source_message_id: source.id) }
+      [first, second].each { |source| check_product_source!(source.id, activation, grant) }
+      settle_debounce!
+      planned = %w[eligible queue_planned context_planned policy_checked]
+      check!(run_product_worker!.size == 4 && [first, second].all? { |source| states(source.id) == planned },
+        "result sources were not durably planned")
+      baseline = product_result_effects
+      args = {actor: @owner, room: @room}
+      evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+      check!(evidence.run_id == first_run.id, "wrong initial result FIFO head")
+
+      # Crash AFTER the durable append, BEFORE the outer transaction commits.
+      child = product_child("product_result_hold")
+      frame = receive(child)
+      check!(frame.fetch("phase") == "product_result_ready" &&
+        frame.fetch("step") == [first_run.id, "awaiting_approval", 5, nil], "result crash barrier missing")
+      check!(states(first.id) == planned, "uncommitted result visible")
+      terminate(child)
+      check!(states(first.id) == planned && product_result_effects == baseline, "crashed result survived")
+      puts "DIA3_RESULT_DRILL RECORD_CRASH_ROLLBACK PASS"
+
+      # Both children captured the same checked evidence before entering
+      # the locked write. Exactly one can commit the sequence-5 result.
+      frames = compete_product_results!("product_result_record", "run")
+      check!(frames.count { |f| f["status"] == "blocked" } == 1 &&
+        frames.count { |f| f["step"] == [first_run.id, "awaiting_approval", 5, nil] } == 1,
+        "competing result record did not resolve exactly once")
+      check!(states(first.id) == planned + ["awaiting_approval"] && states(second.id) == planned &&
+        events(first.id).last.product_evidence_fingerprint == evidence.fingerprint &&
+        product_result_effects == baseline, "result identity, FIFO or effects changed")
+      puts "DIA3_RESULT_DRILL RECORD_COMPETITION PASS"
+
+      # Fresh interpreters reconstruct only the committed result, not a
+      # process-local cache or an implicit claim. Verify exact script text.
+      expected_question = first_run.ai_dialogue_policy_revision.snapshot.configuration.script.evaluate(facts: {}).question
+      read = invoke_product_result!("product_result_read", first_run.id)
+      check!(read.fetch("status") == "ok" && read.fetch("result") ==
+        [first_run.id, "awaiting_approval", 5, 1, first.id, "clarify", "request_clarified",
+          expected_question, "missing_required_fact"], "restart read returned wrong result")
+      check!(invoke_product_result!("product_result_discover", "run").fetch("identity") ==
+        [first_run.id, 1, 5] && invoke_product_result!("product_result_record", "run").fetch("status") == "blocked" &&
+        product_result_effects == baseline, "restart lost pending FIFO barrier")
+      puts "DIA3_RESULT_DRILL RESTART_READ_PENDING_FIFO PASS"
+
+      frames = compete_product_results!("product_result_discard", first_run.id)
+      check!(frames.count { |f| f["status"] == "blocked" } == 1 &&
+        frames.count { |f| f["step"] == [first_run.id, "escalated", 6, "human_takeover"] } == 1 &&
+        states(first.id) == planned + %w[awaiting_approval escalated] &&
+        events(first.id).find_by!(sequence: 5).product_evidence_fingerprint == evidence.fingerprint &&
+        events(first.id).last.product_evidence_fingerprint.nil? &&
+        invoke_product_result!("product_result_read", first_run.id).fetch("status") == "blocked" &&
+        invoke_product_result!("product_result_discover", "run").fetch("identity").nil?,
+        "competing discard lost immutable history or revived result")
+      check!(invoke_product_result!("product_result_record", "run").fetch("step") ==
+        [second_run.id, "awaiting_approval", 5, nil] && product_result_effects == baseline,
+        "discard did not release next exact FIFO result")
+      puts "DIA3_RESULT_DRILL DISCARD_COMPETITION_NEXT_FIFO PASS"
+
+      # Read must actually wait behind a source editor and deny the
+      # pre-transition binding after the edit commits.
+      child = nil
+      ActiveRecord::Base.transaction do
+        second.update!(body: "Correction: the second staging reproduction is withdrawn; no price or implementation is approved.")
+        child = product_child("product_result_read")
+        ready = receive(child)
+        check!(ready.fetch("phase") == "contender_ready", "result reader not ready")
+        command(child, second_run.id)
+        wait_for_product_lock!(ready.fetch("backend_pid"))
+      end
+      check!(finish_product_result!(child).fetch("status") == "blocked" &&
+        invoke_product_result!("product_result_discover", "run").fetch("identity") == [second_run.id, 1, 5],
+        "changed source disclosed result or hid pending identity")
+      puts "DIA3_RESULT_DRILL READ_SOURCE_COMMIT_RACE PASS"
+
+      after_edit = product_result_effects
+      frames = compete_product_results!("product_result_retire", "run")
+      check!(frames.count { |f| f["step"] == [second_run.id, "failed", 6, "permission_changed"] } == 1 &&
+        frames.count { |f| f["status"] == "empty" } == 1 &&
+        states(second.id) == planned + %w[awaiting_approval failed] &&
+        invoke_product_result!("product_result_discover", "run").fetch("identity").nil? &&
+        invoke_product_result!("product_result_retire", "run").fetch("status") == "empty" &&
+        product_result_effects == after_edit, "stale retirement was duplicated or changed other effects")
+      puts "DIA3_RESULT_DRILL RETIRE_COMPETITION_RESTART PASS"
+    end
+    puts "DIA3_RESULT_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(SCOPE_KEY)
+  end
+
   def child_run(mode)
     scope = AiWorkspace::DialogueOfflineScope.current || raise("scope disabled")
     @room = Room.find(scope.room_id)
@@ -232,7 +332,54 @@ class Dia3ProcessDrill
     input = IO.for_fd(4, "r")
     output.sync = true
     report = ->(payload) { output.puts(JSON.generate(payload)) }
-    if mode == "product_worker_hold"
+    if mode == "product_result_hold"
+      ActiveRecord::Base.transaction do
+        evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(actor: @owner, room: @room)
+        result = record_product_result!(evidence)
+        report.call(phase: "product_result_ready", step: result_step(result), backend_pid: backend_pid)
+        check!(input.gets&.strip == "commit", "invalid result hold command")
+      end
+      report.call(phase: "committed")
+    elsif mode.start_with?("product_result_")
+      # Capture before reporting readiness, so competing writers both
+      # carry the original exact checked observation into the write.
+      evidence = if mode == "product_result_record"
+        AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(actor: @owner, room: @room)
+      end
+      report.call(phase: "contender_ready", backend_pid: backend_pid)
+      argument = input.gets.to_s.strip
+      args = {actor: @owner, room: @room}
+      journal = AiWorkspace::DialogueSimulationJournal.new
+      begin
+        case mode
+        when "product_result_record"
+          check!(argument == "run" && evidence, "invalid result record command")
+          report.call(phase: "product_result_done", status: "ok", step: result_step(record_product_result!(evidence)))
+        when "product_result_read"
+          result = journal.read_product_result!(**args, id: Integer(argument, 10))
+          check!(!result.fact_verified? && !result.paid_authorized? && !result.send_authorized?, "read granted authority")
+          report.call(phase: "product_result_done", status: "ok", result: [result.id, result.state,
+            result.sequence, result.policy_revision, result.source_message_id, result.step_id,
+            result.fact_id, result.question, result.reason])
+        when "product_result_discover"
+          check!(argument == "run", "invalid discovery command")
+          identity = journal.observe_pending_product_result!(**args)
+          report.call(phase: "product_result_done", status: "ok", identity: identity && [identity.id, identity.policy_revision, identity.sequence])
+        when "product_result_discard"
+          result = journal.discard_product_result!(**args, id: Integer(argument, 10),
+            expected_revision: 1, expected_sequence: 5, confirmed: true)
+          report.call(phase: "product_result_done", status: "ok", step: result_step(result))
+        when "product_result_retire"
+          check!(argument == "run", "invalid retire command")
+          result = journal.retire_next_stale_product_result!(**args)
+          report.call(phase: "product_result_done", status: result ? "ok" : "empty", step: result && result_step(result))
+        else
+          raise "unknown product result mode"
+        end
+      rescue AiWorkspace::Errors::InvalidSelection
+        report.call(phase: "product_result_done", status: "blocked")
+      end
+    elsif mode == "product_worker_hold"
       ActiveRecord::Base.transaction do
         steps = product_worker_steps(limit: 1)
         check!(steps.size == 1, "product worker did not advance")
@@ -1167,6 +1314,50 @@ class Dia3ProcessDrill
     puts "DIA3_PROCESS_DRILL PRODUCT_WORKER_#{label}_COMMIT_RACE PASS"
   end
 
+  def record_product_result!(evidence)
+    body = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(actor: @owner, room: @room,
+      evidence: evidence, body: body, confirmed: true)
+  end
+
+  def result_step(result)
+    [result.id, result.state.to_s, result.sequence, result.stop_reason]
+  end
+
+  def product_result_effects
+    product_worker_effects + [AiEvidenceReviewEvent.count, AiDialoguePolicyRevision.count,
+      AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count]
+  end
+
+  def finish_product_result!(child)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_result_done", "result child did not finish")
+    finish(child)
+    frame
+  end
+
+  def invoke_product_result!(mode, argument)
+    child = product_child(mode)
+    check!(receive(child).fetch("phase") == "contender_ready", "result child not ready")
+    command(child, argument)
+    finish_product_result!(child)
+  end
+
+  def compete_product_results!(mode, argument)
+    children = Array.new(2) { product_child(mode) }
+    frames = children.map { |child| receive(child) }
+    check!(frames.all? { |f| f.fetch("phase") == "contender_ready" }, "result contenders not ready")
+    pids = frames.map { |frame| frame.fetch("backend_pid") }
+    check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "result contenders not independent")
+    Room.transaction do
+      Room.lock.find(@room.id)
+      children.each { |child| command(child, argument) }
+      wait_for_locks!(pids)
+    end
+    children.map { |child| finish_product_result!(child) }
+  end
+
   def product_worker_steps(limit:)
     AiWorkspace::DialogueProductWorker.new.run_batch!(actor: @owner, room: @room, limit: limit)
       .map { |step| [step.id, step.state.to_s, step.sequence, step.stop_reason] }
@@ -1414,8 +1605,11 @@ end
 drill = Dia3ProcessDrill.new(database)
 if ARGV.empty?
   drill.run
+elsif ARGV == ["result_lifecycle"]
+  drill.run_result_lifecycle
 elsif %w[product_source_hold product_source_one product_activate product_replay
-  product_worker_hold product_worker_one product_worker_batch].include?(ARGV.first)
+  product_worker_hold product_worker_one product_worker_batch product_result_hold
+  product_result_record product_result_read product_result_discover product_result_discard product_result_retire].include?(ARGV.first)
   abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.product_child_run(*ARGV)
 else
