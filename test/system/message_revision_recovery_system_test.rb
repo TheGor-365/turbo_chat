@@ -26,13 +26,29 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
     assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]",
       visible: :all, wait: 15
 
-    # Keep Eric's room visible but deliberately remove its live message stream.
-    # Only the explicit authenticated HTTP Sync can reconcile these revisions.
+    # Wait for initial catch-up, then isolate the manual HTTP path.
+    # Removing Cable alone still permits automatic HTTP recovery (timer,
+    # visibility and online events). Gate only this room's sync reads until
+    # the actual manual click; other requests and native HTTP afterward are unchanged.
+    assert_selector "[data-realtime-health-target='syncButton'][aria-busy='false']", visible: :all, wait: 15
     page.execute_script(<<~JS)
-      const source = document.querySelector(
-        "turbo-cable-stream-source[channel='RoomMessagesChannel']"
-      )
-      if (!source) throw new Error("Expected room stream")
+      const root = document.querySelector("[data-realtime-health-sync-url-value]")
+      const source = root?.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      const button = root?.querySelector("[data-realtime-health-target='syncButton']")
+      if (!source || !button) throw new Error("Expected room stream and sync control")
+      const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
+      const nativeFetch = window.fetch.bind(window)
+      const trace = window.__manualRevisionRecovery = { clicked: false, allowedReads: 0 }
+      button.addEventListener("click", event => {
+        if (event.isTrusted) trace.clicked = true
+      }, { capture: true })
+      window.fetch = (url, options) => {
+        const request = new URL(url, location.origin)
+        if (request.pathname !== endpoint) return nativeFetch(url, options)
+        if (!trace.clicked) return Promise.reject(new Error("Test: isolate manual HTTP recovery"))
+        trace.allowedReads++
+        return nativeFetch(url, options)
+      }
       source.remove()
     JS
 
@@ -48,6 +64,8 @@ class MessageRevisionRecoverySystemTest < ApplicationSystemTestCase
     assert_equal I18n.t("ui.chat_messages.origin.ai_generated"), mark["aria-label"]
     assert_no_selector "#message_#{edited.id}", text: "Edit-before-disconnect", wait: 10
     assert_no_selector "#message_#{deleted.id}", wait: 10
+    assert_equal true, page.evaluate_script("window.__manualRevisionRecovery.clicked")
+    assert_operator page.evaluate_script("window.__manualRevisionRecovery.allowedReads"), :>=, 1
     assert_current_path room_path(room), ignore_query: true
   end
   test "manual sync during an older in-flight sync queues a fresh reaction snapshot" do

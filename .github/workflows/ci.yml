@@ -89,7 +89,9 @@ jobs:
           cat db/schema.rb
           echo '=== CANONICAL SCHEMA END ==='
       - name: Rails tests
-        run: timeout 90s bin/rails test --verbose
+        # cf7677fe exhausted the 90s outer envelope (exit 124), before
+        # the expanded Rails suite could report totals. Keep a bounded cap.
+        run: timeout 150s bin/rails test --verbose
       - name: Redis distributed throttle acceptance
         env:
           REDIS_INTEGRATION: '1'
