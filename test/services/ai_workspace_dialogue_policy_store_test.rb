@@ -607,6 +607,121 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product attempt observation binds exact checked evidence and stable attempt identity without reserving or sending" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging order validation before proposing implementation; no price or deployment is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    args = {actor: @owner, room: @room}
+    readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+    assert_equal :no_checked_candidate, readiness.observe_next!(**args).reason
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    run = AiDialogueSimulation.find_by!(source_message_id: first.id)
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count",
+      "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      observed = readiness.observe_next!(**args)
+      assert_equal :candidate_observed, observed.status
+      assert_equal [run.id, 1, 4], [observed.run_id, observed.revision, observed.sequence]
+      assert_equal :atomic_claim_required, observed.reason
+      assert_equal "reply_unattended", observed.purpose
+      assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, observed.reservation_ticks
+      assert_match(/\A[0-9a-f]{64}\z/, observed.attempt_fingerprint)
+      refute_equal observed.attempt_fingerprint, observed.evidence_fingerprint
+      assert observed.frozen?
+      refute observed.paid_authorized?
+      refute observed.send_authorized?
+      assert_equal observed, readiness.revalidate_next!(**args, observation: observed)
+      denied = readiness.observe_next!(actor: @owner, room: rooms(:one))
+      assert_equal :blocked, denied.status
+      assert_nil denied.run_id
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_equal :runtime_unavailable, readiness.observe_next!(**args).reason
+      end
+      first.update_columns(body: "Correction: staging validation requires further evidence; no estimate is approved.")
+      fresh = readiness.observe_next!(**args)
+      assert_equal :candidate_observed, fresh.status
+      assert_equal observed.attempt_fingerprint, fresh.attempt_fingerprint
+      refute_equal observed.evidence_fingerprint, fresh.evidence_fingerprint
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        readiness.revalidate_next!(**args, observation: observed)
+      end
+      set_intake_activation(grant, event: activation, enabled: false)
+      blocked = readiness.observe_next!(**args)
+      assert_equal :blocked, blocked.status
+      assert_nil blocked.attempt_fingerprint
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        readiness.revalidate_next!(**args, observation: fresh)
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product attempt observation refuses unresolved result without new authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the staging zero-quantity request before any quote or deployment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+    observed = readiness.observe_next!(**args)
+    assert_equal :candidate_observed, observed.status
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    body = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: evidence, body: body, confirmed: true)
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count", "Notification.count"] do
+      blocked = readiness.observe_next!(**args)
+      assert_equal :awaiting_review, blocked.reason
+      assert_nil blocked.attempt_fingerprint
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        readiness.revalidate_next!(**args, observation: observed)
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product attempt observation does not reattribute a previously reserved or uncertain attempt" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify staging order validation before any commercial commitment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+    observed = readiness.observe_next!(**args)
+    assert_equal :candidate_observed, observed.status
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    hold = ledger.reserve!(**args, request_id: SecureRandom.uuid, purpose: "reply_unattended",
+      operation_fingerprint: observed.attempt_fingerprint)
+    ledger.mark_uncertain!(reservation: hold)
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count", "Notification.count"] do
+      blocked = readiness.observe_next!(**args)
+      assert_equal :blocked, blocked.status
+      assert_nil blocked.attempt_fingerprint
+      refute blocked.paid_authorized?
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        readiness.revalidate_next!(**args, observation: observed)
+      end
+      assert_equal "uncertain", AiUsageReservation.find(hold.id).state
+    end
+  ensure
+    travel_back
+  end
+
   test "product evidence selects checked journal source without claim or facts and revalidates exact content and activation" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Review the redacted staging order validation evidence before proposing any implementation; no quote is approved.")
