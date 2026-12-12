@@ -887,6 +887,120 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product durable suggestion atomically binds exact evidence and blocks subsequent results until resolution" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify redacted staging order validation before any quote or production decision.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please also review the zero-quantity staging request; no price or implementation is approved.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    assert_equal first.id, evidence.source_message_id
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    record = ->(**changes) { AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args.merge(evidence: evidence, body: payload, confirmed: true).merge(changes)) }
+    assert_no_difference ["AiDialogueSimulation.count", "AiEvidenceReviewEvent.count", "AiUsageReservation.count",
+      "Message.count", "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { record.call(confirmed: false) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(actor: @peer) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { record.call }
+        end
+        ActiveRecord::Base.transaction(requires_new: true) do
+          result = record.call
+          assert_equal [evidence.run_id, :awaiting_approval, 5], [result.id, result.state, result.sequence]
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal evidence, observer.observe_next_product!(**args)
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        result = record.call
+        assert_equal [evidence.run_id, :awaiting_approval, 5], [result.id, result.state, result.sequence]
+      end
+      event = AiDialogueSimulationEvent.find_by!(ai_dialogue_simulation_id: evidence.run_id, sequence: 5)
+      assert_equal ["plan_suggestion", "awaiting_approval", nil, evidence.fingerprint],
+        [event.event, event.state, event.reason, event.product_evidence_fingerprint]
+      assert event.readonly?
+      assert_not_includes event.attributes.to_s, first.body
+      assert_not_includes event.attributes.to_s, payload
+      next_evidence = observer.observe_next_product!(**args)
+      assert_equal second.id, next_evidence.source_message_id
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(evidence: next_evidence) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          AiWorkspace::DialogueSimulationJournal.new.read(**args, id: evidence.run_id)
+        end
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product durable handoff rejects stale evidence and records only a conservative terminal result" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging validation; no estimate or implementation is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "A second redacted staging request needs clarification; no deployment is authorized.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "complete", "risk_flags" => ["unapproved_commitment"],
+      "facts" => [{"id" => "request_clarified", "state" => "source_reported", "value" => true, "source_ref" => "M#{first.id}"}])
+    record = ->(snapshot) { AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: snapshot, body: payload, confirmed: true) }
+    first.update_columns(body: "Correction: staging reproduction is withdrawn; no quote is approved.")
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiEvidenceReviewEvent.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(evidence) }
+      end
+      fresh = observer.observe_next_product!(**args)
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        result = record.call(fresh)
+        assert_equal [fresh.run_id, :escalated, 5, "unapproved_commitment"],
+          [result.id, result.state, result.sequence, result.stop_reason]
+      end
+      event = AiDialogueSimulationEvent.find_by!(ai_dialogue_simulation_id: fresh.run_id, sequence: 5)
+      assert_equal ["escalate", "escalated", "unapproved_commitment", fresh.fingerprint],
+        [event.event, event.state, event.reason, event.product_evidence_fingerprint]
+      next_evidence = observer.observe_next_product!(**args)
+      assert_equal second.id, next_evidence.source_message_id
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(next_evidence) }
+      end
+      # The database itself rejects result bindings on unrelated sequences.
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(ActiveRecord::StatementInvalid) do
+          ActiveRecord::Base.transaction(requires_new: true) do
+            AiDialogueSimulationEvent.create!(ai_dialogue_simulation_id: fresh.run_id,
+              sequence: 6, event: "escalate", state: "escalated", reason: "human_takeover",
+              product_evidence_fingerprint: fresh.fingerprint)
+          end
+        end
+      end
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

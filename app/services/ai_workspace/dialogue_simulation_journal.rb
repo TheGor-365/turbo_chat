@@ -212,6 +212,47 @@ module AiWorkspace
       end
     end
 
+    # C2-READY-04b.5b.2b.1: explicitly authorized preview result.
+    # A result is a single immutable event, with its exact pre-transition
+    # evidence fingerprint. No raw model body, facts, receipt or Send.
+    # Caller cannot pick a run or a stop reason. An unresolved suggestion
+    # blocks further results in this owner/room stream; resolution and
+    # guarded result access are deliberately separate later contracts.
+    def record_next_product_result!(actor:, room:, evidence:, body:, confirmed:)
+      raise Errors::Unauthorized unless (Rails.env.test? || Rails.env.development?) && confirmed == true
+      invalid! unless evidence.instance_of?(DialogueEvidenceObservation::Snapshot)
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+            .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
+          invalid! if pending.exists?
+          candidate = checked_product_head(actor, current)
+          invalid! unless candidate
+          run, machine, row, config = candidate
+          invalid! unless evidence.run_id == run.id && evidence.sequence == machine.sequence &&
+            evidence.policy_revision == row.revision && evidence.source_message_id == run.source_message_id
+          invalid! if product_planning_block(run, row, config, actor, current)
+
+          # Revalidate the raw untrusted result inside this same transaction
+          # and lock scope. Never accept a precomputed Result or fact map.
+          result = DialogueStructuredOutput.new.validate_next_product!(actor: actor, room: current,
+            evidence: evidence, body: body)
+          invalid! unless %i[ask_planned handoff].include?(result.status)
+          event = result.status == :ask_planned ? :plan_suggestion : :escalate
+          reason = event == :escalate ? result.reason.to_s : nil
+          advanced = append!(run, machine, event, reason: reason,
+            product_evidence_fingerprint: evidence.fingerprint)
+          # The checked state has been consumed; recheck authority, not a
+          # new FIFO candidate. Roll back the append if authority changed.
+          invalid! if product_planning_block(run, row, config, actor, current)
+          snapshot(run, advanced)
+        end
+      end
+    end
+
     def read(actor:, room:, id:)
       with_room(actor, room) do |current|
         run = owned!(actor, current, id)
@@ -373,11 +414,19 @@ module AiWorkspace
       machine
     end
 
-    def append!(run, machine, event, reason: nil)
+    def append!(run, machine, event, reason: nil, product_evidence_fingerprint: nil)
       next_machine = machine.transition(event: event, expected_sequence: machine.sequence,
         expected_policy_revision: machine.policy_revision, reason: reason)
-      AiDialogueSimulationEvent.create!(ai_dialogue_simulation: run, sequence: next_machine.sequence,
-        event: event.to_s, state: next_machine.state.to_s, reason: next_machine.stop_reason)
+      attributes = {ai_dialogue_simulation: run, sequence: next_machine.sequence,
+        event: event.to_s, state: next_machine.state.to_s, reason: next_machine.stop_reason}
+      if product_evidence_fingerprint
+        invalid! unless run.activation_event_id.present? &&
+          run.ai_dialogue_policy_revision.product_setup? &&
+          product_evidence_fingerprint.instance_of?(String) &&
+          product_evidence_fingerprint.match?(/\A[0-9a-f]{64}\z/)
+        attributes[:product_evidence_fingerprint] = product_evidence_fingerprint
+      end
+      AiDialogueSimulationEvent.create!(**attributes)
       next_machine
     end
 
