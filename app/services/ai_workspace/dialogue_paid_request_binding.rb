@@ -120,6 +120,37 @@ module AiWorkspace
       }.freeze
     end
 
+    # Combine reported usage with the existing structured-output parser.
+    # The HMAC binds adapter-normalized text (not raw HTTP bytes), usage
+    # and supplied script/source identity. It proves neither provider
+    # provenance nor current authority. Do not expose or settle this result.
+    def self.observe_structured_response!(body:, expected_request_hmac:, result:, script:, source_message_id:, **scope)
+      invalid! unless result.instance_of?(Providers::XaiResponses::Result)
+      snapshot = result.dup
+      usage = observe_response_usage!(body: body, expected_request_hmac: expected_request_hmac,
+        result: snapshot, **scope)
+      denied = {structure_matches_supplied_scope: false, result_access_authorized: false,
+        facts_verified: false, response_hmac: nil}
+      return usage.merge(denied).freeze unless usage.fetch(:status) == :within_reported_bounds
+      invalid! unless script.instance_of?(DialogueScript) &&
+        source_message_id.instance_of?(Integer) && source_message_id.between?(1, MAX_ID)
+      raw = snapshot.text
+      begin
+        invalid! unless raw.instance_of?(String) && raw.bytesize.between?(1, DialogueStructuredOutput::MAX_BYTES)
+        normalized = raw.dup.freeze
+        DialogueStructuredOutput.new.inspect_untrusted!(body: normalized, script: script,
+          source_message_id: source_message_id)
+      rescue Errors::InvalidSelection
+        return usage.merge(denied, status: :quarantine, reason: :invalid_structured_output).freeze
+      end
+      identity = ["turbo_chat.dialogue_structured_response", 1, usage.fetch(:request_hmac),
+        script.sha256, source_message_id, usage.fetch(:reported_input_tokens),
+        usage.fetch(:reported_output_tokens), usage.fetch(:reported_cost_ticks), normalized]
+      key = Rails.application.key_generator.generate_key("ai-dialogue-structured-response-v1", 32)
+      usage.merge(denied, status: :structure_observed, structure_matches_supplied_scope: true,
+        response_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze).freeze
+    end
+
     def self.exact_keys?(value, keys)
       value.is_a?(Hash) && value.keys.sort == keys.sort
     end

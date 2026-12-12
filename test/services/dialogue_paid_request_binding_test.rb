@@ -142,6 +142,108 @@ class DialoguePaidRequestBindingTest < ActiveSupport::TestCase
     assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.observe_response_usage!(**args, result: receipt.to_h) }
   end
 
+  def response_script(question: "Which staging order constraints still need clarification?")
+    AiWorkspace::DialogueScript.new({
+      "version" => 1, "entry" => "clarify", "facts" => ["request_clarified"], "steps" => [
+        {"id" => "clarify", "kind" => "ask", "fact" => "request_clarified",
+          "question" => question, "next" => "finish"},
+        {"id" => "finish", "kind" => "complete", "requires" => {"request_clarified" => true}}
+      ]
+    })
+  end
+
+  def response_payload
+    {"version" => 1, "proposed_action" => "ask", "risk_flags" => [], "facts" => [
+      {"id" => "request_clarified", "state" => "source_reported", "value" => true, "source_ref" => "M42"}
+    ]}
+  end
+
+  test "structured response binds normalized adapter text usage and supplied scope without authorizing access" do
+    raw = body
+    request = bind(raw)
+    calculator = AiWorkspace::DialoguePaidRequestBinding
+    args = scope.merge(body: raw, expected_request_hmac: request.fetch(:request_hmac),
+      script: response_script, source_message_id: 42)
+    payload = response_payload
+    receipt = AiWorkspace::Providers::XaiResponses::Result.new(text: JSON.generate(payload),
+      model: request.fetch(:model), input_tokens: 200, output_tokens: 100, cost_in_usd_ticks: 1)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueSimulationEvent.count", "AiEvidenceReviewEvent.count", "AiDialoguePaidGrantEvent.count"] do
+      observed = calculator.observe_structured_response!(**args, result: receipt)
+      assert_equal :structure_observed, observed.fetch(:status)
+      assert observed.fetch(:structure_matches_supplied_scope)
+      assert observed.frozen?
+      assert observed.fetch(:response_hmac).frozen?
+      assert_equal observed, calculator.observe_structured_response!(**args, result: receipt.dup)
+      %i[facts_verified result_access_authorized provider_provenance_verified billing_verified
+        settlement_authorized retry_authorized paid_authorized send_authorized].each do |flag|
+        assert_equal false, observed.fetch(flag)
+      end
+      refute_includes observed.inspect, "request_clarified"
+      refute_includes observed.inspect, "M42"
+      changed = receipt.dup
+      changed.text = JSON.generate(payload.merge("risk_flags" => ["payment_or_refund"]))
+      refute_equal observed.fetch(:response_hmac),
+        calculator.observe_structured_response!(**args, result: changed).fetch(:response_hmac)
+      changed = receipt.dup
+      changed.cost_in_usd_ticks += 1
+      refute_equal observed.fetch(:response_hmac),
+        calculator.observe_structured_response!(**args, result: changed).fetch(:response_hmac)
+      refute_equal observed.fetch(:response_hmac), calculator.observe_structured_response!(
+        **args.merge(script: response_script(question: "Which zero-quantity constraint remains open?")),
+        result: receipt).fetch(:response_hmac)
+      changed = receipt.dup
+      changed.text = JSON.generate(payload.merge("proposed_action" => "complete"))
+      completion = calculator.observe_structured_response!(**args, result: changed)
+      assert_equal :structure_observed, completion.fetch(:status)
+      refute completion.fetch(:facts_verified)
+      refute completion.fetch(:result_access_authorized)
+      refute completion.fetch(:send_authorized)
+    end
+  end
+
+  test "structured response quarantines malformed or foreign facts without discarding reported usage" do
+    raw = body
+    request = bind(raw)
+    calculator = AiWorkspace::DialoguePaidRequestBinding
+    args = scope.merge(body: raw, expected_request_hmac: request.fetch(:request_hmac),
+      script: response_script, source_message_id: 42)
+    payload = response_payload
+    fact = payload.fetch("facts").first
+    valid = JSON.generate(payload)
+    malformed = [nil, "{broken", valid + " " * AiWorkspace::DialogueStructuredOutput::MAX_BYTES,
+      valid.sub('{"version":1', '{"version":1,"version":1'),
+      JSON.generate(payload.merge("facts" => [fact.merge("source_ref" => "M99")])),
+      JSON.generate(payload.merge("facts" => [fact.merge("state" => "verified")])),
+      JSON.generate(payload.merge("facts" => [fact, fact])),
+      JSON.generate(payload.merge("proposed_action" => "send")),
+      JSON.generate(payload.merge("text" => "Approve an estimate that has not been agreed."))]
+    receipt = AiWorkspace::Providers::XaiResponses::Result.new(model: request.fetch(:model),
+      input_tokens: 200, output_tokens: 100, cost_in_usd_ticks: 1)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueSimulationEvent.count", "AiEvidenceReviewEvent.count"] do
+      malformed.each do |text|
+        receipt.text = text
+        result = calculator.observe_structured_response!(**args, result: receipt)
+        assert_equal [:quarantine, :invalid_structured_output], result.values_at(:status, :reason)
+        assert_equal 1, result.fetch(:reported_cost_ticks)
+        assert_nil result.fetch(:response_hmac)
+        refute result.fetch(:structure_matches_supplied_scope)
+        refute result.fetch(:settlement_authorized)
+        refute result.fetch(:retry_authorized)
+        refute result.fetch(:result_access_authorized)
+      end
+      receipt.text = valid
+      receipt.cost_in_usd_ticks = request.fetch(:reserved_ticks) + 1
+      result = calculator.observe_structured_response!(**args, result: receipt)
+      assert_equal [:quarantine, :reported_cost_exceeds_reservation], result.values_at(:status, :reason)
+      assert_equal receipt.cost_in_usd_ticks, result.fetch(:reported_cost_ticks)
+      assert_nil result.fetch(:response_hmac)
+      refute result.fetch(:structure_matches_supplied_scope)
+      refute result.fetch(:settlement_authorized)
+    end
+  end
+
   test "rejects unsupported transport fields duplicate keys unsafe controls and invalid identities" do
     raw = body
     invalid = [body(model: "grok-latest"), body(store: true), body(tools: [{"type" => "web_search"}]),

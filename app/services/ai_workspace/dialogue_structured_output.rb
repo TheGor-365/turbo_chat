@@ -95,13 +95,26 @@ module AiWorkspace
       end
     end
 
+    # The adapter's normalized text is still untrusted. Match its complete
+    # shape against a supplied script and source reference, not authority.
+    # No decision, evidence snapshot, fact promotion or journal access.
+    # A real result path must reconstruct script/source under current locks.
+    def inspect_untrusted!(body:, script:, source_message_id:)
+      invalid! unless script.instance_of?(DialogueScript) &&
+        source_message_id.instance_of?(Integer) && source_message_id.positive? &&
+        body.instance_of?(String) && body.encoding == Encoding::UTF_8
+      payload = parse!(body)
+      validate_facts!(payload.fetch("facts"), script.definition.fetch("facts"), source_message_id)
+      true
+    end
+
     private
 
     # Shared bounded parser and conservative decision contract; the two
     # public entry points retain independent authorization wrappers.
     def evaluate_payload!(payload, script, evidence)
       facts = script.definition.fetch("facts")
-      validate_facts!(payload.fetch("facts"), facts, evidence)
+      validate_facts!(payload.fetch("facts"), facts, evidence.source_message_id)
       decide(payload, script, evidence, facts)
     end
 
@@ -119,7 +132,7 @@ module AiWorkspace
       invalid!
     end
 
-    def validate_facts!(rows, facts, evidence)
+    def validate_facts!(rows, facts, source_message_id)
       invalid! unless rows.instance_of?(Array) && rows.size == facts.size &&
         rows.size.between?(1, DialogueScript::MAX_FACTS)
       rows.each do |row|
@@ -134,7 +147,7 @@ module AiWorkspace
           # Citation is only a reference to a source the model may have
           # seen; do not claim the source actually entails this assertion.
           invalid! unless boolean?(row["value"]) &&
-            row["source_ref"] == "M#{evidence.source_message_id}"
+            row["source_ref"] == "M#{source_message_id}"
         end
       end
       invalid! unless rows.map { |row| row.fetch("id") }.sort == facts.sort
