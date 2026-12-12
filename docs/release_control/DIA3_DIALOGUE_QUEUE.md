@@ -357,3 +357,9 @@ aeabe5c R1 job150704206337 SUCCESS, raw MOUNTED_BUSY_THEN_PROGRESS, TERM_DURING_
 
 
 The test reservation remains reserved, with no generic settlement handle; only disposable isolated test data is eligible. A future real claim requires separate admission and persistent dispatch state, not promotion of synthetic/test rows. Do not infer no external spend from reserved state or automatically release it. Actual provider proof and Railway deployment remain blocked.
+
+
+### 04b.6c.2b.1 — independent product claim drill
+
+533c011 exact6/6 SUCCESS, main150705797472 raw three product attempt tests PASS, Rails1093/21227/0/0/3 Redis2/6 Cable1/5 Chrome290/8305/0/0/0. 6c.1 CLOSED. 1cf915f at inspection five workflows SUCCESS, Baseline main150707585957 Rails tests SUCCESS, all six upgrade jobs SUCCESS; R1 150707585941 raw verify_product_usage_binding_down + up/down/up SUCCESS, existing mounted markers PASS. Implemented four guarded CI-only actual PostgreSQL process scenarios: capture then timestamp-bypassing evidence edit under parent lock, kill after real hold INSERT before COMMIT, two independent same-evidence contenders wait on actual locks (global accounting lock must not precede room lock), fresh process after commit cannot claim again and generic settlement cannot release hold. Assert unchanged journal/messages/notifications/receipts/transport/policies/consent/activation; exact committed evidence and full hold. NOT_RUN. Separate fresh database CI invocation, no runtime test hook. No paid action. NEXT separate post-claim observation and dispatch lifecycle, not global relaxation of pre-claim checks; exact own hold must be included once in policy and global limits, any other unresolved hold blocks; stale authority blocks dispatch/result but never refunds unknown billing; durable admission must commit before any external operation, crash after possible dispatch is uncertain, no blind retry. No actual production or provider admission.
+

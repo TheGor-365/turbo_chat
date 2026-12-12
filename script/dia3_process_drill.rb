@@ -18,7 +18,7 @@ require_relative "../config/environment"
 
 class Dia3ProcessDrill
   SCOPE_KEY = AiWorkspace::DialogueOfflineScope::ENV_KEY
-  Child = Struct.new(:pid, :reader, :writer, keyword_init: true)
+  Child = Struct.new(:pid, :reader, :writer, :claim_backend_pid, keyword_init: true)
 
   def initialize(database)
     @db = ActiveRecord::Base.connection
@@ -468,6 +468,130 @@ class Dia3ProcessDrill
     check!(!frame.fetch("ready"), "stopped supervisor was ready")
   end
 
+  # Product-shaped test claims use the existing shared ledger. No real
+  # external request is issued. Independently booted children capture
+  # their own canonical observation before contending for the write.
+  def run_product_claim_lifecycle
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiUsageReservation.count.zero?, "not an empty product claim database")
+    ActiveRecord::Base.uncached do
+      grant = seed_product_scope!("product-claim")
+      product_activate!(grant)
+      source = source!("The redacted staging POST /orders returns HTTP 422 for zero quantity; no price or production fix is approved.")
+      settle_debounce!
+      check!(run_product_worker!.size == 2 && states(source.id) == %w[eligible queue_planned context_planned policy_checked],
+        "product claim source not checked")
+      run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+      args = {actor: @owner, room: @room}
+      readiness = AiWorkspace::DialogueProductAttemptReadiness.new
+      baseline = product_claim_effects
+
+      # Capture first, then commit a timestamp-bypassing body correction
+      # while the independent claimant waits on the room writer.
+      edited = product_claim_contender!("product_claim_one")
+      prior = readiness.observe_next!(**args)
+      check!(prior.status == :candidate_observed, "missing original candidate")
+      Room.transaction do
+        Room.lock.find(@room.id)
+        source.update_columns(body: "Correction: further redacted staging evidence is needed; no estimate or implementation is approved.")
+        command(edited, "run")
+        wait_for_product_lock!(edited.claim_backend_pid)
+        check!(AiUsageReservation.count.zero?, "claim visible before edit commit")
+      end
+      check!(finish_product_claim!(edited).fetch("status") == "blocked" &&
+        AiUsageReservation.count.zero? && product_claim_effects == baseline, "changed evidence acquired hold")
+      current = readiness.observe_next!(**args)
+      check!(current.status == :candidate_observed && current.attempt_fingerprint == prior.attempt_fingerprint &&
+        current.evidence_fingerprint != prior.evidence_fingerprint, "edit changed attempt identity")
+      puts "DIA3_PRODUCT_CLAIM_DRILL STALE_EVIDENCE_RACE PASS"
+
+      # Kill AFTER INSERT but BEFORE COMMIT in an independent interpreter.
+      crashed = product_claim_contender!("product_claim_hold")
+      command(crashed, "run")
+      frame = receive(crashed)
+      check!(frame.fetch("phase") == "product_claim_uncommitted" &&
+        frame.fetch("status") == "product_test_reserved" && AiUsageReservation.count.zero?,
+        "uncommitted product hold visible or missing")
+      terminate(crashed)
+      check!(AiUsageReservation.count.zero? && product_claim_effects == baseline &&
+        readiness.observe_next!(**args) == current, "crashed claim survived or changed evidence")
+      puts "DIA3_PRODUCT_CLAIM_DRILL CLAIM_CRASH_ROLLBACK PASS"
+
+      # Both children hold the same original observation BEFORE we take
+      # the parent room lock. Both wait on real PostgreSQL locks, then
+      # exactly one commits. No timing-based substitute for contention.
+      contenders = Array.new(2) { product_claim_contender!("product_claim_one") }
+      pids = contenders.map { |child| child.claim_backend_pid }
+      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "claim sessions not independent")
+      Room.transaction do
+        Room.lock.find(@room.id)
+        contenders.each { |child| command(child, "run") }
+        wait_for_locks!(pids)
+        bind = ActiveRecord::Relation::QueryAttribute.new("ledger_key",
+          AiWorkspace::PostgresUsageLedger::PG_LOCK_KEY, ActiveRecord::Type::Integer.new(limit: 8))
+        check!(@db.select_value("SELECT pg_try_advisory_xact_lock($1)", "product claim lock order", [bind]) == true,
+          "product claim obtained ledger lock before room lock")
+        check!(AiUsageReservation.count.zero?, "contending claim visible before release")
+      end
+      results = contenders.map { |child| finish_product_claim!(child) }
+      check!(results.map { |f| f.fetch("status") }.sort == %w[blocked product_test_reserved],
+        "product claim competition did not yield exactly one hold")
+      row = AiUsageReservation.sole
+      check!(row.dialogue_simulation_id == run.id && row.user_id == @owner.id && row.room_id == @room.id &&
+        row.operation_fingerprint == current.attempt_fingerprint &&
+        row.product_evidence_fingerprint == current.evidence_fingerprint &&
+        row.state == "reserved" && row.allocated_ticks == AiWorkspace::PostgresUsageLedger::REQUEST_TICKS &&
+        row.actual_ticks.nil? && product_claim_effects == baseline, "wrong committed product claim")
+      puts "DIA3_PRODUCT_CLAIM_DRILL CONCURRENT_EXACTLY_ONE PASS"
+
+      # A new interpreter cannot create another claim after the first
+      # writer exits. Nor can a generic reservation handle release it.
+      restarted = product_child("product_claim_restart")
+      frame = receive(restarted)
+      check!(frame.fetch("phase") == "product_claim_restart" && frame.fetch("status") == "blocked" &&
+        frame.fetch("backend_pid") != backend_pid, "restart was not denied independently")
+      finish(restarted)
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      forged = AiWorkspace::PostgresUsageLedger::Reservation.new(id: row.id,
+        request_key_hash: row.request_key_hash, reserved_ticks: row.reserved_ticks, state: row.state)
+      begin
+        ledger.settle!(reservation: forged, cost_ticks: 0)
+        raise "generic settlement accepted product hold"
+      rescue AiWorkspace::Errors::BudgetExceeded
+        # Expected; preserve the complete hold.
+      end
+      check!(AiUsageReservation.count == 1 && row.reload.state == "reserved" &&
+        row.actual_ticks.nil? && product_claim_effects == baseline, "restart or settlement changed product hold")
+      puts "DIA3_PRODUCT_CLAIM_DRILL RESTART_RETAINS_HOLD PASS"
+    end
+    puts "DIA3_PRODUCT_CLAIM_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(SCOPE_KEY)
+  end
+
+  def product_claim_effects
+    [Message.count, Notification.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, AiEvidenceReviewEvent.count,
+      AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count]
+  end
+
+  def product_claim_contender!(mode)
+    child = product_child(mode)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_claim_ready" && frame.fetch("backend_pid") != backend_pid,
+      "product claim contender not ready")
+    child.claim_backend_pid = frame.fetch("backend_pid")
+    child
+  end
+
+  def finish_product_claim!(child)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_claim_done", "product claim child did not finish")
+    finish(child)
+    frame
+  end
+
   def checkpoint_child_run(mode, directory)
     root = File.realpath(ENV.fetch("RUNNER_TEMP"))
     check!(ENV[SCOPE_KEY].nil? && File.dirname(directory) == root &&
@@ -608,7 +732,36 @@ class Dia3ProcessDrill
     input = IO.for_fd(4, "r")
     output.sync = true
     report = ->(payload) { output.puts(JSON.generate(payload)) }
-    if mode == "product_result_hold"
+    if mode.start_with?("product_claim_")
+      args = {actor: @owner, room: @room}
+      observation = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+      if mode == "product_claim_restart"
+        report.call(phase: "product_claim_restart", status: observation.status, backend_pid: backend_pid)
+      else
+        check!(observation.status == :candidate_observed, "product claim observation unavailable")
+        report.call(phase: "product_claim_ready", backend_pid: backend_pid)
+        check!(input.gets&.strip == "run", "invalid product claim command")
+        claim = -> {
+          receipt = AiWorkspace::PostgresUsageLedger.new.reserve_product_test_attempt!(
+            **args, observation: observation, confirmed: true)
+          check!(!receipt.fetch(:paid_authorized) && !receipt.fetch(:send_authorized), "claim granted authority")
+          receipt.fetch(:status)
+        }
+        if mode == "product_claim_hold"
+          ActiveRecord::Base.transaction do
+            report.call(phase: "product_claim_uncommitted", status: claim.call)
+            check!(input.gets&.strip == "commit", "unexpected product hold release")
+          end
+        else
+          begin
+            report.call(phase: "product_claim_done", status: claim.call)
+          rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::BudgetExceeded,
+              AiWorkspace::Errors::Unauthorized
+            report.call(phase: "product_claim_done", status: "blocked")
+          end
+        end
+      end
+    elsif mode == "product_result_hold"
       ActiveRecord::Base.transaction do
         evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(actor: @owner, room: @room)
         result = record_product_result!(evidence)
@@ -1896,12 +2049,15 @@ elsif ARGV == ["checkpoint_lifecycle"]
   drill.run_checkpoint_lifecycle
 elsif ARGV == ["supervisor_lifecycle"]
   drill.run_supervisor_lifecycle
+elsif ARGV == ["product_claim_lifecycle"]
+  drill.run_product_claim_lifecycle
 elsif %w[checkpoint_page checkpoint_hold].include?(ARGV.first)
   abort "Unexpected checkpoint child arguments" unless ARGV.size == 2
   drill.checkpoint_child_run(*ARGV)
 elsif %w[product_source_hold product_source_one product_activate product_replay
   product_worker_hold product_worker_one product_worker_batch product_result_hold
-  product_result_record product_result_read product_result_discover product_result_discard product_result_retire].include?(ARGV.first)
+  product_result_record product_result_read product_result_discover product_result_discard product_result_retire
+  product_claim_hold product_claim_one product_claim_restart].include?(ARGV.first)
   abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.product_child_run(*ARGV)
 else
