@@ -1447,6 +1447,93 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product preview runner checks isolated database and reports actual durable planning without paid authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging order reproduction before any quote or deployment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    source = inbound
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    travel 3.seconds
+    database = ActiveRecord::Base.connection.select_value("SELECT current_database()")
+    runner = AiWorkspace::DialogueProductRunner.new
+    args = {expected_database: database, confirmed: true, max_pages: 1, page_limit: 1}
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiEvidenceReviewEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueIntakeActivationEvent.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueConsentEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { runner.run!(**args.merge(confirmed: false)) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { runner.run!(**args.merge(expected_database: "turbo_chat_pro")) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          runner.run!(**args.merge(expected_database: "turbo_chat_product_preview"))
+        end
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { runner.run!(**args.merge(max_pages: 17)) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { runner.run!(**args.merge(page_limit: 0)) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { runner.run!(**args) }
+        end
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 2 do
+        2.times do
+          report = AiWorkspace::DialogueProductRunner.new.run!(**args)
+          assert_equal [:sweep_complete, 1, 1, nil], [report.status, report.pages, report.counts[:progress], report.next_cursor]
+          assert report.frozen?
+          assert report.counts.frozen?
+          refute report.paid_authorized?
+          refute report.send_authorized?
+        end
+      end
+      assert_equal "policy_checked", run.ai_dialogue_simulation_events.order(:sequence).last.state
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        report = runner.run!(**args)
+        assert_equal 1, report.counts[:checked]
+        assert_equal 0, report.counts[:progress]
+        assert_nil report.next_cursor
+        assert_equal 1, report.counts.values.sum
+      end
+    end
+  ensure
+    travel_back
+  end
+
+  test "product preview runner continues bounded pages and propagates infrastructure failure" do
+    database = ActiveRecord::Base.connection.select_value("SELECT current_database()")
+    args = {expected_database: database, confirmed: true, page_limit: 1, max_pages: 2}
+    type = AiWorkspace::DialogueProductCycle
+    first = [10, 20].freeze
+    second = [11, 20].freeze
+    page = ->(status, cursor) do
+      type::Page.new(outcomes: [type::ScopeOutcome.new(room_id: 10, owner_id: 20, status: status).freeze].freeze,
+        next_cursor: cursor).freeze
+    end
+    mock = Minitest::Mock.new
+    mock.expect(:run_page!, page.call(:blocked, first), [], limit: 1, cursor: nil)
+    mock.expect(:run_page!, page.call(:progress, second), [], limit: 1, cursor: first)
+    type.stub(:new, mock) do
+      report = AiWorkspace::DialogueProductRunner.new.run!(**args)
+      assert_equal [:page_limit, 2, second], [report.status, report.pages, report.next_cursor]
+      assert_equal [1, 1, 2], [report.counts[:blocked], report.counts[:progress], report.counts.values.sum]
+      assert report.next_cursor.frozen?
+    end
+    mock.verify
+    resumed = Minitest::Mock.new
+    resumed.expect(:run_page!, page.call(:checked, nil), [], limit: 1, cursor: second)
+    type.stub(:new, resumed) do
+      report = AiWorkspace::DialogueProductRunner.new.run!(**args.merge(cursor: second))
+      assert_equal [:sweep_complete, 1, nil], [report.status, report.pages, report.next_cursor]
+      assert_equal 1, report.counts[:checked]
+    end
+    resumed.verify
+    broken = type.new
+    broken.stub(:run_page!, ->(**) { raise ActiveRecord::ConnectionNotEstablished, "synthetic unavailable connection" }) do
+      type.stub(:new, broken) do
+        assert_raises(ActiveRecord::ConnectionNotEstablished) { AiWorkspace::DialogueProductRunner.new.run!(**args) }
+      end
+    end
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection
