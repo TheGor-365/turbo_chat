@@ -249,6 +249,13 @@ en:
         done_resume: "New test revision published; peer agreement pending."
 
       product:
+        result_title: "Pending preview"
+        result_pending: "A suggested clarification for review. No message was sent."
+        result_unavailable: "The preview is no longer readable. You can discard it."
+        discard_result: "Discard pending preview"
+        discard_result_short: "Discard"
+        confirm_discard_result: "Discard this pending preview? No message will be sent and no new request will be charged."
+        discarding_result: "Discarding preview…"
         peer_terms: "Peer automation terms"
         peer_notice: "Agreement applies only to these terms. No paid request or automatic sending is enabled."
         peer_stale: "The terms are no longer current. You can withdraw an existing agreement."

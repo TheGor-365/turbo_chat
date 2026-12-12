@@ -249,6 +249,13 @@ es:
         done_resume: "Nueva versión de prueba publicada; consentimiento pendiente."
 
       product:
+        result_title: "Vista previa pendiente"
+        result_pending: "Pregunta de aclaración para revisar. No se ha enviado ningún mensaje."
+        result_unavailable: "La vista previa ya no está disponible. Puedes descartarla."
+        discard_result: "Descartar la vista previa pendiente"
+        discard_result_short: "Descartar"
+        confirm_discard_result: "¿Descartar esta vista previa? No se enviará ningún mensaje ni se cobrará una nueva solicitud."
+        discarding_result: "Descartando la vista previa…"
         peer_terms: "Condiciones de automatización del interlocutor"
         peer_notice: "El consentimiento solo se aplica a estas condiciones. No habilita solicitudes de pago ni envíos automáticos."
         peer_stale: "Las condiciones ya no están vigentes. Puedes retirar un consentimiento existente."

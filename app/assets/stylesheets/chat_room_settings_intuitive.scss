@@ -725,3 +725,13 @@
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
 }
 .sd-app #ai-room-settings .sd-dialogue-product-editor dd { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* 04b.6d.2: only a meaningful pending preview; reuse the peer heading,
+   existing question typography and mobile action rail. Security-driven
+   disappearance is immediate; never fade stale content out. */
+.sd-app #ai-room-settings .sd-dialogue-product-result:not([hidden]) {
+  animation: sd-room-instructions-preview-arrive var(--sd-duration-panel) var(--sd-ease-standard) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-app #ai-room-settings .sd-dialogue-product-result:not([hidden]) { animation: none !important; }
+}

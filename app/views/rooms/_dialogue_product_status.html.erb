@@ -4,6 +4,7 @@
      data-dialogue-product-status-url-value="<%= room_ai_dialogue_setup_path(room) %>"
      data-dialogue-product-status-review-url-value="<%= review_room_ai_dialogue_setup_path(room) %>"
      data-dialogue-product-status-peer-url-value="<%= peer_room_ai_dialogue_setup_path(room) %>"
+     data-dialogue-product-status-result-url-value="<%= room_ai_dialogue_setup_result_path(room) %>"
      data-dialogue-product-status-copy-value="<%= t("ui.dialogue_automation.product").merge(
        turns: t("ui.dialogue_automation.owner.turns"), duration: t("ui.dialogue_automation.owner.duration"),
        schedule: t("ui.dialogue_automation.owner.schedule"),
@@ -47,6 +48,21 @@
       <%= sd_icon("slash", size: 22) %><span><%= t("ui.dialogue_automation.product.stop_short") %></span>
     </button>
   </div>
+  <%# Pending result is loaded only within the active room settings fold. %>
+  <section id="sd-dialogue-product-result" class="sd-dialogue-peer-review sd-dialogue-product-result"
+           data-dialogue-product-status-target="resultPanel" hidden inert
+           aria-labelledby="sd-dialogue-product-result-title">
+    <h4 id="sd-dialogue-product-result-title"><%= sd_icon("messages", size: 20) %><%= t("ui.dialogue_automation.product.result_title") %></h4>
+    <p class="sd-room-automation-summary__note" role="status" data-dialogue-product-status-target="resultNote"></p>
+    <p class="sd-dialogue-product-editor__goal" data-dialogue-product-status-target="resultQuestion" hidden></p>
+    <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions">
+      <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-peer-review__revoke"
+              data-dialogue-product-status-target="discard" data-action="click->dialogue-product-status#discardResult"
+              aria-label="<%= t("ui.dialogue_automation.product.discard_result") %>" disabled>
+        <%= sd_icon("slash", size: 22) %><span><%= t("ui.dialogue_automation.product.discard_result_short") %></span>
+      </button>
+    </div>
+  </section>
   <%= render "rooms/dialogue_product_editor" %>
   <%= render "rooms/dialogue_product_peer_terms" %>
 </div>

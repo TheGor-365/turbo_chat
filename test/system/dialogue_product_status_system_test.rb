@@ -331,6 +331,83 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "pending product preview is compact localized discard only and clears stale content" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging POST /orders HTTP 422 reproduction; no price or production change is approved.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    args = {actor: @owner, room: @room}
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: (1..7).map { |day| [day, 0, 1440] }),
+      goal_source: "room_instructions", use_instruction: true}
+    reviewed = store.review_product_preset!(**args, **selection)
+    store.apply_product_preset!(**args, **selection, confirmed: true, review_token: reviewed.fetch(:review_token))
+    grant = store.record_product_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    store.set_product_intake_activation!(**args, expected_revision: 1,
+      expected_consent_event_id: grant, expected_activation_event_id: nil, enabled: true, confirmed: true)
+    travel 2.seconds
+    source = @room.messages.create!(user: @peer,
+      body: "The staging request with zero quantity returns HTTP 422. Please clarify the expected behavior; no estimate or deadline is approved.")
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    journal.record_next_product_result!(**args, evidence: evidence, confirmed: true,
+      body: JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+        "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}]))
+    question = journal.read_product_result!(**args, id: evidence.run_id).question
+    draft = "Please send the redacted staging request so I can confirm the validation rule before discussing a fix."
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueConsentEvent.count,
+      AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
+    events = AiDialogueSimulationEvent.count
+    root = "#sd-dialogue-product-status"
+    result = "#sd-dialogue-product-result"
+    fold = "#sd-room-dialogue-automation"
+    ns = "ui.dialogue_automation.product"
+    page.current_window.resize_to(390, 844)
+    visit room_path(@room, ui_locale: :en)
+    fill_in "chat-text", with: draft
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#{fold} > summary").click
+    within(result) do
+      assert_text question
+      assert_text I18n.t("#{ns}.result_pending", locale: :en)
+      product_action("discard", I18n.t("#{ns}.discard_result", locale: :en))
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_selector "#{result} button[data-dialogue-product-status-target='discard']:not([disabled])"
+    assert_equal events, AiDialogueSimulationEvent.count
+    [320, 360, 390, 400, 430, 600, 768, 1024, 1440, 1920].each do |width|
+      page.current_window.resize_to(width, 900)
+      assert_product_rail_geometry("pending preview #{width}px")
+    end
+    page.current_window.resize_to(390, 844)
+    find("#{fold} > summary").click
+    assert_selector "#{result}[hidden][inert]", visible: :all
+    assert_equal "", find("#{result} [data-dialogue-product-status-target='resultQuestion']", visible: :all).text(:all)
+    source.update_columns(body: "Correction: staging reproduction is withdrawn. No price or implementation is approved.")
+    find("#{fold} > summary").click
+    within(result) do
+      assert_text I18n.t("#{ns}.result_unavailable", locale: :en)
+      assert_no_text question
+      product_action("discard", I18n.t("#{ns}.discard_result", locale: :en))
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#{result}[hidden][inert]", visible: :all
+    assert_selector "#{root} [data-automation-mode='suggest']"
+    assert_equal events + 1, AiDialogueSimulationEvent.count
+    assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueConsentEvent.count,
+      AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+  ensure
+    travel_back
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."

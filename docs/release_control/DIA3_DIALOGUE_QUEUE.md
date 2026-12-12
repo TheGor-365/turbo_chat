@@ -496,7 +496,7 @@ C2-READY-04b.6c.3b.3 independent TEST-only post-intent observation: named distin
 - [x] 6c.3b.1 exact CI.
 - [x] 6c.3b.3 test post-intent observation implementation.
 - [x] 6c.3b.2 exact integrated CI.
-- [ ] 6c.3b.3 exact integrated CI.
+- [x] 6c.3b.3 exact integrated CI — 2ed08c2 6/6.
 - [ ] BLOCKED real post-intent, grant/claim/settlement.
 - [x] Superseded NEXT: 04b.6d.1 server HTTP contract implemented below, frontend UI00 remains mandatory.
 
@@ -508,5 +508,17 @@ C2-READY-04b.6d.1 product preview result HTTP contract implemented: existing Roo
 
 - [x] 6c.3b.2 exact CI.
 - [x] 6d.1 product result HTTP implementation.
-- [ ] 6c.3b.3 and 6d.1 exact CI.
-- [ ] NEXT 6d.2 after complete UI00; real release gates BLOCKED.
+- [x] 6c.3b.3 exact integrated CI.
+- [ ] 6d.1 exact integrated CI.
+- [x] Superseded NEXT: 6d.2 UI00 and preview UI implementation below; release gates BLOCKED.
+
+### 2026-12-12 — 04b.6d.2 compact product preview UI candidate
+
+Exact 2ed08c22918157ac9db44635415034c6560dc7a6 all6 SUCCESS (locale49013262806 security49013262790 Compose49013262856 image49013262809 focused49013262792 Baseline49013262814); main150757363988 Rails1121/21811/0/0/3, Redis2/6, Cable1/5, Chrome290/8305/0/0/0; both post-intent regressions PASS; six migration jobs SUCCESS, R1 150757364059 raw87/87 and six ALL PASS. 6c.3b.3 exact CI CLOSED. Exact f3ebcf7ae5b06dc60da42cc05ec20c7d74b9c3f6 at inspection 5/6 SUCCESS (locale49013837153 security49013837134 Compose49013837229 image49013837139 focused49013837179), Baseline49013837140 pending; main150759177142 Rails tests step SUCCESS; integrated proof pending, no inherited PASS.
+
+C2-READY-04b.6d.2 compact product pending preview UI implemented within existing room-settings automation fold, not a new screen. GET only for existing owner setup, validate locked preview status/shape and current revision, canonical question as text, exact hidden discard identity, unreadable status without old content, empty hidden, shared branded confirm + explicit CAS PATCH, cancel/no retry/Send, reload after discard. Clear and abort on close/cache/visibility/permission/error/policy changes and relevant message streams; changed message stream requires explicit recheck/reopen instead of repeated reads; no durable scheduler or actual paid flow. Existing setup draft, editor and peer controls reused. Seven localized strings per RU/EN/HY/ES, registered messages/slash glyphs, existing peer rail with 44px controls, semantic tokens/preview motion/reduced motion. One browser regression written NOT_RUN (pending/cancel/stale/discard/draft/ten widths), no local visual/owner acceptance. UI00 complete document and references read; pre-code record below. UI01 static reuse inspected; UI02/03/04/05/06/07/08/09/10/11 runtime NOT_RUN (CSS, icon allowlist, locale presence inspected statically; no claims of browser/contrast/motion/zoom/theme/keyboard/security acceptance). NEXT 6d.3 exact integrated CI including the new Chrome regression; correct any failure, then focused changed-flow local visual/behavior matrix, all four locales, themes, reduced motion, 200% zoom, permission/reload/stream behavior and owner acceptance. No paid call, activation, migration, production or budget change. Manual evidence collection remains CLOSED_BY_OWNER; actual identity, cap/auto-top-up, tokenizer/framing/effective price/fees, retention/region, live grant/claim/intent/settlement/provider/Send and commercial automated lifecycle remain BLOCKED.
+
+- [x] 6c.3b.3 exact CI.
+- [x] 6d.2 UI00 and compact UI implementation.
+- [ ] 6d.1/.2 exact CI.
+- [ ] NEXT 6d.3 actual browser/UI01–UI11 and owner acceptance; real release gates BLOCKED.

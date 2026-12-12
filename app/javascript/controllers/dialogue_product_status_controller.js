@@ -14,14 +14,28 @@ const snapshot = data => locked(data) && STATES.includes(data.status) && revisio
   (data.status !== "configured" || (data.revision > 0 && MODES.includes(data.configured_mode) &&
     data.configured_mode !== "off" && DECISIONS.includes(data.peer_decision))) &&
   (data.status !== "off" || data.configured_mode === "off")
+const resultLocked = data => data?.preview_only === true && data.runtime_status === "unavailable" &&
+  data.paid_authorized === false && data.send_authorized === false
+const positiveID = value => Number.isSafeInteger(value) && value > 0
+const exactKeys = (object, keys) => object && typeof object === "object" && !Array.isArray(object) &&
+  Object.keys(object).sort().join("|") === keys.slice().sort().join("|")
+const validResult = data => resultLocked(data) &&
+  exactKeys(data, ["status", "preview_only", "runtime_status", "paid_authorized", "send_authorized", "discard", "question"]) &&
+  (data.status === "empty" ? data.discard === null && data.question === null :
+    ["pending_review", "pending_unavailable"].includes(data.status) &&
+    exactKeys(data.discard, ["id", "expected_revision", "expected_sequence"]) &&
+    Object.values(data.discard).every(positiveID) &&
+    (data.status === "pending_review" ? typeof data.question === "string" &&
+      !!data.question.trim() && data.question.length <= 500 : data.question === null))
 const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-membership:changed", "dialogue-policy:updated"]
 
 export default class extends Controller {
   static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
     "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
     "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply",
-    "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw"]
-  static values = { url: String, reviewUrl: String, peerUrl: String, copy: Object, modes: Object }
+    "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
+    "resultPanel", "resultNote", "resultQuestion", "discard"]
+  static values = { url: String, reviewUrl: String, peerUrl: String, resultUrl: String, copy: Object, modes: Object }
 
   connect() {
     this.fold = this.element.closest("details")
@@ -37,11 +51,27 @@ export default class extends Controller {
       this.sync()
     }
     this.close = () => this.clear()
+    // Message changes can invalidate the canonical evidence. Clear before
+    // applying a relevant Turbo stream; reload only on explicit retry or
+    // reopening the fold (no request loop during a burst of messages).
+    this.streamChanged = event => {
+      const target = event.target?.getAttribute?.("target")
+      const targets = event.target?.getAttribute?.("targets")
+      const roomId = document.getElementById("messages-container")?.dataset.roomId
+      const append = roomId && targets === "#messages-container[data-room-id='" + roomId + "']"
+      if (!this.active() || !(append || target === "messages-container" || /^message_\d+$/.test(target || ""))) return
+      if (!this.pendingResult && !this.operation) return
+      this.clear()
+      this.loaded = true
+      this.statusTarget.textContent = this.copyValue.stale
+      this.actions(true)
+    }
     this.cache = () => { this.cached = true; this.draft = null; this.clear() }
     this.fold?.addEventListener("toggle", this.sync)
     this.sheet?.addEventListener("close", this.close)
     document.addEventListener("visibilitychange", this.sync)
     document.addEventListener("turbo:before-cache", this.cache)
+    document.addEventListener("turbo:before-stream-render", this.streamChanged)
     EVENTS.forEach(event => document.addEventListener(event, this.changed))
     this.observer = new MutationObserver(this.sync)
     if (this.sheet) this.observer.observe(this.sheet, { attributes: true, attributeFilter: ["open", "data-view"] })
@@ -54,6 +84,7 @@ export default class extends Controller {
     this.sheet?.removeEventListener("close", this.close)
     document.removeEventListener("visibilitychange", this.sync)
     document.removeEventListener("turbo:before-cache", this.cache)
+    document.removeEventListener("turbo:before-stream-render", this.streamChanged)
     EVENTS.forEach(event => document.removeEventListener(event, this.changed))
     this.observer?.disconnect()
     this.draft = null
@@ -120,6 +151,7 @@ export default class extends Controller {
     this.loaded = false
     this.setup = null
     this.sharedGoal = null
+    this.clearResult()
     this.clearPeer()
     this.hideEditor()
     this.modeTarget.dataset.automationMode = "unavailable"
@@ -178,7 +210,16 @@ export default class extends Controller {
     try {
       const [owner, peer] = await Promise.all([this.request(this.urlValue, operation), this.request(this.peerUrlValue, operation)])
       if (!this.current(operation)) return
+      // An owner with no historical setup cannot have a pending product
+      // result. Avoid an extra request in that common state.
+      const result = snapshot(owner?.setup) && owner.setup.revision > 0 ?
+        await this.request(this.resultUrlValue, operation) : null
+      if (!this.current(operation)) return
+      if (result && !validResult(result)) throw new Error("unavailable")
+      if (result?.status === "pending_review" &&
+          (owner.setup.status !== "configured" || owner.setup.revision !== result.discard.expected_revision)) throw new Error("stale")
       this.render(owner, peer)
+      if (result) this.renderResult(result)
     } catch (error) {
       if (!this.current(operation)) return
       this.clear()
@@ -218,6 +259,7 @@ export default class extends Controller {
     this.statusTarget.textContent = ""
     this.actions()
     this.refreshPeerControls()
+    this.refreshResultControls()
     this.capture()
     this.budgetTarget.focus()
   }
@@ -270,6 +312,63 @@ export default class extends Controller {
       this.sharedGoal?.status === "configured",
       !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
     this.refreshPeerControls()
+    this.refreshResultControls()
+  }
+
+  clearResult() {
+    this.pendingResult = null
+    this.resultQuestionTarget.textContent = ""
+    this.resultQuestionTarget.hidden = true
+    this.resultNoteTarget.textContent = ""
+    this.refreshResultControls()
+  }
+
+  refreshResultControls() {
+    const visible = !!this.pendingResult && this.editorTarget.hidden
+    this.resultPanelTarget.hidden = !visible
+    this.resultPanelTarget.inert = !visible
+    this.discardTarget.disabled = !visible || !!this.operation
+  }
+
+  renderResult(result) {
+    this.clearResult()
+    if (result.status === "empty") return
+    // Keep only optimistic discard identity in JS; never expose it in DOM.
+    this.pendingResult = Object.freeze({...result.discard})
+    this.resultNoteTarget.textContent = result.status === "pending_review" ?
+      this.copyValue.result_pending : this.copyValue.result_unavailable
+    if (result.status === "pending_review") {
+      this.resultQuestionTarget.textContent = result.question
+      this.resultQuestionTarget.hidden = false
+    }
+    this.refreshResultControls()
+  }
+
+  async discardResult() {
+    const viewed = this.pendingResult
+    if (!viewed || this.resultPanelTarget.hidden || this.discardTarget.disabled) return
+    const operation = this.begin()
+    if (!operation) return
+    const c = this.copyValue
+    try {
+      const accepted = await requestConfirmation({title: c.discard_result,
+        message: c.confirm_discard_result, action: c.discard_result_short,
+        danger: true, signal: operation.signal})
+      if (!accepted || !this.current(operation) || this.pendingResult !== viewed) return
+      this.statusTarget.textContent = c.discarding_result
+      const result = await this.request(this.resultUrlValue, operation, "PATCH", {result: {...viewed, confirmed: true}})
+      if (!this.current(operation)) return
+      if (!resultLocked(result) || result.status !== "discarded" ||
+          !exactKeys(result, ["status", "preview_only", "runtime_status", "paid_authorized", "send_authorized"])) throw new Error("stale")
+      this.clear()
+      this.fold?.querySelector("summary")?.focus({preventScroll: true})
+      this.sync()
+    } catch (error) { this.failed(operation, error) }
+    finally {
+      this.end(operation)
+      if (this.active() && !this.resultPanelTarget.hidden && !this.discardTarget.disabled)
+        this.discardTarget.focus({preventScroll: true})
+    }
   }
 
   clearPeer() {
@@ -379,6 +478,7 @@ export default class extends Controller {
       button.disabled = true
     }
     this.refreshPeerControls()
+    this.refreshResultControls()
     return operation
   }
 
@@ -389,6 +489,7 @@ export default class extends Controller {
     this.refreshEditorControls()
     if (this.editorTarget.hidden) this.restoreActions()
     else this.refreshPeerControls()
+    this.refreshResultControls()
   }
 
   failed(operation, error) {
