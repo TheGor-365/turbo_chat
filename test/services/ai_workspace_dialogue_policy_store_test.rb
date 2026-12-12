@@ -779,6 +779,114 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product structured result uses current checked FIFO evidence and never promotes a model assertion" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review the redacted staging order validation and clarify required constraints; no estimate or deployment is approved.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please also review the zero-quantity staging request; no price or implementation is approved.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    assert_equal first.id, evidence.source_message_id
+    service = AiWorkspace::DialogueStructuredOutput.new
+    fact = {"id" => "request_clarified", "state" => "source_reported",
+      "value" => true, "source_ref" => "M#{first.id}"}
+    payload = {"version" => 1, "proposed_action" => "ask", "risk_flags" => [], "facts" => [fact]}
+    validate = ->(data) { service.validate_next_product!(**args, evidence: evidence, body: JSON.generate(data)) }
+    assert_no_difference ["AiDialogueSimulation.count", "AiDialogueSimulationEvent.count",
+      "AiEvidenceReviewEvent.count", "AiUsageReservation.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      result = validate.call(payload)
+      assert_equal [:ask_planned, :missing_required_fact, "clarify", "request_clarified"],
+        [result.status, result.reason, result.step_id, result.fact_id]
+      assert_equal ["request_clarified"], result.unverified_fact_ids
+      assert result.frozen?
+      assert_equal result, AiWorkspace::DialogueStructuredOutput.new.validate_next_product!(
+        **args, evidence: evidence, body: JSON.generate(payload))
+      refute result.fact_verified?
+      refute result.paid_authorized?
+      refute result.send_authorized?
+      assert_equal :handoff, validate.call(payload.merge("proposed_action" => "complete")).status
+      assert_equal :handoff, validate.call(payload.merge("proposed_action" => "reply")).status
+      assert_equal :payment_or_refund, validate.call(payload.merge(
+        "risk_flags" => ["unapproved_commitment", "payment_or_refund"])).reason
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        validate.call(payload.merge("facts" => [fact.merge("source_ref" => "M#{second.id}")]))
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        validate.call(payload.merge("facts" => [fact.merge("state" => "verified")]))
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        validate.call(payload.merge("proposed_action" => "send"))
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        validate.call(payload.merge("text" => "Approve the USD 1,200 estimate."))
+      end
+      duplicate = JSON.generate(payload).sub('{"version":1', '{"version":1,"version":1')
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        service.validate_next_product!(**args, evidence: evidence, body: duplicate)
+      end
+      assert_equal evidence, observer.observe_next_product!(**args)
+    end
+  ensure
+    travel_back
+  end
+
+  test "product structured result rejects forged stale foreign and withdrawn evidence without writes" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging order issue before any price or production decision.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    message = inbound
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    service = AiWorkspace::DialogueStructuredOutput.new
+    validate = ->(**changes) { service.validate_next_product!(**args.merge(
+      evidence: evidence, body: payload).merge(changes)) }
+    assert_no_difference ["AiDialogueSimulationEvent.count", "AiUsageReservation.count",
+      "AiEvidenceReviewEvent.count", "Message.count", "Notification.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_equal :ask_planned, validate.call.status
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        validate.call(evidence: evidence.to_h)
+      end
+      forged = evidence.dup
+      forged.fingerprint = "0" * 64
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(evidence: forged) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(actor: @peer) }
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { validate.call }
+      end
+      # The existing offline validator must not accept product evidence.
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        service.validate!(**args, evidence: evidence, body: payload)
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(body: " " * 4097) }
+      message.update_columns(body: "Correction: the staging reproduction is withdrawn; no estimate or implementation is approved.")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call }
+      fresh = observer.observe_next_product!(**args)
+      assert_equal :ask_planned, validate.call(evidence: fresh).status
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { validate.call(evidence: fresh) }
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

@@ -51,16 +51,59 @@ module AiWorkspace
           policy = scope && DialogueOfflineScope.current_policy(scope, actor, current)
           invalid! unless policy && policy.revision == fresh.policy_revision
           script = policy.snapshot.configuration.script
-          facts = script.definition.fetch("facts")
-          validate_facts!(payload.fetch("facts"), facts, fresh)
-          result = decide(payload, script, fresh, facts)
+          result = evaluate_payload!(payload, script, fresh)
           observer.revalidate!(actor: actor, room: current, snapshot: fresh)
           result
         end
       end
     end
 
+    # C2-READY-04b.5b.2a: product-only, read-only structured result
+    # validation. Explicit armed suggest authority comes from the canonical
+    # FIFO observer, not a caller's evidence IDs or model output. No
+    # offline scope, claim, journal mutation, provider or Send.
+    def validate_next_product!(actor:, room:, evidence:, body:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      unless actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+        raise Errors::Unauthorized
+      end
+      invalid! unless evidence.instance_of?(DialogueEvidenceObservation::Snapshot)
+      payload = parse!(body)
+      observer = DialogueEvidenceObservation.new
+
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+        current.with_lock do
+          fresh = observer.revalidate_next_product!(actor: actor, room: current, snapshot: evidence)
+          # IDs are safe for lookup only after server FIFO selection and
+          # exact evidence revalidation. Keep the same room/dependency
+          # locks until the final revalidation and return.
+          run = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id,
+              publication_origin: "product_setup", mode: "suggest", revision: fresh.policy_revision})
+            .where.not(activation_event_id: nil).find_by(id: fresh.run_id)
+          invalid! unless run && run.source_message_id == fresh.source_message_id
+          config = run.ai_dialogue_policy_revision.snapshot.configuration
+          invalid! unless config&.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+            config.product_preset == DialogueConfiguration::PRODUCT_PRESET &&
+            config.script&.sha256 == run.script_sha256
+          result = evaluate_payload!(payload, config.script, fresh)
+          observer.revalidate_next_product!(actor: actor, room: current, snapshot: fresh)
+          result
+        end
+      end
+    end
+
     private
+
+    # Shared bounded parser and conservative decision contract; the two
+    # public entry points retain independent authorization wrappers.
+    def evaluate_payload!(payload, script, evidence)
+      facts = script.definition.fetch("facts")
+      validate_facts!(payload.fetch("facts"), facts, evidence)
+      decide(payload, script, evidence, facts)
+    end
 
     def parse!(body)
       invalid! unless body.instance_of?(String) && body.valid_encoding? &&
