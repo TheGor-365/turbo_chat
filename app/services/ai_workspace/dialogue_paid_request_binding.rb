@@ -55,6 +55,41 @@ module AiWorkspace
       invalid!
     end
 
+    # Offline budget scenario for this exact strict wire and scope. Public
+    # pricing documents a separate USD 0.05 pre-generation rejection fee.
+    # Reserve it additively as a conservative scenario, not a claim that
+    # the provider charges both on a single response. No cache discounts,
+    # account quote, tokenizer authority or live admission.
+    PUBLISHED_REJECTION_FEE_TICKS = 500_000_000
+
+    def self.cost_scenario!(body:, body_sha256:, content_tokens:, framing_tokens:, **scope)
+      invalid! unless body.instance_of?(String)
+      wire = body.dup.freeze
+      binding = build!(body: wire, **scope)
+      scenario = ProviderRequestEnvelope.capacity_scenario!(body: wire,
+        expected_model: Providers::XaiResponses::MODEL, body_sha256: body_sha256,
+        content_tokens: content_tokens, framing_tokens: framing_tokens)
+      token_cost = scenario.fetch(:illustrative_cost_ticks)
+      cost = token_cost + PUBLISHED_REJECTION_FEE_TICKS if token_cost
+      reserve = binding.fetch(:reserved_ticks)
+      # Domain separate this supplied-count estimate from the wire identity.
+      # A digest is never evidence that a provider/tokenizer supplied counts.
+      identity = ["turbo_chat.dialogue_paid_cost_scenario", 1,
+        binding.fetch(:request_hmac), content_tokens, framing_tokens,
+        PublishedXaiTariff::PROFILE, PUBLISHED_REJECTION_FEE_TICKS]
+      key = Rails.application.key_generator.generate_key("ai-dialogue-paid-cost-scenario-v1", 32)
+      binding.merge(
+        scenario_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze,
+        supplied_total_input_tokens: scenario.fetch(:supplied_total_input_tokens),
+        token_cost_ticks_scenario: token_cost,
+        rejection_fee_allowance_ticks: PUBLISHED_REJECTION_FEE_TICKS,
+        total_cost_ticks_scenario: cost,
+        reservation_headroom_ticks_scenario: (reserve - cost if cost),
+        fits_model_window_scenario: scenario.fetch(:fits_model_window_scenario),
+        fits_reservation_scenario: !cost.nil? && cost <= reserve
+      ).freeze
+    end
+
     def self.exact_keys?(value, keys)
       value.is_a?(Hash) && value.keys.sort == keys.sort
     end

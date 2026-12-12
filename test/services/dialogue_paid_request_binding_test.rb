@@ -44,6 +44,50 @@ class DialoguePaidRequestBindingTest < ActiveSupport::TestCase
     end
   end
 
+  test "cost scenario binds supplied counts and reserves full output and published rejection fee without granting spend" do
+    raw = body(max_output_tokens: 800)
+    args = scope.merge(body: raw, body_sha256: Digest::SHA256.hexdigest(raw),
+      content_tokens: 38_144, framing_tokens: 256)
+    calculator = AiWorkspace::DialoguePaidRequestBinding
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiDialogueSimulation.count",
+      "AiDialoguePaidGrantEvent.count", "AiDialogueProviderProfile.count"] do
+      exact = calculator.cost_scenario!(**args)
+      assert_equal 38_400, exact.fetch(:supplied_total_input_tokens)
+      assert_equal 500_000_000, exact.fetch(:token_cost_ticks_scenario)
+      assert_equal 500_000_000, exact.fetch(:rejection_fee_allowance_ticks)
+      assert_equal 1_000_000_000, exact.fetch(:total_cost_ticks_scenario)
+      assert_equal 0, exact.fetch(:reservation_headroom_ticks_scenario)
+      assert exact.fetch(:fits_reservation_scenario)
+      assert_equal bind(raw).fetch(:request_hmac), exact.fetch(:request_hmac)
+      assert_equal exact, calculator.cost_scenario!(**args)
+      %i[paid_authorized send_authorized pricing_verified tokenization_verified].each do |flag|
+        refute exact.fetch(flag)
+      end
+      over = calculator.cost_scenario!(**args.merge(content_tokens: 38_145))
+      assert_equal(-12_500, over.fetch(:reservation_headroom_ticks_scenario))
+      refute over.fetch(:fits_reservation_scenario)
+      refute_equal exact.fetch(:scenario_hmac), over.fetch(:scenario_hmac)
+      refute_equal exact.fetch(:scenario_hmac),
+        calculator.cost_scenario!(**args.merge(framing_tokens: 257)).fetch(:scenario_hmac)
+      refute_equal exact.fetch(:scenario_hmac),
+        calculator.cost_scenario!(**args.merge(room_id: 99)).fetch(:scenario_hmac)
+      short = calculator.cost_scenario!(**args.merge(content_tokens: 199_743))
+      long = calculator.cost_scenario!(**args.merge(content_tokens: 199_744))
+      assert_equal 199_999 * 12_500 + 800 * 25_000, short.fetch(:token_cost_ticks_scenario)
+      assert_equal 200_000 * 25_000 + 800 * 50_000, long.fetch(:token_cost_ticks_scenario)
+      refute long.fetch(:fits_reservation_scenario)
+      outside = calculator.cost_scenario!(**args.merge(content_tokens: 1_000_000))
+      assert_nil outside.fetch(:total_cost_ticks_scenario)
+      refute outside.fetch(:fits_model_window_scenario)
+      refute outside.fetch(:fits_reservation_scenario)
+      [args.merge(body: raw + " "), args.merge(content_tokens: 0),
+        args.merge(framing_tokens: -1), args.merge(body_sha256: "0" * 64),
+        args.merge(body: body(store: true))].each do |invalid|
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.cost_scenario!(**invalid) }
+      end
+    end
+  end
+
   test "rejects unsupported transport fields duplicate keys unsafe controls and invalid identities" do
     raw = body
     invalid = [body(model: "grok-latest"), body(store: true), body(tools: [{"type" => "web_search"}]),

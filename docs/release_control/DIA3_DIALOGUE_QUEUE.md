@@ -432,4 +432,16 @@ Exact 67fa493f76cba631d2efb7cc37d55414b9a97c01 CI 6/6 SUCCESS: locale 4900741299
 - [x] 6c.3a.2b.1 exact hardened profile CI.
 - [x] 6c.3a.2b.2a preflight implementation.
 - [ ] 6c.3a.2b.2a exact CI.
-- [ ] NEXT 6c.3a.2b.2b authoritative evidence/live grant/claim; actual evidence and owner approval remain blockers.
+- [x] Superseded NEXT: fee-aware financial scenario implemented; actual evidence/live grant/claim remain open below.
+
+### 2026-12-12 — 04b.6c.3a.2b.2b.1 exact-wire fee-aware financial scenario
+
+Last exact green 67fa493 6/6, Rails1111/21539/0/0/3, Chrome290/8305, focused147/4845, R1 raw87/87; 2b.1 CLOSED. Predecessor 94de7d03b59c1cbde77d2d89f1537553a0f8db3b at inspection 3/6 SUCCESS (locale49008792975 security49008792701 Compose49008792692); image49008792664 focused49008792727 Baseline49008792673 pending. Baseline main150742642044 Rails in progress; five upgrade jobs PASS, R1 pending. 2b.2a implementation CLOSED, exact CI open.
+
+6c.3a.2b.2b.1 exact wire cost scenario implemented in existing DialoguePaidRequestBinding using ProviderRequestEnvelope.capacity_scenario! (full output, supplied content + framing counts, short/long band, model window, no cache discounts). Public xAI pricing checked 2026-12-12 documents USD0.05 fee for pre-generation Responses usage-guideline rejection; additive allowance 500000000 ticks conservatively reserved on top of token scenario, NOT a claim fees are simultaneous or a verified worst-case quote. HMAC domain separates cost scenario from request binding, binds same frozen wire identity, supplied counts, dated tariff and fee. Existing manual and legacy scenario semantics unchanged. Boundary tests: 38400 total input +800 output + fee = 1000000000 ticks, one token over fails, long threshold, model window, tamper and no writes; new CI NOT_RUN. All authority flags false. No migration, actual tokenizer call, inference, billing mutation, grant, reserve or UI.
+
+Public sources reviewed 2026-12-12: https://docs.x.ai/developers/pricing (global grok-4.3 short USD1.25/2.50 and long USD2.50/5 per million input/output; USD0.05 pre-generation rejection; regional pricing not assumed); https://docs.x.ai/console/faq/billing (inference adds tokens beyond plain tokenizer); https://docs.x.ai/console/billing (team prepaid credits, auto top-up, invoiced limit); https://docs.x.ai/developers/faq/security (default 30-day audit retention, ZDR team-level). Public documentation does not prove current team cap, effective fees/rates, exact framing, retention or region. NEXT 6c.3a.2b.2b.2 obtain read-only actual account evidence: owner verifies same team credit balance/invoiced limit/auto-top-up, applicable privacy/region terms; exact model/Responses tokenizer framing and actual charges require authoritative provider evidence. Do not request raw credentials or expose private billing identifiers in public repo, do not change settings or approve spend by implication. Once verified, implement distinct explicit live owner grant and real claim under canonical locks; no live admission until separate owner approval. Independent work may continue only where it does not bypass these gates; do not create another speculative preflight or repeat completed cost calculation.
+
+- [x] 6c.3a.2b.2b.1 fee-aware exact-wire scenario implementation.
+- [ ] 6c.3a.2b.2b.1 exact CI.
+- [ ] NEXT 6c.3a.2b.2b.2 actual account/contract evidence; distinct live grant and real claim remain blocked.
