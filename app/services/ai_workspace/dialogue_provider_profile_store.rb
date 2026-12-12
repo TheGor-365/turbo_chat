@@ -8,6 +8,7 @@ module AiWorkspace
 
     def initialize(verifier_factory: nil, clock: -> { Time.current.utc })
       @clock = clock
+      @live_verifier = verifier_factory.nil?
       @verifier_factory = verifier_factory || ->(api_key) {
         XaiAccountProfileVerifier.new(api_key: api_key, clock: @clock)
       }
@@ -19,7 +20,17 @@ module AiWorkspace
       return snapshot(nil, :credential_missing) if api_key.empty?
 
       verification = @verifier_factory.call(api_key).verify!
-      origin = Rails.env.test? ? "test_fixture" : "live_api"
+      origin = @live_verifier && !Rails.env.test? ? "live_api" : "test_fixture"
+      expires_at = verification.verified_at + VERIFICATION_TTL
+      profile_fingerprint = XaiAccountProfileVerifier.profile_fingerprint_for(
+        provider: "xai", model: XaiAccountProfileVerifier::MODEL, verification_origin: origin,
+        credential_fingerprint: verification.credential_fingerprint,
+        provider_api_key_id: verification.provider_api_key_id,
+        provider_user_id: verification.provider_user_id, provider_team_id: verification.provider_team_id,
+        zdr_status: verification.zdr_status, api_key_acls: verification.api_key_acls,
+        model_catalog_fingerprint: verification.model_catalog_fingerprint,
+        verified_at: verification.verified_at, expires_at: expires_at
+      )
       profile = AiDialogueProviderProfile.create!(
         provider: "xai", model: XaiAccountProfileVerifier::MODEL,
         verification_origin: origin,
@@ -34,9 +45,8 @@ module AiWorkspace
         model_output_modalities: verification.model_output_modalities,
         model_pricing: verification.model_pricing,
         model_catalog_fingerprint: verification.model_catalog_fingerprint,
-        profile_fingerprint: verification.profile_fingerprint,
-        verified_at: verification.verified_at,
-        expires_at: verification.verified_at + VERIFICATION_TTL
+        profile_fingerprint: profile_fingerprint,
+        verified_at: verification.verified_at, expires_at: expires_at
       )
       snapshot(profile, origin == "live_api" ? :verified : :test_fixture)
     rescue XaiAccountProfileVerifier::VerificationFailed => error
@@ -51,6 +61,7 @@ module AiWorkspace
       fingerprint = XaiAccountProfileVerifier.credential_fingerprint(api_key)
       profile = AiDialogueProviderProfile.where(credential_fingerprint: fingerprint).order(id: :desc).first
       return snapshot(nil, :not_verified) unless profile
+      return snapshot(profile, :integrity_failed) unless profile.integrity_valid?
       return snapshot(profile, :expired) unless profile.expires_at > @clock.call.utc
       return snapshot(profile, :test_fixture) unless profile.verification_origin == "live_api"
       snapshot(profile, :verified)

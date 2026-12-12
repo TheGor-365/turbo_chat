@@ -14,7 +14,7 @@ module AiWorkspace
     MODEL = Providers::XaiResponses::MODEL
     API_KEY_PATH = "/v1/api-key"
     ME_PATH = "/v1/me"
-    MODELS_PATH = "/v1/language-models"
+    MODEL_PATH = "/v1/language-models/#{MODEL}".freeze
     RESPONSE_MAX_BYTES = 65_536
     PRICE_FIELDS = %w[
       prompt_text_token_price cached_prompt_text_token_price prompt_image_token_price
@@ -27,7 +27,7 @@ module AiWorkspace
       :credential_fingerprint, :provider_api_key_id, :provider_user_id, :provider_team_id,
       :zdr_status, :api_key_acls, :model_catalog_id, :model_aliases, :model_fingerprint,
       :model_input_modalities, :model_output_modalities, :model_pricing,
-      :model_catalog_fingerprint, :profile_fingerprint, :verified_at,
+      :model_catalog_fingerprint, :verified_at,
       keyword_init: true
     )
 
@@ -51,6 +51,26 @@ module AiWorkspace
       OpenSSL::HMAC.hexdigest("SHA256", key, api_key)
     end
 
+    def self.model_catalog_fingerprint_for(model_catalog_id:, model_aliases:, model_fingerprint:,
+        model_input_modalities:, model_output_modalities:, model_pricing:)
+      pricing = PRICE_FIELDS.to_h { |field| [field, model_pricing.fetch(field)] }
+      pricing["unit"] = "usd_cents_per_100m_tokens"
+      identity = [model_catalog_id, model_aliases.uniq.sort, model_fingerprint,
+        model_input_modalities.uniq.sort, model_output_modalities.uniq.sort, pricing]
+      Digest::SHA256.hexdigest(JSON.generate(identity))
+    end
+
+    def self.profile_fingerprint_for(provider:, model:, verification_origin:,
+        credential_fingerprint:, provider_api_key_id:, provider_user_id:, provider_team_id:,
+        zdr_status:, api_key_acls:, model_catalog_fingerprint:, verified_at:, expires_at:)
+      identity = ["turbo_chat.xai_provider_profile", 1, provider, model, verification_origin,
+        credential_fingerprint, provider_api_key_id, provider_user_id, provider_team_id,
+        zdr_status, api_key_acls.uniq.sort, model_catalog_fingerprint,
+        verified_at.utc.iso8601(6), expires_at.utc.iso8601(6)]
+      key = Rails.application.key_generator.generate_key("turbo-chat-xai-provider-profile-v1", 32)
+      OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity))
+    end
+
     def initialize(api_key:, transport: nil, clock: -> { Time.current.utc })
       @api_key = api_key
       @transport = transport
@@ -62,9 +82,8 @@ module AiWorkspace
 
       key_info = get_json(API_KEY_PATH)
       me = get_json(ME_PATH)
-      catalog = get_json(MODELS_PATH)
       account = validate_account!(key_info, me)
-      model = select_model!(catalog)
+      model = select_model!(get_json(MODEL_PATH))
       now = @clock.call.utc
       credential_fingerprint = self.class.credential_fingerprint(@api_key)
       pricing = PRICE_FIELDS.to_h { |field| [field, model.fetch(field)] }
@@ -72,19 +91,10 @@ module AiWorkspace
       model_aliases = model.fetch("aliases").uniq.sort
       input_modalities = model.fetch("input_modalities").uniq.sort
       output_modalities = model.fetch("output_modalities").uniq.sort
-      catalog_identity = [
-        model.fetch("id"), model_aliases, model.fetch("fingerprint"),
-        input_modalities, output_modalities, pricing
-      ]
-      catalog_fingerprint = Digest::SHA256.hexdigest(JSON.generate(catalog_identity))
-      profile_identity = [
-        "turbo_chat.xai_provider_profile", 1, credential_fingerprint,
-        account.fetch(:api_key_id), account.fetch(:user_id), account.fetch(:team_id),
-        account.fetch(:zdr_status), account.fetch(:acls), catalog_fingerprint,
-        now.iso8601(6)
-      ]
-      profile_key = Rails.application.key_generator.generate_key("turbo-chat-xai-provider-profile-v1", 32)
-      profile_fingerprint = OpenSSL::HMAC.hexdigest("SHA256", profile_key, JSON.generate(profile_identity))
+      catalog_fingerprint = self.class.model_catalog_fingerprint_for(
+        model_catalog_id: model.fetch("id"), model_aliases: model_aliases,
+        model_fingerprint: model.fetch("fingerprint"), model_input_modalities: input_modalities,
+        model_output_modalities: output_modalities, model_pricing: pricing)
 
       Verification.new(
         credential_fingerprint: credential_fingerprint.freeze,
@@ -100,7 +110,6 @@ module AiWorkspace
         model_output_modalities: deep_freeze(output_modalities),
         model_pricing: deep_freeze(pricing),
         model_catalog_fingerprint: catalog_fingerprint.freeze,
-        profile_fingerprint: profile_fingerprint.freeze,
         verified_at: now.freeze
       ).freeze
     rescue VerificationFailed
@@ -120,6 +129,8 @@ module AiWorkspace
       request["Authorization"] = "Bearer #{@api_key}"
       request["Accept"] = "application/json"
       response = @transport ? @transport.call(request) : perform_request(request)
+      raise VerificationFailed, :model_unavailable if path == MODEL_PATH && response.respond_to?(:code) &&
+        response.code.to_s == "404"
       raise VerificationFailed, :provider_rejected unless response.respond_to?(:code) &&
         response.code.to_s == "200"
       body = response.body
@@ -168,15 +179,8 @@ module AiWorkspace
         zdr_status: zdr, acls: acls.uniq.sort.freeze}.freeze
     end
 
-    def select_model!(catalog)
-      rows = catalog["models"]
-      invalid!(:invalid_response) unless rows.is_a?(Array)
-      matches = rows.select do |row|
-        row.is_a?(Hash) && (row["id"] == MODEL ||
-          (row["aliases"].is_a?(Array) && row["aliases"].include?(MODEL)))
-      end
-      invalid!(:model_unavailable) unless matches.one?
-      model = matches.first
+    def select_model!(model)
+      invalid!(:model_unavailable) unless model.is_a?(Hash)
       aliases = model["aliases"]
       input = model["input_modalities"]
       output = model["output_modalities"]

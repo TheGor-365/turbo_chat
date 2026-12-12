@@ -26,6 +26,26 @@ class AiDialogueProviderProfile < ApplicationRecord
     persisted? || super
   end
 
+  def integrity_valid?
+    catalog_fingerprint = AiWorkspace::XaiAccountProfileVerifier.model_catalog_fingerprint_for(
+      model_catalog_id: model_catalog_id, model_aliases: model_aliases,
+      model_fingerprint: model_fingerprint, model_input_modalities: model_input_modalities,
+      model_output_modalities: model_output_modalities, model_pricing: model_pricing
+    )
+    return false unless ActiveSupport::SecurityUtils.secure_compare(catalog_fingerprint, model_catalog_fingerprint)
+
+    expected = AiWorkspace::XaiAccountProfileVerifier.profile_fingerprint_for(
+      provider: provider, model: model, verification_origin: verification_origin,
+      credential_fingerprint: credential_fingerprint, provider_api_key_id: provider_api_key_id,
+      provider_user_id: provider_user_id, provider_team_id: provider_team_id,
+      zdr_status: zdr_status, api_key_acls: api_key_acls,
+      model_catalog_fingerprint: catalog_fingerprint, verified_at: verified_at, expires_at: expires_at
+    )
+    ActiveSupport::SecurityUtils.secure_compare(expected, profile_fingerprint)
+  rescue KeyError, NoMethodError, TypeError, ArgumentError
+    false
+  end
+
   def paid_authorized?
     false
   end
@@ -58,7 +78,11 @@ class AiDialogueProviderProfile < ApplicationRecord
       errors.add(attribute, :invalid) unless value.is_a?(Array) &&
         value.all? { |item| item.is_a?(String) && item.present? && item.bytesize <= 256 }
     end
+    expected_prices = AiWorkspace::XaiAccountProfileVerifier::PRICE_FIELDS.sort + ["unit"]
+    errors.add(:api_key_acls, :invalid) unless api_key_acls.is_a?(Array) &&
+      api_key_acls.include?("api-key:model:*") && api_key_acls.include?("api-key:endpoint:*")
     errors.add(:model_pricing, :invalid) unless model_pricing.is_a?(Hash) &&
+      model_pricing.keys.sort == expected_prices.sort &&
       model_pricing["unit"] == "usd_cents_per_100m_tokens" &&
       model_pricing.except("unit").values.all? { |value| value.instance_of?(Integer) && value >= 0 }
     errors.add(:model_input_modalities, :invalid) unless model_input_modalities.is_a?(Array) &&

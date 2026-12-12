@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_180000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_12_200000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -136,6 +136,29 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_180000) do
     t.check_constraint "sequence >= 1 AND sequence <= 5", name: "owner_transport_sequence_bound"
   end
 
+  create_table "ai_dialogue_paid_grant_events", force: :cascade do |t|
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.bigint "activation_event_id", null: false
+    t.bigint "previous_event_id"
+    t.string "origin", null: false
+    t.boolean "granted", null: false
+    t.string "provider_model", null: false
+    t.string "purpose", null: false
+    t.string "profile_fingerprint", limit: 64, null: false
+    t.bigint "max_total_ticks", null: false
+    t.bigint "max_request_ticks", null: false
+    t.integer "max_turns", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_paid_grant_history"
+    t.index ["ai_dialogue_policy_revision_id"], name: "idx_dialogue_paid_grant_root", unique: true, where: "(previous_event_id IS NULL)"
+    t.index ["previous_event_id"], name: "idx_dialogue_paid_grant_successor", unique: true, where: "(previous_event_id IS NOT NULL)"
+    t.check_constraint "activation_event_id > 0 AND (previous_event_id IS NULL OR previous_event_id > 0) AND (granted OR previous_event_id IS NOT NULL)", name: "dialogue_paid_grant_identity"
+    t.check_constraint "max_request_ticks > 0 AND max_total_ticks >= max_request_ticks AND max_turns > 0 AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_paid_grant_bounds"
+    t.check_constraint "origin::text = 'test_rehearsal'::text AND purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text", name: "dialogue_paid_grant_rehearsal_only"
+  end
+
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
     t.bigint "room_id", null: false
     t.bigint "user_id", null: false
@@ -162,6 +185,39 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_180000) do
     t.check_constraint "mode::text = 'off'::text OR actor_membership_id IS NOT NULL AND peer_membership_id IS NOT NULL AND peer_id IS NOT NULL AND peer_id <> user_id AND enabled_at IS NOT NULL AND max_spend_ticks IS NOT NULL AND max_spend_ticks > 0 AND max_turns IS NOT NULL AND max_turns > 0 AND max_duration_seconds IS NOT NULL AND max_duration_seconds > 0 AND goal_revision IS NOT NULL AND goal_revision > 0 AND personal_revision IS NOT NULL AND personal_revision >= 0 AND context_fingerprint IS NOT NULL", name: "dialogue_policy_active_bounds"
     t.check_constraint "publication_origin::text = ANY (ARRAY['unclassified'::character varying::text, 'offline'::character varying::text, 'product_setup'::character varying::text])", name: "dialogue_policy_publication_origin"
     t.check_constraint "revision > 0 AND (mode::text = ANY (ARRAY['off'::character varying::text, 'suggest'::character varying::text, 'auto_limited'::character varying::text, 'autonomous'::character varying::text]))", name: "dialogue_policy_mode_revision"
+  end
+
+  create_table "ai_dialogue_provider_profiles", force: :cascade do |t|
+    t.string "provider", null: false
+    t.string "model", null: false
+    t.string "verification_origin", null: false
+    t.string "credential_fingerprint", limit: 64, null: false
+    t.string "provider_api_key_id", null: false
+    t.string "provider_user_id", null: false
+    t.string "provider_team_id", null: false
+    t.string "zdr_status", null: false
+    t.jsonb "api_key_acls", null: false
+    t.string "model_catalog_id", null: false
+    t.jsonb "model_aliases", null: false
+    t.string "model_fingerprint", null: false
+    t.jsonb "model_input_modalities", null: false
+    t.jsonb "model_output_modalities", null: false
+    t.jsonb "model_pricing", null: false
+    t.string "model_catalog_fingerprint", limit: 64, null: false
+    t.string "profile_fingerprint", limit: 64, null: false
+    t.datetime "verified_at", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["credential_fingerprint", "id"], name: "idx_dialogue_provider_profile_credential"
+    t.index ["profile_fingerprint"], name: "idx_dialogue_provider_profile_fingerprint", unique: true
+    t.index ["provider_team_id", "provider_api_key_id"], name: "idx_dialogue_provider_profile_account"
+    t.check_constraint "credential_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND model_catalog_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_provider_profile_fingerprints"
+    t.check_constraint "jsonb_typeof(api_key_acls) = 'array'::text AND jsonb_typeof(model_aliases) = 'array'::text AND jsonb_typeof(model_input_modalities) = 'array'::text AND jsonb_typeof(model_output_modalities) = 'array'::text AND jsonb_typeof(model_pricing) = 'object'::text", name: "dialogue_provider_profile_snapshot_shape"
+    t.check_constraint "length(provider_api_key_id::text) >= 1 AND length(provider_api_key_id::text) <= 128 AND length(provider_user_id::text) >= 1 AND length(provider_user_id::text) <= 128 AND length(provider_team_id::text) >= 1 AND length(provider_team_id::text) <= 128 AND length(model_catalog_id::text) >= 1 AND length(model_catalog_id::text) <= 128 AND length(model_fingerprint::text) >= 1 AND length(model_fingerprint::text) <= 128", name: "dialogue_provider_profile_identifiers"
+    t.check_constraint "provider::text = 'xai'::text AND model::text = 'grok-4.3'::text AND (verification_origin::text = ANY (ARRAY['live_api'::character varying, 'test_fixture'::character varying]::text[]))", name: "dialogue_provider_profile_identity"
+    t.check_constraint "verified_at < expires_at", name: "dialogue_provider_profile_expiry"
+    t.check_constraint "zdr_status::text = ANY (ARRAY['zdr'::character varying, 'no_zdr'::character varying]::text[])", name: "dialogue_provider_profile_zdr"
   end
 
   create_table "ai_dialogue_simulation_events", force: :cascade do |t|
@@ -502,6 +558,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_180000) do
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade
+  add_foreign_key "ai_dialogue_paid_grant_events", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade

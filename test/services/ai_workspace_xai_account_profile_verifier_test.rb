@@ -30,8 +30,7 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
         "api_key" => {"api_key_id" => "key-123", "blocked" => false, "disabled" => false,
           "redacted_api_key" => "xai-...real"}
       },
-      "/v1/language-models" => {
-        "models" => [{
+      "/v1/language-models/grok-4.3" => {
           "id" => "grok-4.3", "aliases" => ["grok-4.3-latest"], "fingerprint" => "fp-model-123",
           "owned_by" => "xai", "input_modalities" => ["text"], "output_modalities" => ["text"],
           "prompt_text_token_price" => 12_500, "cached_prompt_text_token_price" => 2_000,
@@ -40,15 +39,15 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
           "cached_prompt_text_token_price_long_context" => 0,
           "completion_text_token_price_long_context" => 50_000,
           "long_context_threshold" => 200_000
-        }]
-      }
+        }
     }
   end
 
   def store
     transport = lambda do |request|
       @requests << request
-      FakeResponse.new("200", @responses.fetch(request.path).to_json)
+      response = @responses.fetch(request.path)
+      response.is_a?(FakeResponse) ? response : FakeResponse.new("200", response.to_json)
     end
     factory = lambda do |api_key|
       AiWorkspace::XaiAccountProfileVerifier.new(api_key: api_key,
@@ -57,15 +56,16 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
     AiWorkspace::DialogueProviderProfileStore.new(verifier_factory: factory, clock: -> { @now })
   end
 
-  test "verifies server key identity permissions and exact model catalog using metadata GETs only" do
+  test "verifies server key identity permissions and exact model detail using metadata GETs only" do
     verification = AiWorkspace::XaiAccountProfileVerifier.new(
       api_key: ENV.fetch("XAI_API_KEY"),
       transport: lambda { |request|
         @requests << request
-        FakeResponse.new("200", @responses.fetch(request.path).to_json)
+        response = @responses.fetch(request.path)
+      response.is_a?(FakeResponse) ? response : FakeResponse.new("200", response.to_json)
       }, clock: -> { @now }).verify!
 
-    assert_equal ["/v1/api-key", "/v1/me", "/v1/language-models"], @requests.map(&:path)
+    assert_equal ["/v1/api-key", "/v1/me", "/v1/language-models/grok-4.3"], @requests.map(&:path)
     assert @requests.all? { |request| request.method == "GET" && request.body.nil? }
     assert @requests.all? { |request| request["Authorization"] == "Bearer xai-test-key-never-real" }
     assert_equal "key-123", verification.provider_api_key_id
@@ -94,6 +94,7 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
 
     row = AiDialogueProviderProfile.find(result.fetch(:profile_id))
     assert row.readonly?
+    assert row.integrity_valid?
     assert_equal "test_fixture", row.verification_origin
     assert_equal "zdr", row.zdr_status
     refute row.paid_authorized?
@@ -116,6 +117,37 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
     assert_empty @requests
   end
 
+  test "an injected verifier cannot create a live profile outside the test environment" do
+    result = nil
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      result = store.verify_server_account!(confirmed: true)
+    end
+    assert_equal :test_fixture, result[:status]
+    refute result[:provider_identity_verified]
+  end
+
+  test "a database change cannot promote a test fixture to a live profile" do
+    result = store.verify_server_account!(confirmed: true)
+    row = AiDialogueProviderProfile.find(result.fetch(:profile_id))
+    assert row.integrity_valid?
+    AiDialogueProviderProfile.where(id: row.id).update_all(verification_origin: "live_api")
+    observed = store.observe_current
+    assert_equal :integrity_failed, observed[:status]
+    refute observed[:provider_identity_verified]
+    refute observed[:paid_authorized]
+  end
+
+  test "a database change to model pricing invalidates the provider profile fingerprint" do
+    result = store.verify_server_account!(confirmed: true)
+    row = AiDialogueProviderProfile.find(result.fetch(:profile_id))
+    altered = row.model_pricing.merge("prompt_text_token_price" => 1)
+    AiDialogueProviderProfile.where(id: row.id).update_all(model_pricing: altered)
+    observed = store.observe_current
+    assert_equal :integrity_failed, observed[:status]
+    refute observed[:pricing_verified]
+    refute observed[:paid_authorized]
+  end
+
   test "requires explicit operator confirmation and never calls provider without server key" do
     service = store
     assert_no_difference "AiDialogueProviderProfile.count" do
@@ -132,7 +164,7 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
       [:account_blocked, -> { @responses["/v1/api-key"]["api_key_disabled"] = true }],
       [:account_mismatch, -> { @responses["/v1/me"]["team_id"] = "other-team" }],
       [:insufficient_permissions, -> { @responses["/v1/api-key"]["acls"] = ["api-key:model:*"] }],
-      [:model_unavailable, -> { @responses["/v1/language-models"]["models"] = [] }]
+      [:model_unavailable, -> { @responses["/v1/language-models/grok-4.3"] = FakeResponse.new("404", "{}") }]
     ]
     cases.each do |reason, mutate|
       @responses = valid_responses
