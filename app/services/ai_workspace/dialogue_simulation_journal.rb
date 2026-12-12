@@ -328,27 +328,66 @@ module AiWorkspace
 
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
-          raise Errors::Unauthorized unless User.where(id: actor.id).select(:id).lock("FOR SHARE").first
-          Participant.where(room_id: current.id).order(:id).select(:id).lock("FOR SHARE").load
-          raise Errors::Unauthorized unless current.direct_message? && current.accessible_to?(actor)
-
-          last = pending_product_results(actor, current).order(:ai_dialogue_simulation_id).first
-          invalid! unless last && last.ai_dialogue_simulation_id == id
-          run = last.ai_dialogue_simulation
-          machine = replay!(run)
-          row = run.ai_dialogue_policy_revision
-          config = row.snapshot.configuration
-          invalid! unless row.revision.eql?(expected_revision) && machine.sequence.eql?(expected_sequence) &&
-            machine.sequence == 5 && last.sequence == machine.sequence && machine.state == :awaiting_approval &&
-            row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
-            config.product_preset == DialogueConfiguration::PRODUCT_PRESET &&
-            last.event == "plan_suggestion" && last.product_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/)
+          lock_pending_product_owner!(actor, current)
+          candidate = pending_product_head(actor, current)
+          invalid! unless candidate
+          run, machine, row, = candidate
+          invalid! unless run.id.eql?(id) && row.revision.eql?(expected_revision) &&
+            machine.sequence.eql?(expected_sequence)
 
           # Explicit rejection uses the existing terminal human-handoff
           # semantics. Do not reconstruct or expose stale evidence here.
           # No automatic failure classification, new approval or policy
           # activation. Only the selected historical journal changes.
           snapshot(run, append!(run, machine, :escalate, reason: "human_takeover"))
+        end
+      end
+    end
+
+    # C2-READY-04b.5b.2b.2b.2a: recover only the pending identity,
+    # including when result content is no longer readable. The owner
+    # can use this optimistic identity for the explicit restrictive stop.
+    PendingProductIdentity = Struct.new(:id, :policy_revision, :sequence, keyword_init: true)
+
+    def observe_pending_product_result!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          lock_pending_product_owner!(actor, current)
+          candidate = pending_product_head(actor, current)
+          next nil unless candidate
+
+          run, machine, row, = candidate
+          PendingProductIdentity.new(id: run.id, policy_revision: row.revision,
+            sequence: machine.sequence).freeze
+        end
+      end
+    end
+
+    # Separate, single-step maintenance. Only known authority invalidation
+    # or expiry can retire the oldest pending result. In particular, a
+    # failed evidence read is NOT proof of permanent invalidation: leave
+    # ambiguous fingerprint/coverage errors for explicit owner discard.
+    def retire_next_stale_product_result!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          lock_pending_product_owner!(actor, current)
+          candidate = pending_product_head(actor, current)
+          next nil unless candidate
+
+          run, machine, row, config = candidate
+          reason = product_planning_block(run, row, config, actor, current)
+          stop = if reason == :event_expired
+            "limit_exhausted"
+          elsif PRODUCT_CHECKED_PERMISSION_STOPS.include?(reason)
+            "permission_changed"
+          end
+          next nil unless stop
+
+          snapshot(run, append!(run, machine, :fail, reason: stop))
         end
       end
     end
@@ -455,6 +494,28 @@ module AiWorkspace
           .select(:id).lock("FOR SHARE").load
         invalid! unless rows.size == ids.size
       end
+    end
+
+    def lock_pending_product_owner!(actor, room)
+      raise Errors::Unauthorized unless User.where(id: actor.id).select(:id).lock("FOR SHARE").first
+      Participant.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      raise Errors::Unauthorized unless room.direct_message? && room.accessible_to?(actor)
+    end
+
+    def pending_product_head(actor, room)
+      last = pending_product_results(actor, room).order(:ai_dialogue_simulation_id).first
+      return nil unless last
+
+      run = last.ai_dialogue_simulation
+      machine = replay!(run)
+      row = run.ai_dialogue_policy_revision
+      config = row.snapshot.configuration
+      invalid! unless machine.sequence == 5 && last.sequence == machine.sequence &&
+        machine.state == :awaiting_approval && row.mode == "suggest" &&
+        config&.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+        config.product_preset == DialogueConfiguration::PRODUCT_PRESET &&
+        last.event == "plan_suggestion" && last.product_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/)
+      [run, machine, row, config]
     end
 
     def pending_product_results(actor, room)

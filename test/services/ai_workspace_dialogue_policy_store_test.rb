@@ -1209,6 +1209,125 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "pending product identity survives denied result reads and known stale retirement is atomic and bounded" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify redacted staging order validation before any quote or production decision.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please also clarify the zero-quantity staging request; no implementation or price is approved.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    discover = ->(**changes) { AiWorkspace::DialogueSimulationJournal.new.observe_pending_product_result!(**args.merge(changes)) }
+    retire = ->(**changes) { AiWorkspace::DialogueSimulationJournal.new.retire_next_stale_product_result!(**args.merge(changes)) }
+    record = ->(snapshot) { AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: snapshot, body: payload, confirmed: true) }
+    assert_nil discover.call
+    assert_nil retire.call
+    record.call(evidence)
+    identity = discover.call
+    assert_equal({id: evidence.run_id, policy_revision: 1, sequence: 5}, identity.to_h)
+    assert identity.frozen?
+    assert_nil discover.call(actor: @peer)
+    assert_nil retire.call(actor: @peer)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count", "AiEvidenceReviewEvent.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiDialogueIntakeActivationEvent.count",
+      "AiDialogueConsentEvent.count", "AiDialoguePolicyRevision.count", "AiDialogueSimulation.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_nil retire.call
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { discover.call }
+        end
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { retire.call }
+        end
+        store = AiWorkspace::DialoguePolicyStore.new
+        %i[usage_unavailable configuration_unavailable cooldown_active outstanding_usage
+          outside_working_hours shared_budget_unavailable unknown_future_blocker].each do |reason|
+          blocked = AiWorkspace::DialoguePolicyStore::ProductInboundObservation.new(status: :blocked, reason: reason)
+          store.stub(:observe_armed_product_inbound, blocked) do
+            AiWorkspace::DialoguePolicyStore.stub(:new, store) { assert_nil retire.call }
+          end
+        end
+        # Same timestamp content mismatch denies the question, but is
+        # deliberately not classified as known stale by this maintenance.
+        first.update_columns(body: "Correction: staging reproduction is withdrawn; no quote or implementation is approved.")
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::DialogueSimulationJournal.new.read_product_result!(**args, id: identity.id)
+        end
+        assert_equal identity, discover.call
+        assert_nil retire.call
+      end
+      travel 1.second
+      first.update!(body: "Updated correction: the staging issue remains unverified; no deployment is approved.")
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          stopped = retire.call
+          assert_equal [identity.id, :failed, 6, "permission_changed"],
+            [stopped.id, stopped.state, stopped.sequence, stopped.stop_reason]
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal identity, discover.call
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        stopped = retire.call
+        assert_equal [identity.id, :failed, 6, "permission_changed"],
+          [stopped.id, stopped.state, stopped.sequence, stopped.stop_reason]
+      end
+      assert_nil discover.call
+      assert_nil retire.call
+      next_evidence = observer.observe_next_product!(**args)
+      assert_equal second.id, next_evidence.source_message_id
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        assert_equal :awaiting_approval, record.call(next_evidence).state
+      end
+      assert_equal next_evidence.run_id, discover.call.id
+    end
+  ensure
+    travel_back
+  end
+
+  test "pending product maintenance retires expired proposal once without changing activation or reading content" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging order validation before any price or production decision.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    inbound
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    journal.record_next_product_result!(**args, evidence: evidence, body: payload, confirmed: true)
+    travel 301.seconds
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiDialogueIntakeActivationEvent.count"] do
+      assert_equal evidence.run_id, journal.observe_pending_product_result!(**args).id
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        stop = journal.retire_next_stale_product_result!(**args)
+        assert_equal [evidence.run_id, :failed, 6, "limit_exhausted"],
+          [stop.id, stop.state, stop.sequence, stop.stop_reason]
+      end
+      assert_nil journal.retire_next_stale_product_result!(**args)
+      assert_nil journal.observe_pending_product_result!(**args)
+      assert_equal [:armed, activation], [intake_activation.status, intake_activation.activation_event_id]
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection
