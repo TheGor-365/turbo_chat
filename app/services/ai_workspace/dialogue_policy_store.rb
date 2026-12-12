@@ -401,7 +401,7 @@ module AiWorkspace
         expected_revision: expected_revision, claimed_run: nil)
     end
 
-    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:)
+    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:, intent: false)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
@@ -441,8 +441,18 @@ module AiWorkspace
                 claimed_run.consent_event_id != event.id
               :claim_changed
             else
-              PostgresUsageLedger.new.observe_product_test_hold_capacity(actor: actor, room: current,
-                policy: row, run: claimed_run)
+              ledger = PostgresUsageLedger.new
+              if intent
+                # Conservative takeover: owner message at or after source.
+                # Never release the uncertain allocation.
+                if current.messages.where(user_id: actor.id).where("created_at >= ?", source.created_at).exists?
+                  :human_takeover
+                else
+                  ledger.observe_product_test_intent_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+                end
+              else
+                ledger.observe_product_test_hold_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+              end
             end
           else
             DialogueRuntimeLimits.new.blocked_reason(policy: config, actor: actor, room: current,
@@ -558,6 +568,14 @@ module AiWorkspace
 
     # Separate test-only path: ordinary callers cannot waive capacity.
     def observe_claimed_product_inbound(actor:, room:, run_id:)
+      observe_attributed_product_inbound(actor: actor, room: room, run_id: run_id, intent: false)
+    end
+
+    def observe_intended_product_inbound(actor:, room:, run_id:)
+      observe_attributed_product_inbound(actor: actor, room: room, run_id: run_id, intent: true)
+    end
+
+    private def observe_attributed_product_inbound(actor:, room:, run_id:, intent:)
       return product_inbound_block(:runtime_unavailable) unless DialogueProductClaimObservation.test_database?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -568,7 +586,7 @@ module AiWorkspace
           next product_inbound_block(:claim_changed) unless run&.activation_event_id
           observe_armed_product_inbound_with_hold(actor: actor, room: current, source_message_id: run.source_message_id,
             expected_revision: run.ai_dialogue_policy_revision.revision,
-            expected_activation_event_id: run.activation_event_id, claimed_run: run)
+            expected_activation_event_id: run.activation_event_id, claimed_run: run, intent: intent)
         end
       end
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
@@ -578,7 +596,7 @@ module AiWorkspace
     end
 
     private def observe_armed_product_inbound_with_hold(actor:, room:, source_message_id:,
-        expected_revision:, expected_activation_event_id:, claimed_run:)
+        expected_revision:, expected_activation_event_id:, claimed_run:, intent: false)
       return product_inbound_block(:runtime_unavailable) unless product_intake_preview?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -591,7 +609,7 @@ module AiWorkspace
           end
           observation = if claimed_run
             observe_product_inbound_with_hold(actor: actor, room: current,
-              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run)
+              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent)
           else
             observe_product_inbound(actor: actor, room: current,
               source_message_id: source_message_id, expected_revision: expected_revision)

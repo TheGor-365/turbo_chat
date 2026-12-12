@@ -9,6 +9,9 @@ module AiWorkspace
       :reservation_id, :attempt_fingerprint, :evidence_fingerprint, keyword_init: true) do
       def paid_authorized? = false
       def send_authorized? = false
+      def retry_authorized? = false
+      def settlement_authorized? = false
+      def result_access_authorized? = false
     end
 
     def self.test_database?
@@ -20,6 +23,21 @@ module AiWorkspace
     end
 
     def self.exact_hold?(hold, actor:, room:, policy:, run:)
+      exact_identity?(hold, actor: actor, room: room, policy: policy, run: run) &&
+        hold.state == "reserved" && hold.uncertain_at.nil? &&
+        (!hold.has_attribute?(:product_test_dispatch_intent_at) || hold.product_test_dispatch_intent_at.nil?)
+    end
+
+    # Distinct test-only post-intent identity, never a real dispatch proof.
+    def self.exact_intent_hold?(hold, actor:, room:, policy:, run:)
+      exact_identity?(hold, actor: actor, room: room, policy: policy, run: run) &&
+        hold.state == "uncertain" && hold.has_attribute?(:product_test_dispatch_intent_at) &&
+        hold.product_test_dispatch_intent_at.present? &&
+        hold.product_test_dispatch_intent_at == hold.uncertain_at &&
+        hold.uncertain_at >= hold.created_at
+    end
+
+    def self.exact_identity?(hold, actor:, room:, policy:, run:)
       return false unless hold.is_a?(AiUsageReservation) && hold.persisted? &&
         policy.product_setup? && policy.mode == "suggest" &&
         policy.user_id == actor.id && policy.room_id == room.id &&
@@ -31,14 +49,23 @@ module AiWorkspace
         hold.purpose == DialogueRuntimeLimits::PURPOSE && hold.operation_fingerprint == fingerprint &&
         hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id}") &&
         hold.product_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/) &&
-        hold.state == "reserved" && hold.actual_ticks.nil? && hold.uncertain_at.nil? &&
-        hold.settled_at.nil? &&
-        (!hold.has_attribute?(:product_test_dispatch_intent_at) || hold.product_test_dispatch_intent_at.nil?) &&
+        hold.actual_ticks.nil? && hold.settled_at.nil? &&
         hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS &&
         hold.allocated_ticks == hold.reserved_ticks
     end
 
+    private_class_method :exact_identity?
+
     def observe_next!(actor:, room:)
+      observe_attributed!(actor: actor, room: room, intent: false)
+    end
+
+    # Read-only rehearsal after durable TEST intent, never an authorization.
+    def observe_next_intent!(actor:, room:)
+      observe_attributed!(actor: actor, room: room, intent: true)
+    end
+
+    private def observe_attributed!(actor:, room:, intent:)
       return blocked(:runtime_unavailable) unless self.class.test_database?
       return blocked(:permission_required) unless actor.is_a?(User) && actor.persisted? &&
         room.is_a?(Room) && room.persisted?
@@ -51,16 +78,20 @@ module AiWorkspace
           journal = DialogueSimulationJournal.new
           next blocked(:awaiting_review) if journal.observe_pending_product_result!(**args)
           observer = DialogueEvidenceObservation.new
-          evidence = observer.observe_next_claimed_product!(**args)
+          select_evidence = -> { intent ? observer.observe_next_intended_product!(**args) :
+            observer.observe_next_claimed_product!(**args) }
+          evidence = select_evidence.call
           next blocked(:no_checked_candidate) unless evidence
           run = AiDialogueSimulation.find_by!(id: evidence.run_id)
           policy = run.ai_dialogue_policy_revision
           hold = AiUsageReservation.find_by(dialogue_simulation_id: run.id)
-          next blocked(:claim_changed) unless self.class.exact_hold?(hold, **args, policy: policy, run: run) &&
-            hold.product_evidence_fingerprint == evidence.fingerprint
+          exact = intent ? self.class.exact_intent_hold?(hold, **args, policy: policy, run: run) :
+            self.class.exact_hold?(hold, **args, policy: policy, run: run)
+          next blocked(:claim_changed) unless exact && hold.product_evidence_fingerprint == evidence.fingerprint
           next blocked(:awaiting_review) if journal.observe_pending_product_result!(**args)
-          next blocked(:evidence_changed) unless observer.observe_next_claimed_product!(**args) == evidence
-          Snapshot.new(status: :claim_observed, reason: :dispatch_unproven, run_id: run.id,
+          next blocked(:evidence_changed) unless select_evidence.call == evidence
+          Snapshot.new(status: intent ? :test_intent_observed : :claim_observed,
+            reason: intent ? :synthetic_intent_only : :dispatch_unproven, run_id: run.id,
             revision: policy.revision, sequence: evidence.sequence, reservation_id: hold.id,
             attempt_fingerprint: hold.operation_fingerprint.dup.freeze,
             evidence_fingerprint: evidence.fingerprint).freeze

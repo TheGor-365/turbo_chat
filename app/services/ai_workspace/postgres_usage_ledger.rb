@@ -59,14 +59,25 @@ module AiWorkspace
     # Exact own hold already counts in all accounting sums, no extra turn.
     # Other unresolved user holds conservatively block this test path.
     def observe_product_test_hold_capacity(actor:, room:, policy:, run:)
+      observe_product_test_attributed_capacity(actor: actor, room: room, policy: policy, run: run, intent: false)
+    end
+
+    def observe_product_test_intent_capacity(actor:, room:, policy:, run:)
+      observe_product_test_attributed_capacity(actor: actor, room: room, policy: policy, run: run, intent: true)
+    end
+
+    private def observe_product_test_attributed_capacity(actor:, room:, policy:, run:, intent:)
       return :usage_unavailable unless DialogueProductClaimObservation.test_database?
       with_reservation_scope(actor, room) do |current|
         locked_transaction do
           LegacyBudgetCutover.assert_clear!(path: @legacy_path)
           hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
-          next :claim_changed unless DialogueProductClaimObservation.exact_hold?(hold,
-            actor: actor, room: current, policy: policy, run: run)
+          exact = intent ? DialogueProductClaimObservation.exact_intent_hold?(hold,
+            actor: actor, room: current, policy: policy, run: run) :
+            DialogueProductClaimObservation.exact_hold?(hold, actor: actor, room: current, policy: policy, run: run)
+          next :claim_changed unless exact
           now = @clock.call.utc
+          next :claim_changed if intent && hold.product_test_dispatch_intent_at > now
           config = policy.snapshot
           created = current.messages.where(id: run.source_message_id).pick(:created_at)
           next :event_expired unless created && created >= config.enabled_at && created <= now &&

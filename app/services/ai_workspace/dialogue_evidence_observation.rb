@@ -73,7 +73,12 @@ module AiWorkspace
       observe_product_evidence!(actor: actor, room: room, claimed: true)
     end
 
-    private def observe_product_evidence!(actor:, room:, claimed:)
+    def observe_next_intended_product!(actor:, room:)
+      raise Errors::Unauthorized unless DialogueProductClaimObservation.test_database?
+      observe_product_evidence!(actor: actor, room: room, claimed: true, intent: true)
+    end
+
+    private def observe_product_evidence!(actor:, room:, claimed:, intent: false)
       raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
       unless actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
         raise Errors::Unauthorized
@@ -84,8 +89,15 @@ module AiWorkspace
         raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
         current.with_lock do
           journal = DialogueSimulationJournal.new
-          select_candidate = -> { claimed ? journal.observe_next_claimed_product_candidate!(actor: actor, room: current) :
-            journal.observe_next_product_candidate!(actor: actor, room: current) }
+          select_candidate = lambda do
+            if intent
+              journal.observe_next_intended_product_candidate!(actor: actor, room: current)
+            elsif claimed
+              journal.observe_next_claimed_product_candidate!(actor: actor, room: current)
+            else
+              journal.observe_next_product_candidate!(actor: actor, room: current)
+            end
+          end
           candidate = select_candidate.call
           next nil unless candidate
           run = AiDialogueSimulation.find_by!(id: candidate.id)
@@ -101,8 +113,10 @@ module AiWorkspace
             select_candidate.call == candidate
           if claimed
             hold = AiUsageReservation.find_by(dialogue_simulation_id: run.id)
-            invalid! unless DialogueProductClaimObservation.exact_hold?(hold, actor: actor, room: current,
-              policy: policy, run: run) && hold.product_evidence_fingerprint == second.fingerprint
+            exact = intent ? DialogueProductClaimObservation.exact_intent_hold?(hold, actor: actor, room: current,
+              policy: policy, run: run) : DialogueProductClaimObservation.exact_hold?(hold, actor: actor, room: current,
+              policy: policy, run: run)
+            invalid! unless exact && hold.product_evidence_fingerprint == second.fingerprint
           end
           second
         end

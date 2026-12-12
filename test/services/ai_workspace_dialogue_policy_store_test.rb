@@ -790,6 +790,95 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "post intent observation rederives exact current test hold without reopening claim or result authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Verify redacted staging order validation before proposing a fix; no price or deployment approved.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    inbound
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    observer = AiWorkspace::DialogueProductClaimObservation.new
+    initial = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    receipt = ledger.reserve_product_test_attempt!(**args, observation: initial, confirmed: true)
+    claimed = observer.observe_next!(**args)
+    assert_equal :claim_observed, claimed.status
+    assert_equal :blocked, observer.observe_next_intent!(**args).status
+    hold = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    ledger.record_product_test_dispatch_intent!(**args, observation: claimed, confirmed: true)
+    original = hold.reload.attributes
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count",
+      "Message.count", "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      observed = AiWorkspace::DialogueProductClaimObservation.new.observe_next_intent!(**args)
+      assert_equal [:test_intent_observed, :synthetic_intent_only], [observed.status, observed.reason]
+      assert_equal [claimed.run_id, claimed.sequence, claimed.reservation_id, claimed.evidence_fingerprint],
+        [observed.run_id, observed.sequence, observed.reservation_id, observed.evidence_fingerprint]
+      assert_equal claimed.attempt_fingerprint, observed.attempt_fingerprint
+      assert observed.frozen?
+      refute observed.paid_authorized?
+      refute observed.send_authorized?
+      refute observed.retry_authorized?
+      refute observed.settlement_authorized?
+      refute observed.result_access_authorized?
+      assert_equal :blocked, observer.observe_next!(**args).status
+      assert_equal :blocked, AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args).status
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        ledger.record_product_test_dispatch_intent!(**args, observation: observed, confirmed: true)
+      end
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_equal :blocked, observer.observe_next_intent!(**args).status
+      end
+      assert_equal original, hold.reload.attributes
+    end
+  ensure
+    travel_back
+  end
+
+  test "post intent observation blocks edited evidence human takeover and pause without refund" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the staging HTTP 422 evidence; no production change or estimate approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    source = inbound
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    original = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    receipt = ledger.reserve_product_test_attempt!(**args, observation: original, confirmed: true)
+    observer = AiWorkspace::DialogueProductClaimObservation.new
+    ledger.record_product_test_dispatch_intent!(**args, observation: observer.observe_next!(**args), confirmed: true)
+    hold = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    original_attributes = hold.attributes
+    assert_equal :test_intent_observed, observer.observe_next_intent!(**args).status
+
+    old_body = source.body
+    source.update_columns(body: "Correction: the staging error is not yet reproduced and no price is approved.")
+    assert_equal :blocked, observer.observe_next_intent!(**args).status
+    source.update_columns(body: old_body)
+    assert_equal :test_intent_observed, observer.observe_next_intent!(**args).status
+    ActiveRecord::Base.transaction(requires_new: true) do
+      @room.messages.create!(user: @owner,
+        body: "I will take over the staging investigation personally; please do not promise a fix or deadline.")
+      assert_equal :blocked, observer.observe_next_intent!(**args).status
+      raise ActiveRecord::Rollback
+    end
+    assert_equal :test_intent_observed, observer.observe_next_intent!(**args).status
+    set_intake_activation(grant, event: activation, enabled: false)
+    assert_equal :blocked, observer.observe_next_intent!(**args).status
+    assert_equal original_attributes, hold.reload.attributes
+    assert_equal "uncertain", hold.state
+    assert_nil hold.actual_ticks
+    assert_equal hold.reserved_ticks, hold.allocated_ticks
+  ensure
+    travel_back
+  end
+
   test "product test dispatch intent rejects stale evidence and pause before changing accounting state" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Confirm redacted staging HTTP 422 reproduction before any price or production change.")

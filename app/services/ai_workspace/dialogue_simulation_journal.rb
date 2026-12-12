@@ -186,6 +186,14 @@ module AiWorkspace
 
     # Separate claimed candidate, keeping the normal FIFO and writer locks.
     def observe_next_claimed_product_candidate!(actor:, room:)
+      observe_next_attributed_product_candidate!(actor: actor, room: room, intent: false)
+    end
+
+    def observe_next_intended_product_candidate!(actor:, room:)
+      observe_next_attributed_product_candidate!(actor: actor, room: room, intent: true)
+    end
+
+    private def observe_next_attributed_product_candidate!(actor:, room:, intent:)
       raise Errors::Unauthorized unless DialogueProductClaimObservation.test_database?
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
@@ -194,7 +202,7 @@ module AiWorkspace
           candidate = checked_product_head(actor, current)
           next nil unless candidate
           run, machine, row, config = candidate
-          invalid! if product_planning_block(run, row, config, actor, current, claimed: true)
+          invalid! if product_planning_block(run, row, config, actor, current, claimed: true, intent: intent)
           snapshot(run, machine)
         end
       end
@@ -558,10 +566,12 @@ module AiWorkspace
       [run, machine, row, config]
     end
 
-    def product_planning_block(run, row, config, actor, room, claimed: false)
+    def product_planning_block(run, row, config, actor, room, claimed: false, intent: false)
       lock_product_intake_dependencies!(actor, room, config, run.source_message_id)
       store = DialoguePolicyStore.new
-      result = if claimed
+      result = if intent
+        store.observe_intended_product_inbound(actor: actor, room: room, run_id: run.id)
+      elsif claimed
         store.observe_claimed_product_inbound(actor: actor, room: room, run_id: run.id)
       else
         store.observe_armed_product_inbound(actor: actor, room: room,

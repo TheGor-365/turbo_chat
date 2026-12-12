@@ -472,7 +472,7 @@ Independent C2-READY-04b.6c.3b.1 post-response accounting boundary: extend exist
 
 - [x] 6c.3a.2b.2b.2b manual evidence collection closure.
 - [x] 6c.3b.1 bounded reported-usage observation implemented.
-- [ ] 6c.3b.1 exact CI and two regression proofs.
+- [x] 6c.3b.1 exact CI and two regression proofs — 86b2d7a 6/6.
 - [x] Superseded NEXT: independent structured-response observation implemented below; real post-intent authority and release proof remain open.
 
 ### 2026-12-12 — 04b.6c.3b.2 independent structured response observation
@@ -483,5 +483,18 @@ C2-READY-04b.6c.3b.2 independent structured-response observation extends existin
 
 - [x] 6c.3a.2b.2b.2a exact ACL CI.
 - [x] 6c.3b.2 structured-response observation implemented.
-- [ ] 6c.3b.1/.2 exact CI and regression proofs.
-- [ ] NEXT separate post-intent current-authority revalidation; live prerequisites BLOCKED.
+- [x] 6c.3b.1 exact CI and regression proofs.
+- [ ] 6c.3b.2 exact integrated CI.
+- [x] Superseded NEXT: distinct test-only post-intent observation implemented below; real prerequisites BLOCKED.
+
+### 2026-12-12 — 04b.6c.3b.3 distinct TEST post-intent observation
+
+Exact 86b2d7a3b2f2b1233f481c141fc049892fc3fa01 all6 SUCCESS (locale49011664895 security49011664897 Compose49011664886 image49011664935 focused49011664888 Baseline49011665001); main150752172718 Rails1117/21673/0/0/3, Redis2/6, Cable1/5, Chrome290/8305/0/0/0, both reported-usage regressions PASS; six migration jobs SUCCESS, R1 150752172474 raw87/87 and six ALL PASS. 6c.3b.1 exact CI CLOSED. Exact b614994a4435079ebb0727b0cd5588e74c7a680c 5/6 SUCCESS (locale49012380882 security49012380897 Compose49012380876 image49012380940 focused49012430172); Baseline49012380923 pending, main150754505523 Rails tests SUCCESS, integrated proof pending. No inherited PASS.
+
+C2-READY-04b.6c.3b.3 independent TEST-only post-intent observation: named distinct path through existing FIFO journal, policy, evidence and ledger locks, exact uncertain test marker with full allocation, same attempt/evidence identity, current schedule/membership/consent/activation/dependencies and shared capacity with own hold counted once. Conservative owner message at or after source blocks takeover; stale content and pause block without refund. No ordinary preclaim or reserved-claim relaxation; explicit test DB guard, distinct status, no result access, retry, settlement, paid or Send. Two regressions written NOT_RUN. No runtime caller, migration, UI, actual provider or production changes. This is rehearsal, not real post-intent authority. NEXT exact CI proof; real grant/claim/intent/settlement remain BLOCKED on existing release prerequisites. Continue independent product result/status UX (04b.6d) only after mandatory UI00 and actual owner references; do not repeat synthetic controls or account audit.
+
+- [x] 6c.3b.1 exact CI.
+- [x] 6c.3b.3 test post-intent observation implementation.
+- [ ] 6c.3b.2/.3 exact CI (separate proof per SHA).
+- [ ] BLOCKED real post-intent, grant/claim/settlement.
+- [ ] NEXT independent 04b.6d after UI00.
