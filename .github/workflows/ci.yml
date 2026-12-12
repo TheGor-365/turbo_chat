@@ -464,3 +464,28 @@ jobs:
           createdb "$DIA3_DRILL_DB"
           bin/rails db:migrate
           timeout 120s bundle exec ruby script/dia3_process_drill.rb checkpoint_lifecycle
+      - name: DIA3 independent mounted preview supervisor lifecycle
+        timeout-minutes: 4
+        env:
+          DIA3_DRILL_DB: turbo_chat_product_preview
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/turbo_chat_product_preview
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RAILS_ENV" = test
+          test "$DIA3_DRILL_DB" = turbo_chat_product_preview
+          test "$DATABASE_URL" = postgresql://postgres:postgres@localhost:5432/turbo_chat_product_preview
+          directory="$(mktemp -d "$RUNNER_TEMP/dia3-supervisor-XXXXXX")"
+          cleanup() {
+            if mountpoint -q "$directory"; then sudo umount "$directory"; fi
+            rm -f -- "$directory/dialogue-product-checkpoint.json" "$directory/dialogue-product-checkpoint.lock"
+            rmdir "$directory"
+            dropdb --if-exists --force "$DIA3_DRILL_DB"
+          }
+          trap cleanup EXIT
+          sudo mount --bind "$directory" "$directory"
+          mountpoint -q "$directory"
+          export DIA3_SUPERVISOR_MOUNT="$directory"
+          createdb "$DIA3_DRILL_DB"
+          bin/rails db:migrate
+          timeout --kill-after=10s 180s bundle exec ruby script/dia3_process_drill.rb supervisor_lifecycle

@@ -333,3 +333,11 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 
 
 Supervisor explicitly requires DIALOGUE_PRODUCT_SUPERVISOR_CONFIRM=1, INTERVAL/TIMEOUT/GRACE/MAX_FAILURES/STALE_AFTER (all with DIALOGUE_PRODUCT_SUPERVISOR_ prefix), existing preview environment/DB/confirmation, and DIALOGUE_PRODUCT_PREVIEW_MOUNT equal to private STATE_DIR. Linux mountpoint check is not provider volume identity. No Railway runtime allowed by this candidate; it must be reviewed separately before topology changes. Health is structured stdout only; an external observer must detect absence of heartbeat, no HTTP endpoint or health deployment implied. Existing one-shot CLI unchanged for ordinary invocation. Five tests NOT_RUN. Do not run on production or real data.
+
+
+### 04b.6b.2b.2b — mounted supervisor process drill implementation
+
+Exact predecessor 449fb16ab6574283202fffbccc6878644cf6a19e: 5/6 workflow SUCCESS at inspection; Baseline Rails CI#48996125585=in_progress, Security audit#48996125582=success, Locale YAML integrity#48996125629=success, Local Docker Compose smoke#48996125583=success, Production image build (no deploy)#48996125580=success, AI Answer / Quiet Depth focused Chrome CI#48996125579=success. Rails tests step on main150701633419 SUCCESS; raw per-test logs and final integrated proof pending. R1 job150701633700 completed SUCCESS; raw log 75/75 prior process/result/checkpoint markers and all three ALL PASS, last 16:18:23 UTC. All six upgrade jobs SUCCESS. Implemented guarded fresh preview DB drill in existing DIA3 script and separate bounded Baseline R1 step: real private Linux bind mount, real supervisor CLI, independent flock contention (no success while busy), release and exact first transition, TERM while child is blocked on actual PostgreSQL lock, restart next journal step, corrupt checkpoint refusal. Assert no new ledger/receipt/transport/message/notification or policy/consent/activation effects; aggregate-only health. Four new markers NOT_RUN. Bind mount is not persistent provider volume or host-loss/restore proof. No production/Railway changes, paid/Send or budget changes.
+
+
+NEXT inspect exact Baseline job and four DIA3_SUPERVISOR_DRILL markers; do not rerun accepted checkpoint scenarios manually. Actual Railway volume identity, host-loss/restore, service admission and external monitoring remain open.

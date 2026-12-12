@@ -7,7 +7,7 @@ require "timeout"
 require "rbconfig"
 require "tmpdir"
 
-database = "turbo_chat_dia3_process_drill"
+database = ARGV == ["supervisor_lifecycle"] ? "turbo_chat_product_preview" : "turbo_chat_dia3_process_drill"
 abort "DIA3 process drill refused outside dedicated CI database" unless
   ENV["GITHUB_ACTIONS"] == "true" && ENV["RAILS_ENV"] == "test" &&
   ENV["DIA3_DRILL_DB"] == database &&
@@ -307,6 +307,165 @@ class Dia3ProcessDrill
   ensure
     @children.each { |child| cleanup(child) }
     ENV.delete(SCOPE_KEY)
+  end
+
+  # Separate CI-only database and real Linux bind mount; no test hook in
+  # the supervisor or finite production entry point. Not a volume-loss drill.
+  def run_supervisor_lifecycle
+    require_relative "lib/dialogue_product_supervisor"
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiDialogueSimulationEvent.count.zero? && AiUsageReservation.count.zero?, "not an empty supervisor drill database")
+    root = File.realpath(ENV.fetch("RUNNER_TEMP"))
+    directory = ENV.fetch("DIA3_SUPERVISOR_MOUNT")
+    check!(File.dirname(directory) == root && File.basename(directory).start_with?("dia3-supervisor-") &&
+      File.realpath(directory) == directory, "unexpected supervisor mount")
+    DialogueProductPreviewSupervisor::Configuration.validate_mount!(directory)
+    stat = File.stat(directory)
+    check!(stat.uid == Process.euid && (stat.mode & 0o077).zero? && Dir.empty?(directory),
+      "supervisor mount is not private and empty")
+
+    ActiveRecord::Base.uncached do
+      grant = seed_product_scope!("supervisor")
+      product_activate!(grant)
+      source = source!("The redacted staging POST /orders returns HTTP 422 for zero quantity; no price or deployment is approved.")
+      settle_debounce!
+      baseline = product_result_effects
+      initial = %w[eligible queue_planned]
+      progressed = initial + ["context_planned"]
+      checked = progressed + ["policy_checked"]
+      check!(states(source.id) == initial, "unexpected initial journal")
+      state_path = File.join(directory, AiWorkspace::DialogueProductCheckpoint::STATE_FILE)
+      lock_path = File.join(directory, AiWorkspace::DialogueProductCheckpoint::LOCK_FILE)
+
+      # The actual supervisor must refuse to advance while an independent
+      # process (this drill parent) owns the same private checkpoint flock.
+      File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0o600) do |lock|
+        check!(lock.flock(File::LOCK_EX | File::LOCK_NB), "could not acquire checkpoint lock")
+        with_supervisor(directory) do |pid, reader|
+          frame = supervisor_health!(reader, "busy")
+          check!(!frame.fetch("ready") && frame.fetch("last_success_at").nil? &&
+            !File.exist?(state_path) && states(source.id) == initial && product_result_effects == baseline,
+            "busy advanced state or claimed success")
+          lock.flock(File::LOCK_UN)
+          frame = supervisor_health!(reader, "sweep_complete")
+          check!(frame.fetch("ready") && frame.fetch("last_success_at") &&
+            states(source.id) == progressed && File.file?(state_path) &&
+            JSON.parse(File.binread(state_path)).fetch("database") == "turbo_chat_product_preview" &&
+            product_result_effects == baseline, "first successful tick failed")
+          stop_supervisor!(pid, reader)
+        end
+      end
+      puts "DIA3_SUPERVISOR_DRILL MOUNTED_BUSY_THEN_PROGRESS PASS"
+
+      # Hold the real room row. The restarted supervisor's child must
+      # actually be waiting on PostgreSQL before TERM is sent. No sleeps
+      # used as a substitute for proof that the tick reached its lock.
+      saved = File.binread(state_path)
+      Room.transaction do
+        Room.lock.find(@room.id)
+        with_supervisor(directory) do |pid, reader|
+          supervisor_health!(reader, "initializing")
+          Timeout.timeout(25) do
+            loop do
+              @db.execute("SELECT pg_stat_clear_snapshot()")
+              waiting = @db.select_value(<<~SQL).to_i
+                SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND pid <> pg_backend_pid()
+                  AND wait_event_type = 'Lock'
+              SQL
+              break if waiting.positive?
+              sleep 0.1
+            end
+          end
+          stop_supervisor!(pid, reader)
+          check!(File.binread(state_path) == saved && states(source.id) == progressed &&
+            product_result_effects == baseline, "TERM changed committed state or cursor")
+        end
+      end
+      puts "DIA3_SUPERVISOR_DRILL TERM_DURING_DATABASE_LOCK PASS"
+
+      with_supervisor(directory) do |pid, reader|
+        supervisor_health!(reader, "sweep_complete")
+        check!(states(source.id) == checked && product_result_effects == baseline,
+          "restart failed to advance next exact step")
+        stop_supervisor!(pid, reader)
+      end
+      puts "DIA3_SUPERVISOR_DRILL RESTART_CONTINUES_JOURNAL PASS"
+
+      # Invalid checkpoint is deterministic: no retry, no overwrite, no
+      # fallback to empty state. Existing checkpoint permissions preserved.
+      File.binwrite(state_path, "{invalid")
+      with_supervisor(directory, expected_exit: 4) do |_pid, reader|
+        frame = supervisor_health!(reader, "configuration_blocked")
+        check!(!frame.fetch("ready") && frame.fetch("last_success_at").nil? &&
+          File.binread(state_path) == "{invalid" && states(source.id) == checked &&
+          product_result_effects == baseline, "corrupt checkpoint was accepted or replaced")
+      end
+      puts "DIA3_SUPERVISOR_DRILL CORRUPT_CHECKPOINT_FAIL_CLOSED PASS"
+      puts "DIA3_SUPERVISOR_DRILL ALL PASS"
+    end
+  ensure
+    ENV.delete(SCOPE_KEY)
+  end
+
+  def with_supervisor(directory, expected_exit: 0)
+    reader, writer = IO.pipe
+    env = {
+      "DIALOGUE_PRODUCT_PREVIEW_DB" => "turbo_chat_product_preview",
+      "DIALOGUE_PRODUCT_PREVIEW_CONFIRM" => "1",
+      "DIALOGUE_PRODUCT_PREVIEW_STATE_DIR" => directory,
+      "DIALOGUE_PRODUCT_PREVIEW_MOUNT" => directory,
+      "DIALOGUE_PRODUCT_SUPERVISOR_CONFIRM" => "1",
+      "DIALOGUE_PRODUCT_SUPERVISOR_INTERVAL" => "8",
+      "DIALOGUE_PRODUCT_SUPERVISOR_TIMEOUT" => "35",
+      "DIALOGUE_PRODUCT_SUPERVISOR_GRACE" => "1",
+      "DIALOGUE_PRODUCT_SUPERVISOR_MAX_FAILURES" => "2",
+      "DIALOGUE_PRODUCT_SUPERVISOR_STALE_AFTER" => "60"
+    }
+    pid = Process.spawn(env, RbConfig.ruby, File.expand_path("dialogue_product_supervisor.rb", __dir__),
+      out: writer, err: File::NULL, close_others: true)
+    writer.close
+    yield pid, reader
+    # A stopped supervisor exits 0; a corrupt configuration exits 4.
+    status = Timeout.timeout(10) { Process.waitpid2(pid).last }
+    pid = nil
+    check!(status.exitstatus == expected_exit, "unexpected supervisor exit")
+  ensure
+    if pid
+      begin
+        Process.kill("TERM", pid)
+        Timeout.timeout(5) { Process.waitpid(pid) }
+      rescue Errno::ESRCH, Errno::ECHILD
+        # Already exited.
+      rescue Timeout::Error
+        Process.kill("KILL", pid)
+        Process.waitpid(pid)
+      end
+    end
+    reader&.close
+    writer&.close unless writer&.closed?
+  end
+
+  def supervisor_health!(reader, expected)
+    Timeout.timeout(45) do
+      loop do
+        line = reader.gets
+        check!(line && line.bytesize <= 1024, "missing or oversized supervisor health")
+        frame = JSON.parse(line)
+        check!(frame.keys.sort == %w[consecutive_failures last_success_at paid_authorized ready seconds_since_success send_authorized status] &&
+          frame.fetch("paid_authorized") == false && frame.fetch("send_authorized") == false,
+          "invalid or nonaggregate supervisor health")
+        return frame if frame.fetch("status") == expected
+        check!(!%w[configuration_blocked retry_exhausted stopped].include?(frame.fetch("status")),
+          "unexpected terminal supervisor status")
+      end
+    end
+  end
+
+  def stop_supervisor!(pid, reader)
+    Process.kill("TERM", pid)
+    frame = supervisor_health!(reader, "stopped")
+    check!(!frame.fetch("ready"), "stopped supervisor was ready")
   end
 
   def checkpoint_child_run(mode, directory)
@@ -1735,6 +1894,8 @@ elsif ARGV == ["result_lifecycle"]
   drill.run_result_lifecycle
 elsif ARGV == ["checkpoint_lifecycle"]
   drill.run_checkpoint_lifecycle
+elsif ARGV == ["supervisor_lifecycle"]
+  drill.run_supervisor_lifecycle
 elsif %w[checkpoint_page checkpoint_hold].include?(ARGV.first)
   abort "Unexpected checkpoint child arguments" unless ARGV.size == 2
   drill.checkpoint_child_run(*ARGV)
