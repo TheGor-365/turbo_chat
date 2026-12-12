@@ -206,6 +206,78 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       expected_revision: 1, expected_activation_event_id: event}.merge(changes))
   end
 
+  test "paid grant rehearsal is separate append only bounded and never a live capability" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")
+    publish_shared_product!
+    peer_grant = product_grant
+    activation = set_intake_activation(peer_grant)
+    service = AiWorkspace::DialoguePaidGrantRehearsal.new
+    scope = {actor: @owner, room: @room}
+    args = scope.merge(expected_revision: 1, expected_activation_event_id: activation,
+      expected_event_id: nil, max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000,
+      max_turns: 1, expires_at: 2.minutes.from_now, confirmed: true)
+    assert_equal :not_recorded, service.observe(**scope)[:status]
+    assert_no_difference "AiDialoguePaidGrantEvent.count" do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { service.grant!(**args.merge(confirmed: false)) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { service.grant!(**args.merge(max_total_ticks: 2_000_000_000)) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { service.grant!(**args.merge(max_request_ticks: 1)) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { service.grant!(**args.merge(max_turns: 3)) }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { service.grant!(**args.merge(expires_at: 1.hour.from_now)) }
+      assert_raises(AiWorkspace::Errors::ConsentRequired) { service.grant!(**args.merge(expected_activation_event_id: activation + 1)) }
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { service.grant!(**args.merge(actor: @peer)) }
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { service.grant!(**args) }
+        assert_equal :unavailable, service.observe(**scope)[:status]
+      end
+    end
+    result = nil
+    assert_no_difference ["AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count",
+      "AiDialogueSimulation.count", "AiUsageReservation.count",
+      "Message.count", "Notification.count"] do
+      assert_difference "AiDialoguePaidGrantEvent.count", 1 do
+        assert_no_difference "AiDialogueIntakeActivationEvent.count" do
+          result = service.grant!(**args)
+        end
+      end
+      row = AiDialoguePaidGrantEvent.find(result.fetch(:event_id))
+      assert row.readonly?
+      assert_equal "test_rehearsal", row.origin
+      assert_equal activation, row.activation_event_id
+      assert_raises(ActiveRecord::ReadOnlyRecord) { row.update!(granted: false) }
+      observed = AiWorkspace::DialoguePaidGrantRehearsal.new.observe(**scope)
+      assert_equal :rehearsal_current, observed[:status]
+      assert_equal result[:fingerprint], observed[:fingerprint]
+      [result, observed].each do |receipt|
+        refute receipt[:paid_authorized]
+        refute receipt[:send_authorized]
+        refute receipt[:pricing_verified]
+      end
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) { service.grant!(**args) }
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) do
+        service.grant!(**args.merge(expected_event_id: row.id))
+      end
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        service.revoke!(actor: @peer, room: @room, expected_event_id: row.id, confirmed: true)
+      end
+      travel 121.seconds
+      assert_equal :expired, service.observe(**scope)[:status]
+      travel_back
+      set_intake_activation(peer_grant, event: activation, enabled: false)
+      assert_equal :stale, service.observe(**scope)[:status]
+      assert_difference "AiDialoguePaidGrantEvent.count", 1 do
+        revoked = service.revoke!(**scope, expected_event_id: row.id, confirmed: true)
+        assert_equal :rehearsal_revoked, revoked[:status]
+        refute revoked[:paid_authorized]
+        assert_equal row.id, AiDialoguePaidGrantEvent.find(revoked[:event_id]).previous_event_id
+      end
+      assert_equal :rehearsal_revoked, service.observe(**scope)[:status]
+      assert_raises(AiWorkspace::DialoguePolicyStore::Conflict) do
+        service.revoke!(**scope, expected_event_id: row.id, confirmed: true)
+      end
+    end
+  end
+
   test "owner activation is durable explicit exact and independent of setup and peer agreement" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")

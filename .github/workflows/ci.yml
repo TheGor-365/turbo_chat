@@ -113,8 +113,9 @@ jobs:
           google-chrome --version
           # The 225-test suite reached the previous 360s wall-clock cap
           # on 577e7ada before reporting a result (exit 124). Keep a bounded
-          # 480s cap within the 18-minute job; no assertion/retry changes.
-          timeout 480s bin/rails test:system --verbose
+          # bb09137 also exhausted 480s with completed scenarios still passing.
+          # Bound the full 290-case suite at 600s within the 18-minute job.
+          timeout 600s bin/rails test:system --verbose
 
   # P3.1c runs independently of the full Rails/Chrome suite, against a
   # newly created CI-only database. It never accesses owner/production data.
@@ -392,6 +393,8 @@ jobs:
           # Roundtrip the new revocation and dialogue tables only. Keep all
           # historical rows intact. This is a disposable CI database.
           bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_paid_grant_down
+          bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_product_test_dispatch_intent_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_product_usage_binding_down
@@ -419,7 +422,7 @@ jobs:
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_configuration_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
-          bin/rails db:migrate VERSION=20261212180000
+          bin/rails db:migrate VERSION=20261212190000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
       - name: DIA3 independent PostgreSQL process recovery and contention
         # 64 independent scenarios exceeded the former 240s outer cap

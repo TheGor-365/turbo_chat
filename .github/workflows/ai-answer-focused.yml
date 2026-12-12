@@ -95,7 +95,9 @@ jobs:
           CI_REDIS_WORKER_ISOLATION: '1'
         run: |
           google-chrome --version
-          timeout 250s bin/rails test \
+          # ab8a66f exhausted the 250s outer cap before reporting totals.
+          # Keep a bounded 330s cap, unchanged scenarios/assertions.
+          timeout 330s bin/rails test \
             test/system/ai_answer_entry_quiet_depth_system_test.rb \
             test/system/room_latest_scroll_system_test.rb \
             test/system/ai_quick_beautify_system_test.rb \

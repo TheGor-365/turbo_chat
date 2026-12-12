@@ -18,7 +18,9 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000 20261212190000].freeze
+  PAID_GRANT_VERSION = "20261212190000"
+  PAID_GRANT_TABLE = "ai_dialogue_paid_grant_events"
   PRODUCT_TEST_DISPATCH_INTENT_VERSION = "20261212180000"
   PRODUCT_USAGE_BINDING_VERSION = "20261212170000"
   RESULT_BINDING_VERSION = "20261212140000"
@@ -40,7 +42,7 @@ class R1FullUpgradeDrill
   DIALOGUE_VERSION = "20261209200000"
   DIALOGUE_TABLES = %w[ai_dialogue_policy_revisions ai_dialogue_consent_events].freeze
   NEW_TABLES = %w[ai_room_shared_writing_preferences ai_personal_enablements
-    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES, [RECEIPT_TABLE, TRANSPORT_TABLE, ACTIVATION_TABLE]).freeze
+    ai_room_custom_writing_preferences ai_knowledge_assets].concat(DIALOGUE_TABLES, JOURNAL_TABLES, [RECEIPT_TABLE, TRANSPORT_TABLE, ACTIVATION_TABLE, PAID_GRANT_TABLE]).freeze
   OLD_TABLES = %w[users rooms participants messages ai_account_writing_preferences
     ai_room_writing_preferences ai_room_context_consents room_ai_instruction_revisions
     ai_usage_reservations].freeze
@@ -58,6 +60,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_paid_grant_down" then verify_up!(paid_grant: false)
     when "verify_product_test_dispatch_intent_down" then verify_up!(product_test_dispatch_intent: false)
     when "verify_product_usage_binding_down" then verify_up!(product_usage_binding: false)
     when "verify_result_binding_down" then verify_up!(result_binding: false)
@@ -153,12 +156,12 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding, paid_grant: product_test_dispatch_intent)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION])
-    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION]) - (paid_grant ? [] : [PAID_GRANT_VERSION])
+    expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE]) - (paid_grant ? [] : [PAID_GRANT_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
     if revocation
@@ -172,6 +175,17 @@ class R1FullUpgradeDrill
       check!(@db.table_exists?(table), "missing #{table}")
       check!(@db.select_value("SELECT COUNT(*) FROM #{@db.quote_table_name(table)}").to_i.zero?,
         "unexpected historical backfill in #{table}")
+    end
+    check!(@db.table_exists?(PAID_GRANT_TABLE) == paid_grant, "unexpected paid grant table")
+    if paid_grant
+      checks = @db.check_constraints(PAID_GRANT_TABLE).map(&:name)
+      check!((%w[dialogue_paid_grant_rehearsal_only dialogue_paid_grant_identity dialogue_paid_grant_bounds] - checks).empty?,
+        "paid grant constraints missing")
+      indexes = @db.indexes(PAID_GRANT_TABLE)
+      check!(%w[idx_dialogue_paid_grant_root idx_dialogue_paid_grant_successor].all? { |name| indexes.any? { |idx| idx.name == name && idx.unique } },
+        "paid grant history uniqueness missing")
+      check!(@db.columns(PAID_GRANT_TABLE).find { |col| col.name == "granted" }.default.nil?,
+        "paid grant must have no implicit decision")
     end
     if activation
       check!(@db.indexes(ACTIVATION_TABLE).any? { |index| index.name == "idx_dialogue_intake_activation_history" &&
