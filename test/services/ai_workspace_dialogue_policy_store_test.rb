@@ -206,6 +206,53 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
       expected_revision: 1, expected_activation_event_id: event}.merge(changes))
   end
 
+  test "paid admission preflight cannot promote activation capacity profile metadata or rehearsal into spend authority" do
+    service = AiWorkspace::DialoguePaidAdmissionPreflight.new
+    scope = {actor: @owner, room: @room}
+    assert_equal :product_setup_required, service.observe(**scope)[:reason]
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")
+    publish_shared_product!
+    peer_grant = product_grant
+    assert_equal :owner_activation_required, service.observe(**scope)[:reason]
+    activation = set_intake_activation(peer_grant)
+    rehearsal = AiWorkspace::DialoguePaidGrantRehearsal.new.grant!(**scope,
+      expected_revision: 1, expected_activation_event_id: activation, expected_event_id: nil,
+      max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000, max_turns: 1,
+      expires_at: 2.minutes.from_now, confirmed: true)
+    refute rehearsal[:paid_authorized]
+    profile = AiWorkspace::DialogueProviderProfileStore.new
+    # Deliberately stronger than the current profile contract: even forged
+    # optimistic flags cannot substitute for unimplemented live proof gates.
+    optimistic = {status: :verified, provider_identity_verified: true, model_access_verified: true,
+      account_cap_verified: true, pricing_verified: true, tokenization_verified: true,
+      privacy_terms_verified: true, paid_authorized: true}
+    assert_no_difference ["AiDialoguePaidGrantEvent.count", "AiDialogueProviderProfile.count",
+      "AiUsageReservation.count", "AiDialogueSimulation.count", "Message.count", "Notification.count"] do
+      AiWorkspace::DialogueProviderProfileStore.stub(:new, profile) do
+        profile.stub(:observe_current, optimistic) do
+          result = service.observe(**scope)
+          assert_equal :live_admission_unavailable, result[:reason]
+          assert_equal [:account_billing_and_cap, :exact_tokenization_and_framing,
+            :effective_pricing_and_fees, :privacy_retention_and_region, :explicit_live_owner_grant], result[:missing]
+          refute result[:paid_authorized]
+          refute result[:send_authorized]
+          assert result.frozen?
+          assert result[:missing].frozen?
+        end
+        profile.stub(:observe_current, {status: :test_fixture}) do
+          result = service.observe(**scope)
+          assert_includes result[:missing], :provider_identity_or_model_access
+          refute result[:paid_authorized]
+        end
+      end
+      assert_equal :product_setup_required, service.observe(actor: @peer, room: @room)[:reason]
+      assert_equal :permission_required, service.observe(actor: nil, room: @room)[:reason]
+      set_intake_activation(peer_grant, event: activation, enabled: false)
+      assert_equal :owner_paused, service.observe(**scope)[:reason]
+    end
+  end
+
   test "paid grant rehearsal is separate append only bounded and never a live capability" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Collect redacted staging order validation evidence; no production fix, price or deadline is approved.")

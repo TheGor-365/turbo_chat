@@ -396,8 +396,8 @@ Exact ab8a66f34c044be56110b078672c4a83ce111ced: 4/6 SUCCESS (locale 49002584716,
 - [x] 6c.2b.2b.2 independent process proof (bb09137 R1 87/87).
 - [x] 6c.3a.1 implementation; Rails step PASS on ab8a66f.
 - [x] 6c.3a.2a durable isolated owner-decision rehearsal implementation.
-- [ ] Integrated Chrome / exact successor CI and canonical schema 20261212190000.
-- [ ] NEXT 6c.3a.2b server-owned verified account profile, distinct live grant and admission; actual authorization and provider evidence absent.
+- [x] Integrated Chrome / exact successor CI and canonical schema — ae784 exact6/6, canonical 20261212200000 includes grant table.
+- [x] Superseded NEXT: provider metadata profile implemented; live grant/admission remains open in 2b.2 below.
 
 ### 2026-12-12 — 04b.6c.3a.2b.1 server-owned xAI provider profile verifier
 
@@ -408,8 +408,8 @@ Exact predecessor ae784cac0afba5a2a758339976a4ba35efc8dd87 CI 6/6 SUCCESS: local
 NEXT 6c.3a.2b.2 real owner grant issuance and distinct real claim/admission under canonical locks. Do not issue a grant or reserve spend until actual account cap/billing evidence, tokenizer/framing, privacy/retention/region terms and explicit owner authorization exist. No provider dispatch, Send, production enablement, budget or Railway change.
 - [x] 6c.3a.2a durable owner-decision rehearsal and exact CI/migration lifecycle proof (ae784 exact6/6).
 - [x] 6c.3a.2b.1 server-owned xAI metadata verifier/profile implementation; no secret persistence or paid authority.
-- [ ] 6c.3a.2b.1 exact CI, R1 profile migration up/down/re-up and canonical schema dump.
-- [ ] NEXT 6c.3a.2b.2 real owner grant and distinct real claim/admission under canonical locks; hard-blocked by account-cap/billing, tokenizer/framing, privacy/retention/region and explicit owner authorization evidence.
+- [x] 6c.3a.2b.1 exact CI, R1 profile migration up/down/re-up and canonical schema dump (180d exact6/6).
+- [x] Superseded NEXT: split 2b.2 into preflight and authoritative evidence/live grant below.
 
 ### 2026-12-12 — 04b.6c.3a.2b.1 xAI provider profile attestation hardening
 
@@ -420,5 +420,16 @@ Successor hardening candidate: exact configured-model detail GET /v1/language-mo
 NEXT 6c.3a.2b.2 real owner grant issuance and distinct real claim/admission under canonical locks. Do not issue grant or reserve spend until actual account cap/billing evidence, tokenizer/framing, privacy/retention/region terms and explicit owner authorization exist. No provider dispatch, Send, production enablement, budget or Railway change.
 - [x] 6c.3a.2b.1 provider profile and exact schema 2026_12_12_200000.
 - [x] 6c.3a.2b.1 profile HMAC binds origin/expiry and integrity rechecks catalog; exact configured-model detail GET; injected verifier remains test_fixture.
-- [ ] Hardened successor exact CI; predecessor 180d exact6/6, R1 87/87.
-- [ ] NEXT 6c.3a.2b.2 real owner grant + distinct real claim/admission; hard-blocked by account-cap/billing, tokenizer/framing, privacy/retention/region and explicit owner authorization evidence.
+- [x] Hardened successor exact CI 67fa493 6/6, nine profile tests, R1 87/87.
+- [x] Superseded NEXT: preflight implemented, live grant/claim remains open below.
+
+### 2026-12-12 — 04b.6c.3a.2b.2a read-only paid admission prerequisites
+
+Exact 67fa493f76cba631d2efb7cc37d55414b9a97c01 CI 6/6 SUCCESS: locale 49007412992, security 49007412957, Compose 49007412987, image 49007413035, focused 49007413011, Baseline 49007413027. Main job150738144526 Rails1111/21539/0 failures/0 errors/3 skips, Redis2/6, Cable1/5, Chrome290/8305/0/0/0; nine profile tests PASS. Focused job150738144126 147/4845/0/0/0. All six upgrade jobs PASS; R1 job150738144614 raw87 individual PASS + six ALL PASS, profile/grant/intent rollback and final re-up PASS. 6c.3a.2b.1 CLOSED. Canonical schema 2026_12_12_200000 unchanged.
+
+6c.3a.2b.2a independent read-only admission preflight implemented: canonical room then user locks, existing activation and shared capacity checks, current server profile observation; no caller evidence or network; explicit missing actual account billing/cap, exact tokenization/framing, effective pricing/fees, privacy/retention/region, distinct live owner grant. Always blocked even if profile claims all optimistic authority flags. Regression covers missing setup/activation, existing rehearsal, verified-looking and fixture profile, peer/invalid actor, pause, no usage/messages/notifications/grant/profile writes. Candidate CI NOT_RUN. No new migration, UI, route/job, live grant, ledger reserve, provider call or production action. Current activation preview is test/development only; production remains blocked. NEXT 6c.3a.2b.2b authoritative billing/cap, tokenizer/framing, effective price and privacy/region evidence contract and distinct live grant/claim under canonical locks; actual evidence and explicit owner approval unavailable. Do not repeat metadata verifier or rehearsal implementation. No authority based on caller booleans, catalog rates or test grant.
+
+- [x] 6c.3a.2b.1 exact hardened profile CI.
+- [x] 6c.3a.2b.2a preflight implementation.
+- [ ] 6c.3a.2b.2a exact CI.
+- [ ] NEXT 6c.3a.2b.2b authoritative evidence/live grant/claim; actual evidence and owner approval remain blockers.
