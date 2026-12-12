@@ -27,6 +27,8 @@ class AiDialogueProviderProfile < ApplicationRecord
   end
 
   def integrity_valid?
+    return false unless AiWorkspace::XaiAccountProfileVerifier.permitted_acls?(api_key_acls)
+
     catalog_fingerprint = AiWorkspace::XaiAccountProfileVerifier.model_catalog_fingerprint_for(
       model_catalog_id: model_catalog_id, model_aliases: model_aliases,
       model_fingerprint: model_fingerprint, model_input_modalities: model_input_modalities,
@@ -79,8 +81,8 @@ class AiDialogueProviderProfile < ApplicationRecord
         value.all? { |item| item.is_a?(String) && item.present? && item.bytesize <= 256 }
     end
     expected_prices = AiWorkspace::XaiAccountProfileVerifier::PRICE_FIELDS.sort + ["unit"]
-    errors.add(:api_key_acls, :invalid) unless api_key_acls.is_a?(Array) &&
-      api_key_acls.include?("api-key:model:*") && api_key_acls.include?("api-key:endpoint:*")
+    errors.add(:api_key_acls, :invalid) unless
+      AiWorkspace::XaiAccountProfileVerifier.permitted_acls?(api_key_acls)
     errors.add(:model_pricing, :invalid) unless model_pricing.is_a?(Hash) &&
       model_pricing.keys.sort == expected_prices.sort &&
       model_pricing["unit"] == "usd_cents_per_100m_tokens" &&

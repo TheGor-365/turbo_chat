@@ -431,7 +431,7 @@ Exact 67fa493f76cba631d2efb7cc37d55414b9a97c01 CI 6/6 SUCCESS: locale 4900741299
 
 - [x] 6c.3a.2b.1 exact hardened profile CI.
 - [x] 6c.3a.2b.2a preflight implementation.
-- [ ] 6c.3a.2b.2a exact CI.
+- [x] 6c.3a.2b.2a exact CI 94de7d0 6/6.
 - [x] Superseded NEXT: fee-aware financial scenario implemented; actual evidence/live grant/claim remain open below.
 
 ### 2026-12-12 — 04b.6c.3a.2b.2b.1 exact-wire fee-aware financial scenario
@@ -443,5 +443,20 @@ Last exact green 67fa493 6/6, Rails1111/21539/0/0/3, Chrome290/8305, focused147/
 Public sources reviewed 2026-12-12: https://docs.x.ai/developers/pricing (global grok-4.3 short USD1.25/2.50 and long USD2.50/5 per million input/output; USD0.05 pre-generation rejection; regional pricing not assumed); https://docs.x.ai/console/faq/billing (inference adds tokens beyond plain tokenizer); https://docs.x.ai/console/billing (team prepaid credits, auto top-up, invoiced limit); https://docs.x.ai/developers/faq/security (default 30-day audit retention, ZDR team-level). Public documentation does not prove current team cap, effective fees/rates, exact framing, retention or region. NEXT 6c.3a.2b.2b.2 obtain read-only actual account evidence: owner verifies same team credit balance/invoiced limit/auto-top-up, applicable privacy/region terms; exact model/Responses tokenizer framing and actual charges require authoritative provider evidence. Do not request raw credentials or expose private billing identifiers in public repo, do not change settings or approve spend by implication. Once verified, implement distinct explicit live owner grant and real claim under canonical locks; no live admission until separate owner approval. Independent work may continue only where it does not bypass these gates; do not create another speculative preflight or repeat completed cost calculation.
 
 - [x] 6c.3a.2b.2b.1 fee-aware exact-wire scenario implementation.
-- [ ] 6c.3a.2b.2b.1 exact CI.
-- [ ] NEXT 6c.3a.2b.2b.2 actual account/contract evidence; distinct live grant and real claim remain blocked.
+- [x] 6c.3a.2b.2b.1 exact CI d89ad90 6/6.
+- [x] Superseded NEXT: owner console inspection received; remaining evidence/live grant below.
+
+### 2026-12-12 — 04b.6c.3a.2b.2b.2a account evidence and restricted-key compatibility
+
+Exact 94de7d03b59c1cbde77d2d89f1537553a0f8db3b 6/6 SUCCESS, main150742642044 Rails1112/21561/0/0/3 and Chrome290/8305/0/0/0, Redis2/6 Cable1/5; preflight regression PASS. Exact d89ad905e65bbf917403a44b4b6b72e66588eb0e 6/6 SUCCESS (locale49009187818 security49009187759 Compose49009187844 image49009187755 focused49009187753 Baseline49009187807); main150743938341 Rails1113/21595/0/0/3, Redis2/6 Cable1/5 Chrome290/8305/0/0/0; fee-aware cost regression PASS. Focused150743938061 147/4845/0/0/0. All six migration jobs PASS, R1 150743938401 raw87/87 and six ALL PASS, provider profile/grant/intent down and final up PASS. 2b.2a preflight and 2b.2b.1 cost scenario implementation + exact CI CLOSED. Schema unchanged.
+
+Owner-supplied xAI Console screenshots + locally inspected usage CSV and request JSONL, 2026-12-12: observed prepaid team credits available, auto-top-up enabled with threshold, increment and monthly top-up ceiling visible; ceiling is NOT total spend cap, balance shared with other keys. Dedicated development key restricted to grok-4.3 only, all endpoints, 10000 TPM / 2 RPM, no expiry. Historical key-filtered usage CSV 76 daily rows reconciles dashboard totals (118 requests, 25603 tokens); 24 JSONL metadata rows one key/model, 23 complete chat records, one unreadable body; 19 none/4 low effort among 23. Historical observed usage is not exact Responses wire framing or effective future tariff proof. Account console inspection CLOSED; exact monetary account values, raw files, prompts/responses, private identifiers and payment details deliberately excluded from public repository. No key secret or actual server ENV identity verification provided. Actual account hard spend cap not proven; enabled auto-top-up can charge independently of Turbo Chat, no settings changed.
+
+Concrete compatibility defect found: verifier and persisted model required wildcard model ACL, rejecting the owner's model-restricted key. 6c.3a.2b.2b.2a candidate accepts exact api-key:model:grok-4.3 OR existing wildcard; still requires existing endpoint wildcard; no guessed endpoint names or other models, no key changes. Shared predicate in verifier, model validation and integrity check; HMAC still binds exact ACL array. Two regressions cover restricted-key persistence and tampered ACL, lookalikes/wrong models/missing endpoint; existing fixture origin and no paid authority retained. Source https://docs.grok.com/developers/rest-api-reference/management/auth and https://docs.grok.com/developers/management-api-guide checked 2026-12-12. Exact candidate CI NOT_RUN. No new migration, calls, key rotation, grant, reserve, UI or deployment.
+
+NEXT 6c.3a.2b.2b.2b: verify same actual server-held key/account via existing explicit metadata-only verifier (separate owner-controlled action; never expose credential), inspect team Security/Observability retention and applicable processing region; hard spend cap/auto-top-up policy, effective price/fees and authoritative Responses tokenization/framing still open. Owner must explicitly choose bounded spend and resolve shared-account auto-top-up risk; do not disable/change shared settings without approval. Respect observed key rate ceilings in future admission; no live grant/claim/dispatch or Send before evidence and authorization. Do not repeat console billing/usage collection or fee scenario; do not promote historical logs to runtime authority.
+
+- [x] 6c.3a.2b.2b.2a console evidence collection and historical usage inspection.
+- [x] 6c.3a.2b.2b.2a restricted ACL compatibility implementation.
+- [ ] 6c.3a.2b.2b.2a exact CI.
+- [ ] NEXT 6c.3a.2b.2b.2b actual server identity, cap policy, exact Responses tokenization/framing, effective price/fees, privacy/retention/region and distinct live grant/claim.

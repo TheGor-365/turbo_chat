@@ -109,6 +109,45 @@ class XaiAccountProfileVerifierTest < ActiveSupport::TestCase
     assert_raises(AiWorkspace::Gateway::ProviderUnavailable) { AiWorkspace::Gateway.generate!(nil) }
   end
 
+  test "configured-model-only key passes without widening ACL and persisted scope remains integrity-bound" do
+    exact = ["api-key:model:grok-4.3", "api-key:endpoint:*"]
+    @responses["/v1/api-key"]["acls"] = exact
+    result = nil
+    assert_difference "AiDialogueProviderProfile.count", 1 do
+      result = store.verify_server_account!(confirmed: true)
+    end
+    assert_equal :test_fixture, result[:status]
+    row = AiDialogueProviderProfile.find(result.fetch(:profile_id))
+    assert_equal exact.sort, row.api_key_acls
+    assert row.integrity_valid?
+    refute row.paid_authorized?
+    refute result[:model_access_verified]
+    assert_equal :test_fixture, store.observe_current[:status]
+    AiDialogueProviderProfile.where(id: row.id).update_all(
+      api_key_acls: ["api-key:model:*", "api-key:endpoint:*"])
+    assert_equal :integrity_failed, store.observe_current[:status]
+  end
+
+  test "rejects other models lookalikes absent endpoints and guessed endpoint ACLs" do
+    [
+      ["api-key:model:grok-4.5", "api-key:endpoint:*"],
+      ["api-key:model:grok-4.30", "api-key:endpoint:*"],
+      ["api-key:model:grok-4.3-latest", "api-key:endpoint:*"],
+      ["api-key:model:grok-4.3"],
+      ["api-key:model:grok-4.3", "api-key:endpoint:responses"]
+    ].each do |acls|
+      @responses["/v1/api-key"]["acls"] = acls
+      assert_no_difference "AiDialogueProviderProfile.count" do
+        result = store.verify_server_account!(confirmed: true)
+        assert_equal :verification_failed, result[:status]
+        assert_equal :insufficient_permissions, result[:reason]
+        refute result[:paid_authorized]
+      end
+    end
+    refute AiWorkspace::XaiAccountProfileVerifier.permitted_acls?(nil)
+    refute AiWorkspace::XaiAccountProfileVerifier.permitted_acls?(["api-key:model:grok-4.3", "api-key:endpoint:*", ""])
+  end
+
   test "rejects malformed credentials before any HTTP request" do
     assert_raises(AiWorkspace::XaiAccountProfileVerifier::VerificationFailed) do
       AiWorkspace::XaiAccountProfileVerifier.new(api_key: "not-a-provider-key",

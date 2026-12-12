@@ -40,6 +40,16 @@ module AiWorkspace
       end
     end
 
+    # xAI documents exact model ACLs in addition to the wildcard. A key
+    # restricted to our configured model is sufficient; do not widen it.
+    # Keep the existing endpoint wildcard contract until the exact Responses
+    # endpoint ACL name has been independently verified.
+    def self.permitted_acls?(acls)
+      acls.is_a?(Array) && acls.all? { |acl| acl.is_a?(String) && acl.bytesize.between?(1, 256) } &&
+        (acls.include?("api-key:model:*") || acls.include?("api-key:model:#{MODEL}")) &&
+        acls.include?("api-key:endpoint:*")
+    end
+
     def self.valid_api_key?(api_key)
       api_key.is_a?(String) && api_key.bytesize.between?(12, 512) &&
         api_key.match?(/\Axai-[\x21-\x7e]+\z/)
@@ -171,8 +181,7 @@ module AiWorkspace
         me_key["api_key_id"] == api_key_id &&
         me_key["blocked"].equal?(false) && me_key["disabled"].equal?(false) &&
         me["user_id"] == user_id && me["team_id"] == team_id
-      invalid!(:insufficient_permissions) unless acls.include?("api-key:model:*") &&
-        acls.include?("api-key:endpoint:*")
+      invalid!(:insufficient_permissions) unless self.class.permitted_acls?(acls)
       zdr = me["zdr_status"]
       invalid!(:invalid_response) unless %w[zdr no_zdr].include?(zdr)
       {api_key_id: api_key_id, user_id: user_id, team_id: team_id,
