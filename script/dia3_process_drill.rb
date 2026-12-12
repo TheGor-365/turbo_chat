@@ -570,6 +570,138 @@ class Dia3ProcessDrill
     ENV.delete(SCOPE_KEY)
   end
 
+  # Isolated real PostgreSQL process proof of the test-only dispatch
+  # marker. No provider request or authorization is possible here.
+  def run_product_dispatch_intent_lifecycle
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiUsageReservation.count.zero?, "not an empty product dispatch database")
+    ActiveRecord::Base.uncached do
+      grant = seed_product_scope!("product-dispatch-intent")
+      product_activate!(grant)
+      source = source!("The redacted staging POST /orders returns HTTP 422 for zero quantity; no estimate or production change is approved.")
+      settle_debounce!
+      check!(run_product_worker!.size == 2 && states(source.id) == %w[eligible queue_planned context_planned policy_checked],
+        "dispatch intent source not checked")
+      args = {actor: @owner, room: @room}
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      initial = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+      receipt = ledger.reserve_product_test_attempt!(**args, observation: initial, confirmed: true)
+      observer = AiWorkspace::DialogueProductClaimObservation.new
+      observed = observer.observe_next!(**args)
+      check!(observed.status == :claim_observed, "missing product claim")
+      row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+      baseline = product_claim_effects
+      identity = product_dispatch_identity(row)
+
+      # Keep the same exact evidence while independently killing an
+      # intent writer after UPDATE but before its outer transaction commits.
+      crashed = product_intent_contender!("product_intent_hold")
+      command(crashed, "run")
+      frame = receive(crashed)
+      check!(frame.fetch("phase") == "product_intent_uncommitted" &&
+        frame.fetch("status") == "product_test_intent_recorded" &&
+        row.reload.state == "reserved" && row.product_test_dispatch_intent_at.nil?,
+        "uncommitted intent was visible or absent")
+      terminate(crashed)
+      check!(row.reload.state == "reserved" && row.product_test_dispatch_intent_at.nil? &&
+        row.uncertain_at.nil? && product_dispatch_identity(row) == identity &&
+        observer.observe_next!(**args) == observed && product_claim_effects == baseline,
+        "precommit crash did not restore exact hold")
+      puts "DIA3_PRODUCT_INTENT_DRILL PRECOMMIT_CRASH_ROLLBACK PASS"
+
+      # Two children capture the same exact hold. Both actually wait on
+      # our room row lock; neither may obtain the ledger lock first.
+      contenders = Array.new(2) { product_intent_contender!("product_intent_commit_hold") }
+      pids = contenders.map(&:claim_backend_pid)
+      check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "intent sessions not independent")
+      Room.transaction do
+        Room.lock.find(@room.id)
+        contenders.each { |child| command(child, "run") }
+        wait_for_locks!(pids)
+        bind = ActiveRecord::Relation::QueryAttribute.new("ledger_key",
+          AiWorkspace::PostgresUsageLedger::PG_LOCK_KEY, ActiveRecord::Type::Integer.new(limit: 8))
+        check!(@db.select_value("SELECT pg_try_advisory_xact_lock($1)", "product intent lock order", [bind]) == true,
+          "intent obtained ledger lock before room lock")
+        check!(row.reload.state == "reserved" && row.product_test_dispatch_intent_at.nil?,
+          "intent visible before room release")
+      end
+      frames = contenders.map { |child| receive(child) }
+      check!(frames.all? { |f| f.fetch("phase") == "product_intent_committed" } &&
+        frames.map { |f| f.fetch("status") }.sort == %w[blocked product_test_intent_recorded],
+        "concurrent intent did not produce exactly one committed marker")
+      row.reload
+      check!(row.state == "uncertain" && row.product_test_dispatch_intent_at.present? &&
+        row.product_test_dispatch_intent_at == row.uncertain_at &&
+        row.allocated_ticks == row.reserved_ticks && row.actual_ticks.nil? && row.settled_at.nil? &&
+        AiUsageReservation.count == 1 && product_dispatch_identity(row) == identity &&
+        product_claim_effects == baseline, "incorrect committed uncertainty")
+      marker = row.product_test_dispatch_intent_at
+      puts "DIA3_PRODUCT_INTENT_DRILL CONCURRENT_EXACTLY_ONE PASS"
+
+      # The winner is alive after COMMIT but before any subsequent work.
+      # Kill it at that boundary, not before its transaction commits.
+      contenders.zip(frames).each do |child, result|
+        if result.fetch("status") == "product_test_intent_recorded"
+          terminate(child)
+        else
+          command(child, "exit")
+          finish(child)
+        end
+      end
+      check!(row.reload.state == "uncertain" && row.product_test_dispatch_intent_at == marker &&
+        row.allocated_ticks == row.reserved_ticks && row.actual_ticks.nil? &&
+        product_claim_effects == baseline, "postcommit crash erased marker")
+      puts "DIA3_PRODUCT_INTENT_DRILL POSTCOMMIT_CRASH_RETAINS_MARKER PASS"
+
+      # A fresh interpreter observes the committed quarantine and may
+      # neither re-enter claim nor dispatch. The original snapshot is
+      # supplied only to test replay rejection, not as a credential.
+      restarted = product_child("product_intent_restart")
+      frame = receive(restarted)
+      check!(frame.fetch("phase") == "product_intent_restart" &&
+        frame.fetch("claim") == "blocked" && frame.fetch("readiness") == "blocked" &&
+        frame.fetch("backend_pid") != backend_pid, "restart did not see quarantine")
+      command(restarted, JSON.generate(observed.to_h))
+      frame = receive(restarted)
+      check!(frame.fetch("phase") == "product_intent_replay" && frame.fetch("status") == "blocked",
+        "restart replay admitted")
+      finish(restarted)
+      forged = AiWorkspace::PostgresUsageLedger::Reservation.new(id: row.id,
+        request_key_hash: row.request_key_hash, reserved_ticks: row.reserved_ticks, state: row.state)
+      begin
+        ledger.settle!(reservation: forged, cost_ticks: 0)
+        raise "generic settlement accepted intent hold"
+      rescue AiWorkspace::Errors::BudgetExceeded
+        # Preserve the full uncertain allocation.
+      end
+      check!(AiUsageReservation.count == 1 && row.reload.state == "uncertain" &&
+        row.product_test_dispatch_intent_at == marker && row.allocated_ticks == row.reserved_ticks &&
+        row.actual_ticks.nil? && row.settled_at.nil? &&
+        product_dispatch_identity(row) == identity && product_claim_effects == baseline,
+        "restart/replay/settlement mutated committed marker")
+      puts "DIA3_PRODUCT_INTENT_DRILL RESTART_DENIES_REPLAY PASS"
+    end
+    puts "DIA3_PRODUCT_INTENT_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(SCOPE_KEY)
+  end
+
+  def product_dispatch_identity(row)
+    row.attributes.slice("id", "user_id", "room_id", "dialogue_simulation_id", "purpose",
+      "request_key_hash", "operation_fingerprint", "product_evidence_fingerprint", "reserved_ticks",
+      "created_at", "day_utc", "month_utc")
+  end
+
+  def product_intent_contender!(mode)
+    child = product_child(mode)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "product_intent_ready" && frame.fetch("backend_pid") != backend_pid,
+      "intent contender not ready")
+    child.claim_backend_pid = frame.fetch("backend_pid")
+    child
+  end
+
   def product_claim_effects
     [Message.count, Notification.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
       AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, AiEvidenceReviewEvent.count,
@@ -732,7 +864,60 @@ class Dia3ProcessDrill
     input = IO.for_fd(4, "r")
     output.sync = true
     report = ->(payload) { output.puts(JSON.generate(payload)) }
-    if mode.start_with?("product_claim_")
+    if mode.start_with?("product_intent_")
+      args = {actor: @owner, room: @room}
+      observer = AiWorkspace::DialogueProductClaimObservation.new
+      observation = observer.observe_next!(**args)
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      if mode == "product_intent_restart"
+        readiness = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+        report.call(phase: "product_intent_restart", claim: observation.status,
+          readiness: readiness.status, backend_pid: backend_pid)
+        # Only the fixed test protocol uses JSON to transport an old
+        # observation. Runtime API independently rederives authority.
+        payload = JSON.parse(input.gets.to_s)
+        check!(payload.fetch("status") == "claim_observed" &&
+          payload.fetch("reason") == "dispatch_unproven", "invalid replay frame")
+        payload["status"] = :claim_observed
+        payload["reason"] = :dispatch_unproven
+        replay = AiWorkspace::DialogueProductClaimObservation::Snapshot.new(**payload.transform_keys(&:to_sym)).freeze
+        begin
+          ledger.record_product_test_dispatch_intent!(**args, observation: replay, confirmed: true)
+          raise "restart replay admitted"
+        rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::BudgetExceeded,
+            AiWorkspace::Errors::Unauthorized
+          report.call(phase: "product_intent_replay", status: "blocked")
+        end
+      else
+        check!(observation.status == :claim_observed, "intent observation unavailable")
+        report.call(phase: "product_intent_ready", backend_pid: backend_pid)
+        check!(input.gets&.strip == "run", "invalid product intent command")
+        record = -> {
+          result = ledger.record_product_test_dispatch_intent!(**args, observation: observation, confirmed: true)
+          check!(!result.fetch(:provider_called) && !result.fetch(:paid_authorized) &&
+            !result.fetch(:send_authorized), "intent granted authority")
+          result.fetch(:status)
+        }
+        if mode == "product_intent_hold"
+          ActiveRecord::Base.transaction do
+            report.call(phase: "product_intent_uncommitted", status: record.call)
+            check!(input.gets&.strip == "commit", "unexpected intent hold release")
+          end
+        else
+          check!(mode == "product_intent_commit_hold", "invalid intent child mode")
+          status = begin
+            record.call
+          rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::BudgetExceeded,
+              AiWorkspace::Errors::Unauthorized
+            "blocked"
+          end
+          # record has returned from the outermost transaction, so its
+          # state is committed before this barrier is reported.
+          report.call(phase: "product_intent_committed", status: status)
+          check!(input.gets&.strip == "exit", "unexpected postcommit release")
+        end
+      end
+    elsif mode.start_with?("product_claim_")
       args = {actor: @owner, room: @room}
       observation = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
       if mode == "product_claim_restart"
@@ -2051,13 +2236,16 @@ elsif ARGV == ["supervisor_lifecycle"]
   drill.run_supervisor_lifecycle
 elsif ARGV == ["product_claim_lifecycle"]
   drill.run_product_claim_lifecycle
+elsif ARGV == ["product_dispatch_intent_lifecycle"]
+  drill.run_product_dispatch_intent_lifecycle
 elsif %w[checkpoint_page checkpoint_hold].include?(ARGV.first)
   abort "Unexpected checkpoint child arguments" unless ARGV.size == 2
   drill.checkpoint_child_run(*ARGV)
 elsif %w[product_source_hold product_source_one product_activate product_replay
   product_worker_hold product_worker_one product_worker_batch product_result_hold
   product_result_record product_result_read product_result_discover product_result_discard product_result_retire
-  product_claim_hold product_claim_one product_claim_restart].include?(ARGV.first)
+  product_claim_hold product_claim_one product_claim_restart
+  product_intent_hold product_intent_commit_hold product_intent_restart].include?(ARGV.first)
   abort "Unexpected product child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.product_child_run(*ARGV)
 else
