@@ -1328,6 +1328,125 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product cycle discovers bounded rotating scopes from durable journal without caller source selection" do
+    original_room, original_peer = @room, @peer
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging order reproduction before any quote or deployment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    first = inbound
+    first_extra = @room.messages.create!(user: @peer,
+      body: "The same redacted staging validation affects a second order; no implementation is approved.")
+    first_run = AiDialogueSimulation.find_by!(source_message_id: first.id)
+    extra_run = AiDialogueSimulation.find_by!(source_message_id: first_extra.id)
+
+    @peer = User.create!(email: "product-cycle-peer@example.test", password: "synthetic-password-123")
+    @room = Room.create_private_room([@owner, @peer], "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    [@owner, @peer].each do |user|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
+    end
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review redacted staging request validation; no price or production change is approved.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    second = inbound
+    second_run = AiDialogueSimulation.find_by!(source_message_id: second.id)
+    travel 3.seconds
+
+    cycle = AiWorkspace::DialogueProductCycle.new
+    keys = [[original_room.id, @owner.id], [@room.id, @owner.id]].sort
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiEvidenceReviewEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueIntakeActivationEvent.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueConsentEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        [0, 9, "1", nil].each do |limit|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) { cycle.run_page!(limit: limit) }
+        end
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { cycle.run_page!(cursor: [0, @owner.id]) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { cycle.run_page! }
+        end
+      end
+      cursor = nil
+      assert_difference "AiDialogueSimulationEvent.count", 4 do
+        2.times do
+          keys.each_with_index do |key, index|
+            page = AiWorkspace::DialogueProductCycle.new.run_page!(limit: 1, cursor: cursor)
+            outcome = page.outcomes.sole
+            assert_equal key + [:progress], [outcome.room_id, outcome.owner_id, outcome.status]
+            assert_equal(index.zero? ? key : nil, page.next_cursor)
+            assert page.frozen?
+            assert outcome.frozen?
+            refute page.paid_authorized?
+            refute page.send_authorized?
+            cursor = page.next_cursor
+          end
+        end
+      end
+      assert_equal "policy_checked", first_run.ai_dialogue_simulation_events.order(:sequence).last.state
+      assert_equal "queue_planned", extra_run.ai_dialogue_simulation_events.order(:sequence).last.state
+      assert_equal "policy_checked", second_run.ai_dialogue_simulation_events.order(:sequence).last.state
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        page = cycle.run_page!
+        assert_equal [:checked, :checked], page.outcomes.map(&:status)
+        assert_nil page.next_cursor
+      end
+    end
+  ensure
+    @room, @peer = original_room, original_peer
+    travel_back
+  end
+
+  test "product cycle preserves pending and ambiguous evidence barriers and retires only known stale head" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify redacted staging order validation before any quote or deployment decision.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please investigate the zero-quantity staging request; no implementation is approved.")
+    args = {actor: @owner, room: @room}
+    cycle = AiWorkspace::DialogueProductCycle.new
+    status = -> { cycle.run_page!.outcomes.sole.status }
+    assert_equal :deferred, status.call
+    travel 3.seconds
+    assert_equal :progress, status.call
+    assert_equal :progress, status.call
+    assert_equal :checked, status.call
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: evidence, body: payload, confirmed: true)
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiEvidenceReviewEvent.count",
+      "AiDialogueSimulation.count", "AiDialogueIntakeActivationEvent.count", "AiDialoguePolicyRevision.count",
+      "AiDialogueConsentEvent.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_equal :awaiting_review, status.call
+        first.update_columns(body: "Correction: the staging report remains unverified; no price is approved.")
+        assert_equal :awaiting_review, status.call
+      end
+      travel 1.second
+      first.update!(body: "Updated correction: the original staging reproduction is withdrawn; no change is approved.")
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        assert_equal :retired, status.call
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 2 do
+        assert_equal :progress, status.call
+        assert_equal :progress, status.call
+      end
+      assert_equal :checked, status.call
+      assert_equal second.id, AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args).source_message_id
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection
