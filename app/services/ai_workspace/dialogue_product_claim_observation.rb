@@ -31,7 +31,9 @@ module AiWorkspace
         hold.purpose == DialogueRuntimeLimits::PURPOSE && hold.operation_fingerprint == fingerprint &&
         hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id}") &&
         hold.product_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/) &&
-        hold.state == "reserved" && hold.actual_ticks.nil? &&
+        hold.state == "reserved" && hold.actual_ticks.nil? && hold.uncertain_at.nil? &&
+        hold.settled_at.nil? &&
+        (!hold.has_attribute?(:product_test_dispatch_intent_at) || hold.product_test_dispatch_intent_at.nil?) &&
         hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS &&
         hold.allocated_ticks == hold.reserved_ticks
     end

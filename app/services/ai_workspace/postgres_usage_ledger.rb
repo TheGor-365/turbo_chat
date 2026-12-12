@@ -161,6 +161,43 @@ module AiWorkspace
       end
     end
 
+    # C2-READY-04b.6c.2b.2b: one-shot TEST intent and uncertainty
+    # quarantine in the same accounting transaction. This is not an
+    # external-call permit, even after commit. A caller rollback also
+    # rolls back this marker; never act on a returned receipt.
+    def record_product_test_dispatch_intent!(actor:, room:, observation:, confirmed:)
+      raise Errors::Unauthorized unless confirmed == true && DialogueProductClaimObservation.test_database? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless observation.instance_of?(DialogueProductClaimObservation::Snapshot) &&
+        observation.status == :claim_observed
+
+      with_reservation_scope(actor, room) do |current|
+        deny! unless ActiveRecord::Base.connection.column_exists?(:ai_usage_reservations, :product_test_dispatch_intent_at)
+        # Reacquire source/dependency locks BEFORE the global ledger lock.
+        # Existing observer retains them, including accounting lock, until
+        # this outer transaction ends. No provider code runs here.
+        fresh = DialogueProductClaimObservation.new.observe_next!(actor: actor, room: current)
+        raise Errors::InvalidSelection unless fresh == observation
+        locked_transaction do
+          hold = AiUsageReservation.lock.find_by(id: fresh.reservation_id)
+          run = AiDialogueSimulation.find_by(id: fresh.run_id)
+          deny! unless run && DialogueProductClaimObservation.exact_hold?(hold, actor: actor,
+            room: current, policy: run.ai_dialogue_policy_revision, run: run) &&
+            hold.product_evidence_fingerprint == fresh.evidence_fingerprint &&
+            hold.operation_fingerprint == fresh.attempt_fingerprint &&
+            hold.product_test_dispatch_intent_at.nil?
+          now = @clock.call.utc
+          deny! unless now >= hold.created_at && hold.day_utc == now.to_date &&
+            hold.month_utc == now.to_date.beginning_of_month
+          # Commit intent and quarantine together: a crash cannot leave a
+          # reusable reserved claim after intent. No amount is released.
+          hold.update!(state: "uncertain", uncertain_at: now, product_test_dispatch_intent_at: now)
+          {status: :product_test_intent_recorded, reservation_id: hold.id,
+            provider_called: false, paid_authorized: false, send_authorized: false}.freeze
+        end
+      end
+    end
+
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
         dialogue_simulation_id: nil, product_evidence_fingerprint: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))

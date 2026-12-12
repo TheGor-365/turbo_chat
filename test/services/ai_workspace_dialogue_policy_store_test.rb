@@ -607,6 +607,105 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product test dispatch intent quarantines exact hold once and survives restart without paid authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review the redacted staging order validation before any approved estimate or deployment.")
+    publish_shared_product!
+    set_intake_activation(product_grant)
+    travel 2.seconds
+    inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    original = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    receipt = ledger.reserve_product_test_attempt!(**args, observation: original, confirmed: true)
+    observer = AiWorkspace::DialogueProductClaimObservation.new
+    observed = observer.observe_next!(**args)
+    assert_equal :claim_observed, observed.status
+    row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    record = -> { ledger.record_product_test_dispatch_intent!(**args, observation: observed, confirmed: true) }
+
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count",
+      "Notification.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+      assert_raises(AiWorkspace::Errors::Unauthorized) do
+        ledger.record_product_test_dispatch_intent!(**args, observation: observed, confirmed: false)
+      end
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { record.call }
+      end
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_equal :product_test_intent_recorded, record.call.fetch(:status)
+        assert_equal "uncertain", row.reload.state
+        raise ActiveRecord::Rollback
+      end
+      assert_equal "reserved", row.reload.state
+      assert_nil row.product_test_dispatch_intent_at
+      assert_equal observed, observer.observe_next!(**args)
+      result = record.call
+      assert_equal :product_test_intent_recorded, result.fetch(:status)
+      refute result.fetch(:provider_called)
+      refute result.fetch(:paid_authorized)
+      refute result.fetch(:send_authorized)
+      assert result.frozen?
+      row.reload
+      assert_equal "uncertain", row.state
+      assert_equal row.uncertain_at, row.product_test_dispatch_intent_at
+      assert row.product_test_dispatch_intent_at.present?
+      assert_equal row.reserved_ticks, row.allocated_ticks
+      assert_nil row.actual_ticks
+      assert_equal original.evidence_fingerprint, row.product_evidence_fingerprint
+      assert_equal :blocked, AiWorkspace::DialogueProductClaimObservation.new.observe_next!(**args).status
+      assert_equal :blocked, AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args).status
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        AiWorkspace::PostgresUsageLedger.new.record_product_test_dispatch_intent!(
+          **args, observation: observed, confirmed: true)
+      end
+      forged = AiWorkspace::PostgresUsageLedger::Reservation.new(id: row.id,
+        request_key_hash: row.request_key_hash, reserved_ticks: row.reserved_ticks, state: row.state)
+      assert_raises(AiWorkspace::Errors::BudgetExceeded) { ledger.settle!(reservation: forged, cost_ticks: 0) }
+      assert_equal "uncertain", row.reload.state
+      assert_nil row.actual_ticks
+    end
+  ensure
+    travel_back
+  end
+
+  test "product test dispatch intent rejects stale evidence and pause before changing accounting state" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Confirm redacted staging HTTP 422 reproduction before any price or production change.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    source = inbound
+    args = {actor: @owner, room: @room}
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    original = AiWorkspace::DialogueProductAttemptReadiness.new.observe_next!(**args)
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    receipt = ledger.reserve_product_test_attempt!(**args, observation: original, confirmed: true)
+    observed = AiWorkspace::DialogueProductClaimObservation.new.observe_next!(**args)
+    assert_equal :claim_observed, observed.status
+    row = AiUsageReservation.find(receipt.fetch(:reservation_id))
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count", "Notification.count"] do
+      source.update_columns(body: "Correction: further staging validation is required; no commercial commitment is approved.")
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        ledger.record_product_test_dispatch_intent!(**args, observation: observed, confirmed: true)
+      end
+      set_intake_activation(grant, event: activation, enabled: false)
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        ledger.record_product_test_dispatch_intent!(**args, observation: observed, confirmed: true)
+      end
+      assert_equal "reserved", row.reload.state
+      assert_nil row.product_test_dispatch_intent_at
+      assert_nil row.uncertain_at
+      assert_equal row.reserved_ticks, row.allocated_ticks
+    end
+  ensure
+    travel_back
+  end
+
   test "product post claim observation accounts exact hold once and never enables dispatch or normal intake" do
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Review redacted staging order validation before an estimate; no deployment is approved.")
