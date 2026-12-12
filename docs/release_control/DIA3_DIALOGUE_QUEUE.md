@@ -454,9 +454,23 @@ Owner-supplied xAI Console screenshots + locally inspected usage CSV and request
 
 Concrete compatibility defect found: verifier and persisted model required wildcard model ACL, rejecting the owner's model-restricted key. 6c.3a.2b.2b.2a candidate accepts exact api-key:model:grok-4.3 OR existing wildcard; still requires existing endpoint wildcard; no guessed endpoint names or other models, no key changes. Shared predicate in verifier, model validation and integrity check; HMAC still binds exact ACL array. Two regressions cover restricted-key persistence and tampered ACL, lookalikes/wrong models/missing endpoint; existing fixture origin and no paid authority retained. Source https://docs.grok.com/developers/rest-api-reference/management/auth and https://docs.grok.com/developers/management-api-guide checked 2026-12-12. Exact candidate CI NOT_RUN. No new migration, calls, key rotation, grant, reserve, UI or deployment.
 
-NEXT 6c.3a.2b.2b.2b: verify same actual server-held key/account via existing explicit metadata-only verifier (separate owner-controlled action; never expose credential), inspect team Security/Observability retention and applicable processing region; hard spend cap/auto-top-up policy, effective price/fees and authoritative Responses tokenization/framing still open. Owner must explicitly choose bounded spend and resolve shared-account auto-top-up risk; do not disable/change shared settings without approval. Respect observed key rate ceilings in future admission; no live grant/claim/dispatch or Send before evidence and authorization. Do not repeat console billing/usage collection or fee scenario; do not promote historical logs to runtime authority.
+SUPERSEDED by owner closure and independent 6c.3b.1 below. The unverified technical release prerequisites remain blocked; the manual audit is no longer an active task.
 
 - [x] 6c.3a.2b.2b.2a console evidence collection and historical usage inspection.
 - [x] 6c.3a.2b.2b.2a restricted ACL compatibility implementation.
 - [ ] 6c.3a.2b.2b.2a exact CI.
-- [ ] NEXT 6c.3a.2b.2b.2b actual server identity, cap policy, exact Responses tokenization/framing, effective price/fees, privacy/retention/region and distinct live grant/claim.
+- [x] 6c.3a.2b.2b.2b manual evidence collection CLOSED_BY_OWNER.
+- [ ] BLOCKED: real evidence/authorization and live claim; see new checkpoint below.
+
+### 2026-12-12 — 04b.6c.3b.1 independent post-response accounting boundary
+
+Exact e8ece005dd97bb7cde7b949c3688e617a7a1680f at inspection: 5/6 SUCCESS (locale49010698500 security49010698499 Compose49010698516 image49010698504 focused49010698478); Baseline49010698463 in progress, main150748926434 Rails tests SUCCESS, six migration jobs SUCCESS including R1 150748926560; final exact full Chrome, raw restricted ACL regression/counts and R1 markers not independently read. No inherited successor PASS.
+
+Owner 2026-12-12 explicitly closed the current account-evidence collection stage as sufficient to continue development. Manual console/Billing/Usage/Security/Observability collection CLOSED_BY_OWNER; do not request repeat screenshots or restart the audit. This is workflow closure, not evidence that unobserved security/region facts passed, actual server-held key matched, or that spending was authorized. Actual server identity, account-wide hard-cap/auto-top-up decision, effective price/fees, authoritative Responses framing/tokenization and retention/region remain BLOCKED release prerequisites; actual explicit bounded owner grant and atomic live claim also BLOCKED. Preserve current fail-closed implementation; no changes to account, key, billing, production or Send.
+
+Independent C2-READY-04b.6c.3b.1 post-response accounting boundary: extend existing DialoguePaidRequestBinding with typed adapter Result observation, rebuild exact wire/scope HMAC and compare expected intent identity, exact model and bounded integer counters, quarantine reported output above wire cap or cost above reservation without clipping reported cost. Malformed/mismatched responses reject; all provenance/billing/settlement/retry/paid/Send flags false. No body in observation, no network, caller, persistence, grant, reserve, refund or settlement. Future real dispatch must retain uncertain hold on any rejection and independently establish provenance and actual settlement under canonical locks. Two offline regressions written NOT_RUN; no migration or UI. This is preparation for 6c.3, not a substitute for blocked live grant/claim. NEXT exact CI for restricted ACL + this slice; then independent post-response structured-result/revalidation work where possible, with all live prerequisites retained. Do not create duplicate preflight or repeat console review.
+
+- [x] 6c.3a.2b.2b.2b manual evidence collection closure.
+- [x] 6c.3b.1 bounded reported-usage observation implemented.
+- [ ] 6c.3b.1 exact CI and two regression proofs.
+- [ ] NEXT independent post-response structured-result/revalidation; live prerequisites BLOCKED.

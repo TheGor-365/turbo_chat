@@ -90,6 +90,36 @@ module AiWorkspace
       ).freeze
     end
 
+    # Post-response accounting boundary for future dialogue dispatch. A typed
+    # adapter Result and matching wire identity are NOT provider provenance
+    # or settlement evidence. No ledger mutation, refund, retry or Send.
+    # Every rejection must retain the existing uncertain hold.
+    def self.observe_response_usage!(body:, expected_request_hmac:, result:, **scope)
+      binding = build!(body: body, **scope)
+      invalid! unless expected_request_hmac.instance_of?(String) && SHA.match?(expected_request_hmac) &&
+        ActiveSupport::SecurityUtils.secure_compare(binding.fetch(:request_hmac), expected_request_hmac)
+      invalid! unless result.instance_of?(Providers::XaiResponses::Result)
+      model, input, output, cost = result.model, result.input_tokens,
+        result.output_tokens, result.cost_in_usd_ticks
+      invalid! unless model == binding.fetch(:model) &&
+        [input, output, cost].all? { |value| value.instance_of?(Integer) && value.between?(0, MAX_ID) } &&
+        input.positive? && output.positive?
+      reason = if output > binding.fetch(:max_output_tokens)
+        :reported_output_exceeds_request
+      elsif cost > binding.fetch(:reserved_ticks)
+        :reported_cost_exceeds_reservation
+      end
+      {
+        status: reason ? :quarantine : :within_reported_bounds, reason: reason,
+        request_hmac: binding.fetch(:request_hmac), reported_input_tokens: input,
+        reported_output_tokens: output, reported_cost_ticks: cost,
+        reserved_ticks: binding.fetch(:reserved_ticks),
+        provider_provenance_verified: false, billing_verified: false,
+        settlement_authorized: false, retry_authorized: false,
+        paid_authorized: false, send_authorized: false
+      }.freeze
+    end
+
     def self.exact_keys?(value, keys)
       value.is_a?(Hash) && value.keys.sort == keys.sort
     end

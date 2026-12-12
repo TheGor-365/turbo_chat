@@ -88,6 +88,60 @@ class DialoguePaidRequestBindingTest < ActiveSupport::TestCase
     end
   end
 
+  test "reported usage is checked against exact wire and full reservation without settlement authority" do
+    raw = body
+    binding = bind(raw)
+    calculator = AiWorkspace::DialoguePaidRequestBinding
+    args = scope.merge(body: raw, expected_request_hmac: binding.fetch(:request_hmac))
+    receipt = AiWorkspace::Providers::XaiResponses::Result.new(
+      text: "Модель телефона уточнена; цена и срок пока не согласованы.",
+      model: binding.fetch(:model), input_tokens: 200, output_tokens: 384,
+      cost_in_usd_ticks: binding.fetch(:reserved_ticks))
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiDialogueSimulation.count", "AiDialoguePaidGrantEvent.count", "AiDialogueProviderProfile.count"] do
+      observation = calculator.observe_response_usage!(**args, result: receipt)
+      assert_equal :within_reported_bounds, observation.fetch(:status)
+      assert_equal binding.fetch(:request_hmac), observation.fetch(:request_hmac)
+      assert_equal binding.fetch(:reserved_ticks), observation.fetch(:reported_cost_ticks)
+      assert_equal 384, observation.fetch(:reported_output_tokens)
+      assert observation.frozen?
+      refute_includes observation.inspect, receipt.text
+      %i[provider_provenance_verified billing_verified settlement_authorized retry_authorized
+        paid_authorized send_authorized].each { |flag| assert_equal false, observation.fetch(flag) }
+      over_output = receipt.dup
+      over_output.output_tokens += 1
+      over_cost = receipt.dup
+      over_cost.cost_in_usd_ticks += 1
+      [[over_output, :reported_output_exceeds_request], [over_cost, :reported_cost_exceeds_reservation]].each do |value, reason|
+        quarantined = calculator.observe_response_usage!(**args, result: value)
+        assert_equal :quarantine, quarantined.fetch(:status)
+        assert_equal reason, quarantined.fetch(:reason)
+        assert_equal value.cost_in_usd_ticks, quarantined.fetch(:reported_cost_ticks)
+        refute quarantined.fetch(:settlement_authorized)
+        refute quarantined.fetch(:retry_authorized)
+      end
+    end
+  end
+
+  test "reported usage rejects changed request identity wrong model and invalid counters" do
+    raw = body
+    args = scope.merge(body: raw, expected_request_hmac: bind(raw).fetch(:request_hmac))
+    calculator = AiWorkspace::DialoguePaidRequestBinding
+    receipt = AiWorkspace::Providers::XaiResponses::Result.new(model: AiWorkspace::Providers::XaiResponses::MODEL,
+      input_tokens: 200, output_tokens: 100, cost_in_usd_ticks: 1)
+    [args.merge(body: raw + " "), args.merge(room_id: 99), args.merge(expected_request_hmac: "0" * 64),
+      args.merge(expected_request_hmac: nil)].each do |changed|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.observe_response_usage!(**changed, result: receipt) }
+    end
+    [{model: "grok-latest"}, {input_tokens: 0}, {output_tokens: 0}, {cost_in_usd_ticks: -1},
+      {input_tokens: 2**63}, {output_tokens: "100"}, {cost_in_usd_ticks: nil}].each do |fields|
+      invalid = receipt.dup
+      fields.each { |field, value| invalid[field] = value }
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.observe_response_usage!(**args, result: invalid) }
+    end
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { calculator.observe_response_usage!(**args, result: receipt.to_h) }
+  end
+
   test "rejects unsupported transport fields duplicate keys unsafe controls and invalid identities" do
     raw = body
     invalid = [body(model: "grok-latest"), body(store: true), body(tools: [{"type" => "web_search"}]),
