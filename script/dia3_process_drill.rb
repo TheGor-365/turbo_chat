@@ -5,6 +5,7 @@
 require "json"
 require "timeout"
 require "rbconfig"
+require "tmpdir"
 
 database = "turbo_chat_dia3_process_drill"
 abort "DIA3 process drill refused outside dedicated CI database" unless
@@ -228,6 +229,122 @@ class Dia3ProcessDrill
   ensure
     @children.each { |child| cleanup(child) }
     ENV.delete(SCOPE_KEY)
+  end
+
+  # Dedicated fresh CI database and private runner directory. No actual
+  # deployment, scheduler, provider or paid generation.
+  def run_checkpoint_lifecycle
+    check!(ENV[SCOPE_KEY].nil? && Message.count.zero? && AiDialogueSimulation.count.zero? &&
+      AiDialogueSimulationEvent.count.zero? && AiUsageReservation.count.zero?, "not an empty checkpoint drill database")
+    ActiveRecord::Base.uncached do
+      grant = seed_product_scope!("checkpoint-first")
+      product_activate!(grant)
+      first_key = [@room.id, @owner.id]
+      first = source!("The staging POST /orders returns HTTP 422 for zero quantity; no price is approved.")
+      grant = seed_product_scope!("checkpoint-second")
+      product_activate!(grant)
+      second_key = [@room.id, @owner.id]
+      second = source!("A separate staging order fails validation; no deployment or estimate is approved.")
+      check!((first_key <=> second_key) == -1, "unexpected scope ordering")
+      settle_debounce!
+      initial = %w[eligible queue_planned]
+      progressed = initial + ["context_planned"]
+      checked = progressed + ["policy_checked"]
+      baseline = product_result_effects
+
+      Dir.mktmpdir("dia3-checkpoint-", File.realpath(ENV.fetch("RUNNER_TEMP"))) do |directory|
+        begin
+          state_path = File.join(directory, AiWorkspace::DialogueProductCheckpoint::STATE_FILE)
+          frame = invoke_checkpoint_child!("checkpoint_page", directory)
+          check!(frame.fetch("status") == "page_limit" && frame.fetch("cursor") == first_key &&
+            frame.fetch("progress") == 1 && states(first.id) == progressed && states(second.id) == initial,
+            "first page did not persist exact cursor")
+          saved = File.binread(state_path)
+          check!(JSON.parse(saved).fetch("cursor") == first_key, "checkpoint cursor missing")
+          puts "DIA3_CHECKPOINT_DRILL FIRST_PAGE_PERSISTED PASS"
+
+          # Kill after the real runner committed the second scope, but
+          # before the checkpoint replaces the first page cursor.
+          held = spawn_child("checkpoint_hold", directory)
+          ready = receive(held)
+          check!(ready.fetch("phase") == "before_checkpoint_replace" &&
+            ready.fetch("cursor").nil? && ready.fetch("progress") == 1 &&
+            states(first.id) == progressed && states(second.id) == progressed &&
+            File.binread(state_path) == saved, "crash boundary not reached")
+          busy = invoke_checkpoint_child!("checkpoint_page", directory)
+          check!(busy.fetch("status") == "busy" && busy.fetch("backend_pid") != ready.fetch("backend_pid") &&
+            File.binread(state_path) == saved && states(second.id) == progressed,
+            "independent competing checkpoint was not excluded")
+          puts "DIA3_CHECKPOINT_DRILL COMPETING_PROCESS_BUSY PASS"
+          terminate(held)
+          check!(File.binread(state_path) == saved && states(second.id) == progressed &&
+            product_result_effects == baseline, "crash lost committed work or checkpoint")
+          puts "DIA3_CHECKPOINT_DRILL CRASH_AFTER_COMMIT_BEFORE_REPLACE PASS"
+
+          restarted = invoke_checkpoint_child!("checkpoint_page", directory)
+          check!(restarted.fetch("status") == "sweep_complete" && restarted.fetch("cursor").nil? &&
+            restarted.fetch("progress") == 1 && states(second.id) == checked &&
+            states(first.id) == progressed && JSON.parse(File.binread(state_path)).fetch("cursor").nil?,
+            "restart failed to resume exact page or release lock")
+          puts "DIA3_CHECKPOINT_DRILL RESTART_RESUMES_DURABLE_CURSOR PASS"
+
+          # A completed sweep resets traversal; remaining first scope
+          # gets its next step, checked second scope does not append.
+          frame = invoke_checkpoint_child!("checkpoint_page", directory)
+          check!(frame.fetch("cursor") == first_key && frame.fetch("progress") == 1 &&
+            states(first.id) == checked, "next sweep starved first scope")
+          frame = invoke_checkpoint_child!("checkpoint_page", directory)
+          check!(frame.fetch("status") == "sweep_complete" && frame.fetch("checked") == 1 &&
+            states(first.id) == checked && states(second.id) == checked &&
+            product_result_effects == baseline, "restart sweep duplicated transition or external effects")
+          puts "DIA3_CHECKPOINT_DRILL COMPLETE_SWEEP_NO_DUPLICATE_EFFECTS PASS"
+        ensure
+          @children.each { |child| cleanup(child) }
+        end
+      end
+    end
+    puts "DIA3_CHECKPOINT_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(SCOPE_KEY)
+  end
+
+  def checkpoint_child_run(mode, directory)
+    root = File.realpath(ENV.fetch("RUNNER_TEMP"))
+    check!(ENV[SCOPE_KEY].nil? && File.dirname(directory) == root &&
+      File.basename(directory).start_with?("dia3-checkpoint-") &&
+      File.realpath(directory) == directory, "invalid checkpoint drill directory")
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    pid = backend_pid
+    report = ->(payload) { output.puts(JSON.generate(payload)) }
+
+    if mode == "checkpoint_hold"
+      # Test-only process barrier around the real runner, never a runtime
+      # hook. The wrapper holds its actual flock across this boundary.
+      barrier = Module.new do
+        define_method(:run!) do |**args|
+          result = super(**args)
+          report.call(phase: "before_checkpoint_replace", backend_pid: pid,
+            cursor: result.next_cursor, progress: result.counts.fetch(:progress))
+          raise "unexpected checkpoint hold release" unless input.gets&.strip == "continue"
+          result
+        end
+      end
+      AiWorkspace::DialogueProductRunner.prepend(barrier)
+    end
+
+    result = AiWorkspace::DialogueProductCheckpoint.new.run!(
+      directory: directory, expected_database: "turbo_chat_dia3_process_drill", confirmed: true,
+      max_pages: 1, page_limit: 1)
+    report.call(phase: "checkpoint_done", backend_pid: pid, status: result.status,
+      cursor: result.next_cursor, progress: result.counts.fetch(:progress), checked: result.counts.fetch(:checked))
+  rescue AiWorkspace::DialogueProductCheckpoint::Busy
+    report.call(phase: "checkpoint_done", backend_pid: pid, status: "busy")
+  ensure
+    output&.close
+    input&.close
   end
 
   def child_run(mode)
@@ -1541,6 +1658,15 @@ class Dia3ProcessDrill
     end
   end
 
+  def invoke_checkpoint_child!(mode, directory)
+    child = spawn_child(mode, directory)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "checkpoint_done" && frame.fetch("backend_pid") != backend_pid,
+      "checkpoint child was not independent")
+    finish(child)
+    frame
+  end
+
   def spawn_child(mode, *args)
     reader, output = IO.pipe
     input, writer = IO.pipe
@@ -1607,6 +1733,11 @@ if ARGV.empty?
   drill.run
 elsif ARGV == ["result_lifecycle"]
   drill.run_result_lifecycle
+elsif ARGV == ["checkpoint_lifecycle"]
+  drill.run_checkpoint_lifecycle
+elsif %w[checkpoint_page checkpoint_hold].include?(ARGV.first)
+  abort "Unexpected checkpoint child arguments" unless ARGV.size == 2
+  drill.checkpoint_child_run(*ARGV)
 elsif %w[product_source_hold product_source_one product_activate product_replay
   product_worker_hold product_worker_one product_worker_batch product_result_hold
   product_result_record product_result_read product_result_discover product_result_discard product_result_retire].include?(ARGV.first)
