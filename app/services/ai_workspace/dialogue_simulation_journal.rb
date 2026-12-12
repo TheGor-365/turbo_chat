@@ -253,6 +253,74 @@ module AiWorkspace
       end
     end
 
+    # C2-READY-04b.5b.2b.2a: internal, scoped binding lookup for
+    # evidence reconstruction. It is NOT a result-access capability.
+    ProductResultBinding = Struct.new(:journal, :source_message_id, :fingerprint, keyword_init: true)
+    ProductResult = Struct.new(:id, :state, :sequence, :policy_revision, :source_message_id,
+      :step_id, :fact_id, :question, :reason, keyword_init: true) do
+      def fact_verified? = false
+      def paid_authorized? = false
+      def send_authorized? = false
+    end
+
+    def observe_product_result_binding!(actor:, room:, id:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      invalid! unless id.instance_of?(Integer) && id.positive?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          run = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id,
+              publication_origin: "product_setup", mode: "suggest"})
+            .where.not(activation_event_id: nil).find_by(id: id)
+          raise Errors::Unauthorized unless run
+
+          machine = replay!(run)
+          row = run.ai_dialogue_policy_revision
+          config = row.snapshot.configuration
+          invalid! unless machine.sequence == 5 && %i[awaiting_approval escalated].include?(machine.state) &&
+            config&.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+            config.product_preset == DialogueConfiguration::PRODUCT_PRESET
+          event = run.ai_dialogue_simulation_events.find_by!(sequence: machine.sequence)
+          fingerprint = event.product_evidence_fingerprint
+          invalid! unless fingerprint.instance_of?(String) && fingerprint.match?(/\A[0-9a-f]{64}\z/) &&
+            ((machine.state == :awaiting_approval && event.event == "plan_suggestion") ||
+              (machine.state == :escalated && event.event == "escalate"))
+          invalid! if product_planning_block(run, row, config, actor, current)
+          ProductResultBinding.new(journal: snapshot(run, machine), source_message_id: run.source_message_id,
+            fingerprint: fingerprint.dup.freeze).freeze
+        end
+      end
+    end
+
+    # No caller-supplied result, evidence hash, source ID or script text.
+    # Reconstruct the saved question from immutable reviewed policy only
+    # after the exact pre-transition evidence is rebuilt under locks.
+    # No mutation, approval, generation, verified facts or Send.
+    def read_product_result!(actor:, room:, id:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          binding = observe_product_result_binding!(actor: actor, room: current, id: id)
+          fresh = DialogueEvidenceObservation.new.revalidate_recorded_product!(actor: actor, room: current, id: id)
+          invalid! unless fresh.fingerprint == binding.fingerprint && fresh.source_message_id == binding.source_message_id
+          state = binding.journal
+          details = if state.state == :awaiting_approval
+            run = AiDialogueSimulation.find_by!(id: state.id)
+            plan = run.ai_dialogue_policy_revision.snapshot.configuration.script.evaluate(facts: {})
+            invalid! unless plan.status == :ask
+            {step_id: plan.step_id, fact_id: plan.fact_id, question: plan.question, reason: :missing_required_fact}
+          else
+            {reason: state.stop_reason}
+          end
+          invalid! unless observe_product_result_binding!(actor: actor, room: current, id: id) == binding
+          ProductResult.new(id: state.id, state: state.state, sequence: state.sequence,
+            policy_revision: state.policy_revision, source_message_id: binding.source_message_id, **details).freeze
+        end
+      end
+    end
+
     def read(actor:, room:, id:)
       with_room(actor, room) do |current|
         run = owned!(actor, current, id)

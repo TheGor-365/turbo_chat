@@ -102,6 +102,37 @@ module AiWorkspace
       fresh
     end
 
+    # Reconstruct the exact evidence that preceded a stored result,
+    # not the current checked FIFO head. The journal independently
+    # authenticates the stored binding and locks current dependencies.
+    # No historical content is returned if policy or evidence changed.
+    def revalidate_recorded_product!(actor:, room:, id:)
+      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+      unless actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+        raise Errors::Unauthorized
+      end
+
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+        current.with_lock do
+          journal = DialogueSimulationJournal.new
+          binding = journal.observe_product_result_binding!(actor: actor, room: current, id: id)
+          run = AiDialogueSimulation.find_by!(id: binding.journal.id)
+          policy = run.ai_dialogue_policy_revision
+          sequence = binding.journal.sequence - 1
+          first = capture_bound!(actor, current, policy, run, binding.journal.policy_revision, sequence,
+            product_activation: run.activation_event_id)
+          second = capture_bound!(actor, current, policy, run, binding.journal.policy_revision, sequence,
+            product_activation: run.activation_event_id)
+          invalid! unless first == second && first.source_message_id == binding.source_message_id &&
+            ActiveSupport::SecurityUtils.secure_compare(first.fingerprint, binding.fingerprint) &&
+            journal.observe_product_result_binding!(actor: actor, room: current, id: id) == binding
+          second
+        end
+      end
+    end
+
     private
 
     def capture!(actor, room, scope, id, revision, sequence)
