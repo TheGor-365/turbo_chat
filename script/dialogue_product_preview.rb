@@ -7,16 +7,22 @@ abort "Product preview runner requires an explicit isolated preview database" un
   %w[test development].include?(ENV["RAILS_ENV"]) &&
   ENV["DIALOGUE_PRODUCT_PREVIEW_DB"] == "turbo_chat_product_preview" &&
   ENV["DIALOGUE_PRODUCT_PREVIEW_CONFIRM"] == "1" &&
+  ENV["DIALOGUE_PRODUCT_PREVIEW_STATE_DIR"] && !ENV["DIALOGUE_PRODUCT_PREVIEW_STATE_DIR"].empty? &&
   ARGV.empty?
 
 require "json"
 require_relative "../config/environment"
 
-report = AiWorkspace::DialogueProductRunner.new.run!(
-  expected_database: ENV.fetch("DIALOGUE_PRODUCT_PREVIEW_DB"), confirmed: true)
-# Aggregate status only. Cursor is a service-level continuation contract,
-# not a persisted checkpoint. This smoke entry must not claim all scopes
-# were visited when the finite page budget was reached.
+begin
+  report = AiWorkspace::DialogueProductCheckpoint.new.run!(
+    directory: ENV.fetch("DIALOGUE_PRODUCT_PREVIEW_STATE_DIR"),
+    expected_database: ENV.fetch("DIALOGUE_PRODUCT_PREVIEW_DB"), confirmed: true)
+rescue AiWorkspace::DialogueProductCheckpoint::Busy
+  puts JSON.generate(status: "busy", paid_authorized: false, send_authorized: false)
+  exit 3
+end
+# Aggregate status only. A successful traversal is not a completed job
+# queue or a health guarantee. Cursor is stored in the private directory.
 puts JSON.generate(status: report.status, pages: report.pages, counts: report.counts,
   more_work: !report.next_cursor.nil?, paid_authorized: false, send_authorized: false)
 exit(report.status == :sweep_complete ? 0 : 2)

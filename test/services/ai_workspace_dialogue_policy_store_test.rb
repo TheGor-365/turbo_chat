@@ -1534,6 +1534,97 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     end
   end
 
+  test "product checkpoint resumes a bounded sweep from private durable cursor and preserves state on failure" do
+    require "tmpdir"
+    database = ActiveRecord::Base.connection.select_value("SELECT current_database()")
+    type = AiWorkspace::DialogueProductCycle
+    cursor = [10, 20].freeze
+    page = ->(status, next_cursor) do
+      type::Page.new(outcomes: [type::ScopeOutcome.new(room_id: 10, owner_id: 20, status: status).freeze].freeze,
+        next_cursor: next_cursor).freeze
+    end
+    Dir.mktmpdir("dialogue-preview-checkpoint-") do |directory|
+      args = {directory: directory, expected_database: database, confirmed: true, max_pages: 1, page_limit: 1}
+      service = AiWorkspace::DialogueProductCheckpoint
+      path = File.join(directory, service::STATE_FILE)
+      first = Minitest::Mock.new
+      first.expect(:run_page!, page.call(:progress, cursor), [], limit: 1, cursor: nil)
+      type.stub(:new, first) do
+        result = service.new.run!(**args)
+        assert_equal [:page_limit, cursor], [result.status, result.next_cursor]
+        refute result.paid_authorized?
+        refute result.send_authorized?
+      end
+      first.verify
+      saved = File.binread(path)
+      state = JSON.parse(saved)
+      assert_equal [1, database, cursor], state.values_at("version", "database", "cursor")
+      assert_equal 0o600, File.stat(path).mode & 0o777
+
+      failing = type.new
+      failing.stub(:run_page!, ->(**) { raise ActiveRecord::ConnectionNotEstablished, "synthetic unavailable connection" }) do
+        type.stub(:new, failing) do
+          assert_raises(ActiveRecord::ConnectionNotEstablished) { service.new.run!(**args) }
+        end
+      end
+      assert_equal saved, File.binread(path)
+      File.open(File.join(directory, service::LOCK_FILE), File::RDWR) do |lock|
+        assert lock.flock(File::LOCK_EX | File::LOCK_NB)
+        assert_raises(service::Busy) { service.new.run!(**args) }
+        assert_equal saved, File.binread(path)
+      end
+
+      resumed = Minitest::Mock.new
+      resumed.expect(:run_page!, page.call(:checked, nil), [], limit: 1, cursor: cursor)
+      type.stub(:new, resumed) do
+        assert_equal :sweep_complete, service.new.run!(**args).status
+      end
+      resumed.verify
+      assert_nil JSON.parse(File.binread(path)).fetch("cursor")
+      restarted = Minitest::Mock.new
+      restarted.expect(:run_page!, page.call(:checked, nil), [], limit: 1, cursor: nil)
+      type.stub(:new, restarted) { assert_equal :sweep_complete, service.new.run!(**args).status }
+      restarted.verify
+    end
+  end
+
+  test "product checkpoint refuses wrong database permissions malformed state and production without advancing journal" do
+    require "tmpdir"
+    database = ActiveRecord::Base.connection.select_value("SELECT current_database()")
+    service = AiWorkspace::DialogueProductCheckpoint
+    Dir.mktmpdir("dialogue-preview-denial-") do |directory|
+      args = {directory: directory, expected_database: database, confirmed: true, max_pages: 1}
+      path = File.join(directory, service::STATE_FILE)
+      assert_no_difference ["AiDialogueSimulationEvent.count", "Message.count", "Notification.count",
+        "AiUsageReservation.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count"] do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { service.new.run!(**args.merge(confirmed: false)) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { service.new.run!(**args) }
+        end
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          service.new.run!(**args.merge(expected_database: "turbo_chat_product_preview"))
+        end
+        assert_empty Dir.children(directory)
+        File.chmod(0o755, directory)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.new.run!(**args) }
+        File.chmod(0o700, directory)
+        File.write(path, "{malformed")
+        File.chmod(0o600, path)
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.new.run!(**args) }
+        assert_equal "{malformed", File.binread(path)
+        File.write(path, JSON.generate(version: 1, database: "other_preview", cursor: nil,
+          last_completed_at: "2026-12-12T12:00:00Z"))
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.new.run!(**args) }
+        File.unlink(path)
+        target = File.join(directory, "unrelated")
+        File.write(target, "unchanged")
+        File.symlink(target, path)
+        assert_raises(Errno::ELOOP) { service.new.run!(**args) }
+        assert_equal "unchanged", File.binread(target)
+      end
+    end
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection

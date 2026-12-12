@@ -22,7 +22,7 @@ module AiWorkspace
         page_limit.instance_of?(Integer) && page_limit.between?(1, DialogueProductCycle::MAX_SCOPES) &&
         (cursor.nil? || (cursor.instance_of?(Array) && cursor.size == 2 &&
           cursor.all? { |id| id.instance_of?(Integer) && id.between?(1, 9_007_199_254_740_991) }))
-      verify_database!(expected_database)
+      preflight!(expected_database: expected_database, confirmed: confirmed)
 
       counts = STATUSES.to_h { |status| [status, 0] }
       pages = 0
@@ -37,6 +37,14 @@ module AiWorkspace
 
       Report.new(status: cursor ? :page_limit : :sweep_complete, pages: pages,
         counts: counts.freeze, next_cursor: cursor&.dup&.freeze).freeze
+    end
+
+    # The checkpoint wrapper must validate the actual DB before touching
+    # its separate operator-owned state directory.
+    def preflight!(expected_database:, confirmed:)
+      raise Errors::Unauthorized unless (Rails.env.test? || Rails.env.development?) && confirmed == true
+      invalid! unless expected_database.instance_of?(String) && PREVIEW_DATABASE.match?(expected_database)
+      verify_database!(expected_database)
     end
 
     private
