@@ -224,11 +224,7 @@ module AiWorkspace
 
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
-          pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
-            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
-            .where.not(ai_dialogue_simulations: {activation_event_id: nil})
-            .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
-          invalid! if pending.exists?
+          invalid! if pending_product_results(actor, current).exists?
           candidate = checked_product_head(actor, current)
           invalid! unless candidate
           run, machine, row, config = candidate
@@ -317,6 +313,42 @@ module AiWorkspace
           invalid! unless observe_product_result_binding!(actor: actor, room: current, id: id) == binding
           ProductResult.new(id: state.id, state: state.state, sequence: state.sequence,
             policy_revision: state.policy_revision, source_message_id: binding.source_message_id, **details).freeze
+        end
+      end
+    end
+
+    # C2-READY-04b.5b.2b.2b.1: explicit owner discard, not approval.
+    # Like pause/withdrawal, a restrictive stop must remain possible
+    # when the original source, evidence, grant or revision is stale.
+    # Require current room access and exact pending identity; never
+    # disclose the old question, revive a run, or send anything.
+    def discard_product_result!(actor:, room:, id:, expected_revision:, expected_sequence:, confirmed:)
+      raise Errors::Unauthorized unless (Rails.env.test? || Rails.env.development?) && confirmed == true
+      invalid! unless [id, expected_revision, expected_sequence].all? { |value| value.instance_of?(Integer) && value.positive? }
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          raise Errors::Unauthorized unless User.where(id: actor.id).select(:id).lock("FOR SHARE").first
+          Participant.where(room_id: current.id).order(:id).select(:id).lock("FOR SHARE").load
+          raise Errors::Unauthorized unless current.direct_message? && current.accessible_to?(actor)
+
+          last = pending_product_results(actor, current).order(:ai_dialogue_simulation_id).first
+          invalid! unless last && last.ai_dialogue_simulation_id == id
+          run = last.ai_dialogue_simulation
+          machine = replay!(run)
+          row = run.ai_dialogue_policy_revision
+          config = row.snapshot.configuration
+          invalid! unless row.revision.eql?(expected_revision) && machine.sequence.eql?(expected_sequence) &&
+            machine.sequence == 5 && last.sequence == machine.sequence && machine.state == :awaiting_approval &&
+            row.mode == "suggest" && config&.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+            config.product_preset == DialogueConfiguration::PRODUCT_PRESET &&
+            last.event == "plan_suggestion" && last.product_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/)
+
+          # Explicit rejection uses the existing terminal human-handoff
+          # semantics. Do not reconstruct or expose stale evidence here.
+          # No automatic failure classification, new approval or policy
+          # activation. Only the selected historical journal changes.
+          snapshot(run, append!(run, machine, :escalate, reason: "human_takeover"))
         end
       end
     end
@@ -423,6 +455,13 @@ module AiWorkspace
           .select(:id).lock("FOR SHARE").load
         invalid! unless rows.size == ids.size
       end
+    end
+
+    def pending_product_results(actor, room)
+      AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup"})
+        .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+        .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
     end
 
     def checked_product_head(actor, room)

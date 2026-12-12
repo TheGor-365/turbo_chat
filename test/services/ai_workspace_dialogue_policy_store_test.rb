@@ -1087,6 +1087,128 @@ class AiWorkspaceDialoguePolicyStoreTest < ActiveSupport::TestCase
     travel_back
   end
 
+  test "product explicit discard is atomic exact and releases the next result without approval or send" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify redacted staging order validation before any quote or production decision.")
+    publish_shared_product!
+    grant = product_grant
+    set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    second = @room.messages.create!(user: @peer,
+      body: "Please clarify the zero-quantity staging request; no implementation or price is approved.")
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    record = ->(snapshot) { AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: snapshot, body: payload, confirmed: true) }
+    record.call(evidence)
+    next_evidence = observer.observe_next_product!(**args)
+    assert_equal second.id, next_evidence.source_message_id
+    discard = ->(**changes) { AiWorkspace::DialogueSimulationJournal.new.discard_product_result!(
+      **args.merge(id: evidence.run_id, expected_revision: 1, expected_sequence: 5, confirmed: true).merge(changes)) }
+    assert_no_difference ["AiDialogueSimulation.count", "Message.count", "Notification.count", "AiUsageReservation.count",
+      "AiEvidenceReviewEvent.count", "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count",
+      "AiDialogueIntakeActivationEvent.count", "AiDialogueConsentEvent.count", "AiDialoguePolicyRevision.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::Unauthorized) { discard.call(confirmed: false) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call(actor: @peer) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call(id: next_evidence.run_id) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call(expected_revision: 2) }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call(expected_sequence: 4) }
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { discard.call }
+        end
+        ActiveRecord::Base.transaction(requires_new: true) do
+          result = discard.call
+          assert_equal [evidence.run_id, :escalated, 6, "human_takeover"],
+            [result.id, result.state, result.sequence, result.stop_reason]
+          raise ActiveRecord::Rollback
+        end
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call(next_evidence) }
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        result = discard.call
+        assert_equal [evidence.run_id, :escalated, 6, "human_takeover"],
+          [result.id, result.state, result.sequence, result.stop_reason]
+      end
+      events = AiDialogueSimulation.find(evidence.run_id).ai_dialogue_simulation_events.order(:sequence)
+      assert_equal evidence.fingerprint, events.find_by!(sequence: 5).product_evidence_fingerprint
+      assert_nil events.find_by!(sequence: 6).product_evidence_fingerprint
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call }
+        assert_raises(AiWorkspace::Errors::InvalidSelection) do
+          AiWorkspace::DialogueSimulationJournal.new.read_product_result!(**args, id: evidence.run_id)
+        end
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        assert_equal :awaiting_approval, record.call(observer.observe_next_product!(**args)).state
+      end
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { discard.call }
+      assert_equal :armed, intake_activation.status
+    end
+  ensure
+    travel_back
+  end
+
+  test "product explicit discard can stop an old unreadable result without reviving obsolete authority" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Review the redacted staging order issue; no quote or deployment is approved.")
+    publish_shared_product!
+    grant = product_grant
+    activation = set_intake_activation(grant)
+    travel 2.seconds
+    first = inbound
+    travel 3.seconds
+    args = {actor: @owner, room: @room}
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    observer = AiWorkspace::DialogueEvidenceObservation.new
+    evidence = observer.observe_next_product!(**args)
+    payload = JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+      "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}])
+    AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: evidence, body: payload, confirmed: true)
+    first.update_columns(body: "Correction: staging reproduction is withdrawn; no estimate or implementation is approved.")
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      AiWorkspace::DialogueSimulationJournal.new.read_product_result!(**args, id: evidence.run_id)
+    end
+    set_intake_activation(grant, event: activation, enabled: false)
+    policy = publish_shared_product!(shared_product_selection.merge(expected_revision: 1))
+    assert_equal 2, policy.revision
+    fresh_grant = product_grant(expected_revision: 2)
+    set_intake_activation(fresh_grant, expected_revision: 2)
+    travel 2.seconds
+    second = inbound
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    fresh = observer.observe_next_product!(**args)
+    assert_equal [2, second.id], [fresh.policy_revision, fresh.source_message_id]
+    record = -> { AiWorkspace::DialogueSimulationJournal.new.record_next_product_result!(
+      **args, evidence: fresh, body: payload, confirmed: true) }
+    assert_no_difference ["Message.count", "Notification.count", "AiUsageReservation.count", "AiEvidenceReviewEvent.count",
+      "AiDialogueOwnerReceipt.count", "AiDialogueOwnerTransportEvent.count", "AiDialogueIntakeActivationEvent.count",
+      "AiDialogueConsentEvent.count", "AiDialoguePolicyRevision.count"] do
+      assert_no_difference "AiDialogueSimulationEvent.count" do
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { record.call }
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        stopped = AiWorkspace::DialogueSimulationJournal.new.discard_product_result!(
+          **args, id: evidence.run_id, expected_revision: 1, expected_sequence: 5, confirmed: true)
+        assert_equal [1, :escalated, "human_takeover"], [stopped.policy_revision, stopped.state, stopped.stop_reason]
+      end
+      assert_difference "AiDialogueSimulationEvent.count", 1 do
+        assert_equal :awaiting_approval, record.call.state
+      end
+      assert_equal [:armed, 2], [intake_activation.status, intake_activation.revision]
+    end
+  ensure
+    travel_back
+  end
+
   test "product preset review binds exact terms and publishes once without inheriting execution authority" do
     args = {actor: @owner, room: @room}
     selection = product_preset_selection
