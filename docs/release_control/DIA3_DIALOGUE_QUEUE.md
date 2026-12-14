@@ -538,9 +538,14 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] 6d.3c isolated Puma process configuration and existing relay restored; both origins HTTP200; reboot recovery CLOSED.
 - [x] Exact 400ac788 CI 6/6 and remote successor diff reviewed.
 - [x] Stage exact 400ac788 archive, dependency/schema/corpus checks and isolated PG dump/catalog verification.
-- [ ] NEXT actual isolated restore/migration rehearsal, guarded successor source/assets/migration activation in existing DIA6 only.
+- [ ] NEXT file-based isolated restore/build/migration rehearsal (prior heredoc parse error, no execution).
+- [ ] Guarded successor activation only after rehearsal PASS.
 - [ ] Eric QA synthetic login recovery if needed and remaining local/owner proof.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
+
+### 2026-12-14 — 6d.3c activation invocation rejected; staged rehearsal NEXT
+
+2026-12-14 — owner attempted activation heredoc, Python parse rejected before execution (line381 unterminated string literal, stray quote after WEB). No restore, candidate build, migration, Puma stop or password reset executed by that command; prior preparation remains CLOSED, no activation proof. Replace long inline paste with syntax-checked downloadable local Python helper dia6_activate_400ac788.py (SHA256 62441f651d7e40d4a529cf9b605c25a915f07b41beb3039937962b0c0bdbde9c; py_compile/help PASS in assistant sandbox, local Docker/Rails execution NOT_RUN). File is not a committed repo artifact. Separate stages: rehearse (restore existing verified dump into distinct rehearsal DB, build exact archive in existing web container /opt/dia6-runtime-400ac788, nine migrations, preserve original /dia6 and original DB); activate only after rehearsal PASS (recheck guards, stop old Puma, migrate existing isolated visual DB, boot exact candidate from /opt, preserve old source and prior session signing identity, record active-runtime-sha/directory); eric-login separately after activation, local hidden password entry, no credentials in repo/chat. No repeated fetch/stage/backup, no schema load, recreate, reset, seed, production, paid activity, worker or Send. If any stage fails, inspect partial state without rerunning blindly or automatic restore.
 
 ### 2026-12-14 — 6d.3c successor preparation CLOSED; guarded activation ACTIVE
 
