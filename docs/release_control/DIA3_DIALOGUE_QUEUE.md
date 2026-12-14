@@ -535,11 +535,20 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] 6d.3c reboot preflight.
 - [x] 6d.3c existing container recovery, DB/Redis readiness and P4 HTTP200.
 - [x] 6d.3c DIA6 network and existing relay invocation verified.
-- [ ] NEXT reconstruct isolated Puma process environment, start Puma and existing relay; both origins HTTP200.
-- [ ] Exact verified successor activation and remaining local/owner proof.
+- [x] 6d.3c isolated Puma process configuration and existing relay restored; both origins HTTP200; reboot recovery CLOSED.
+- [x] Exact 400ac788 CI 6/6 and remote successor diff reviewed.
+- [ ] NEXT stage exact 400ac788 archive, read-only dependency/schema/corpus check and verified isolated PG backup.
+- [ ] Guarded successor source/assets/migration activation in existing DIA6 only.
+- [ ] Remaining local/owner proof.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
 
-### 2026-12-14 — 6d.3c isolated network/relay config CLOSED; process environment recovery ACTIVE
+### 2026-12-14 — 6d.3c reboot recovery CLOSED; successor activation preparation ACTIVE
+
+2026-12-14 — 6d.3c reboot recovery CLOSED from owner terminal DIA6 RECOVERY PASS: isolated web/DB/Redis 192.168.32.4/.2/.3, exact SQL database turbo_chat_dia6_visual, Rails8.1.4.1 test, membership [[1,1],[2,2]], messages5; process configuration restored locally without credential output, Puma internal /up HTTP200, existing relay restored, host3001/up, 3002/up and 3002/users/sign_in HTTP200. No container recreation, migration, seed, provider, spend or Send. Historical runtime source-bb8d2bb1 remains active; browser/owner acceptance of successor NOT_RUN. Do not repeat recovery absent actual drift.
+
+ACTIVE NEXT 6d.3c successor activation preparation: exact 400ac7882f05a17a410387aeedc89ca35917dd99 all6 SUCCESS (Compose49359015162 image49359014972 Baseline49359015342 security49359014897 locale49359014899 focused49359014893); six migration jobs SUCCESS, main151900613205 SUCCESS. Compare bb8d2bb1...400ac788 ahead128/behind0, nine additive migrations 20261211130000, 20261211150000, 20261211200000, 20261211210000, 20261212140000, 20261212170000, 20261212180000, 20261212190000, 20261212200000; schema target 2026_12_12_200000 from 2026_12_10_234500. No Gemfile/lock/package/yarn changes in compare. Compare 768b3c2...400ac788 docs-only. Pin this tested successor (not automatically newer docs HEAD). First read-only local exact source/dependency/schema/corpus checks, stage exact archive without checkout, verified isolated PG dump and manifest before modifying runtime. Then guarded source/assets/migration activation in existing DIA6 only, preserve rollback and P4; no schema load, seed, production, provider, budget, worker or Send. Remaining local visual/behavior owner proof OPEN; live release BLOCKED, manual xAI evidence CLOSED_BY_OWNER.
+
+### 2026-12-14 — 6d.3c isolated network/relay config CLOSED; process environment recovery (historical)
 
 2026-12-14 — 6d.3c DIA6 network/relay configuration verification CLOSED from owner terminal: internal=true, exactly3 containers, web 192.168.32.4; existing relay.py uses IPv4 sys.argv[1], upstream port3000 and loopback127.0.0.1:3002. Bare docker exec has no relevant environment keys; guarded Rails test runner selected default turbo_chat_test and aborted before SQL connection/server launch. No DB write or Puma start. Exact historical bb8d2bb1 config/database.yml confirms default; prior live Puma environment was process-scoped. NEXT reconstruct only isolated test process configuration from existing DIA6 DB/Redis container identity and credentials locally (never print), exact database turbo_chat_dia6_visual and previous QA config scope1:1:1:2 verified against membership, no offline worker scope or provider. Read-only SQL database/server/corpus guard, start Puma, start retained relay using current IP, confirm internal and loopback /up + sign-in, P4 remains available. No recreate, migration, seed, prune, checkout, provider/spend/Send or production change. Do not repeat network/script discovery absent drift.
 
