@@ -533,9 +533,18 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] 6d.3a additional regression written.
 - [x] 6d.3b exact CI — 768b3c2 6/6.
 - [x] 6d.3c reboot preflight.
-- [ ] NEXT 6d.3c QA recovery, exact successor activation and remaining local/owner proof.
+- [x] 6d.3c existing container recovery, DB/Redis readiness and P4 HTTP200.
+- [ ] NEXT 6d.3c DIA6 Puma and existing loopback relay recovery; both origins HTTP200.
+- [ ] Exact verified successor activation and remaining local/owner proof.
+- [ ] Diagnose exact docs-only ffd20fe full-Chrome pending preview error (see LIVE_STATUS).
 
-### 2026-12-14 — 6d.3b exact CI CLOSED; 6d.3c reboot recovery
+### 2026-12-14 — 6d.3c container recovery CLOSED; DIA6 process/relay OPEN
+
+2026-12-14 — 6d.3c container recovery CLOSED from owner terminal RECOVERY CHECK COMPLETE: all six original container IDs running; both PostgreSQL pg_isready READY and both Redis PONG; P4 Puma 8.0.4 on container 3000, host loopback 3001 /up HTTP200. DIA6 web b36807cf28cb is running only sleep infinity, attached to turbo-chat-dia6-internal at 192.168.32.4; no Puma, no host listener 3002, /up HTTP000. Existing source-bb8d2bb1 bind mount retained; 15G free/95% used. NEXT restore DIA6 Puma using verified isolated test DB/environment and existing host-only relay.py (verify its invocation and current target first), then internal and host /up, login and P4 health. Do not repeat container/DB/Redis startup or P4 recovery absent drift; no recreate, migrate, seed, prune, checkout, provider/spend/Send or production changes. Exact successor activation and remaining owner proof still OPEN.
+
+CI discrepancy recorded in LIVE_STATUS; exact successor activation and owner proof remain open.
+
+### 2026-12-14 — 6d.3b exact CI CLOSED; 6d.3c reboot recovery (historical)
 
 Exact 768b3c2e029ef7cb7568a52d477ad08683941344 all6 SUCCESS (focused49017711607 Compose49017711591 image49017711594 Baseline49017711611 security49017711635 locale49017711592); main150771667581 Rails1123/21877/0/0/3, Redis2/6, Cable1/5, Chrome292/8898/0/0/0, new locale/theme/keyboard/reduced-motion/stream regression PASS 18.82s; six migration jobs SUCCESS, R1 150771667546 raw87/87 and six ALL PASS. 6d.3b exact CI CLOSED; no repeat accepted scenarios absent regression. No runtime app changes relative to 3f88fde.
 
