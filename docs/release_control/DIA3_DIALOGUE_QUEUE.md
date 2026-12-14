@@ -534,9 +534,16 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] 6d.3b exact CI — 768b3c2 6/6.
 - [x] 6d.3c reboot preflight.
 - [x] 6d.3c existing container recovery, DB/Redis readiness and P4 HTTP200.
-- [ ] NEXT 6d.3c DIA6 Puma and existing loopback relay recovery; both origins HTTP200.
+- [x] 6d.3c DIA6 network and existing relay invocation verified.
+- [ ] NEXT reconstruct isolated Puma process environment, start Puma and existing relay; both origins HTTP200.
 - [ ] Exact verified successor activation and remaining local/owner proof.
-- [ ] Diagnose exact docs-only ffd20fe full-Chrome pending preview error (see LIVE_STATUS).
+- [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
+
+### 2026-12-14 — 6d.3c isolated network/relay config CLOSED; process environment recovery ACTIVE
+
+2026-12-14 — 6d.3c DIA6 network/relay configuration verification CLOSED from owner terminal: internal=true, exactly3 containers, web 192.168.32.4; existing relay.py uses IPv4 sys.argv[1], upstream port3000 and loopback127.0.0.1:3002. Bare docker exec has no relevant environment keys; guarded Rails test runner selected default turbo_chat_test and aborted before SQL connection/server launch. No DB write or Puma start. Exact historical bb8d2bb1 config/database.yml confirms default; prior live Puma environment was process-scoped. NEXT reconstruct only isolated test process configuration from existing DIA6 DB/Redis container identity and credentials locally (never print), exact database turbo_chat_dia6_visual and previous QA config scope1:1:1:2 verified against membership, no offline worker scope or provider. Read-only SQL database/server/corpus guard, start Puma, start retained relay using current IP, confirm internal and loopback /up + sign-in, P4 remains available. No recreate, migration, seed, prune, checkout, provider/spend/Send or production change. Do not repeat network/script discovery absent drift.
+
+Exact a36a3d8 CI all6 SUCCESS; see LIVE_STATUS. No local successor activation or owner acceptance.
 
 ### 2026-12-14 — 6d.3c container recovery CLOSED; DIA6 process/relay OPEN
 
