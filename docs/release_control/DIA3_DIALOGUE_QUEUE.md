@@ -537,12 +537,18 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] 6d.3c DIA6 network and existing relay invocation verified.
 - [x] 6d.3c isolated Puma process configuration and existing relay restored; both origins HTTP200; reboot recovery CLOSED.
 - [x] Exact 400ac788 CI 6/6 and remote successor diff reviewed.
-- [ ] NEXT stage exact 400ac788 archive, read-only dependency/schema/corpus check and verified isolated PG backup.
-- [ ] Guarded successor source/assets/migration activation in existing DIA6 only.
-- [ ] Remaining local/owner proof.
+- [x] Stage exact 400ac788 archive, dependency/schema/corpus checks and isolated PG dump/catalog verification.
+- [ ] NEXT actual isolated restore/migration rehearsal, guarded successor source/assets/migration activation in existing DIA6 only.
+- [ ] Eric QA synthetic login recovery if needed and remaining local/owner proof.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
 
-### 2026-12-14 — 6d.3c reboot recovery CLOSED; successor activation preparation ACTIVE
+### 2026-12-14 — 6d.3c successor preparation CLOSED; guarded activation ACTIVE
+
+2026-12-14 — 6d.3c successor preparation CLOSED from owner terminal DIA6 SUCCESSOR PREPARATION PASS: exact 400ac7882f05a17a410387aeedc89ca35917dd99 fetched and ancestor verified, P4 detached checkout 64472823a00a6624190759cbf72e15aa8a90383d unchanged; Gemfile/lock/package/yarn/.ruby-version match old and candidate, bundle check PASS; exactly nine expected new migrations. Isolated DB schema 20261210234500, users2 rooms1 messages5 policy1 consent2 reservations0 notifications0. Candidate source archive SHA256 adb1068eb6060eb40b1a1a87b9bc969507bf4b2fbc15b2ae87fd049ef62c90ac, staged source-400ac788; pre-upgrade PG custom dump 147267 bytes SHA256 3c7f5c9e1eb64be429080deaa93a5f1a38b5a50ff156f285b4498b8661cb79ca, manifest and pg_restore catalog verification PASS (actual restore NOT_RUN). Both /up HTTP200, free14.12GiB. Owner screenshots: Jack QA authenticated in RU on historical DIA6, Eric incognito EN sign-in screen, second login outstanding (owner forgot synthetic credentials; recover/reset only isolated Eric account locally, no credential in repo/chat). No runtime/migration/source activation yet.
+
+ACTIVE NEXT 6d.3c guarded activation of pinned exact 400ac788 (already 6/6 CI): verify existing dump checksum and restore into distinct isolated disposable rehearsal DB, prove corpus, rehearse nine migrations/build assets and activate staged source only in existing DIA6, preserve old source and PG backup/rollback; no P4 checkout, production, seed, schema load, paid activity, worker or Send. After activation recover Eric synthetic login locally if required, then remaining local visual/behavior proof. Do not repeat source fetch/staging/dependency/corpus/backup preparation absent drift. Live release remains BLOCKED.
+
+### 2026-12-14 — 6d.3c reboot recovery CLOSED; successor activation preparation (historical)
 
 2026-12-14 — 6d.3c reboot recovery CLOSED from owner terminal DIA6 RECOVERY PASS: isolated web/DB/Redis 192.168.32.4/.2/.3, exact SQL database turbo_chat_dia6_visual, Rails8.1.4.1 test, membership [[1,1],[2,2]], messages5; process configuration restored locally without credential output, Puma internal /up HTTP200, existing relay restored, host3001/up, 3002/up and 3002/users/sign_in HTTP200. No container recreation, migration, seed, provider, spend or Send. Historical runtime source-bb8d2bb1 remains active; browser/owner acceptance of successor NOT_RUN. Do not repeat recovery absent actual drift.
 
