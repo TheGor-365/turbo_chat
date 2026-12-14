@@ -531,4 +531,12 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 
 - [x] 6d.1/.2 exact integrated CI.
 - [x] 6d.3a additional regression written.
-- [ ] NEXT 6d.3b exact CI and remaining local/UI01–UI11/owner proof; live release prerequisites BLOCKED.
+- [x] 6d.3b exact CI — 768b3c2 6/6.
+- [x] 6d.3c reboot preflight.
+- [ ] NEXT 6d.3c QA recovery, exact successor activation and remaining local/owner proof.
+
+### 2026-12-14 — 6d.3b exact CI CLOSED; 6d.3c reboot recovery
+
+Exact 768b3c2e029ef7cb7568a52d477ad08683941344 all6 SUCCESS (focused49017711607 Compose49017711591 image49017711594 Baseline49017711611 security49017711635 locale49017711592); main150771667581 Rails1123/21877/0/0/3, Redis2/6, Cable1/5, Chrome292/8898/0/0/0, new locale/theme/keyboard/reduced-motion/stream regression PASS 18.82s; six migration jobs SUCCESS, R1 150771667546 raw87/87 and six ALL PASS. 6d.3b exact CI CLOSED; no repeat accepted scenarios absent regression. No runtime app changes relative to 3f88fde.
+
+2026-12-14 owner reboot recovery preflight CLOSED: Docker service active; existing clean detached QA 64472823a00a6624190759cbf72e15aa8a90383d; original P4 web 545cbb26aa89, DB 0ecd089cde5c, Redis 79ae9cedf1b2; DIA6 web b36807cf28cb, DB 77c265508330, Redis a1303800491a all retained but Exited(255); no 3001/3002 listeners, both /up HTTP000, 15G free/95% used; prior relay.py, PID/log and source-bb8d2bb1 retained. NEXT restore only these six existing containers, DB/Redis readiness first, verify Puma and network/relay against current internal IP, check both /up HTTP200; no recreate, migration, seed, prune, git checkout or paid activity. Local runtime remains historical until exact successor activation; old QA origin recovery is not proof of current UI. After recovery activate exact verified successor in isolated QA with guarded schema/dependency/data checks, then remaining local visual/owner proof. No need to repeat automated green cases. Live release prerequisites remain BLOCKED. Manual xAI evidence CLOSED_BY_OWNER.
