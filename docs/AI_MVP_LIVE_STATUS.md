@@ -1,3 +1,12 @@
+### 2026-12-15 — isolated preview Puma PASS; independent host relay is next
+
+Owner terminal output after the corrected launch: Docker Web/DB identity checks passed (192.168.32.4 / 192.168.32.2); exact PostgreSQL identity is turbo_chat_dia6_visual at 192.168.32.2:5432. Source Puma PID 345 was read without exposing credentials. The temporary root launcher set the exact source supplementary groups with Process.groups=; Process.spawn used only uid/gid. New isolated Preview Puma PID 832 started on web-container port 3001, with PID file /tmp/turbo-chat-preview-20261215T200902.pid and log /tmp/turbo-chat-preview-20261215T200902.log. Owner output confirms child UID/GID/supplementary-groups identity PASS, both synthetic scope variables UNSET, and internal http://127.0.0.1:3001/up HTTP 200. Existing source Puma PID 345 was not stopped; no database write, migration, seed, container/network/config mutation, provider, worker, spend or Send.
+
+Host health after spawn: P4 127.0.0.1:3001/up HTTP 200; DIA6 127.0.0.1:3002/up HTTP 200; 127.0.0.1:3003 has no listener (HTTP 000). Owner browser screenshot at 127.0.0.1:3003/rooms/1 shows ERR_CONNECTION_REFUSED, which is expected until the new relay is started; it is not a Rails/Puma/PostgreSQL failure.
+
+Owner then inspected the existing relay: PID 338111, file ~/.local/share/turbo_chat_dia6_qa/relay.py, SHA256 2d42b1fe417a6f74529b49acdfea22b15a0270518b26dcb0d8daa8fe7a344fff. It hardcodes listener 127.0.0.1:3002 and upstream WEB_IP:3000. This is the existing DIA6 relay and must not be modified or restarted. The separate Preview relay is NOT_RUN.
+
+NEXT: create a separate local-only relay binding 127.0.0.1:3003 and forwarding to 192.168.32.4:3001; verify listener and curl --noproxy '*' http://127.0.0.1:3003/up HTTP 200, then open /rooms/1. Only after that inspect product status/pending result via GET. No Save/Publish/Agree/Withdraw/Stop/simulation/Send/provider/worker. Active app runtime remains exact 400ac7882f05a17a410387aeedc89ca35917dd99; no application code changed.
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
 ### 2026-12-15 — isolated preview Puma spawn attempt BLOCKED before child creation

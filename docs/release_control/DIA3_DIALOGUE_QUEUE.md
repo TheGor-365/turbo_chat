@@ -607,3 +607,11 @@ Owner output confirms the database identity check passed again. The attempted se
 The previous loopback runner failure and strict DB identity false-negative are reconciled. Current web/DB/Redis containers are running on the expected internal network; working Puma PID 345 uses the exact isolated database `turbo_chat_dia6_visual` at `192.168.32.2:5432`. PostgreSQL reports the same host as `192.168.32.2/32`; normalize the CIDR suffix before comparison. No DB/config/network writes occurred. The old DB-topology diagnosis item is CLOSED and must not be repeated.
 
 NEXT is a separate Puma on container port 3001 with the existing process environment copied internally from PID 345, both synthetic scope variables absent only in that new process, and unique PID/log files. Verify the exact DB and internal `/up`; then inspect the existing relay implementation and start an independent host relay on 3003 to the preview port. Keep P4 3001 and DIA6 3002 intact. Product status/pending-result GET only after preview is healthy. No writes, provider, worker, paid spend or Send.
+
+### 2026-12-15 — 6d.3c isolated Preview Puma PASS; dedicated relay pending
+
+Owner terminal evidence closes the corrected preview-process launch gate: web 192.168.32.4, PostgreSQL 192.168.32.2, exact DB turbo_chat_dia6_visual:5432; separate Preview Puma PID 832 on container port 3001; child UID/GID/supplementary groups PASS; synthetic scopes UNSET; internal /up=200. Existing source Puma PID 345 and existing host services were preserved. Host P4 3001/up=200, DIA6 3002/up=200, Preview host 3003=000.
+
+Existing relay PID 338111 and script were inspected. The script hardcodes 127.0.0.1:3002 to 192.168.32.4:3000; SHA256 2d42b1fe417a6f74529b49acdfea22b15a0270518b26dcb0d8daa8fe7a344fff. Its discovery is CLOSED; do not repeat inspection or edit/restart the old relay.
+
+ACTIVE NEXT: create a separate host-only relay 127.0.0.1:3003 to 192.168.32.4:3001; verify /up=200 and product room load. Then GET-only product status/pending-result. No product mutation, Save/Publish/Agree/Withdraw/Stop/simulation, provider, worker, spend, Send, production or Railway action. Preview/discard and composer draft durability plus remaining UI01–UI11 local owner proof remain OPEN.
