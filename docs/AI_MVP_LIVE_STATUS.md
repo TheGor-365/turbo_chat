@@ -1,4 +1,15 @@
-### 2026-12-15 — isolated preview Puma PASS; independent host relay is next
+# TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
+
+### 2026-12-15 — dedicated Preview relay and room browser load CLOSED; product status GET NEXT
+
+Owner terminal output confirms the independent local Preview relay was created at ~/.local/share/turbo_chat_dia6_qa/preview_relay_3003.py (syntax PASS), started as PID 1308781, and logged PREVIEW_RELAY_READY 127.0.0.1:3003 -> 192.168.32.4:3001. Safety prechecks were P4 host 3001/up=200, existing DIA6 host 3002/up=200, and Preview upstream 192.168.32.4:3001/up=200. After startup all three host origins returned HTTP 200: 3001 P4, 3002 DIA6, 3003 Preview. Existing relay PID 338111 and its hardcoded 3002 -> web:3000 mapping were not modified; existing source Puma PID 345 and Preview Puma PID 832 were not stopped. No Docker, DB, Rails source, migration, seed, product state, provider, worker, paid spend or Send mutation occurred.
+
+Owner screenshot at 127.0.0.1:3003/rooms/1 confirms the Preview room loads through the new relay. Jack QA is the signed-in actor and Eric QA is the room peer; their shared room history is visible. This is a browser page-load/shared-history confirmation only. The screenshot shows neither the room-settings sheet nor the Dialogue automation fold, so product-facing status has not yet been observed.
+
+Source inspection at exact app runtime 400ac788 (unchanged by docs-only commits) confirms the next safe interaction. The room settings workspace is launched by the composer AI Answer workspace launcher; choose the Room tab and expand the Dialogue automation fold. The product partial auto-loads same-origin, same-session GET /rooms/:room_id/ai/dialogue-setup and GET /rooms/:room_id/ai/dialogue-setup/peer. If setup.status is configured and revision > 0, it additionally GETs /rooms/:room_id/ai/dialogue-setup/result. These endpoints are authenticated, private/no-store, owner/room-scoped, rate-limited and restricted to test/development; GET reads do not save configuration, record consent, create simulation events, reserve usage, invoke provider, run worker or Send. If no configured setup exists, result GET is deliberately skipped. The result endpoint permits only the current owner preview and rejects query parameters. PATCH result is the explicit discard action and must not be invoked unless the owner deliberately chooses the separate discard gate. No Configure/Review/Apply/Agree/Withdraw/Stop/Discard/simulation/Send/provider/worker action is authorized in this read-only checkpoint.
+
+Exact PR #22 docs SHA 75048116a2ab899773fb49e3a6a0d9633bc2e9bf was checked after completion: all six workflows SUCCESS — Baseline Rails CI run 4074, Locale YAML integrity 834, Security audit 4000, Local Docker Compose smoke 2098, Production image build (no deploy) 2129, Focused Chrome 1209. The next documentation-only commit requires its own exact-SHA CI observation. Runtime code remains pinned to 400ac7882f05a17a410387aeedc89ca35917dd99; no application source changed. No production/Railway deployment or live activity.
+### Historical intermediate — isolated Preview Puma PASS before relay startup
 
 Owner terminal output after the corrected launch: Docker Web/DB identity checks passed (192.168.32.4 / 192.168.32.2); exact PostgreSQL identity is turbo_chat_dia6_visual at 192.168.32.2:5432. Source Puma PID 345 was read without exposing credentials. The temporary root launcher set the exact source supplementary groups with Process.groups=; Process.spawn used only uid/gid. New isolated Preview Puma PID 832 started on web-container port 3001, with PID file /tmp/turbo-chat-preview-20261215T200902.pid and log /tmp/turbo-chat-preview-20261215T200902.log. Owner output confirms child UID/GID/supplementary-groups identity PASS, both synthetic scope variables UNSET, and internal http://127.0.0.1:3001/up HTTP 200. Existing source Puma PID 345 was not stopped; no database write, migration, seed, container/network/config mutation, provider, worker, spend or Send.
 
@@ -7,7 +18,8 @@ Host health after spawn: P4 127.0.0.1:3001/up HTTP 200; DIA6 127.0.0.1:3002/up H
 Owner then inspected the existing relay: PID 338111, file ~/.local/share/turbo_chat_dia6_qa/relay.py, SHA256 2d42b1fe417a6f74529b49acdfea22b15a0270518b26dcb0d8daa8fe7a344fff. It hardcodes listener 127.0.0.1:3002 and upstream WEB_IP:3000. This is the existing DIA6 relay and must not be modified or restarted. The separate Preview relay is NOT_RUN.
 
 NEXT: create a separate local-only relay binding 127.0.0.1:3003 and forwarding to 192.168.32.4:3001; verify listener and curl --noproxy '*' http://127.0.0.1:3003/up HTTP 200, then open /rooms/1. Only after that inspect product status/pending result via GET. No Save/Publish/Agree/Withdraw/Stop/simulation/Send/provider/worker. Active app runtime remains exact 400ac7882f05a17a410387aeedc89ca35917dd99; no application code changed.
-# TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
+
+This intermediate checkpoint is superseded by the subsequent Preview relay and browser-room proof recorded above; do not repeat the relay setup.
 
 ### 2026-12-15 — isolated preview Puma spawn attempt BLOCKED before child creation
 

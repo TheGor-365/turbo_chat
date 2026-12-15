@@ -614,4 +614,10 @@ Owner terminal evidence closes the corrected preview-process launch gate: web 19
 
 Existing relay PID 338111 and script were inspected. The script hardcodes 127.0.0.1:3002 to 192.168.32.4:3000; SHA256 2d42b1fe417a6f74529b49acdfea22b15a0270518b26dcb0d8daa8fe7a344fff. Its discovery is CLOSED; do not repeat inspection or edit/restart the old relay.
 
-ACTIVE NEXT: create a separate host-only relay 127.0.0.1:3003 to 192.168.32.4:3001; verify /up=200 and product room load. Then GET-only product status/pending-result. No product mutation, Save/Publish/Agree/Withdraw/Stop/simulation, provider, worker, spend, Send, production or Railway action. Preview/discard and composer draft durability plus remaining UI01–UI11 local owner proof remain OPEN.
+SUPERSEDED 2026-12-15: dedicated Preview relay PID 1308781 is now running and host 3003/up=200; browser /rooms/1 loads. Do not recreate or restart it absent drift. Product status GET remains NOT_RUN; see the latest section below.
+
+### 2026-12-15 — Preview relay and browser room load verified; read-only product status next
+
+Preview Puma PID 832 and dedicated host relay PID 1308781 are both running. Relay binds 127.0.0.1:3003 and forwards to 192.168.32.4:3001. Host health is 200 on P4 3001, DIA6 3002 and Preview 3003. Browser screenshot confirms /rooms/1 renders as Jack QA with Eric QA peer and shared history. Existing relay PID 338111 and source Puma PID 345 remain untouched.
+
+NEXT: click the composer AI Answer workspace launcher, select the Room tab, expand Dialogue automation. Observe automatic GET status and peer reads; result GET is conditional on a configured setup revision > 0. No Configure/Review/Apply/Agree/Withdraw/Stop/Discard/simulation/provider/worker/spend/Send. If setup is unconfigured, record that result GET was correctly skipped; do not create a setup just to produce a pending result. Product status and pending-result inspection remain NOT_RUN until owner browser evidence. Then continue remaining local changed-flow proof and UI01–UI11; do not repeat Puma, relay, room load, identity or history checks.
