@@ -541,8 +541,9 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] File-based isolated actual restore/build/nine-migration rehearsal; corpus and no-effects PASS.
 - [x] Guarded successor activation 400ac788; nine migrations, corpus/no-effects and both origins HTTP200.
 - [x] Eric QA synthetic login recovery and two-actor browser identity/shared-history proof on activated successor — owner terminal/screenshots 2026-12-15; live Cable delivery not included.
-- [x] 6d.3c local RU owner-editor visual snapshot captured (1920×1080): Jack QA signed in, Eric QA peer, automation unavailable/auto-send disabled, editor initial state, Load enabled/Save disabled; visual observation only, not UI01–UI11 closure.
-- [ ] NEXT read-only owner-editor `Загрузить` GET (`view=editor`) and inspect offline snapshot; then remaining local changed-flow Signal Deck UI01–UI11 visual/behavior owner acceptance. No Save or simulation.
+- [x] 6d.3c local RU owner-editor visual snapshot captured (1920×1080): Jack QA signed in, Eric QA peer, automation unavailable/auto-send disabled, editor initial state, Load enabled/Save disabled; visual observation only.
+- [x] 6d.3c owner-editor `Загрузить` read-only GET (`view=editor`) and loaded offline snapshot inspected — revision 1, personal goal revision 1, peer decision revoked, 2 turns, 300s, test cap 1,000,000,000 ticks; no writes/provider/worker/spend/Send.
+- [ ] NEXT separate local product-preview session on same isolated visual DB: second Puma/relay port 3003 with `TURBO_CHAT_OFFLINE_DIALOGUE_CONFIG_SCOPE` and `TURBO_CHAT_OFFLINE_DIALOGUE_SCOPE` unset only for that process; leave owner DIA6 3002 and P4 3001 untouched. Verify DB and `/up`; inspect product-facing status/pending-result GET only. If empty, use guarded local fixture/system-test pattern. Then draft durability and remaining UI01–UI11. No Save/Publish/Agree/Withdraw/Stop/simulation/Send/provider/worker.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
 
 ### 2026-12-14 — 6d.3c rehearsal and successor activation CLOSED; local owner proof ACTIVE
