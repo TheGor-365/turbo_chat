@@ -540,8 +540,8 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] Stage exact 400ac788 archive, dependency/schema/corpus checks and isolated PG dump/catalog verification.
 - [x] File-based isolated actual restore/build/nine-migration rehearsal; corpus and no-effects PASS.
 - [x] Guarded successor activation 400ac788; nine migrations, corpus/no-effects and both origins HTTP200.
-- [ ] NEXT Eric QA synthetic login recovery and two-actor browser identity proof on activated successor.
-- [ ] Remaining local changed-flow Signal Deck visual/behavior and owner acceptance.
+- [x] Eric QA synthetic login recovery and two-actor browser identity/shared-history proof on activated successor — owner terminal/screenshots 2026-12-15; live Cable delivery not included.
+- [ ] NEXT remaining local changed-flow Signal Deck UI01–UI11 visual/behavior owner acceptance.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
 
 ### 2026-12-14 — 6d.3c rehearsal and successor activation CLOSED; local owner proof ACTIVE
@@ -583,3 +583,8 @@ CI discrepancy recorded in LIVE_STATUS; exact successor activation and owner pro
 Exact 768b3c2e029ef7cb7568a52d477ad08683941344 all6 SUCCESS (focused49017711607 Compose49017711591 image49017711594 Baseline49017711611 security49017711635 locale49017711592); main150771667581 Rails1123/21877/0/0/3, Redis2/6, Cable1/5, Chrome292/8898/0/0/0, new locale/theme/keyboard/reduced-motion/stream regression PASS 18.82s; six migration jobs SUCCESS, R1 150771667546 raw87/87 and six ALL PASS. 6d.3b exact CI CLOSED; no repeat accepted scenarios absent regression. No runtime app changes relative to 3f88fde.
 
 2026-12-14 owner reboot recovery preflight CLOSED: Docker service active; existing clean detached QA 64472823a00a6624190759cbf72e15aa8a90383d; original P4 web 545cbb26aa89, DB 0ecd089cde5c, Redis 79ae9cedf1b2; DIA6 web b36807cf28cb, DB 77c265508330, Redis a1303800491a all retained but Exited(255); no 3001/3002 listeners, both /up HTTP000, 15G free/95% used; prior relay.py, PID/log and source-bb8d2bb1 retained. NEXT restore only these six existing containers, DB/Redis readiness first, verify Puma and network/relay against current internal IP, check both /up HTTP200; no recreate, migration, seed, prune, git checkout or paid activity. Local runtime remains historical until exact successor activation; old QA origin recovery is not proof of current UI. After recovery activate exact verified successor in isolated QA with guarded schema/dependency/data checks, then remaining local visual/owner proof. No need to repeat automated green cases. Live release prerequisites remain BLOCKED. Manual xAI evidence CLOSED_BY_OWNER.
+
+
+### 2026-12-15 — 6d.3c identity proof CLOSED; changed-flow UI owner proof remains ACTIVE
+
+Eric QA login recovery and two-actor identity/shared-history proof are closed on the activated local successor. Detailed terminal and screenshot evidence is in [CURRENT](CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Do not repeat login reset, origin recovery, backup/restore, build or migrations absent drift. NEXT only the remaining local changed-flow UI01–UI11 visual/behavior owner proof; no live provider, worker, paid action or Send.

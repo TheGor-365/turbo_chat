@@ -1,5 +1,13 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-15 — 6d.3c Eric QA recovery and two-actor identity/history proof CLOSED; local UI owner proof ACTIVE
+
+Owner terminal and screenshots, 2026-12-15: the guarded `eric-login` helper passed exact archive/dump/container/network/P4 identity, P4 and DIA6 HTTP 200, `turbo_chat_dia6_visual` corpus and NO-EFFECTS / LEGACY POLICY checks; `ERIC QA PASSWORD RESET PASS`. Password was entered locally only and is not recorded. Incognito screenshot shows Eric QA authenticated in EN at `127.0.0.1:3002/rooms/1`; prior owner screenshot shows Jack QA authenticated in the regular browser in RU on the same room. Both browser sessions display the existing shared room history, closing the local two-actor identity/history proof. This does not establish live Cable delivery, concurrent event propagation, or production behavior. No provider call, paid spend, message Send, worker activation, DB recreation or migration occurred in this step.
+
+Exact PR #22 HEAD `fb8995fefefdab4138e96b73d9e0869201945772`: all six workflows SUCCESS — Baseline 49377187482, Locale 49377187508, Security 49377187882, Compose 49377187561, Production image 49377192620, Focused Chrome 49377187582. Runtime remains the separately activated isolated local candidate `400ac7882f05a17a410387aeedc89ca35917dd99` at `/opt/dia6-runtime-400ac788`; do not conflate PR HEAD with the runtime marker.
+
+6d.3c identity/recovery subgate CLOSED. Do not repeat Eric reset/login, container recovery, backup/restore, candidate build or migrations absent drift. ACTIVE NEXT: remaining local changed-flow Signal Deck V2.2/UI01–UI11 owner proof for product setup/status, pending result preview/discard, draft durability and only still-unverified responsive/accessibility states. If no pending product result exists, use guarded authorized local fixture preparation, not live inference or Send. Live dispatch, worker, paid-provider/notification proof and pilot remain BLOCKED; manual xAI evidence collection CLOSED_BY_OWNER.
+
 > **2026-12-04 — УТВЕРЖДЁННОЕ ОБНОВЛЕНИЕ.** Новая коммерческая цель, контекстный Beautify и обязательный порядок работы: [CURRENT](release_control/CURRENT.md), [COMMERCIAL_MVP](release_control/COMMERCIAL_MVP.md), [EXECUTION](release_control/EXECUTION.md), [AGENTS](../AGENTS.md). Актуальная линия — PR #22 и её последующая проверенная интеграционная линия, не исторический PR #8. Исторические записи ниже сохранены; не повторять закрытые задачи, не трактовать старые контекстные лимиты/own-draft-only как действующую продуктовую норму. Фактическое состояние проверять на HEAD. Продолжить C0 из CURRENT, затем C1→C7. 
 
 
