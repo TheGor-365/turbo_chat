@@ -541,7 +541,8 @@ C2-READY-04b.6d.3a additional changed-flow browser proof candidate: TEST/DOCS ON
 - [x] File-based isolated actual restore/build/nine-migration rehearsal; corpus and no-effects PASS.
 - [x] Guarded successor activation 400ac788; nine migrations, corpus/no-effects and both origins HTTP200.
 - [x] Eric QA synthetic login recovery and two-actor browser identity/shared-history proof on activated successor — owner terminal/screenshots 2026-12-15; live Cable delivery not included.
-- [ ] NEXT remaining local changed-flow Signal Deck UI01–UI11 visual/behavior owner acceptance.
+- [x] 6d.3c local RU owner-editor visual snapshot captured (1920×1080): Jack QA signed in, Eric QA peer, automation unavailable/auto-send disabled, editor initial state, Load enabled/Save disabled; visual observation only, not UI01–UI11 closure.
+- [ ] NEXT read-only owner-editor `Загрузить` GET (`view=editor`) and inspect offline snapshot; then remaining local changed-flow Signal Deck UI01–UI11 visual/behavior owner acceptance. No Save or simulation.
 - [x] Exact a36a3d8 CI 6/6; prior ffd20fe error not reproduced at workflow level (root cause UNKNOWN; reopen on recurrence).
 
 ### 2026-12-14 — 6d.3c rehearsal and successor activation CLOSED; local owner proof ACTIVE
@@ -588,3 +589,7 @@ Exact 768b3c2e029ef7cb7568a52d477ad08683941344 all6 SUCCESS (focused49017711607 
 ### 2026-12-15 — 6d.3c identity proof CLOSED; changed-flow UI owner proof remains ACTIVE
 
 Eric QA login recovery and two-actor identity/shared-history proof are closed on the activated local successor. Detailed terminal and screenshot evidence is in [CURRENT](CURRENT.md) and [LIVE_STATUS](../AI_MVP_LIVE_STATUS.md). Do not repeat login reset, origin recovery, backup/restore, build or migrations absent drift. NEXT only the remaining local changed-flow UI01–UI11 visual/behavior owner proof; no live provider, worker, paid action or Send.
+
+### 2026-12-15 — RU owner-editor screenshot captured; read-only Load NEXT
+
+The owner screenshot is the Jack QA session (left profile) with Eric QA as peer, not the Eric incognito session. Dialogue automation status is unavailable and automatic sending disabled. Editor is at initial prompt; Load enabled, Save disabled. Record only as a desktop visual checkpoint. Code review: Load is GET `view=editor` to test-only offline `read_editor`; no mutation or provider activity. Next: click Load only, inspect the returned snapshot, then screenshot. No Save, consent, control action, or simulation.

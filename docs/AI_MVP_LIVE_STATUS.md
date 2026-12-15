@@ -1,5 +1,13 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-15 — local RU owner-editor visual checkpoint captured; read-only configuration load NEXT
+
+Owner screenshot (1920×1080, RU) on `127.0.0.1:3002/rooms/1`: signed-in profile is **Jack QA** (left sidebar); **Eric QA** is the room peer (room header). Room-settings sheet open; Dialogue automation expanded; summary reports configured mode unavailable and automatic sending disabled; automation-management disclosure collapsed; test automation editor expanded at its initial prompt; Load enabled, Save disabled; history/test-simulation disclosure collapsed. This is one visual observation only, not UI01–UI11 acceptance or a responsive/accessibility matrix. No button was clicked and no application state changed.
+
+Source-level safety check against activated local runtime `400ac7882f05a17a410387aeedc89ca35917dd99`: `dialogue_owner_editor_controller#load` makes same-origin GET with `view=editor`; `RoomAiDialogueConfigurationsController#show` calls offline `read_editor`. The route/controller are test-only, and this GET does not publish configuration, change consent, call a provider, reserve budget, Send, or activate a worker. NEXT: owner clicks only `Загрузить`, inspects the returned snapshot and supplies screenshot. Do not click Save, review/publish, consent, control actions, or simulation.
+
+PR #22 docs-only HEAD at observation `f0d395fb26b439cebc5d3c2ce57a2df92c8f5fc0` was still draft; five workflows SUCCESS (Focused Chrome 49611787391, Compose 49611787431, Production image 49611787414, Locale 49611787454, Security 49611787443); Baseline Rails CI 49611787493 still in progress. No app code changed in this docs checkpoint. Live Cable delivery, production, paid provider, Send and worker activation remain unproven/BLOCKED.
+
 ### 2026-12-15 — 6d.3c Eric QA recovery and two-actor identity/history proof CLOSED; local UI owner proof ACTIVE
 
 Owner terminal and screenshots, 2026-12-15: the guarded `eric-login` helper passed exact archive/dump/container/network/P4 identity, P4 and DIA6 HTTP 200, `turbo_chat_dia6_visual` corpus and NO-EFFECTS / LEGACY POLICY checks; `ERIC QA PASSWORD RESET PASS`. Password was entered locally only and is not recorded. Incognito screenshot shows Eric QA authenticated in EN at `127.0.0.1:3002/rooms/1`; prior owner screenshot shows Jack QA authenticated in the regular browser in RU on the same room. Both browser sessions display the existing shared room history, closing the local two-actor identity/history proof. This does not establish live Cable delivery, concurrent event propagation, or production behavior. No provider call, paid spend, message Send, worker activation, DB recreation or migration occurred in this step.
