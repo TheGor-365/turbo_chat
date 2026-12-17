@@ -1,5 +1,15 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-17 — scoped intake inspection CLOSED; A07 NEXT
+
+2026-12-17 owner terminal: standalone turbo_chat_preview_inspect.sh file and temporary Ruby payload sha256 checks OK; actual local result {status:inspected,database:turbo_chat_dia6_visual,room_id:1,owner_id:1,peer_id:2,revision:2,peer_agreed:true,consent_event_id:3,corpus:A06_present,schedule_open:true,activation:not_armed,paid_authorized:false,send_authorized:false}. All exact script guards passed on existing 400ac788 process. C2/6d.3c scoped read-only inspection CLOSED, git transport blocker RESOLVED. Exact consent event ID 3 established. No activation/journal exists for this revision at inspection; schedule status is observation at inspection, not future authority. No need to repeat initial preflight, configure, Agree, restart, rebuild, recreate DB/accounts or resend A01–A06. A07 not yet present; A08 held.
+
+Exact 45c9eeb CI at inspection 5/6 SUCCESS (locale 50145483109, security 50145483057, Compose 50145483365, image 50145483073, focused 50145483086); Baseline 50145483022 in progress. Exact 8813ad5 5/6, Baseline 50144750279 in progress. Exact 42c5350 at first inspection 2/6 (locale 50146392110/security 50146392139 SUCCESS), other four pending. C2-PRODUCT-RAIL-LOAD-01 remains OPEN; no inherited release pass or speculative fix.
+
+Independent next gate preparation: extend existing operator-only script with explicit opt-in mode DIALOGUE_OWNER_QA_ARM=1 plus exact DIALOGUE_OWNER_QA_ARM_CONFIRM=room1-owner1-peer2-policy2-consent3. Default invocation still inspection only; reject any malformed opt-in. Arm path reuses all successful existing guards under same room lock, requires exact actor IDs and consent event 3, exact A07 manual tail, open schedule now, no prior activation/journal, and canonical store set_product_intake_activation! CAS expected previous nil; verify resulting armed observation and exact returned event before commit, no journal/provider/ledger/Send calls. No runtime application changes. Script candidate NOT_RUN; not yet delivered for execution or authorized. Owner must first send A07 and explicitly approve scoped preview-only arming. Never call with stale consent or outside approved schedule; do not run old global worker against shared QA DB. Existing read-only script behavior remains separate. No activation occurred in this turn.
+
+Next: CURRENT A07 gate.
+
 ### 2026-12-17 — git transport blocker diagnosed; standalone inspection transport prepared
 
 2026-12-17 owner terminal, cwd turbo_chat_dia6_qa: previous host command aborted at git fetch with fatal: not a git repository (.git absent in current or parent paths). set -e stopped before payload check, docker exec or Rails runner. No inspection output, DB write, activation, provider, Send or runtime mutation from this attempt. Delivery assumption (local Git worktree) was wrong, not a Rails/DB defect. Do not repeat git fetch in QA directory, search/clone a repo, rebuild or repeat accepted Eric agreement.

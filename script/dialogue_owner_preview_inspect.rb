@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-# Operator-only READ-ONLY guard for the existing synthetic owner QA room.
-# Invoke through the already verified 400ac788 Rails test runtime, not a web
-# endpoint or a boot hook. Never arm, send, create a user/room, or run a worker.
+# Operator-only guard for the existing synthetic owner QA room.
+# Default read-only. Explicit exact opt-in may arm intake only after A07.
+# Invoke through the verified 400ac788 Rails test runtime, never web/boot.
+# No worker, provider, paid request, Send, user or room creation.
 require "json"
 
 def require_preview_fact!(condition, code)
@@ -12,6 +13,10 @@ end
 require_preview_fact!(defined?(Rails) && Rails.env.test?, "test_environment_required")
 require_preview_fact!(%w[TURBO_CHAT_OFFLINE_DIALOGUE_SCOPE TURBO_CHAT_OFFLINE_DIALOGUE_CONFIG_SCOPE].all? { |key| ENV[key].blank? }, "offline_scope_present")
 require_preview_fact!(ENV["DIALOGUE_OWNER_QA_INSPECT"] == "1", "explicit_inspection_required")
+arm = ENV["DIALOGUE_OWNER_QA_ARM"]
+arm_confirm = ENV["DIALOGUE_OWNER_QA_ARM_CONFIRM"]
+require_preview_fact!((arm.blank? && arm_confirm.blank?) ||
+  (arm == "1" && arm_confirm == "room1-owner1-peer2-policy2-consent3"), "explicit_arm_confirmation_required")
 
 db = ActiveRecord::Base.connection
 require_preview_fact!(db.adapter_name == "PostgreSQL" &&
@@ -77,6 +82,25 @@ ActiveRecord::Base.uncached do
     schedule = AiWorkspace::DialogueSchedule.new(**expected.fetch(:schedule))
     agreed = setup[:peer_decision] == :granted && terms[:peer_decision] == :granted &&
       terms[:expected_event_id].is_a?(Integer) && terms[:expected_event_id].positive?
+    if arm == "1"
+      require_preview_fact!(owner.id == 1 && peer.id == 2 && agreed &&
+        terms[:expected_event_id] == 3, "exact_grant_changed")
+      require_preview_fact!(stage == "A07_present", "a07_required")
+      require_preview_fact!(schedule.open_at?(Time.current), "schedule_closed")
+      event_id = store.set_product_intake_activation!(actor: owner, room: room,
+        expected_revision: 2, expected_consent_event_id: 3,
+        expected_activation_event_id: nil, enabled: true, confirmed: true)
+      armed = store.observe_product_intake_activation(actor: owner, room: room)
+      require_preview_fact!(armed.status == :armed && armed.revision == 2 &&
+        armed.consent_event_id == 3 && armed.activation_event_id == event_id &&
+        !AiDialogueSimulation.where(ai_dialogue_policy_revision: row).exists?, "arm_postcondition_failed")
+      # Output only after the enclosing room transaction commits.
+      @owner_qa_arm_report = {status: "armed", database: "turbo_chat_dia6_visual",
+        room_id: room.id, owner_id: owner.id, peer_id: peer.id, revision: 2,
+        consent_event_id: 3, activation_event_id: event_id, corpus: stage,
+        paid_authorized: false, send_authorized: false}
+      next
+    end
     puts JSON.generate(status: "inspected", database: "turbo_chat_dia6_visual",
       room_id: room.id, owner_id: owner.id, peer_id: peer.id, revision: setup[:revision],
       peer_agreed: agreed, consent_event_id: agreed ? terms[:expected_event_id] : nil,
@@ -84,3 +108,4 @@ ActiveRecord::Base.uncached do
       activation: activation.status, paid_authorized: false, send_authorized: false)
   end
 end
+puts JSON.generate(@owner_qa_arm_report) if @owner_qa_arm_report
