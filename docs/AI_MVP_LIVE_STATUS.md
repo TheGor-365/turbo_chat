@@ -1,5 +1,11 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-17 — owner corpus regression Rails step SUCCESS; review remains next
+
+2026-12-17 exact 50fd66dce820502e6d8721645bab5c59cd2e3bff Baseline run 50123555879 job 154551795032: Rails tests step completed SUCCESS; exact workflow .github/workflows/ci.yml runs timeout 150s bin/rails test --verbose, including added owner corpus A01–A08 regression. This is suite-step evidence, individual verbose log not yet available (job still running). New regression implementation and Rails suite gate CLOSED at step level; full Chrome/Baseline and C2-PEER-CLEAR remain OPEN. All six upgrade jobs, Redis throttle/cable and exact focused Chrome 50123555892 SUCCESS. Exact 50fd66d overall 5/6, Baseline in_progress. Exact a59ec36 at initial inspection 4/6 with Baseline and focused in_progress. No app runtime delta from 400ac788 (AGENTS, docs and test only).
+
+Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cursor only), no review proof. Do not repeat editor opening, instruction save, or Network. The outstanding owner action is fill the already-open form and press Check; no Save/consent/activation. C2-PEER-CLEAR root cause not verified; do not change assertions or rerun entire suite while exact successor still running.
+
 ### 2026-12-17 — shared goal binding/editor open CLOSED; peer-clear CI failure OPEN
 
 2026-12-17 owner screenshots Jack QA RU at 127.0.0.1:3003/rooms/1: Room settings Dialogue automation editor open, configured mode unavailable, automatic send disabled, own setup not configured, shared goal configured revision 1, readiness configure automation, clarify-and-handoff preset, shared room goal, empty language/budget/turns/duration/timezone/window fields (Etc/UTC is a placeholder), Check available; locked note auto-replies and paid calls not enabled. Shared instruction binding and editor-open owner proof CLOSED. Terms not entered/reviewed; no policy save or consent proof. Do not repeat opening or instruction save; continue in already-open form.
