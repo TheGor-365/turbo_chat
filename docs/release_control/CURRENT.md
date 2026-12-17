@@ -1,5 +1,5 @@
 # TURBO CHAT — CURRENT / единая оперативная точка входа
-Обновлено 2026-12-17: goal binding/editor open CLOSED; owner multi-turn Answer regression Rails suite step SUCCESS on 50fd66d; full Baseline and C2-PEER-CLEAR OPEN; fill/review still NEXT. No runtime changes.
+Обновлено 2026-12-17: exact 50fd66d CI 6/6 and owner corpus regression CLOSED; peer-clear did not reproduce, root cause UNKNOWN; goal binding/editor open CLOSED; fill/review NEXT. No runtime changes.
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
@@ -66,6 +66,8 @@ Exact 6b278e7745dc8b4e78980fe1fa880282bed194e7 Baseline 50121694544 FAILURE, tes
 2026-12-17 exact 50fd66dce820502e6d8721645bab5c59cd2e3bff Baseline run 50123555879 job 154551795032: Rails tests step completed SUCCESS; exact workflow .github/workflows/ci.yml runs timeout 150s bin/rails test --verbose, including added owner corpus A01–A08 regression. This is suite-step evidence, individual verbose log not yet available (job still running). New regression implementation and Rails suite gate CLOSED at step level; full Chrome/Baseline and C2-PEER-CLEAR remain OPEN. All six upgrade jobs, Redis throttle/cable and exact focused Chrome 50123555892 SUCCESS. Exact 50fd66d overall 5/6, Baseline in_progress. Exact a59ec36 at initial inspection 4/6 with Baseline and focused in_progress. No app runtime delta from 400ac788 (AGENTS, docs and test only).
 
 Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cursor only), no review proof. Do not repeat editor opening, instruction save, or Network. The outstanding owner action is fill the already-open form and press Check; no Save/consent/activation. C2-PEER-CLEAR root cause not verified; do not change assertions or rerun entire suite while exact successor still running.
+
+Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
 ACTIVE NEXT C2 / 6d.3c: Jack on already-open 3003 automation editor, fill English, nominal draft ceiling 0.10 USD, 2 turns, 300 seconds, explicitly type Etc/UTC (placeholder is not value), weekday 4, 00:00–24:00. Click Check (Проверить) once; capture review terms/goal and lock notice, or exact error. Do not click Save or agree yet, no budget authorization/activation/provider/Send/worker. A07/A08 held. Independently inspect exact successor Baseline and C2-PEER-CLEAR recurrence before accepting peer-decision gate; if fails, diagnose targeted cleanup rather than repeat whole owner path. Pending/discard, draft/UI, translation quality and actual model evaluation remain OPEN. No rebuild or new accounts/DB.
 

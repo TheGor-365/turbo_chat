@@ -1,5 +1,9 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-17 — exact 50fd66d full CI SUCCESS
+
+Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
+
 ### 2026-12-17 — owner corpus regression Rails step SUCCESS; review remains next
 
 2026-12-17 exact 50fd66dce820502e6d8721645bab5c59cd2e3bff Baseline run 50123555879 job 154551795032: Rails tests step completed SUCCESS; exact workflow .github/workflows/ci.yml runs timeout 150s bin/rails test --verbose, including added owner corpus A01–A08 regression. This is suite-step evidence, individual verbose log not yet available (job still running). New regression implementation and Rails suite gate CLOSED at step level; full Chrome/Baseline and C2-PEER-CLEAR remain OPEN. All six upgrade jobs, Redis throttle/cable and exact focused Chrome 50123555892 SUCCESS. Exact 50fd66d overall 5/6, Baseline in_progress. Exact a59ec36 at initial inspection 4/6 with Baseline and focused in_progress. No app runtime delta from 400ac788 (AGENTS, docs and test only).
