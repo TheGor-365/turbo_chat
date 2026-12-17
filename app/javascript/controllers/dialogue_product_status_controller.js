@@ -505,13 +505,26 @@ export default class extends Controller {
     this.actions(kind !== "permission")
   }
 
+  revealReviewStatus() {
+    if (!this.active() || !this.statusTarget.textContent.trim()) return
+    this.statusTarget.focus({preventScroll: true})
+    this.statusTarget.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"})
+  }
+
   async review() {
     if (!this.active() || this.operation || this.editorTarget.hidden || !this.setup) return
     const selection = this.selection()
     this.clearReview()
-    if (!selection) { this.statusTarget.textContent = this.copyValue.invalid; return }
+    if (!selection) {
+      this.statusTarget.textContent = this.copyValue.invalid
+      this.revealReviewStatus()
+      return
+    }
     const operation = this.begin()
-    if (!operation) return
+    if (!operation) {
+      this.revealReviewStatus()
+      return
+    }
     this.statusTarget.textContent = this.copyValue.reviewing
     try {
       const result = await this.request(this.reviewUrlValue, operation, "POST", {automation: selection})
@@ -537,7 +550,12 @@ export default class extends Controller {
       this.reviewTarget.hidden = true
       this.applyTarget.hidden = false
       this.statusTarget.textContent = ""
-    } catch (error) { this.failed(operation,error) }
+    } catch (error) {
+      if (this.current(operation)) {
+        this.failed(operation,error)
+        this.revealReviewStatus()
+      }
+    }
     finally { this.end(operation) }
     if (this.active() && this.proof) this.applyTarget.focus()
   }

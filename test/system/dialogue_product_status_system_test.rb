@@ -51,10 +51,30 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("[data-dialogue-product-status-target='budget']").set("0.10")
       find("[data-dialogue-product-status-target='turns']").set("2")
       find("[data-dialogue-product-status-target='duration']").set("300")
-      find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
       find("[data-window-day]").set("1")
       find("[data-window-from]").set("00:00")
       find("[data-window-until]").set("24:00")
+      # The visible timezone placeholder is not a submitted value.
+      assert_equal "", find("[data-dialogue-product-status-target='timezone']").value
+      product_action("review", "Review exact settings")
+      status = "#{root} [data-dialogue-product-status-target='status']"
+      assert_selector status, text: "Check the language, limits, time zone and non-overlapping schedule."
+      assert_equal true, page.evaluate_script("document.activeElement.matches(arguments[0])", status)
+      assert_equal true, page.evaluate_script(<<~JS, status)
+        (() => {
+          const node = document.querySelector(arguments[0])
+          const r = node.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 &&
+            node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        })()
+      JS
+      assert_no_selector "[data-dialogue-product-status-target='apply']"
+      assert_equal revisions, AiDialoguePolicyRevision.count
+      assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+      assert_field "Spending ceiling (USD)", with: "0.10"
+      assert_field "Maximum turns", with: "2"
+      find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
+      assert_no_selector status
       product_action("cancelEdit", "Close settings editor; keep unsaved choices")
       product_action("configure", "Configure or edit automation")
       assert_field "Spending ceiling (USD)", with: "0.10"
