@@ -683,7 +683,7 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 
 - [x] Owner QA corpus and environment reuse rule recorded in AGENTS.
 - [x] Exact cfd0995 retry and 1f936a8 CI green; no repeated infrastructure/Network checks.
-- [x] Corpus A/B/C authored with ordered roles, instructions and assertions; A01–A06 populated, A07/A08 held, B/C not populated, actual semantics NOT_EVALUATED.
+- [x] Corpus A/B/C authored with ordered roles, instructions and assertions; A01–A07 populated, A08 held, B/C not populated, actual semantics NOT_EVALUATED.
 - [x] A01–A03 manual synthetic messages on 3003 with existing actors; both screenshots verified.
 - [x] Exact 21b1503 six CI workflows SUCCESS; no runtime drift.
 - [ ] SEM-TR-01 incoming EN→RU technical terminology quality (observed A02); deferred to semantic review.
@@ -701,11 +701,13 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] Read-only owner preview scoped inspection script implemented (exact existing database/room/corpus/terms; NOT_RUN).
 - [x] Eric navigation and exact peer terms review CLOSED: policy rev2, goal rev1, Suggest/Chat/0.1 USD/2 turns/300s/Etc/UTC Thu and six handoffs; all locked (owner screenshots 17.12).
 - [x] Eric agreement rev2 CLOSED (Agreed/Withdraw and lock notice screenshot 17.12).
-- [ ] C2-PRODUCT-RAIL-LOAD-01: exact 4d29589 full Chrome geometry line291 failure; successor CI/targeted diagnosis pending, cause unknown.
+- [x] C2-PRODUCT-RAIL-LOAD-01 successor full Chrome workflows green (8813ad5, 45c9eeb, 42c5350); original failure cause UNKNOWN, reopen targeted diagnosis if recurrent.
 - [x] Git transport failure diagnosed (QA directory not a Git repo, no Docker execution); standalone exact-payload transport prepared and syntax/hash checked.
 - [x] Actual scoped read-only inspection CLOSED: database/room1/owner1/peer2/policy2/consent3/A06/open schedule/not_armed/locked confirmed by owner terminal.
 - [x] Explicit scoped preview-only arm script candidate prepared (NOT_RUN; separate approval required).
-- [ ] ACTIVE: Jack sends A07 manually; explicit scoped arm after proof, then Eric A08 only after armed proof.
+- [x] A07 Jack manual send UI outcome CLOSED (17.12 screenshot, exact corpus).
+- [x] Standalone explicit scoped preview arm transport prepared; exact payload/hash/syntax checked, NOT_RUN locally.
+- [ ] ACTIVE: explicit scoped preview ARM, then Eric A08 only after armed proof.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
 - [x] SEM-TR-01/02 source localization and deterministic test coverage inspected: native browser Translator, no semantic validation; quality fixes remain open.
 - [x] C1 multi-turn owner corpus Answer input regression implemented (test-only; not semantic output proof).
@@ -764,4 +766,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c A07: read-only intake inspection CLOSED (room1 owner1 peer2 policy2 consent3, corpus A06_present, not_armed). Jack QA regular browser 3003 room1: close settings, manually send only A07 verbatim from corpus, no AI Answer or automation; capture screenshot. Do not repeat A01–A06 or initial inspection. Next after A07 proof and explicit owner approval use prepared opt-in operator script with exact IDs/guarded current schedule, then capture armed event. A08 Eric held until armed proof; if schedule closed stop, preserve consent without silent reschedule. No global worker/provider/paid spend/auto Send, restart, new DB or accounts. Independent C2-PRODUCT-RAIL-LOAD-01 exact CI remains open; pending/discard, draft, UI, translation/semantic acceptance remain open.
+ACTIVE NEXT C2 / 6d.3c ARM: A01–A07 populated; Eric agreement policy2 consent3 and initial DB inspection CLOSED. Download supplied turbo_chat_preview_arm.sh, verify artifact SHA256, run with bash in existing local terminal, explicitly type ARM-TEST only if owner approves one scoped preview-only activation. No Git fetch/checkout. Guard checks existing 400ac788 Puma PID832, SQL database turbo_chat_dia6_visual, room1 owner1 peer2 policy2 consent3, A07 exact tail and schedule still open; expected status armed, activation_event_id positive, corpus A07_present, paid_authorized false, send_authorized false. Capture exact terminal output. If blocked, schedule closed, or any unexpected result stop; do not rerun blindly, adjust clock, reschedule, restart or recreate. A08 Eric only after armed proof. No provider/paid calls, global worker, auto Send or new room/account/DB. C2-PRODUCT-RAIL-LOAD-01 recurrence tracked; inspect exact successor CI. Pending/discard, draft, changed-runtime UI, translation and semantic evaluation remain OPEN.
