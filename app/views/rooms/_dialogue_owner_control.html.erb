@@ -1,0 +1,32 @@
+<% ns = "ui.dialogue_automation.control" %>
+<details id="sd-dialogue-owner-control" class="sd-room-ai-instructions__current sd-dialogue-owner-editor sd-dialogue-control"
+         data-controller="dialogue-owner-control"
+         data-dialogue-owner-control-url-value="<%= room_ai_dialogue_control_path(room) %>"
+         data-dialogue-owner-control-copy-value="<%= t(ns).merge(modes: t("ui.dialogue_automation.modes"), owner: t("ui.dialogue_automation.owner"), observation: t("ui.dialogue_automation.observation"), peer: t("ui.dialogue_automation.peer")).to_json %>">
+  <summary class="sd-room-ai-instructions__summary"><%= sd_icon("shield-check", size: 20) %><strong><%= t("#{ns}.title") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
+  <div class="sd-dialogue-owner-editor__detail sd-dialogue-observation__body">
+    <p class="sd-room-automation-summary__note"><%= sd_icon("lock", size: 16) %><span><%= t("#{ns}.notice") %></span></p>
+    <p data-dialogue-owner-control-target="status" role="status" aria-live="polite"><%= t("#{ns}.initial") %></p>
+    <dl data-dialogue-owner-control-target="facts" class="sd-room-automation-summary__facts" hidden></dl>
+    <div data-dialogue-owner-control-target="runs" role="group" aria-label="<%= t("#{ns}.choose_run") %>" class="sd-dialogue-owner-editor__detail" hidden></div>
+    <details class="sd-room-ai-instructions__current" data-dialogue-owner-control-target="review" hidden>
+      <summary class="sd-room-ai-instructions__summary"><%= sd_icon("file-text", size: 20) %><strong><%= t("#{ns}.review") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
+      <div class="sd-dialogue-owner-editor__detail" data-dialogue-owner-control-target="preview"></div>
+      <label class="sd-dialogue-dependency-choice"><input type="checkbox" data-dialogue-owner-control-target="reviewed" data-action="change->dialogue-owner-control#refresh" disabled><span><%= t("#{ns}.reviewed") %></span></label>
+    </details>
+    <div class="sd-room-ai-instructions__actions sd-dialogue-owner-editor__actions">
+      <% {"load"=>"refresh-cw", "stop"=>"x", "takeover"=>"user", "resume"=>"play"}.each do |action, glyph| %>
+        <button type="button" class="<%= action == "resume" ? "sd-room-ai-instructions__save" : "sd-room-ai-instructions__history-button" %> <%= %w[stop takeover].include?(action) ? "sd-dialogue-control__danger" : "" %>"
+                data-dialogue-owner-control-target="<%= action %>" data-action="click->dialogue-owner-control#<%= action %>"
+                aria-label="<%= t("#{ns}.#{action}_label") %>" <%= "hidden" unless action == "load" %> disabled>
+          <%= sd_icon(glyph, size: 22) %><span><%= t("#{ns}.#{action}") %></span>
+        </button>
+      <% end %>
+    </div>
+  </div>
+  <template data-dialogue-owner-control-target="runTemplate">
+    <button type="button" class="sd-ai-experience-profiles__choice sd-dialogue-control__run" data-run-id aria-pressed="false" data-action="click->dialogue-owner-control#chooseRun">
+      <%= sd_icon("clock", size: 22) %><span data-run-label></span>
+    </button>
+  </template>
+</details>

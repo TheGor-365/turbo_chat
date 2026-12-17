@@ -9,7 +9,7 @@ module AiWorkspace
   # A client may REDUCE the bounded set, never inject additional messages.
   # The server rebuilds and reauthorizes after every paid-click request.
   class SourceSelection
-    VERSION = 2
+    VERSION = 3
     MAX_TOKEN_BYTES = 4_096
     TTL = 10.minutes
 
@@ -67,7 +67,51 @@ module AiWorkspace
         raise Errors::InvalidSelection, "Invalid or expired source review."
       end
 
+      # This receipt is intentionally a different scope from the automatic
+      # subset token and the local extractive summary token. Only the free
+      # Answer preview issues it; dispatch and Send rebuild the exact IDs.
+      def issue_explicit!(room:, actor:, bundle:, hint:, access:)
+        validate_explicit_bundle!(bundle, room, actor)
+        authorize_sources!(room, actor, bundle, access)
+        explicit_signer.generate(receipt(room: room, actor: actor, bundle: bundle,
+          hint: hint), expires_in: TTL)
+      end
+
+      def explicit_token?(token)
+        token.is_a?(String) && token.bytesize.between?(1, MAX_TOKEN_BYTES) &&
+          explicit_signer.verified(token).is_a?(Hash)
+      rescue ActiveSupport::MessageVerifier::InvalidSignature, ArgumentError, TypeError
+        false
+      end
+
+      def apply_explicit!(room:, actor:, bundle:, hint:, source_token:, selected_ids:, access:)
+        validate_explicit_bundle!(bundle, room, actor)
+        authorize_sources!(room, actor, bundle, access)
+        unless explicit_token?(source_token) &&
+            selected_ids.is_a?(Array) && selected_ids.size == bundle.source_ids.size &&
+            selected_ids.sort == bundle.source_ids.sort &&
+            explicit_signer.verified(source_token) == receipt(room: room, actor: actor,
+              bundle: bundle, hint: hint)
+          raise Errors::InvalidSelection, "Historical source review expired or changed."
+        end
+        bundle
+      rescue ActiveSupport::MessageVerifier::InvalidSignature, ArgumentError, TypeError
+        raise Errors::InvalidSelection, "Invalid historical source review."
+      end
+
       private
+
+      def explicit_signer
+        Rails.application.message_verifier("ai-workspace/explicit-answer-source-selection/v1")
+      end
+
+      def validate_explicit_bundle!(bundle, room, actor)
+        unless valid_bundle?(bundle, room, actor) &&
+            bundle.rows.any? { |row| row.speaker != "you" } &&
+            bundle.source_ids.all? { |id| bundle.selection_reasons[id] == "explicit_history_selection" }
+          raise Errors::InvalidSelection, "Invalid historical source preview."
+        end
+      end
 
       # Keep the legacy gate until every provider and Send path is migrated.
       # Independently verify that all referenced rows still belong to allowed authors.
@@ -110,7 +154,8 @@ module AiWorkspace
             JSON.generate([
               bundle.retrieval_version, bundle.scanned_messages, bundle.omitted,
               bundle.rows.map { |row|
-                [row.message_id, row.speaker, row.text, row.truncated]
+                [row.message_id, row.speaker, row.text, row.truncated,
+                  row.source_characters, row.source_spans, row.source_version]
               }
             ])
           )

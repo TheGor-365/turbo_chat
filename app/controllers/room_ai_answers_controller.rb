@@ -17,9 +17,15 @@ class RoomAiAnswersController < ApplicationController
     return head :forbidden unless room.is_private? && room.accessible_to?(current_user)
     input = params[:answer]
     base = %w[confirmed draft_text expected_goal_revision goal_source request_id]
-    allowed = base + %w[source_token selected_ids reply_target_id]
+    allowed = base + %w[source_token selected_ids reply_target_id writing_overrides prepared_review_token knowledge_ids]
     return head :unprocessable_entity unless input.is_a?(ActionController::Parameters) &&
       (base - input.keys).empty? && (input.keys - allowed).empty?
+    return head :unprocessable_entity unless input[:prepared_review_token].is_a?(String) &&
+      input[:prepared_review_token].bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES) &&
+      input[:prepared_review_token].present?
+    if input.key?(:knowledge_ids)
+      return head :unprocessable_entity unless AiWorkspace::KnowledgeAssets.valid_ids?(input[:knowledge_ids])
+    end
     selection = input.key?(:source_token) || input.key?(:selected_ids)
     return head :unprocessable_entity unless selection == input.key?(:reply_target_id)
     if selection
@@ -41,12 +47,14 @@ class RoomAiAnswersController < ApplicationController
       input[:expected_goal_revision].is_a?(Integer) &&
       input[:expected_goal_revision].between?(1, 1_000_000_000)
 
+    delta = AiWorkspace::AnswerRequestPreferences.from_params!(input[:writing_overrides]) if input.key?(:writing_overrides)
     result = AiWorkspace::AnswerGeneration.new.call(actor: current_user, room: room,
       request_id: input[:request_id],
       expected_goal_revision: input[:expected_goal_revision],
       confirmed: input[:confirmed], draft_text: input[:draft_text],
       source_token: input[:source_token], selected_ids: input[:selected_ids],
-      reply_target_id: input[:reply_target_id])
+      reply_target_id: input[:reply_target_id], writing_overrides: delta,
+      prepared_review_token: input[:prepared_review_token], knowledge_ids: input[:knowledge_ids])
     render json: {
       mode: "answer", text: result.text, model: result.model,
       synthetic: result.synthetic == true,
@@ -66,7 +74,8 @@ class RoomAiAnswersController < ApplicationController
           "source_token" => input[:source_token],
           "selected_ids" => input[:selected_ids],
           "reply_target_id" => input[:reply_target_id]
-        } : {})),
+        } : {}).merge(delta ? { "writing_overrides" => delta } : {})
+          .merge(input.key?(:knowledge_ids) ? { "knowledge_ids" => input[:knowledge_ids] } : {})),
       message_sent: false, automatic_send_active: false
     }
   rescue AiWorkspace::Errors::Unauthorized

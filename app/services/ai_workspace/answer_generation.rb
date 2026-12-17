@@ -41,21 +41,31 @@ module AiWorkspace
     end
 
     def call(actor:, room:, request_id:, expected_goal_revision:,
-      confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil)
+      confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil,
+      writing_overrides: nil, prepared_review_token: nil, knowledge_ids: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision
+      delta = AnswerRequestPreferences.parse!(writing_overrides) unless writing_overrides.nil?
       request = GenerationOrchestrator::Request.new(
         mode: "answer", actor: actor, room: room, draft_text: draft_text,
         request_id: request_id, confirmed: confirmed,
         goal_source: "room_instructions",
         expected_goal_revision: expected_goal_revision,
         source_token: source_token, selected_ids: selected_ids,
-        reply_target_id: reply_target_id
+        reply_target_id: reply_target_id, writing_overrides: delta, knowledge_ids: knowledge_ids
       )
       before, = compile!(request)
       PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+      # Mandatory for both live and synthetic Answer, including internal
+      # callers. The receipt is not consent or authority to Send.
+      verify_review = lambda do |compiled|
+        PreparedSpendReview.verify_answer!(token: prepared_review_token,
+          actor: actor, room: room, compiled: compiled, request_id: request_id,
+          personal_revision: personal_revision)
+      end
+      verify_review.call(before)
       return generate_synthetic!(request: request, before: before,
         personal_revision: personal_revision) if self.class.synthetic_enabled?
 
@@ -70,6 +80,7 @@ module AiWorkspace
           current.fingerprint == before.fingerprint
 
         PersonalEnablement.authorize!(actor: actor, expected_revision: personal_revision)
+        verify_review.call(current)
         ProductionPilot.authorize!(actor: actor)
         raise Errors::ProviderUnavailable if Rails.env.production? && !self.class.live_enabled?
         provider_started = true
@@ -152,7 +163,10 @@ module AiWorkspace
         output_tokens: synthetic ? nil : output.output_tokens,
         cost_ticks: synthetic ? 0 : output.cost_in_usd_ticks,
         request_metadata: synthetic ? nil : output.request_metadata
-      }.freeze
+      }.merge(compiled.writing_overrides ? { writing_overrides: compiled.writing_overrides } : {})
+        .merge(compiled.knowledge_ids ? {
+          knowledge_refs: compiled.knowledge_ids.map { |id| "K#{id}".freeze }.freeze
+        } : {}).freeze
     end
 
     def validate_output!(text:, plan:)

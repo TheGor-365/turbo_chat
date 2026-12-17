@@ -1,15 +1,4 @@
-/* R1: conversation-first presentation; every capability remains reachable. */
-/* Hide telemetry, never hide the action to undo an AI edit.
-   :has() keeps the strip collapsed until its sole immediate Undo action
-   becomes available. The full status bar remains in Detailed mode. */
-.sd-app[data-chat-ui-mode="simple"] .sd-ai-room-strip > :not(.sd-ai-quick-undo) {
-  display: none !important;
-}
-.sd-app[data-chat-ui-mode="simple"] .sd-ai-room-strip:has(.sd-ai-quick-undo[hidden]) {
-  display: none !important;
-}
-
-.sd-app .sd-chat-simple-preferences,
+/* Incoming translation is independent of AI writing settings. */
 .sd-app .sd-chat-translation-settings {
   margin: 10px 0 14px;
   padding: 13px 15px;

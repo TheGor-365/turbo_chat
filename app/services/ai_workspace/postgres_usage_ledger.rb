@@ -25,11 +25,192 @@ module AiWorkspace
     Reservation = Struct.new(:id, :request_key_hash, :reserved_ticks,
       :state, keyword_init: true)
 
-    def initialize(clock: -> { Time.current.utc })
+    def initialize(clock: -> { Time.current.utc },
+      legacy_path: Rails.root.join("storage", "ai_h3_local_budget.json"))
       @clock = clock
+      @legacy_path = legacy_path
     end
 
     def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
+      validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
+      with_reservation_scope(actor, room) do |current|
+        reserve_accounting!(actor: actor, room: current, request_id: request_id,
+          purpose: purpose, operation_fingerprint: operation_fingerprint)
+      end
+    end
+
+    # Read-only capacity observation using the same global accounting lock
+    # and quota predicate as reserve!. Not a reservation, credential or
+    # promise that the next claim succeeds. No tenant/global totals exposed.
+    def observe_capacity(actor:, room:)
+      return :usage_unavailable unless actor.is_a?(User) && actor.persisted? &&
+        room.is_a?(Room) && room.persisted?
+
+      with_reservation_scope(actor, room) do |current|
+        locked_transaction do
+          LegacyBudgetCutover.assert_clear!(path: @legacy_path) if Rails.env.development? || Rails.env.test?
+          quota_exhausted?(actor, current, @clock.call.utc) ? :shared_budget_unavailable : nil
+        end
+      end
+    rescue Errors::BudgetExceeded, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      :usage_unavailable
+    end
+
+    # Exact own hold already counts in all accounting sums, no extra turn.
+    # Other unresolved user holds conservatively block this test path.
+    def observe_product_test_hold_capacity(actor:, room:, policy:, run:)
+      observe_product_test_attributed_capacity(actor: actor, room: room, policy: policy, run: run, intent: false)
+    end
+
+    def observe_product_test_intent_capacity(actor:, room:, policy:, run:)
+      observe_product_test_attributed_capacity(actor: actor, room: room, policy: policy, run: run, intent: true)
+    end
+
+    private def observe_product_test_attributed_capacity(actor:, room:, policy:, run:, intent:)
+      return :usage_unavailable unless DialogueProductClaimObservation.test_database?
+      with_reservation_scope(actor, room) do |current|
+        locked_transaction do
+          LegacyBudgetCutover.assert_clear!(path: @legacy_path)
+          hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
+          exact = intent ? DialogueProductClaimObservation.exact_intent_hold?(hold,
+            actor: actor, room: current, policy: policy, run: run) :
+            DialogueProductClaimObservation.exact_hold?(hold, actor: actor, room: current, policy: policy, run: run)
+          next :claim_changed unless exact
+          now = @clock.call.utc
+          next :claim_changed if intent && hold.product_test_dispatch_intent_at > now
+          config = policy.snapshot
+          created = current.messages.where(id: run.source_message_id).pick(:created_at)
+          next :event_expired unless created && created >= config.enabled_at && created <= now &&
+            created > DialogueRuntimeLimits.event_cutoff(policy: config, now: now)
+          next :claim_changed unless hold.created_at >= config.enabled_at && hold.created_at <= now &&
+            hold.day_utc == now.to_date && hold.month_utc == now.to_date.beginning_of_month
+          next :outstanding_usage if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain])
+            .where.not(id: hold.id).exists?
+          usage = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: DialogueRuntimeLimits::PURPOSE)
+          current_usage = usage.where("created_at >= ?", config.enabled_at)
+          next :turn_limit_reached if current_usage.count > config.max_turns
+          next :spend_limit_reached if current_usage.sum(:allocated_ticks) > config.max_spend_ticks
+          prior = usage.where.not(id: hold.id).maximum(:created_at)
+          next :cooldown_active if prior && hold.created_at - prior < DialogueRuntimeLimits::COOLDOWN_SECONDS
+          quota_exhausted?(actor, current, now, additional_ticks: 0) ? :shared_budget_unavailable : nil
+        end
+      end
+    rescue Errors::BudgetExceeded, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      :usage_unavailable
+    end
+
+    # Synthetic DIA3c.2 accounting rehearsal only. A ledger row is the
+    # durable claim, with a unique historical simulation identity. This
+    # never returns a provider reservation handle or authorizes dispatch.
+    # Some dependency writers still do not take the room lock; real
+    # production authorization is intentionally unavailable.
+    def reserve_dialogue_test_attempt!(actor:, room:, id:, expected_revision:, expected_sequence:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.test? && confirmed == true
+      scope = DialogueOfflineScope.current
+      raise Errors::Unauthorized unless scope && actor.is_a?(User) && actor.persisted? &&
+        actor.id == scope.actor_id && room.is_a?(Room) && room.persisted? && room.id == scope.room_id
+
+      ActiveRecord::Base.uncached do
+        current = Room.find_by(id: room.id)
+        raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor)
+
+        # Own an outer savepoint so the room lock and global accounting
+        # lock cover revalidation and INSERT, even inside a caller txn.
+        with_reservation_scope(actor, current) do |current|
+          lock_dialogue_dependencies!(actor, current, scope, id)
+          locked_transaction do
+            readiness = DialogueAttemptReadiness.new.inspect_attempt(actor: actor, room: current,
+              id: id, expected_revision: expected_revision, expected_sequence: expected_sequence)
+            deny! unless readiness.status == :offline_candidate
+            # Stable UUID-shaped internal request key, never caller input.
+            key = readiness.fingerprint[0, 32]
+            request_id = [key[0, 8], key[8, 4], key[12, 4], key[16, 4], key[20, 12]].join("-")
+            reservation = reserve_accounting!(actor: actor, room: current, request_id: request_id,
+              purpose: readiness.purpose, operation_fingerprint: readiness.fingerprint,
+              dialogue_simulation_id: id)
+            # Deliberately not a Reservation; cannot be passed to settle!,
+            # mark_uncertain! or the generation gateway.
+            {status: :synthetic_reserved, reservation_id: reservation.id,
+              paid_authorized: false, send_authorized: false}.freeze
+          end
+        end
+      end
+    end
+
+    # C2-READY-04b.6c.2: product-shaped accounting claim, isolated test
+    # databases ONLY. No real provider, budget authorization or Send.
+    # Same ledger, same global lock and unique run attribution. Unlike
+    # the historical synthetic path, persist the exact product evidence.
+    # The returned receipt deliberately cannot settle or dispatch.
+    def reserve_product_test_attempt!(actor:, room:, observation:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.test? && confirmed == true &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless observation.instance_of?(DialogueProductAttemptReadiness::Observation) &&
+        observation.status == :candidate_observed
+
+      with_reservation_scope(actor, room) do |current|
+        db = ActiveRecord::Base.connection
+        raise Errors::Unauthorized unless db.adapter_name == "PostgreSQL" &&
+          db.select_value("SELECT current_database()").to_s.match?(/\Aturbo_chat_(?:test(?:[-_]\d+)?|dia3_process_drill)\z/) &&
+          db.select_value("SELECT pg_is_in_recovery()") == false
+        deny! unless db.column_exists?(:ai_usage_reservations, :product_evidence_fingerprint)
+
+        # Canonical readiness acquires journal dependency locks before
+        # the shared ledger lock; keep them through the INSERT. Do not
+        # take the accounting lock before rederiving source authority.
+        fresh = DialogueProductAttemptReadiness.new.revalidate_next!(
+          actor: actor, room: current, observation: observation)
+        deny! unless fresh.purpose == DialogueRuntimeLimits::PURPOSE &&
+          fresh.reservation_ticks == REQUEST_TICKS
+        key = fresh.attempt_fingerprint[0, 32]
+        request_id = [key[0, 8], key[8, 4], key[12, 4], key[16, 4], key[20, 12]].join("-")
+        reservation = reserve_accounting!(actor: actor, room: current, request_id: request_id,
+          purpose: fresh.purpose, operation_fingerprint: fresh.attempt_fingerprint,
+          dialogue_simulation_id: fresh.run_id, product_evidence_fingerprint: fresh.evidence_fingerprint)
+        {status: :product_test_reserved, reservation_id: reservation.id,
+          paid_authorized: false, send_authorized: false}.freeze
+      end
+    end
+
+    # C2-READY-04b.6c.2b.2b: one-shot TEST intent and uncertainty
+    # quarantine in the same accounting transaction. This is not an
+    # external-call permit, even after commit. A caller rollback also
+    # rolls back this marker; never act on a returned receipt.
+    def record_product_test_dispatch_intent!(actor:, room:, observation:, confirmed:)
+      raise Errors::Unauthorized unless confirmed == true && DialogueProductClaimObservation.test_database? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless observation.instance_of?(DialogueProductClaimObservation::Snapshot) &&
+        observation.status == :claim_observed
+
+      with_reservation_scope(actor, room) do |current|
+        deny! unless ActiveRecord::Base.connection.column_exists?(:ai_usage_reservations, :product_test_dispatch_intent_at)
+        # Reacquire source/dependency locks BEFORE the global ledger lock.
+        # Existing observer retains them, including accounting lock, until
+        # this outer transaction ends. No provider code runs here.
+        fresh = DialogueProductClaimObservation.new.observe_next!(actor: actor, room: current)
+        raise Errors::InvalidSelection unless fresh == observation
+        locked_transaction do
+          hold = AiUsageReservation.lock.find_by(id: fresh.reservation_id)
+          run = AiDialogueSimulation.find_by(id: fresh.run_id)
+          deny! unless run && DialogueProductClaimObservation.exact_hold?(hold, actor: actor,
+            room: current, policy: run.ai_dialogue_policy_revision, run: run) &&
+            hold.product_evidence_fingerprint == fresh.evidence_fingerprint &&
+            hold.operation_fingerprint == fresh.attempt_fingerprint &&
+            hold.product_test_dispatch_intent_at.nil?
+          now = @clock.call.utc
+          deny! unless now >= hold.created_at && hold.day_utc == now.to_date &&
+            hold.month_utc == now.to_date.beginning_of_month
+          # Commit intent and quarantine together: a crash cannot leave a
+          # reusable reserved claim after intent. No amount is released.
+          hold.update!(state: "uncertain", uncertain_at: now, product_test_dispatch_intent_at: now)
+          {status: :product_test_intent_recorded, reservation_id: hold.id,
+            provider_called: false, paid_authorized: false, send_authorized: false}.freeze
+        end
+      end
+    end
+
+    private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
+        dialogue_simulation_id: nil, product_evidence_fingerprint: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
       at = @clock.call.utc
@@ -39,6 +220,8 @@ module AiWorkspace
       result = nil
 
       locked_transaction do
+        # Never give historical development spending a fresh budget.
+        LegacyBudgetCutover.assert_clear!(path: @legacy_path) if Rails.env.development? || Rails.env.test?
         # No request ID may be reused, even after settlement. A collision
         # across room/purpose is never an authorization to repeat a call.
         deny! if AiUsageReservation.exists?(request_key_hash: key)
@@ -48,26 +231,24 @@ module AiWorkspace
             .where("created_at > ?", at - 60.seconds).exists?
         end
 
-        scopes = AiUsageReservation
-        monthly = scopes.where(month_utc: month)
-        daily_user = scopes.where(user_id: actor.id, day_utc: today)
-        monthly_user = monthly.where(user_id: actor.id)
-        monthly_room = monthly.where(room_id: room.id)
-        outstanding = scopes.where(state: %w[reserved uncertain])
-        amounts = [
-          [daily_user.sum(:allocated_ticks), USER_DAILY_TICKS],
-          [monthly_user.sum(:allocated_ticks), USER_MONTHLY_TICKS],
-          [monthly_room.sum(:allocated_ticks), ROOM_MONTHLY_TICKS],
-          [monthly.sum(:allocated_ticks), GLOBAL_MONTHLY_TICKS],
-          [outstanding.where(user_id: actor.id).sum(:allocated_ticks), USER_OUTSTANDING_TICKS],
-          [outstanding.sum(:allocated_ticks), GLOBAL_OUTSTANDING_TICKS]
-        ]
-        deny! if amounts.any? { |used, ceiling| used + REQUEST_TICKS > ceiling }
+        deny! if quota_exhausted?(actor, room, at)
 
-        row = AiUsageReservation.create!(user: actor, room: room, purpose: purpose,
+        attributes = {user: actor, room: room, purpose: purpose,
           request_key_hash: key, state: "reserved", day_utc: today, month_utc: month,
           reserved_ticks: REQUEST_TICKS, allocated_ticks: REQUEST_TICKS,
-          operation_fingerprint: operation_fingerprint, created_at: at)
+          operation_fingerprint: operation_fingerprint, created_at: at}
+        if dialogue_simulation_id
+          deny! unless Rails.env.test? && purpose == DialogueRuntimeLimits::PURPOSE &&
+            !AiUsageReservation.exists?(dialogue_simulation_id: dialogue_simulation_id) &&
+            !AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: operation_fingerprint)
+          attributes[:dialogue_simulation_id] = dialogue_simulation_id
+        end
+        if product_evidence_fingerprint
+          deny! unless Rails.env.test? && dialogue_simulation_id &&
+            product_evidence_fingerprint.is_a?(String) && product_evidence_fingerprint.match?(/\A[0-9a-f]{64}\z/)
+          attributes[:product_evidence_fingerprint] = product_evidence_fingerprint
+        end
+        row = AiUsageReservation.create!(attributes)
         result = Reservation.new(id: row.id, request_key_hash: key,
           reserved_ticks: REQUEST_TICKS, state: "reserved").freeze
       end
@@ -116,6 +297,78 @@ module AiWorkspace
 
     private
 
+    # Both reservation entry points acquire the referenced room and user
+    # BEFORE the global advisory lock. Otherwise INSERT's FK key-share
+    # can wait on a room held by a claimant waiting on that advisory lock.
+    # User NO KEY UPDATE also serializes the canonical PersonalEnablement
+    # writer; compatible with FK key-share checks. Settlement never takes
+    # these parent locks or changes the reservation's scope.
+    def quota_exhausted?(actor, room, at, additional_ticks: REQUEST_TICKS)
+      today = at.to_date
+      month = today.beginning_of_month
+      scopes = AiUsageReservation
+      monthly = scopes.where(month_utc: month)
+      daily_user = scopes.where(user_id: actor.id, day_utc: today)
+      monthly_user = monthly.where(user_id: actor.id)
+      monthly_room = monthly.where(room_id: room.id)
+      outstanding = scopes.where(state: %w[reserved uncertain])
+      amounts = [
+        [daily_user.sum(:allocated_ticks), USER_DAILY_TICKS],
+        [monthly_user.sum(:allocated_ticks), USER_MONTHLY_TICKS],
+        [monthly_room.sum(:allocated_ticks), ROOM_MONTHLY_TICKS],
+        [monthly.sum(:allocated_ticks), GLOBAL_MONTHLY_TICKS],
+        [outstanding.where(user_id: actor.id).sum(:allocated_ticks), USER_OUTSTANDING_TICKS],
+        [outstanding.sum(:allocated_ticks), GLOBAL_OUTSTANDING_TICKS]
+      ]
+      amounts.any? { |used, ceiling| used + additional_ticks > ceiling }
+    end
+
+    def with_reservation_scope(actor, room)
+      ActiveRecord::Base.uncached do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current = Room.lock.find_by(id: room.id)
+          deny! unless current && current.accessible_to?(actor)
+          deny! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          yield current
+        end
+      end
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      deny!
+    end
+
+    # Existing rows can be changed by writers that do not explicitly lock
+    # the room. Protect the actual metadata rows before taking the global
+    # ledger lock, then let canonical readiness re-read every dependency.
+    # The room's FOR UPDATE also conflicts with new FK references to it.
+    # This is still only the synthetic claim, not a complete dispatch gate.
+    def lock_dialogue_dependencies!(actor, room, scope, id)
+      deny! unless id.instance_of?(Integer) && id.positive?
+      policy = DialogueOfflineScope.current_policy(scope, actor, room)
+      deny! unless policy
+      run = AiDialogueSimulation.find_by(id: id, ai_dialogue_policy_revision_id: policy.id)
+      deny! unless run
+
+      Participant.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiRoomContextConsent.where(room_id: room.id).order(:id).select(:id).lock("FOR SHARE").load
+      AiConversationGoal.where(room_id: room.id, user_id: actor.id).order(:id)
+        .select(:id).lock("FOR SHARE").load
+      deny! unless Message.where(room_id: room.id, id: run.source_message_id)
+        .select(:id).lock("FOR SHARE").first
+      # Canonical writers already take the room lock. Also protect existing
+      # selected rows from direct updates/deletes before revalidation.
+      config = policy.snapshot.configuration
+      if config&.instruction_revision
+        deny! unless RoomAiInstructionRevision.where(room_id: room.id)
+          .order(revision_number: :desc).select(:id).lock("FOR SHARE").first
+      end
+      if config&.knowledge_receipt
+        ids = config.knowledge_receipt.fetch("ids")
+        rows = AiKnowledgeAsset.where(room_id: room.id, id: ids).order(:id)
+          .select(:id).lock("FOR SHARE").load
+        deny! unless rows.size == ids.size
+      end
+    end
+
     def locked_transaction
       ActiveRecord::Base.transaction(requires_new: true) do
         # PostgreSQL advisory xact lock: auto-release on commit/rollback.
@@ -139,7 +392,10 @@ module AiWorkspace
     def find_reservation!(reservation)
       row = AiUsageReservation.lock.find_by(id: reservation.id,
         request_key_hash: reservation.request_key_hash)
-      deny! unless row && row.reserved_ticks == reservation.reserved_ticks
+      # A generic generation handle must never settle or release either
+      # synthetic or product-attributed dialogue holds. Their future
+      # accounting lifecycle requires its own durable dispatch proof.
+      deny! unless row && row.dialogue_simulation_id.nil? && row.reserved_ticks == reservation.reserved_ticks
       row
     end
 

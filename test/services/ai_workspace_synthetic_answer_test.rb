@@ -1,7 +1,9 @@
 require "test_helper"
+require_relative "../support/prepared_answer_review_fixture"
 require "securerandom"
 
 class AiWorkspaceSyntheticAnswerTest < ActiveSupport::TestCase
+  include PreparedAnswerReviewFixture
   def setup
     @alice, @bob = users(:one), users(:two)
     @room = Room.create_private_room([@alice, @bob],
@@ -24,13 +26,14 @@ class AiWorkspaceSyntheticAnswerTest < ActiveSupport::TestCase
     end
   end
 
-  def demo(revision: 1)
+  def demo(revision: 1, review: true)
     service = AiWorkspace::AnswerGeneration.new(ledger: @ledger,
       provider_factory: @factory)
     AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
       AiWorkspace::AnswerGeneration.stub(:synthetic_enabled?, true) do
-        service.call(actor: @alice, room: @room, request_id: @id,
-          expected_goal_revision: revision, confirmed: "1", draft_text: "")
+        args = {actor: @alice, room: @room, request_id: @id,
+          expected_goal_revision: revision, confirmed: "1", draft_text: ""}
+        service.call(**(review ? signed_answer_args(args) : args))
       end
     end
   end
@@ -65,11 +68,18 @@ class AiWorkspaceSyntheticAnswerTest < ActiveSupport::TestCase
   end
 
   test "missing grants and stale saved instructions fail before synthetic output" do
-    assert_raises(AiWorkspace::Errors::InvalidSelection) { demo }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { demo(review: false) }
     grants!
-    assert_raises(AiWorkspace::Errors::InvalidSelection) { demo(revision: 2) }
+    assert_raises(AiWorkspace::Errors::InvalidSelection) { demo(revision: 2, review: false) }
     assert_equal 0, AiUsageReservation.count
     assert_equal 1, @room.messages.count
+  end
+
+  test "synthetic Answer also requires a prepared review without using ledger or provider" do
+    grants!
+    assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { demo(review: false) }
+    end
   end
 
   test "synthetic and paid flags are mutually exclusive and production cannot enable either" do
@@ -103,7 +113,7 @@ class AiWorkspaceSyntheticAnswerTest < ActiveSupport::TestCase
         "fingerprint" => result.fingerprint
       })
     AiWorkspace::PersonalEnablement.write(actor: @alice, enabled: false, expected_revision: 0)
-    assert_raises(AiWorkspace::Errors::ConsentRequired) { demo }
+    assert_raises(AiWorkspace::Errors::ConsentRequired) { demo(review: false) }
     assert AiWorkspace::DraftProvenance.valid?(token: token,
       actor: @alice, room: @room, source_text: result.text)
     AiRoomContextConsent.find_by!(room: @room, user: @bob).revoke!

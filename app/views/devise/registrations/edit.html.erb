@@ -41,11 +41,10 @@
             <%= f.label :display_name, t("ui.auth.display_name") %>
             <%= f.text_field :display_name, class: "sd-account-input", maxlength: 48,
               autocomplete: "nickname" %>
-            <p class="sd-account-hint"><%= t("ui.profile.display_name_hint") %></p>
           </div>
           <div class="sd-account-field">
             <%= f.label :email, t("ui.auth.email") %>
-            <%= f.email_field :email, autofocus: true, autocomplete: "email",
+            <%= f.email_field :email, autocomplete: "email",
               class: "sd-account-input" %>
             <% if devise_mapping.confirmable? && resource.pending_reconfirmation? %>
               <p class="sd-account-hint"><%= t("ui.profile.awaiting_confirmation", email: resource.unconfirmed_email) %></p>
@@ -58,7 +57,6 @@
         <div class="sd-account-section-heading">
           <span class="sd-account-section-icon"><%= sd_icon("lock", size: 19) %></span>
           <div><h3 id="security-settings-title"><%= t("ui.profile.security") %></h3>
-            <p><%= t("ui.profile.security_hint") %></p>
           </div>
         </div>
         <div class="sd-account-fields">
@@ -77,13 +75,13 @@
             <%= f.label :current_password, t("ui.profile.current_password") %>
             <%= f.password_field :current_password, autocomplete: "current-password",
               class: "sd-account-input" %>
-            <p class="sd-account-hint"><%= t("ui.profile.current_password_hint") %></p>
           </div>
         </div>
       </section>
       <div class="sd-account-save">
-        <%= f.submit t("ui.profile.save"), class: "sd-account-primary" %>
-        <span><%= sd_icon("shield-check", size: 15) %> <%= t("ui.profile.save_hint") %></span>
+        <%= f.button type: "submit", class: "sd-account-primary" do %>
+          <%= sd_icon("check", size: 16) %><span><%= t("ui.profile.save") %></span>
+        <% end %>
       </div>
     <% end %>
 
@@ -99,7 +97,6 @@
         <span class="sd-account-section-icon"><%= sd_icon("sparkles", size: 19) %></span>
         <div>
           <h3 id="account-ai-defaults-title"><%= t("ui.account_ai_defaults.title") %></h3>
-          <p><%= t("ui.account_ai_defaults.description") %></p>
         </div>
       </div>
       <%= form_with url: account_ai_writing_preference_path, method: :patch, scope: :preference,
@@ -144,12 +141,11 @@
                 account_writing_preferences_target: "tone" } } %>
           </label>
         </div>
-        <p class="sd-account-hint"><%= t("ui.account_ai_defaults.scope") %></p>
         <div class="sd-account-ai-actions">
-          <%= ai.button class: "sd-account-primary", type: "submit" do %>
-            <%= sd_icon("check", size: 16) %><%= t("ui.account_ai_defaults.save") %>
-          <% end %>
           <span class="sd-account-ai-origin"><%= t(saved_ai_defaults ? "ui.account_ai_defaults.saved" : "ui.account_ai_defaults.not_saved") %></span>
+          <%= ai.button class: "sd-account-secondary", type: "submit" do %>
+            <%= sd_icon("check", size: 16) %><span><%= t("ui.account_ai_defaults.save") %></span>
+          <% end %>
         </div>
       <% end %>
       <% if saved_ai_defaults %>
@@ -165,7 +161,6 @@
       <div class="sd-account-section-heading">
         <span class="sd-account-section-icon"><%= sd_icon("eye", size: 19) %></span>
         <div><h3 id="presence-privacy-title"><%= t("ui.profile.presence") %></h3>
-          <p><%= t("ui.profile.presence_hint") %></p>
         </div>
       </div>
       <div class="sd-account-preference">
@@ -185,7 +180,6 @@
       <div class="sd-account-section-heading">
         <span class="sd-account-section-icon"><%= sd_icon("bell", size: 19) %></span>
         <div><h3 id="notification-settings-title"><%= t("ui.profile.notifications") %></h3>
-          <p><%= t("ui.profile.notifications_hint") %></p>
         </div>
       </div>
       <div class="sd-account-preference">
@@ -196,17 +190,11 @@
       </div>
     </section>
 
-    <section class="sd-settings-danger" aria-labelledby="account-removal-title">
-      <div class="sd-account-section-heading">
-        <span class="sd-account-section-icon"><%= sd_icon("trash", size: 19) %></span>
-        <div><h3 id="account-removal-title"><%= t("ui.profile.removal") %></h3>
-          <p><%= t("ui.profile.removal_hint") %></p>
-        </div>
-      </div>
-      <%= button_to t("ui.profile.delete_account"), registration_path(resource_name), method: :delete,
-        class: "sd-settings-delete-link",
-        form: { data: { turbo_confirm: t("ui.profile.delete_confirm") } } %>
-    </section>
+    <%= button_to registration_path(resource_name), method: :delete,
+      class: "sd-settings-delete-link",
+      form: { class: "sd-account-removal", data: { turbo_confirm: t("ui.profile.delete_confirm") } } do %>
+      <%= sd_icon("trash", size: 16) %><span><%= t("ui.profile.delete_account") %></span>
+    <% end %>
   </div>
 </div>
 <%= render "layouts/mobile_bottom_nav", active: "profile" %>

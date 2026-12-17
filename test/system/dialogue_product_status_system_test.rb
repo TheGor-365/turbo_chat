@@ -1,0 +1,597 @@
+# frozen_string_literal: true
+
+require "application_system_test_case"
+require "warden/test/helpers"
+
+class DialogueProductStatusSystemTest < ApplicationSystemTestCase
+  include Warden::Test::Helpers
+
+  setup do
+    @owner, @peer = users(:one), users(:two)
+    @room = Room.create_private_room([@owner, @peer],
+      "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    @key = AiWorkspace::DialogueOfflineConfiguration::ENV_KEY
+    @prior = ENV.delete(@key)
+    [@owner, @peer].each do |user|
+      AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant!
+    end
+    Warden.test_mode!
+    login_as @owner, scope: :user
+  end
+
+  teardown do
+    ENV[@key] = @prior
+    Warden.test_reset!
+  end
+
+  def product_action(target, label)
+    button = find("button[data-dialogue-product-status-target='#{target}']:not([disabled])")
+    assert_equal label, button["aria-label"]
+    button.click
+  end
+
+  test "owner reviews explicit settings cancels saves reloads and stops without runtime effects" do
+    goal = "Collect staging quantity validation evidence. No production fix, price or deadline is approved."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
+    visit room_path(@room, ui_locale: :en)
+    draft = "Please share a redacted staging POST /orders request for the zero quantity case. No price or deadline is approved."
+    fill_in "chat-text", with: draft
+    before = [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+    revisions = AiDialoguePolicyRevision.count
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation > summary").click
+    root = "#sd-dialogue-product-status"
+    within(root) do
+      product_action("configure", "Configure or edit automation")
+      assert_field "sd-product-answer-language", with: "", visible: :all
+      find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
+      find("#sd-product-answer-language-options [role='option']", text: /English/).click
+      assert_field "sd-product-answer-language", with: "en", visible: :all
+      find("[data-dialogue-product-status-target='budget']").set("0.10")
+      find("[data-dialogue-product-status-target='turns']").set("2")
+      find("[data-dialogue-product-status-target='duration']").set("300")
+      find("[data-window-day]").set("1")
+      find("[data-window-from]").set("00:00")
+      find("[data-window-until]").set("24:00")
+      # The visible timezone placeholder is not a submitted value.
+      assert_equal "", find("[data-dialogue-product-status-target='timezone']").value
+      product_action("review", "Review exact settings")
+      status = "#{root} [data-dialogue-product-status-target='status']"
+      assert_selector status, text: "Check the language, limits, time zone and non-overlapping schedule."
+      assert_equal true, page.evaluate_script("document.activeElement.matches(arguments[0])", status)
+      assert_equal true, page.evaluate_script(<<~JS, status)
+        (() => {
+          const node = document.querySelector(arguments[0])
+          const r = node.getBoundingClientRect()
+          return r.width > 0 && r.height > 0 &&
+            node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+        })()
+      JS
+      assert_no_selector "[data-dialogue-product-status-target='apply']"
+      assert_equal revisions, AiDialoguePolicyRevision.count
+      assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+      assert_field "Spending ceiling (USD)", with: "0.10"
+      assert_field "Maximum turns", with: "2"
+      find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
+      assert_no_selector status
+      product_action("cancelEdit", "Close settings editor; keep unsaved choices")
+      product_action("configure", "Configure or edit automation")
+      assert_field "Spending ceiling (USD)", with: "0.10"
+      assert_field "Maximum turns", with: "2"
+      assert_field "sd-product-answer-language", with: "en", visible: :all
+      product_action("review", "Review exact settings")
+      assert_text goal
+      assert_text "0.1 USD"
+      product_action("apply", "Save reviewed setup")
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    assert_selector "#{root} [data-dialogue-product-status-target='fields'][inert]", visible: :all
+    assert_selector "#{root} button[data-dialogue-product-status-target='apply'][disabled]", visible: :all
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_selector "#{root} button[data-dialogue-product-status-target='apply']:not([disabled])"
+    assert_equal revisions, AiDialoguePolicyRevision.count
+    within(root) do
+      find("[data-dialogue-product-status-target='turns']").set("3")
+      assert_no_selector "[data-dialogue-product-status-target='apply']"
+      product_action("review", "Review exact settings")
+      assert_text goal
+      product_action("apply", "Save reviewed setup")
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    within(root) do
+      assert_selector "[data-automation-mode='suggest']", text: "Suggest"
+      product_action("configure", "Configure or edit automation")
+      assert_field "Maximum turns", with: "3"
+      assert_selector "[data-dialogue-product-status-target='fields']:not([inert])"
+      assert_selector "#sd-product-answer-language:not([disabled])", visible: :all
+      assert_selector "#sd-product-answer-language + .sd-ui-select [role='combobox']:not([disabled])"
+      assert_selector "button[data-dialogue-product-status-target='review']:not([disabled])"
+      assert_selector "button[data-dialogue-product-status-target='apply'][hidden][disabled]", visible: :all
+      product_action("cancelEdit", "Close settings editor; keep unsaved choices")
+      product_action("stop", "Stop automation setup")
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    within(root) { assert_selector "[data-automation-mode='off']", text: "Off" }
+    assert_equal revisions + 2, AiDialoguePolicyRevision.count
+    assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count]
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+  end
+
+  test "actual peer reviews current terms cancels grants rejects stale and withdraws after goal change" do
+    # Use the peer as the signed-in actor, and a product revision published
+    # by the other actual member. The private goal must never be projected.
+    private_goal = "Internal staging order estimate; supplier price remains private and unapproved."
+    AiConversationGoal.create!(room: @room, user: @peer, revision: 1, active: true, purpose: private_goal)
+    goal = "Collect redacted staging POST /orders zero quantity validation evidence; no production fix, price or deadline approved."
+    RoomAiInstructionRevision.create!(room: @room, editor: @peer, revision_number: 1, content: goal)
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 0, 1440]]),
+      goal_source: "room_instructions", use_instruction: true}
+    reviewed = store.review_product_preset!(actor: @peer, room: @room, **selection)
+    store.apply_product_preset!(actor: @peer, room: @room, confirmed: true,
+      review_token: reviewed.fetch(:review_token), **selection)
+    visit room_path(@room, ui_locale: :en)
+    draft = "I can reproduce HTTP 422 with zero quantity in staging. Please confirm the validation rule; no price or deadline is approved."
+    fill_in "chat-text", with: draft
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    decisions = AiDialogueConsentEvent.count
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation > summary").click
+    root = "#sd-dialogue-product-peer-terms"
+    within(root) do
+      assert_text "Not decided"
+      assert_text "0.1 USD"
+      assert_text "Mon 00:00–24:00"
+      assert_text "Payment or refund"
+      assert_no_text private_goal
+      assert_no_text goal
+      product_action("agree", "Agree to this automation revision")
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    assert_selector "#{root} button[data-dialogue-product-status-target='agree'][disabled]", visible: :all
+    find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+    assert_selector "#{root} button[data-dialogue-product-status-target='agree']:not([disabled])"
+    assert_equal decisions, AiDialogueConsentEvent.count
+    within(root) { product_action("agree", "Agree to this automation revision") }
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#{root} dl", text: "Agreed"
+    assert_selector "#{root} button[data-dialogue-product-status-target='withdraw']:not([disabled])"
+    assert_no_selector "#{root} button[data-dialogue-product-status-target='agree']"
+    assert_equal decisions + 1, AiDialogueConsentEvent.count
+    # A replacement revision makes the old event/revision pair stale.
+    next_selection = selection.merge(expected_revision: 1, max_turns: 3)
+    reviewed = store.review_product_preset!(actor: @peer, room: @room, **next_selection)
+    store.apply_product_preset!(actor: @peer, room: @room, confirmed: true,
+      review_token: reviewed.fetch(:review_token), **next_selection)
+    within(root) { product_action("withdraw", "Withdraw agreement to this revision") }
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#sd-dialogue-product-status [role='status']", text: "Settings changed."
+    assert_equal decisions + 1, AiDialogueConsentEvent.count
+    within("#sd-dialogue-product-status") { product_action("retry", "Check current settings again") }
+    within(root) do
+      assert_text "Not decided"
+      product_action("agree", "Agree to this automation revision")
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#{root} dl", text: "Agreed"
+    # A goal change invalidates terms and future grant, but never removes
+    # the member's ability to withdraw an already-recorded agreement.
+    RoomAiInstructionRevision.create!(room: @room, editor: @peer, revision_number: 2,
+      content: "Verify a redacted reproduction and clarify the validation rule. Production behavior and commercial terms remain unapproved.")
+    find("#sd-room-dialogue-automation > summary").click
+    assert_no_selector "#{root} dl dt", visible: :all
+    find("#sd-room-dialogue-automation > summary").click
+    within(root) do
+      assert_text "The terms are no longer current"
+      assert_no_text "0.1 USD"
+      assert_no_selector "button[data-dialogue-product-status-target='agree']"
+      product_action("withdraw", "Withdraw agreement to this revision")
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#{root} dl", text: "Withdrawn"
+    assert_equal decisions + 3, AiDialogueConsentEvent.count
+    assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_no_selector "#{root} dl dt", visible: :all
+  end
+
+  # Measure real product state, not artificially unhidden controls. Reuse the
+  # existing responsive matrix and theme measurement approach, and don't
+  # publish/agree/stop through the UI during this geometry-only scenario.
+  def assert_product_rail_geometry(description)
+    geometry = page.evaluate_script(<<~JS)
+      (() => {
+        const root = document.querySelector("#sd-dialogue-product-status")
+        const sheet = root.closest("dialog")
+        const visible = el => el.getClientRects().length > 0 &&
+          !el.closest("[hidden],[inert]") && getComputedStyle(el).visibility !== "hidden"
+        const rect = el => el.getBoundingClientRect()
+        const rails = [...root.querySelectorAll(".sd-dialogue-peer-review__actions")].filter(visible)
+          .map(rail => {
+            const style = getComputedStyle(rail)
+            const buttons = [...rail.querySelectorAll("button")].filter(visible)
+            return {count: buttons.length, wrap: style.flexWrap, direction: style.flexDirection,
+              local: ["auto","scroll"].includes(style.overflowX),
+              rows: new Set(buttons.map(b => Math.round(rect(b).top))).size,
+              targets: buttons.every(b => rect(b).width >= 43.5 && rect(b).height >= 43.5),
+              icons: buttons.every(b => {
+                const icon = b.querySelector(".sd-icon")
+                const caption = b.querySelector("span")
+                return icon && caption && rect(icon).height > parseFloat(getComputedStyle(caption).fontSize)
+              }),
+              names: buttons.every(b => (b.getAttribute("aria-label") || "").trim().length > 0),
+              contained: rect(rail).width <= root.clientWidth + 1}
+          })
+        return {viewport: innerWidth, document: document.documentElement.scrollWidth,
+          root: root.clientWidth, rootScroll: root.scrollWidth,
+          sheet: sheet.clientWidth, rails,
+          hiddenActive: [...root.querySelectorAll("button:not([disabled]),input:not([disabled]),select:not([disabled])")]
+            .filter(el => el.closest("[hidden],[inert]")).filter(el => {
+              const previous = document.activeElement
+              el.focus({preventScroll:true})
+              const entered = document.activeElement === el
+              if (entered) previous?.focus({preventScroll:true})
+              return entered
+            }).length}
+      })()
+    JS
+    assert_operator geometry.fetch("document"), :<=, geometry.fetch("viewport") + 1, "#{description}: #{geometry.inspect}"
+    assert_operator geometry.fetch("rootScroll"), :<=, geometry.fetch("root") + 1, "#{description}: #{geometry.inspect}"
+    assert_operator geometry.fetch("root"), :<=, geometry.fetch("sheet") + 1, "#{description}: #{geometry.inspect}"
+    assert_equal 0, geometry.fetch("hiddenActive"), description
+    assert geometry.fetch("rails").any?, description
+    geometry.fetch("rails").each do |rail|
+      assert_operator rail.fetch("count"), :>, 0, "#{description}: #{rail.inspect}"
+      assert_equal "nowrap", rail.fetch("wrap"), "#{description}: #{rail.inspect}"
+      assert_equal "row", rail.fetch("direction"), "#{description}: #{rail.inspect}"
+      assert_equal 1, rail.fetch("rows"), "#{description}: #{rail.inspect}"
+      %w[local targets icons names contained].each do |key|
+        assert rail.fetch(key), "#{description}: #{key} #{rail.inspect}"
+      end
+    end
+  end
+
+  test "product setup and peer rails stay contained across viewport themes and locales without mutations" do
+    goal = "Collect the redacted staging POST /orders reproduction, verify HTTP 422 for zero quantity, and clarify the validation rule. Do not promise a production fix, price or deadline."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 0, 1440]]),
+      goal_source: "room_instructions", use_instruction: true}
+    [@owner, @peer].each do |actor|
+      reviewed = store.review_product_preset!(actor: actor, room: @room, **selection)
+      store.apply_product_preset!(actor: actor, room: @room, confirmed: true,
+        review_token: reviewed.fetch(:review_token), **selection)
+    end
+    before = [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+      AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    drafts = {
+      "en" => "The staging request returns HTTP 422 for zero quantity. Please confirm the validation rule before any quote.",
+      "ru" => "Запрос на стенде возвращает HTTP 422 при нулевом количестве. Уточните правило валидации до согласования цены.",
+      "es" => "La solicitud de pruebas devuelve HTTP 422 con cantidad cero. Confirma la regla de validación antes de presupuestar.",
+      "hy" => "Փորձարկման հարցումը զրոյական քանակի դեպքում վերադարձնում է HTTP 422։ Խնդրում եմ հաստատել ստուգման կանոնը մինչև գնի համաձայնեցումը։"
+    }
+    ns = "ui.dialogue_automation.product"
+    root = "#sd-dialogue-product-status"
+    %w[en ru es hy].each do |locale|
+      page.current_window.resize_to(1440, 900)
+      visit room_path(@room, ui_locale: locale)
+      fill_in "chat-text", with: drafts.fetch(locale)
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      find("#sd-room-dialogue-automation > summary").send_keys(:space)
+      assert_selector "#{root} [data-automation-mode='suggest']"
+      assert_selector "#{root} button[data-dialogue-product-status-target='agree']:not([disabled])"
+      %w[configure stop agree].each do |action|
+        button = find("#{root} button[data-dialogue-product-status-target='#{action}']:not([disabled])")
+        assert_equal I18n.t("#{ns}.#{action}", locale: locale), button["aria-label"]
+      end
+      assert_selector "#{root} [data-dialogue-product-status-target='editor'][hidden][inert]", visible: :all
+      widths = locale == "en" ? [320, 360, 390, 400, 430, 600, 768, 1024, 1440, 1920] : [320, 1440]
+      widths.each do |width|
+        page.current_window.resize_to(width, 900)
+        assert_product_rail_geometry("#{locale} #{width}px saved/peer terms")
+      end
+      within(root) { product_action("configure", I18n.t("#{ns}.configure", locale: locale)) }
+      assert_selector "#{root} [data-dialogue-product-status-target='peerPanel'][hidden][inert]", visible: :all
+      assert_selector "#{root} [data-dialogue-product-status-target='editor']:not([hidden])"
+      %w[review cancelEdit].zip(%w[review close_editor]).each do |action, key|
+        button = find("#{root} button[data-dialogue-product-status-target='#{action}']:not([disabled])")
+        assert_equal I18n.t("#{ns}.#{key}", locale: locale), button["aria-label"]
+      end
+      assert_selector "#{root} [data-dialogue-product-status-target='apply'][hidden][disabled]", visible: :all
+      widths.each do |width|
+        page.current_window.resize_to(width, 900)
+        assert_product_rail_geometry("#{locale} #{width}px editor")
+      end
+      # Theme attribute measurement follows the established room disclosure
+      # test. This is computed style evidence, not a screenshot/contrast claim.
+      page.current_window.resize_to(390, 844)
+      original = page.evaluate_script("document.documentElement.getAttribute('data-theme')")
+      colors = []
+      begin
+        %w[dark light system].each do |theme|
+          page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+          assert_product_rail_geometry("#{locale} 390px #{theme}")
+          colors << page.evaluate_script("getComputedStyle(document.querySelector('#sd-dialogue-product-status [data-dialogue-product-status-target=budget]')).backgroundColor")
+        end
+        refute_equal colors[0], colors[1], "#{locale}: dark/light field surface"
+      ensure
+        page.execute_script("if (arguments[0] === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', arguments[0])", original)
+      end
+      picker = find("#sd-product-answer-language + .sd-ui-select [role='combobox']")
+      picker.send_keys(:space)
+      assert_selector "#sd-product-answer-language-options[role='listbox'] [role='option']", count: 5
+      picker.send_keys(:escape)
+      assert_selector "#ai-room-settings[open][data-view='room']"
+      assert_selector "#{root} [data-dialogue-product-status-target='editor']:not([hidden])"
+      assert_selector "#sd-product-answer-language + .sd-ui-select [aria-expanded='false']"
+      assert_equal true, page.evaluate_script(
+        "document.activeElement.matches('#sd-product-answer-language + .sd-ui-select [role=combobox]')")
+      assert_field "sd-product-answer-language", with: "en", visible: :all
+      within(root) { product_action("cancelEdit", I18n.t("#{ns}.close_editor", locale: locale)) }
+      find("#sd-room-dialogue-automation > summary").send_keys(:space)
+      assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+      assert_no_selector "#{root} [data-dialogue-product-status-target='peerFacts'] dt", visible: :all
+      find("#ai-room-settings .sd-ai-sheet-close").click
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: drafts.fetch(locale)
+      assert_equal before, [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+        AiDialogueSimulation.count, @room.messages.count, Notification.count, AiDialogueOwnerReceipt.count]
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  def seed_pending_product_preview!
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the redacted staging POST /orders HTTP 422 reproduction; no price or production change is approved.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    args = {actor: @owner, room: @room}
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: (1..7).map { |day| [day, 0, 1440] }),
+      goal_source: "room_instructions", use_instruction: true}
+    reviewed = store.review_product_preset!(**args, **selection)
+    store.apply_product_preset!(**args, **selection, confirmed: true, review_token: reviewed.fetch(:review_token))
+    grant = store.record_product_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+      expected_revision: 1, expected_event_id: nil, granted: true, confirmed: true)
+    store.set_product_intake_activation!(**args, expected_revision: 1,
+      expected_consent_event_id: grant, expected_activation_event_id: nil, enabled: true, confirmed: true)
+    travel 2.seconds
+    source = @room.messages.create!(user: @peer,
+      body: "The staging request with zero quantity returns HTTP 422. Please clarify the expected behavior; no estimate or deadline is approved.")
+    travel 3.seconds
+    AiWorkspace::DialogueProductWorker.new.run_batch!(**args)
+    evidence = AiWorkspace::DialogueEvidenceObservation.new.observe_next_product!(**args)
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    journal.record_next_product_result!(**args, evidence: evidence, confirmed: true,
+      body: JSON.generate("version" => 1, "proposed_action" => "ask", "risk_flags" => [],
+        "facts" => [{"id" => "request_clarified", "state" => "unknown", "value" => nil, "source_ref" => nil}]))
+    question = journal.read_product_result!(**args, id: evidence.run_id).question
+    [source, question]
+  end
+
+  test "pending product preview is compact localized discard only and clears stale content" do
+    source, question = seed_pending_product_preview!
+    draft = "Please send the redacted staging request so I can confirm the validation rule before discussing a fix."
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueConsentEvent.count,
+      AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
+    events = AiDialogueSimulationEvent.count
+    root = "#sd-dialogue-product-status"
+    result = "#sd-dialogue-product-result"
+    fold = "#sd-room-dialogue-automation"
+    ns = "ui.dialogue_automation.product"
+    page.current_window.resize_to(390, 844)
+    visit room_path(@room, ui_locale: :en)
+    fill_in "chat-text", with: draft
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#{fold} > summary").click
+    within(result) do
+      assert_text question
+      assert_text I18n.t("#{ns}.result_pending", locale: :en)
+      product_action("discard", I18n.t("#{ns}.discard_result", locale: :en))
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    find("#sd-confirm-dialog [data-confirm-cancel]").click
+    assert_selector "#{result} button[data-dialogue-product-status-target='discard']:not([disabled])"
+    assert_equal events, AiDialogueSimulationEvent.count
+    [320, 360, 390, 400, 430, 600, 768, 1024, 1440, 1920].each do |width|
+      page.current_window.resize_to(width, 900)
+      assert_product_rail_geometry("pending preview #{width}px")
+    end
+    page.current_window.resize_to(390, 844)
+    find("#{fold} > summary").click
+    assert_selector "#{result}[hidden][inert]", visible: :all
+    assert_equal "", find("#{result} [data-dialogue-product-status-target='resultQuestion']", visible: :all).text(:all)
+    source.update_columns(body: "Correction: staging reproduction is withdrawn. No price or implementation is approved.")
+    find("#{fold} > summary").click
+    within(result) do
+      assert_text I18n.t("#{ns}.result_unavailable", locale: :en)
+      assert_no_text question
+      product_action("discard", I18n.t("#{ns}.discard_result", locale: :en))
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#{result}[hidden][inert]", visible: :all
+    assert_selector "#{root} [data-automation-mode='suggest']"
+    assert_equal events + 1, AiDialogueSimulationEvent.count
+    assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueConsentEvent.count,
+      AiDialogueIntakeActivationEvent.count, @room.messages.count, Notification.count]
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+  ensure
+    travel_back
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  test "pending preview localizes controls follows themes and aborts confirmation on a room stream" do
+    source, question = seed_pending_product_preview!
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
+      AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+    drafts = {
+      "en" => "Please share a redacted staging request for the zero quantity case before we discuss a fix or a price.",
+      "ru" => "Пришлите обезличенный запрос со стенда для нулевого количества, прежде чем обсуждать исправление и цену.",
+      "es" => "Comparte una solicitud anonimizada del entorno de pruebas con cantidad cero antes de hablar de la solución o del precio.",
+      "hy" => "Խնդրում եմ ուղարկել փորձարկման ապանձնավորված հարցումը զրոյական քանակով՝ մինչև շտկումը կամ գինը քննարկելը։"
+    }
+    ns = "ui.dialogue_automation.product"
+    result = "#sd-dialogue-product-result"
+    fold = "#sd-room-dialogue-automation"
+    root = "#sd-dialogue-product-status"
+    discard = "#{result} button[data-dialogue-product-status-target='discard']"
+    page.current_window.resize_to(390, 844)
+    %w[ru es hy en].each do |locale|
+      visit room_path(@room, ui_locale: locale)
+      fill_in "chat-text", with: drafts.fetch(locale)
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      find("#{fold} > summary").click
+      within(result) do
+        assert_text I18n.t("#{ns}.result_title", locale: locale)
+        assert_text I18n.t("#{ns}.result_pending", locale: locale)
+        # The reviewed script language is English, independent of UI locale.
+        assert_text question
+        assert_selector "button[data-dialogue-product-status-target='discard']:not([disabled])",
+          text: I18n.t("#{ns}.discard_result_short", locale: locale)
+      end
+      assert_equal I18n.t("#{ns}.discard_result", locale: locale), find(discard)["aria-label"]
+      original = page.evaluate_script("document.documentElement.getAttribute('data-theme')")
+      colors = []
+      begin
+        %w[dark light system].each do |theme|
+          page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+          assert_product_rail_geometry("pending #{locale} 390px #{theme}")
+          colors << page.evaluate_script("getComputedStyle(document.querySelector(arguments[0])).color", "#{result} [data-dialogue-product-status-target='resultQuestion']")
+        end
+        refute_equal colors[0], colors[1], "#{locale}: pending question dark/light text"
+      ensure
+        page.execute_script("if (arguments[0] === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', arguments[0])", original)
+      end
+      find(discard).send_keys(:space)
+      assert_selector "#sd-confirm-dialog[open] #sd-confirm-message", text: I18n.t("#{ns}.confirm_discard_result", locale: locale)
+      assert_selector "#sd-confirm-dialog[open] [data-confirm-accept]", text: I18n.t("#{ns}.discard_result_short", locale: locale)
+      find("#sd-confirm-dialog [data-confirm-cancel]").send_keys(:escape)
+      assert_no_selector "#sd-confirm-dialog[open]"
+      assert_selector "#{discard}:not([disabled])"
+      assert_equal true, page.evaluate_script("document.activeElement.matches(arguments[0])", discard)
+      if locale == "en"
+        # Emulate the browser media preference, not CSS-only inspection.
+        begin
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia",
+            features: [{name: "prefers-reduced-motion", value: "reduce"}])
+          assert_equal true, page.evaluate_script("matchMedia('(prefers-reduced-motion: reduce)').matches")
+          assert_equal "none", page.evaluate_script("getComputedStyle(document.querySelector(arguments[0])).animationName", result)
+        ensure
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+        end
+        find(discard).click
+        assert_selector "#sd-confirm-dialog[open]"
+        source.update_columns(body: "Correction: the staging reproduction is withdrawn; no implementation or price is approved.")
+        # Deterministic browser-side replay of a real Turbo replacement
+        # envelope; this exercises the stream handler, not cable delivery.
+        page.execute_script(<<~JS, "message_#{source.id}")
+          const id = arguments[0]
+          const stream = document.createElement("turbo-stream")
+          stream.setAttribute("action", "replace")
+          stream.setAttribute("target", id)
+          const template = document.createElement("template")
+          template.content.append(document.getElementById(id).cloneNode(true))
+          stream.append(template)
+          document.body.append(stream)
+        JS
+        assert_no_selector "#sd-confirm-dialog[open]"
+        assert_selector "#{result}[hidden][inert]", visible: :all
+        assert_equal "", find("#{result} [data-dialogue-product-status-target='resultQuestion']", visible: :all).text(:all)
+        within(root) do
+          assert_text I18n.t("#{ns}.stale", locale: locale)
+          product_action("retry", I18n.t("#{ns}.retry", locale: locale))
+        end
+        within(result) do
+          assert_text I18n.t("#{ns}.result_unavailable", locale: locale)
+          assert_no_text question
+          assert_selector "button[data-dialogue-product-status-target='discard']:not([disabled])"
+        end
+      end
+      find("#{fold} > summary").send_keys(:space)
+      assert_selector "#{result}[hidden][inert]", visible: :all
+      find("#ai-room-settings .sd-ai-sheet-close").click
+      assert_no_selector "#ai-room-settings[open]"
+      assert_field "chat-text", with: drafts.fetch(locale)
+      assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
+        AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count,
+        AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+    end
+  ensure
+    travel_back
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
+    visit room_path(@room, ui_locale: :en)
+    draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."
+    fill_in "chat-text", with: draft
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    assert_selector "#ai-room-settings[open][data-view='room']"
+    root = "#sd-dialogue-product-status"
+    fold = "#sd-room-dialogue-automation"
+    assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+    before = [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      @room.messages.count, Notification.count]
+    find("#{fold} > summary").click
+    within(root) do
+      assert_text "Not configured"
+      assert_text "Required"
+      assert_text "Configure automation"
+      find("button[data-dialogue-product-status-target='goal']:not([disabled])").click
+    end
+    assert_selector "#ai-room-settings[open][data-view='instructions']"
+    assert_selector ".sd-room-ai-instructions__fold[open]"
+    click_button "Close writing settings"
+    assert_no_selector "#ai-room-settings[open]"
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    assert_selector "#ai-room-settings[open][data-view='room']"
+    find("#{fold} > summary").click unless has_selector?("#{fold}[open]", wait: 0)
+    assert_selector "#{fold}[open]"
+    assert_no_selector "#sd-dialogue-peer-review, #sd-dialogue-owner-editor", visible: :all
+    find("#{fold} > summary").click
+    assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Collect staging quantity validation evidence. Do not promise a production fix, price or deadline.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: (1..7).map { |day| [day, 0, 1440] }),
+      goal_source: "room_instructions", use_instruction: true}
+    reviewed = store.review_product_preset!(actor: @owner, room: @room, **selection)
+    store.apply_product_preset!(actor: @owner, room: @room, confirmed: true,
+      review_token: reviewed.fetch(:review_token), **selection)
+    revision_count = AiDialoguePolicyRevision.count
+    find("#{fold} > summary").click
+    within(root) do
+      assert_selector "[data-automation-mode='suggest']", text: "Suggest"
+      assert_text "Clarify and hand off"
+      assert_text "Shared room goal"
+      assert_text "Peer agreement required"
+      assert_no_selector "button[data-dialogue-product-status-target='goal']"
+    end
+    click_button "Close writing settings"
+    assert_no_selector "#ai-room-settings[open]"
+    assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+    assert_field "chat-text", with: draft
+    assert_equal revision_count, AiDialoguePolicyRevision.count
+    assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialogueSimulation.count,
+      @room.messages.count, Notification.count]
+  end
+end

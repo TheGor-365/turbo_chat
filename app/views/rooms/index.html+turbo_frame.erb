@@ -1,12 +1,12 @@
 <%= turbo_frame_tag "page_handler" do %>
   <%= turbo_stream_action_tag(
     "prepend",
-    target: "messages-container",
+    targets: @single_room.message_stream_target,
     template: %(#{render partial: "messages/message", collection: @messages, as: :message, locals: { viewer: current_user }})
   ) %>
   <%= turbo_stream_action_tag(
     "replace",
-    target: "pager",
-    template: %(#{render "messages/pager", pagy: @pagy})
+    targets: @single_room.history_pager_stream_target,
+    template: %(#{render "messages/pager", pagy: @pagy, room: @single_room})
   ) %>
 <% end %>

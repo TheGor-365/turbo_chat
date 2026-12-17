@@ -32,4 +32,55 @@ class RoomInboxChannelTest < ActionCable::Channel::TestCase
     event = JSON.parse(broadcasts(stream).last)
     assert_equal({ "type" => "changed" }, event)
   end
+  test "knowledge invalidations contain only a signal and never notify unrelated or private draft peers" do
+    alice, bob = users(:one), users(:two)
+    outsider = User.create!(email: "knowledge-signal-outsider@example.test", password: "test-password-123")
+    room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    AiRoomContextConsent.find_or_initialize_by(room: room, user: alice).grant!
+    own, peer, unrelated = [alice, bob, outsider].map { |user| RoomInboxChannel.stream_name(user.id) }
+    service = AiWorkspace::KnowledgeAssets.new
+    asset = nil
+    assert_broadcasts(unrelated, 0) do
+      assert_broadcasts(peer, 0) do
+        assert_broadcast_on(own, {type: "ai_context_changed"}) do
+          asset = service.create!(room: room, actor: alice,
+            text: "Private scope; price and date not agreed.")
+        end
+      end
+      assert_broadcast_on(peer, {type: "ai_context_changed"}) do
+        asset = service.share!(room: room, actor: alice, id: asset.id,
+          expected_revision: asset.lock_version, confirmed: true)
+      end
+      assert_broadcast_on(peer, {type: "ai_context_changed"}) do
+        asset = service.edit!(room: room, actor: alice, id: asset.id,
+          expected_revision: asset.lock_version, text: "Revised scope; approval pending.")
+      end
+      assert_broadcasts(peer, 0) do
+        service.delete!(room: room, actor: alice, id: asset.id, expected_revision: asset.lock_version)
+      end
+      assert_broadcast_on(peer, {type: "ai_context_changed"}) do
+        AiRoomContextConsent.find_by!(room: room, user: alice).revoke!
+      end
+      assert_broadcast_on(own, {type: "ai_context_changed"}) do
+        assert_broadcast_on(peer, {type: "ai_context_changed"}) do
+          room.participants.find_by!(user: bob).destroy!
+        end
+      end
+    end
+    assert broadcasts(peer).all? { |event| JSON.parse(event).keys == ["type"] }
+  end
+
+  test "rolled back knowledge mutation does not emit a committed invalidation" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    assert_no_broadcasts RoomInboxChannel.stream_name(alice.id) do
+      AiKnowledgeAsset.transaction(requires_new: true) do
+        AiWorkspace::KnowledgeAssets.new.create!(room: room, actor: alice,
+          text: "Uncommitted staging scope.")
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_not AiKnowledgeAsset.where(room: room).exists?
+  end
+
 end

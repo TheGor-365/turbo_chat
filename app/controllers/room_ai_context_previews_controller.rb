@@ -15,7 +15,13 @@ class RoomAiContextPreviewsController < ApplicationController
     return head :not_found unless room
     return head :forbidden unless room.is_private? && room.accessible_to?(current_user)
 
-    details = params.require(:preview).permit(:hint, :include_room_instructions)
+    raw = params.require(:preview)
+    return head :unprocessable_entity unless raw.is_a?(ActionController::Parameters)
+    # Keep the existing discovery preview separate from executable review.
+    # Merely opening the source picker must never arm a spend receipt.
+    return render_prepared_review(room, raw) if raw.key?(:operation)
+
+    details = raw.permit(:hint, :include_room_instructions)
     hint = details[:hint]
     choice = details[:include_room_instructions]
     raise AiWorkspace::Errors::InvalidSelection, "Invalid room-instruction choice." unless
@@ -73,7 +79,7 @@ class RoomAiContextPreviewsController < ApplicationController
           truncated: row.truncated,
           reason: bundle.selection_reasons.fetch(row.message_id),
           url: links.fetch(row.message_id)
-        }
+        }.merge(AiWorkspace::ContextTextPacking.metadata(row))
       }
     }
   rescue AiWorkspace::Errors::Unauthorized
@@ -86,6 +92,72 @@ class RoomAiContextPreviewsController < ApplicationController
   end
 
   private
+
+  def render_prepared_review(room, raw)
+    allowed = %w[operation kind hint source_token source_ids include_room_instructions]
+    return head :unprocessable_entity unless raw.keys.all? { |key| allowed.include?(key) }
+    operation = raw[:operation]
+    return head :unprocessable_entity unless %w[reply task].include?(operation)
+    kind = raw[:kind]
+    if operation == "task"
+      return head :unprocessable_entity unless kind.instance_of?(String)
+      AiWorkspace::ConversationTaskV1.fetch!(kind)
+      return head :service_unavailable unless AiWorkspace::ContextTaskGeneration.enabled?
+    elsif raw.key?(:kind)
+      return head :unprocessable_entity
+    end
+    if raw.key?(:hint)
+      return head :unprocessable_entity unless raw[:hint].instance_of?(String)
+    end
+    if raw.key?(:include_room_instructions)
+      return head :unprocessable_entity unless %w[0 1].include?(raw[:include_room_instructions])
+    end
+    if raw.key?(:source_token) || raw.key?(:source_ids)
+      ids = raw[:source_ids]
+      token = raw[:source_token]
+      return head :unprocessable_entity unless token.is_a?(String) &&
+        token.bytesize.between?(1, AiWorkspace::SourceSelection::MAX_TOKEN_BYTES) &&
+        ids.is_a?(Array) && ids.size.between?(1, AiWorkspace::ReplyContextBuilder::MAX_MESSAGES) &&
+        ids.all? { |id| id.instance_of?(Integer) && id.positive? } &&
+        ids.uniq.size == ids.size
+    end
+
+    revision = AiWorkspace::PersonalEnablement.authorize!(actor: current_user).revision
+    request_id = SecureRandom.uuid
+    args = { actor: current_user, room: room, request_id: request_id,
+      personal_revision: revision, kind: kind, hint: raw[:hint],
+      source_token: raw[:source_token], selected_ids: raw[:source_ids],
+      include_room_instructions: raw[:include_room_instructions],
+      access: AiWorkspace::RoomContextAccess::Independent.new }
+    review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(**args)
+    bundle = review.context.bundle
+    links = AiWorkspace::SourceLinks.for_authorized_room!(room: room,
+      actor: current_user, ids: bundle.source_ids)
+    # Recheck the exact signed context after building source links, before
+    # exposing any of its excerpts or compiled prompt to the browser.
+    AiWorkspace::PreparedSpendReview.verify_legacy_context!(token: review.token, **args)
+    render json: {
+      operation: operation, kind: kind,
+      provider_called: false, budget_reserved: false, message_sent: false, automatic_send_active: false,
+      prepared_review_token: review.token, prepared_request_id: request_id,
+      expires_in_seconds: AiWorkspace::PreparedSpendReview::TTL.to_i,
+      purpose: kind.nil? ? "reply_proposal" : "conversation_outcome",
+      reserved_ticks: AiWorkspace::PostgresUsageLedger::REQUEST_TICKS,
+      model: review.context.transport.fetch(:model),
+      provider_request: JSON.parse(review.context.transport.fetch(:body)),
+      request_envelope: review.context.transport.fetch(:request_envelope),
+      room_instruction: review.context.room_instruction&.public_snapshot,
+      retrieval_version: bundle.retrieval_version,
+      scanned_messages: bundle.scanned_messages,
+      omitted_context_messages: bundle.omitted,
+      sources: bundle.rows.map { |row|
+        { id: row.message_id, speaker: row.speaker, text: row.text,
+          truncated: row.truncated, reason: bundle.selection_reasons.fetch(row.message_id),
+          url: links.fetch(row.message_id) }.merge(AiWorkspace::ContextTextPacking.metadata(row))
+      },
+      disclaimer: "Prepared locally; no provider, cost or Send. Review does not authorize inference."
+    }
+  end
 
   def limit_preview
     enforce_request_limit(scope: "ai-context-preview", limit: 12, period: 60.seconds)

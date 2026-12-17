@@ -36,7 +36,7 @@ export default class extends Controller {
     if (this.room) {
       const observer = new MutationObserver(() => this.queueRender())
       observer.observe(this.room, {attributes: true,
-        attributeFilter: ["data-ai-room-context-ready"]})
+        attributeFilter: ["data-ai-room-context-ready", "data-personal-ai-enabled"]})
       this.observers.push(observer)
     }
     this.queueRender()
@@ -98,6 +98,31 @@ export default class extends Controller {
       const output = button.querySelector("[data-setting-value]")
       if (output) output.textContent = stateLabel
     })
+    this.renderWorkspaceState()
+  }
+
+  renderWorkspaceState() {
+    const button = this.element.querySelector(".sd-g1-workspace-launch")
+    const description = this.element.querySelector("#sd-workspace-access-description")
+    if (!button || !description || !this.room) return
+    const personal = this.room.dataset.personalAiEnabled
+    const context = this.element.querySelector(".sd-composer-live-status [data-composer-setting='contextReady']")
+    const consent = this.element.querySelector(".sd-composer-live-status [data-composer-setting='consent']")
+    const privateRoom = button.dataset.workspacePrivate === "true"
+    const state = personal === "false" ? "off" :
+      personal !== "true" ? "pending" :
+      !privateRoom ? "on" :
+      consent?.dataset.state === "locked" || consent?.dataset.state === "pending" ? "pending" :
+      context?.dataset.state === "on" ? "on" :
+      context?.dataset.state === "off" ? "off" : "pending"
+    button.dataset.workspaceState = state
+    // Reuse authoritative localized labels. The indicator is access
+    // status only, not a promise that the provider or budget is ready.
+    const personalLabel = this.element.querySelector("[data-personal-ai-readiness-target='label']")?.textContent
+    const reload = this.element.querySelector("[data-personal-ai-readiness-target='reloadHint']:not([hidden])")?.textContent
+    const labels = [personalLabel, reload, privateRoom && consent?.getAttribute("aria-label"),
+      privateRoom && context?.getAttribute("aria-label")].filter(Boolean)
+    description.textContent = labels.join(" · ")
   }
 
   activate(event) {

@@ -20,6 +20,7 @@ class RoomAiInstructionRevision < ApplicationRecord
   validate :author_can_edit_room
 
   before_validation :canonicalize_text
+  after_create_commit :notify_instruction_change
 
   def self.can_edit?(room:, user:)
     return false unless room&.is_private? && room.accessible_to?(user)
@@ -32,6 +33,10 @@ class RoomAiInstructionRevision < ApplicationRecord
   end
 
   private
+
+  def notify_instruction_change
+    RoomInboxChannel.notify_ai_context(room_id: room_id, owner_id: editor_id, shared: true)
+  end
 
   def canonicalize_text
     self.content = content.gsub("\r\n", "\n").strip if content.is_a?(String)

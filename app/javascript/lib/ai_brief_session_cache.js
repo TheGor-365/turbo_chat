@@ -1,3 +1,4 @@
+import { MAX_CONTEXT_SOURCES } from "./context_source_limits"
 // One-tab recovery of a billable Client Brief after a browser reload.
 // Not durable storage. Text stays in sessionStorage on this browser until
 // expiry, explicit discard or participant consent revocation.
@@ -18,7 +19,7 @@ export function storeBrief(storage, key, details, now = Date.now()) {
       [...details.text].length > MAX_CHARS ||
       new TextEncoder().encode(details.text).length > MAX_BYTES) return false
   const ids = details.sourceIds
-  if (!Array.isArray(ids) || !ids.length || ids.length > 9 ||
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_CONTEXT_SOURCES ||
       !ids.every(id => Number.isSafeInteger(id) && id > 0)) return false
   try {
     storage.setItem(key, JSON.stringify({
@@ -43,7 +44,7 @@ export function readBrief(storage, key, now = Date.now()) {
         [...entry.text].length > MAX_CHARS ||
         new TextEncoder().encode(entry.text).length > MAX_BYTES ||
         !Array.isArray(entry.sourceIds) || !entry.sourceIds.length ||
-        entry.sourceIds.length > 9 ||
+        entry.sourceIds.length > MAX_CONTEXT_SOURCES ||
         !entry.sourceIds.every(id => Number.isSafeInteger(id) && id > 0)) {
       storage.removeItem(key)
       return null

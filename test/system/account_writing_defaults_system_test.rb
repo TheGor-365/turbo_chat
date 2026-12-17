@@ -125,8 +125,10 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI ON"
-      click_button "Disable AI"
+      assert_selector "[role=switch][aria-checked=true]"
+      find("[role=switch][aria-checked=true]").click
       assert_text "AI OFF"
+      assert_selector "[role=switch][aria-checked=false]"
       assert_text "Saved"
     end
     assert_equal false, AiPersonalEnablement.find_by!(user: alice).enabled
@@ -135,24 +137,29 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI OFF"
-      assert_button "Enable AI", disabled: false
+      assert_selector "[role=switch][aria-checked=false]"
+      assert_selector "[role=switch][aria-checked=false]:not([disabled])"
     end
     AiWorkspace::PersonalEnablement.write(actor: alice, enabled: true, expected_revision: 1)
     AiWorkspace::PersonalEnablement.write(actor: alice, enabled: false, expected_revision: 2)
     within "#account-personal-ai" do
-      click_button "Enable AI"
+      find("[role=switch][aria-checked=false]").click
       assert_text "Setting changed in another session. Latest value loaded."
       assert_text "AI OFF"
-      click_button "Enable AI"
+      assert_selector "[role=switch][aria-checked=false]"
+      find("[role=switch][aria-checked=false]").click
       assert_text "AI ON"
+      assert_selector "[role=switch][aria-checked=true]"
     end
     assert_equal 4, AiPersonalEnablement.find_by!(user: alice).revision
     login bob
     visit edit_user_registration_path(ui_locale: :en)
     within "#account-personal-ai" do
       assert_text "AI ON"
-      click_button "Disable AI"
+      assert_selector "[role=switch][aria-checked=true]"
+      find("[role=switch][aria-checked=true]").click
       assert_text "AI OFF"
+      assert_selector "[role=switch][aria-checked=false]"
     end
     assert AiPersonalEnablement.find_by!(user: alice).enabled
     refute AiPersonalEnablement.find_by!(user: bob).enabled
@@ -189,6 +196,52 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     find("#private-group-details > summary").click
     assert_selector "[data-ai-member-user-id='#{owner.id}'][data-ai-member-state='on']", text: "AI ON", wait: 15
     assert_selector "[data-ai-member-user-id='#{member.id}'][data-ai-member-state='off']", text: "AI OFF", wait: 15
+    original_size = page.current_window.size
+    begin
+      [320, 400].each do |width|
+        page.current_window.resize_to(width, 793)
+        assert_selector "#private-group-details[open] .sd-private-group-members > li", count: 2
+        geometry = page.evaluate_script(<<~JS)
+          (() => {
+            const list = document.querySelector("#private-group-details .sd-private-group-members")
+            const rows = [...list.querySelectorAll(":scope > li")]
+            const rect = el => el.getBoundingClientRect()
+            const aligned = selector => {
+              const a = rows.map(row => rect(row.querySelector(selector)))
+              return a.every(r => Math.abs(r.left-a[0].left)<2 && Math.abs(r.width-a[0].width)<2)
+            }
+            const colors = [...list.querySelectorAll(".sd-room-ai-member-indicator")].map(el => {
+              const probe = document.createElement("span")
+              probe.style.color = el.dataset.aiMemberState==="on" ? "var(--sd-success)" : "var(--sd-danger)"
+              el.parentElement.append(probe)
+              const expected = getComputedStyle(probe).color
+              probe.remove()
+              return getComputedStyle(el).color===expected
+            })
+            const remove = list.querySelector(".sd-private-group-remove")
+            const danger = document.createElement("span")
+            danger.style.color = "var(--sd-danger)"
+            remove.parentElement.append(danger)
+            const dangerColor = getComputedStyle(danger).color
+            danger.remove()
+            const glyph = remove.querySelector("svg.sd-icon")
+            return {iconOnly: Boolean(glyph && !remove.textContent.trim() &&
+                remove.getAttribute("aria-label") && getComputedStyle(glyph).color===dangerColor),
+              aligned:aligned(".sd-private-group-member-avatar") &&
+                aligned(".sd-private-group-member-name") && aligned(".sd-room-ai-member-indicator"),
+              semantic:colors.length===2 && colors.every(Boolean),
+              touch:rect(remove).height>=43.5 && rect(remove).width>=43.5,
+              contained:list.scrollWidth<=list.clientWidth+1 &&
+                document.documentElement.scrollWidth<=innerWidth+1}
+          })()
+        JS
+        %w[iconOnly aligned semantic touch contained].each do |key|
+          assert geometry.fetch(key), "#{width}px roster #{key}: #{geometry.inspect}"
+        end
+      end
+    ensure
+      page.current_window.resize_to(*original_size)
+    end
     room.participants.where(user: member).delete_all
     page.execute_script("document.dispatchEvent(new Event('room-membership:changed'))")
     assert_no_selector "[data-ai-member-user-id='#{member.id}'][data-ai-member-state='off']", visible: :all, wait: 15
@@ -211,6 +264,53 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
     click_button "Room settings"
     within "#shared-writing-defaults" do
       assert_button "Save room defaults", disabled: false, wait: 10
+      original_size = page.current_window.size
+      begin
+        [320, 400, 600].each do |width|
+          page.current_window.resize_to(width, 793)
+          geometry = page.evaluate_script(<<~JS)
+            (() => {
+              const root = document.querySelector("#shared-writing-defaults")
+              const rail = root.querySelector(".sd-shared-defaults-grid")
+              const fields = [...rail.querySelectorAll(".sd-shared-defaults-field")]
+              const rect = el => el.getBoundingClientRect()
+              const boxes = fields.map(rect), bounds = rect(rail)
+              const triggers = fields.map(f => f.querySelector(".sd-ui-select__trigger"))
+              const actionRail = root.querySelector(".sd-shared-defaults-actions")
+              const actionButtons = [...actionRail.querySelectorAll(":scope > button:not([hidden])")]
+              const buttons = actionButtons.map(rect)
+              const footer = rect(actionRail)
+              const describe = el => {
+                const r = rect(el), c = getComputedStyle(el)
+                return {left:r.left,right:r.right,top:r.top,width:r.width,height:r.height,
+                  display:c.display,boxSizing:c.boxSizing,borderLeft:c.borderLeftWidth,
+                  borderRight:c.borderRightWidth,marginLeft:c.marginLeft,marginRight:c.marginRight}
+              }
+              const sameRow = xs => xs.every(x => Math.abs(x.top-xs[0].top)<2 && Math.abs(x.width-xs[0].width)<2)
+              const reachable = triggers.every(el => {
+                el.scrollIntoView({block:"nearest",inline:"nearest"})
+                const r = rect(el)
+                return r.left>=bounds.left-2 && r.right<=bounds.right+2 && r.height>=43.5
+              })
+              rail.scrollLeft=0
+              return {fields:boxes.length===4 && sameRow(boxes),
+                selectors:sameRow(triggers.map(rect)), reachable,
+                footer:buttons.length===2 && sameRow(buttons) &&
+                  buttons.every(r=>r.height>=43.5 && r.width>=43.5 && Math.abs(r.height-buttons[0].height)<2) &&
+                  Math.abs(buttons[0].left-footer.left)<2 && Math.abs(buttons.at(-1).right-footer.right)<2,
+                contained:["auto","scroll"].includes(getComputedStyle(rail).overflowX) &&
+                  document.documentElement.scrollWidth<=innerWidth+1,
+                details:{footer:describe(actionRail),buttons:actionButtons.map(describe),
+                  columns:getComputedStyle(actionRail).gridTemplateColumns}}
+            })()
+          JS
+          %w[fields selectors reachable footer contained].each do |key|
+            assert geometry.fetch(key), "#{width}px shared defaults #{key}: #{geometry.inspect}"
+          end
+        end
+      ensure
+        page.current_window.resize_to(*original_size)
+      end
       choose "#shared-default-profile", "Business"
       assert_equal "professional_client_reply", find("#shared-default-style", visible: :all).value
       assert_equal "professional", find("#shared-default-tone", visible: :all).value
@@ -248,6 +348,23 @@ class AccountWritingDefaultsSystemTest < ApplicationSystemTestCase
       assert_selector "#shared-default-language:disabled", visible: :all
       assert_equal "ru", find("#shared-default-language", visible: :all).value
       assert_no_button "Save room defaults"
+      original_size = page.current_window.size
+      begin
+        page.current_window.resize_to(320, 793)
+        assert_equal true, page.evaluate_script(<<~JS)
+          (() => {
+            const rail = document.querySelector("#shared-writing-defaults .sd-shared-defaults-actions")
+            const save = rail.querySelector(".sd-shared-defaults-save")
+            const refresh = rail.querySelector("[data-action='shared-writing-defaults#refresh']")
+            const a = rail.getBoundingClientRect(), b = refresh.getBoundingClientRect()
+            return save.hidden && save.getClientRects().length===0 &&
+              b.height>=43.5 && b.width>=43.5 &&
+              Math.abs(a.left-b.left)<2 && Math.abs(a.right-b.right)<2
+          })()
+        JS
+      ensure
+        page.current_window.resize_to(*original_size)
+      end
     end
     assert_equal "es", personal.reload.language
     assert_equal "es", AiWorkspace::WritingPreferenceResolver.for(user: member, room: room).effective.fetch(:language)

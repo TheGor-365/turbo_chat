@@ -53,6 +53,31 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     assert_equal 1, @room.messages.count
   end
 
+  test "no-delta fingerprint binds source versions and override order is canonical" do
+    enable_answer
+    req = request(mode: "answer", expected_goal_revision: 2)
+    plan = @planner.prepare(request: req)
+    compiler = AiWorkspace::GenerationInputContract
+    compiled = compiler.build!(plan: plan, request: req)
+    legacy = Digest::SHA256.hexdigest(JSON.generate([
+      compiler::VERSION, plan.mode, plan.room_id, plan.actor_id, plan.request_id,
+      plan.participant_ids, plan.consent_fingerprint, compiled.source_ids,
+      plan.preference_source, plan.shared_revision, compiled.system_instruction, compiled.user_content,
+      ["answer-source-versions-v1", plan.prepared.rows.map { |row| [row.message_id, row.source_version] }]
+    ]))
+    assert_equal legacy, compiled.fingerprint
+    assert_nil compiled.writing_overrides
+    req.writing_overrides = {"tone" => "warm", "language" => "ru"}
+    first = compiler.build!(plan: @planner.prepare(request: req), request: req)
+    req.writing_overrides = {"language" => "ru", "tone" => "warm"}
+    second = compiler.build!(plan: @planner.prepare(request: req), request: req)
+    assert_equal first.fingerprint, second.fingerprint
+    assert_equal first.user_content, second.user_content
+    assert_not_equal legacy, first.fingerprint
+    assert first.writing_overrides.frozen?
+    assert first.writing_overrides.values.all?(&:frozen?)
+  end
+
   test "compiled answer targets latest included incoming message rather than older issue" do
     enable_answer
     @incoming.update!(body: "POST /orders returns 422. Need validation details.")
@@ -216,5 +241,43 @@ class AiWorkspaceGenerationInputContractTest < ActiveSupport::TestCase
     personal_after_shared_edit = AiWorkspace::GenerationInputContract.build!(
       plan: @planner.prepare(request: req), request: req)
     assert_equal personal.fingerprint, personal_after_shared_edit.fingerprint
+  end
+  test "edit in omitted middle invalidates signed source selection and Answer fingerprint without exposing source version" do
+    enable_answer
+    content = ("Rails checkout validation evidence pending. " * 35) +
+      "Internal status: A." + (" Confirm exact acceptance criteria before delivery." * 35) +
+      " Production deployment is NOT approved."
+    @incoming.update!(body: content)
+    req = request(mode: "answer", expected_goal_revision: 2)
+    plan = @planner.prepare(request: req)
+    first = AiWorkspace::GenerationInputContract.build!(plan: plan, request: req)
+    row = plan.prepared.rows.sole
+    assert row.truncated
+    assert_includes row.text, "Production deployment is NOT approved."
+    # V7 can retrieve the previously hard-coded middle fragment. Choose
+    # an actually omitted punctuation character from the current ranges,
+    # preserving word matches, length and exact transmitted excerpts.
+    offset = row.source_spans.each_cons(2).filter_map do |left, right|
+      (left.last...right.first).find { |index| content[index] == "." }
+    end.first
+    assert offset, "fixture must have an omitted sentence delimiter"
+    refute row.source_spans.any? { |left, right| offset >= left && offset < right }
+    assert_not_includes first.user_content, row.source_version
+    assert_equal row.source_spans, JSON.parse(first.user_content).fetch("excerpts").sole.fetch("source_spans")
+    token = AiWorkspace::SourceSelection.issue(room: @room, actor: @alice,
+      bundle: plan.prepared, hint: "")
+    changed = content.dup
+    changed[offset] = ";"
+    @incoming.update!(body: changed)
+    assert_not_equal content, changed
+    fresh = @planner.prepare(request: req)
+    second = AiWorkspace::GenerationInputContract.build!(plan: fresh, request: req)
+    assert_equal row.source_spans, fresh.prepared.rows.sole.source_spans
+    assert_equal first.user_content, second.user_content
+    refute_equal first.fingerprint, second.fingerprint
+    assert_raises(AiWorkspace::Errors::InvalidSelection) do
+      AiWorkspace::SourceSelection.apply!(room: @room, actor: @alice,
+        bundle: fresh.prepared, hint: "", source_token: token, selected_ids: [@incoming.id])
+    end
   end
 end

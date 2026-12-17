@@ -88,7 +88,8 @@
 .sd-app #ai-room-settings .sd-room-ai-instructions__save:not(:disabled) {
   background:var(--sd-accent);border-color:var(--sd-accent);color:white;
 }
-.sd-app #ai-room-settings .sd-room-ai-instructions__save:disabled {opacity:.4;cursor:not-allowed;}
+.sd-app #ai-room-settings .sd-room-ai-instructions__save:disabled,
+.sd-app #ai-room-settings .sd-room-ai-instructions__cancel-draft:disabled {opacity:.4;cursor:not-allowed;}
 .sd-app #ai-room-settings .sd-room-ai-instructions__status {font-size:11px;margin:0;color:var(--sd-muted);}
 .sd-app #ai-room-settings .sd-room-ai-instructions__conflict {
   background:var(--sd-surface-3);padding:11px;border:1px solid var(--sd-border);border-radius:11px;

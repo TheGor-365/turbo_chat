@@ -23,13 +23,26 @@ class LocalizedProfileTest < ActionDispatch::IntegrationTest
       assert_select "#security-settings-title", text: I18n.t("ui.profile.security", locale: locale)
       assert_select "#presence-privacy-title", text: I18n.t("ui.profile.presence", locale: locale)
       assert_select "#notification-settings-title", text: I18n.t("ui.profile.notifications", locale: locale)
-      assert_select "#account-removal-title", text: I18n.t("ui.profile.removal", locale: locale)
+      assert_select ".sd-settings-danger", count: 0
+      assert_select "form.sd-account-removal[data-turbo-confirm]", count: 1
+      assert_select "#account-personal-ai [role=switch][aria-labelledby=account-personal-ai-title]", count: 1
+      assert_select "#account-personal-ai .sd-account-section-heading p", count: 0
       assert_select "label[for=user_current_password]",
         text: I18n.t("ui.profile.current_password", locale: locale)
       assert_select "#presence-visibility-toggle[value=?]",
         I18n.t(user.share_presence? ? "ui.profile.appear_offline" : "ui.profile.show_active", locale: locale)
-      assert_select "input[type=submit][value=?]",
-        I18n.t("ui.profile.save", locale: locale), count: 1
+      assert_select ".sd-account-save button[type=submit]",
+        text: I18n.t("ui.profile.save", locale: locale), count: 1 do
+        assert_select ".sd-icon", count: 1
+      end
+      assert_select ".sd-account-save > span", count: 0
+      assert_select "#user_email[autofocus]", count: 0
+      assert_select "#account-writing-defaults .sd-account-section-heading p", count: 0
+      assert_select "#account-writing-defaults .sd-account-ai-form > .sd-account-hint", count: 0
+      assert_select ".sd-account-ai-actions button.sd-account-secondary[type=submit]",
+        text: I18n.t("ui.account_ai_defaults.save", locale: locale), count: 1
+      assert_select "#account-personal-ai button.sd-account-secondary[data-account-ai-enablement-target=refreshButton]",
+        text: I18n.t("ui.personal_ai_enablement.refresh", locale: locale), count: 1
       assert_select ".sd-settings-delete-link",
         text: I18n.t("ui.profile.delete_account", locale: locale), count: 1
       assert_select "form.sd-account-form[data-avatar-preview-messages-value]" do |nodes|

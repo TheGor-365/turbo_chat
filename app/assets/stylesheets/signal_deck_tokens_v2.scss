@@ -3,6 +3,9 @@
    The theme_controller.js dark -> light -> system cycle is unchanged. */
 @mixin sd-v2-light-tokens {
   --sd-canvas: #F5F6FA;
+  --sd-chat-depth-floor: #DFE6EF;
+  --sd-chat-depth-glow: #F1F4F9;
+  --sd-chat-depth-mid: #E6EBF3;
   --sd-shell: #EFF2F7;
   --sd-surface: #FFFFFF;
   --sd-surface-2: #F0F3F8;
@@ -67,6 +70,9 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --sd-canvas: #0C1019;
+  --sd-chat-depth-floor: #050810;
+  --sd-chat-depth-glow: #19273B;
+  --sd-chat-depth-mid: #0B111D;
   --sd-shell: #111723;
   --sd-surface: #161D2A;
   --sd-surface-2: #1C2634;

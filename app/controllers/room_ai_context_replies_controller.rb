@@ -16,12 +16,16 @@ class RoomAiContextRepliesController < ApplicationController
     room = Room.find_by(id: params[:room_id])
     return head :not_found unless room
     return head :forbidden unless room.is_private? && room.accessible_to?(current_user)
-    details = params.require(:reply).permit(:consent, :request_id, :hint, :source_token, :include_room_instructions, source_ids: [])
+    details = params.require(:reply).permit(:consent, :request_id, :hint, :source_token, :include_room_instructions, :prepared_review_token, source_ids: [])
+    token = details[:prepared_review_token]
+    return head :unprocessable_entity unless token.is_a?(String) &&
+      token.bytesize.between?(1, AiWorkspace::PreparedSpendReview::MAX_TOKEN_BYTES)
     output = AiWorkspace::ContextReplyGeneration.new(access: AiWorkspace::RoomContextAccess::Independent.new).call(
       actor: current_user, room: room, request_id: details[:request_id],
       confirmed: details[:consent], hint: details[:hint],
       source_token: details[:source_token], selected_ids: details[:source_ids],
-      include_room_instructions: details[:include_room_instructions]
+      include_room_instructions: details[:include_room_instructions],
+      prepared_review_token: token
     )
     links = AiWorkspace::SourceLinks.for_authorized_room!(
       room: room, actor: current_user, ids: output.source_ids)

@@ -2,6 +2,198 @@ require "application_system_test_case"
 require "cgi"
 
 class ChatRealtimeSystemTest < ApplicationSystemTestCase
+  test "room switcher groups authorized rooms and guards unsent work before a same document visit" do
+    alice, bob = users(:one), users(:two)
+    source = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    target = Room.create!(name: "QA staging order validation")
+    target.joinables.create!(user: alice)
+    denied = Room.create!(name: "QA unjoined production directory")
+    original = source.messages.create!(user: bob, body: "Please review the landing page staging diagnostics before proposing production changes.")
+    destination = target.messages.create!(user: alice, body: "Order quantity validation remains within staging scope.")
+    login_as_browser(alice)
+    visit room_path(source)
+    assert_selector "#messages-container[data-room-id='#{source.id}'] #message_#{original.id}"
+    assert_selector "meta[name='turbo-cache-control'][content='no-cache']", visible: :all
+    assert_selector ".sd-room-switcher__trigger:not([disabled])"
+    page.execute_script("window.__switcherDocumentMarker = 'same-document'")
+    before = [Message.count, AiUsageReservation.count]
+    draft = "I can review the staging diagnostics and report the findings. Production changes, price and delivery date are not approved."
+    fill_in "chat-text", with: draft
+    page.execute_script(<<~JS)
+      const composer = window.Stimulus.getControllerForElementAndIdentifier(document.querySelector("form.message-composer"), "message-composer")
+      composer.addFiles([new File(["Staging diagnostics pending; no production change approved."], "staging-review.txt", {type:"text/plain"})])
+      composer.replyToTarget.value = "#{original.id}"
+    JS
+    assert_selector ".composer-preview-label", text: "staging-review.txt"
+    click_button "Switch conversation"
+    within("#room-switcher-panel") do
+      assert_selector '[data-room-switcher-group="private"] [aria-current="page"][data-room-switcher-row="' + source.id.to_s + '"]'
+      assert_selector '[data-room-switcher-group="public"] a[data-room-switcher-row="' + target.id.to_s + '"]'
+      assert_no_text denied.name
+      click_link target.name
+    end
+    assert_selector "#sd-confirm-dialog[open]"
+    within("#sd-confirm-dialog") { click_button "Cancel" }
+    assert_current_path room_path(source), ignore_query: true
+    assert_equal draft, find("#chat-text").value
+    assert_selector ".composer-preview-label", text: "staging-review.txt"
+    assert_equal original.id.to_s, page.evaluate_script("document.querySelector('[data-message-composer-target=replyTo]').value")
+    assert_equal before, [Message.count, AiUsageReservation.count]
+
+    assert_selector ".sd-room-switcher__trigger[aria-expanded='true']"
+    assert_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']:focus"
+    within("#room-switcher-panel") { click_link target.name }
+    assert_selector "#sd-confirm-dialog[open]"
+    within("#sd-confirm-dialog") { click_button "Discard and switch" }
+    assert_current_path room_path(target), ignore_query: true, wait: 15
+    assert_selector "#messages-container[data-room-id='#{target.id}'] #message_#{destination.id}"
+    assert_equal "same-document", page.evaluate_script("window.__switcherDocumentMarker")
+    assert_equal "", find("#chat-text").value
+    assert_no_selector ".composer-preview-label"
+    assert_equal "", page.evaluate_script("document.querySelector('[data-message-composer-target=replyTo]').value")
+    assert_equal before, [Message.count, AiUsageReservation.count]
+    page.go_back
+    assert_current_path room_path(source), ignore_query: true, wait: 15
+    assert_selector "#messages-container[data-room-id='#{source.id}']"
+    assert_equal "", find("#chat-text").value
+    assert_no_selector ".composer-preview-label"
+    assert_equal before, [Message.count, AiUsageReservation.count]
+  end
+
+  test "room switcher blocks active send and never retains a revoked room in a fresh directory" do
+    alice = users(:one)
+    source = rooms(:one)
+    target = Room.create!(name: "QA authorized switcher destination")
+    membership = target.joinables.create!(user: alice)
+    login_as_browser(alice)
+    visit room_path(source)
+    assert_selector ".sd-room-switcher__trigger:not([disabled])"
+    click_button "Switch conversation"
+    assert_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']"
+    page.execute_script("window.Stimulus.getControllerForElementAndIdentifier(document.querySelector('form.message-composer'), 'message-composer').sending = true")
+    within("#room-switcher-panel") { click_link target.name }
+    assert_selector ".sd-room-switcher__notice", text: "Finish the active operation"
+    assert_no_selector "#sd-confirm-dialog[open]"
+    assert_current_path room_path(source), ignore_query: true
+    page.execute_script("window.Stimulus.getControllerForElementAndIdentifier(document.querySelector('form.message-composer'), 'message-composer').sending = false")
+    membership.destroy!
+    click_button "Switch conversation"
+    assert_selector "#room-switcher-panel [aria-current='page'][data-room-switcher-row='#{source.id}']"
+    assert_no_selector "#room-switcher-panel a[data-room-switcher-row='#{target.id}']"
+    assert_current_path room_path(source), ignore_query: true
+  end
+
+  test "late room streams cannot append history or remove messages after a same document Turbo visit" do
+    alice, bob = users(:one), users(:two)
+    a = Room.create!(name: "QA landing staging stream isolation")
+    b = Room.create!(name: "QA order validation stream isolation")
+    [a, b].each do |room|
+      room.joinables.create!(user: alice)
+      room.joinables.create!(user: bob)
+    end
+    older = a.messages.create!(user: alice, body: "Landing page staging diagnostics are still pending.")
+    25.times do |index|
+      a.messages.create!(user: alice, body: "Landing page staging check #{index + 1}: record the result before proposing production changes.")
+    end
+    current = b.messages.create!(user: bob, body: "Order quantity validation stays within staging scope.")
+    login_as_browser(alice)
+    visit room_path(a)
+    assert_selector "#messages-container[data-room-id='#{a.id}']"
+    assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]", visible: :all, wait: 15
+
+    # Capture genuine server payloads, including a recheck of a foreign ID
+    # that must not remove the new room's message after navigation.
+    page.execute_script(<<~JS)
+      window.__roomSwitchMarker = "same-document"
+      window.__oldRoomSource = document.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      Promise.all([
+        fetch(#{sync_room_messages_path(a, after_id: 0, recheck: "#{current.id}:#{(current.updated_at.to_r * 1_000_000).to_i}").to_json}, {
+          credentials: "same-origin", headers: {Accept: "text/vnd.turbo-stream.html"}
+        }),
+        fetch(#{room_path(a, page: 3).to_json}, {
+          credentials: "same-origin", headers: {"Turbo-Frame": "page_handler"}
+        })
+      ]).then(async responses => {
+        if (responses.some(response => !response.ok)) throw new Error("old room payload unavailable")
+        const [sync, history] = await Promise.all(responses.map(response => response.text()))
+        const parsed = new DOMParser().parseFromString(history, "text/html")
+        window.__oldRoomStreams = sync + [...parsed.querySelectorAll("turbo-stream")].map(node => node.outerHTML).join("")
+        document.documentElement.dataset.oldRoomStreamsReady = "true"
+      })
+    JS
+    assert_selector "html[data-old-room-streams-ready='true']", visible: :all, wait: 15
+    page.execute_script("window.Turbo.visit(#{room_path(b).to_json})")
+    assert_current_path room_path(b), ignore_query: true
+    assert_selector "#messages-container[data-room-id='#{b.id}'] #message_#{current.id}"
+    assert_selector "turbo-cable-stream-source[channel='RoomMessagesChannel'][connected]", visible: :all, wait: 15
+    assert_equal "same-document", page.evaluate_script("window.__roomSwitchMarker")
+    assert_equal false, page.evaluate_script("window.__oldRoomSource.isConnected")
+    barrier = %(<turbo-stream action="append" targets="#{b.message_stream_target}"><template><span id="late-stream-barrier"></span></template></turbo-stream>)
+    page.execute_script("window.Turbo.renderStreamMessage(window.__oldRoomStreams + #{barrier.to_json})")
+    assert_selector "#late-stream-barrier", visible: :all
+    assert_selector "#messages-container #message_#{current.id}"
+    assert_no_selector "#messages-container #message_#{older.id}"
+    assert_no_text "Landing page staging check"
+    assert_selector "#pager[data-room-id='#{b.id}']"
+    # The isolation assertions above pass even when the destination's next
+    # live append is lost. Observe the actual source, stream-render boundary
+    # and DOM separately, without changing delivery, waiting or retrying.
+    page.execute_script(<<~JS)
+      const root = document.querySelector("#single_room")
+      const container = document.querySelector("#messages-container")
+      const source = root.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']")
+      const target = #{b.message_stream_target.to_json}
+      const trace = window.__lateRoomDeliveryTrace = {cable: [], render: [], added: [], removed: []}
+      const push = (entries, value) => { if (entries.length < 40) entries.push(value) }
+      const ids = template => Array.from(template?.content?.querySelectorAll("[id^='message_']") || [])
+        .map(node => node.id).filter(id => /^message_[0-9]+$/.test(id)).slice(0, 30)
+      const record = (entries, stream) => {
+        if (stream.getAttribute("targets") !== target) return
+        push(entries, {action: stream.getAttribute("action"), ids: ids(stream.querySelector("template"))})
+      }
+      source.addEventListener("message", event => {
+        if (typeof event.data !== "string") return
+        const parsed = new DOMParser().parseFromString(event.data, "text/html")
+        parsed.querySelectorAll("turbo-stream").forEach(stream => record(trace.cable, stream))
+      })
+      document.addEventListener("turbo:before-stream-render", event => record(trace.render, event.target))
+      new MutationObserver(records => {
+        records.forEach(record => {
+          Array.from(record.addedNodes).forEach(node => {
+            if (/^message_[0-9]+$/.test(node.id || "")) push(trace.added, node.id)
+          })
+          Array.from(record.removedNodes).forEach(node => {
+            if (/^message_[0-9]+$/.test(node.id || "")) push(trace.removed, node.id)
+          })
+        })
+      }).observe(container, {childList: true})
+      window.__lateRoomDeliverySnapshot = expected => {
+        const controller = window.Stimulus?.getControllerForElementAndIdentifier(root, "realtime-health")
+        const endpoint = new URL(root.dataset.realtimeHealthSyncUrlValue, location.origin).pathname
+        return {expected, ...trace, roomMatches: container.dataset.roomId === "#{b.id}",
+          oldDetached: !window.__oldRoomSource.isConnected, sourceConnected: source.isConnected,
+          cableConnected: source.hasAttribute("connected"), sourceIsCurrent: source === root.querySelector("turbo-cable-stream-source[channel='RoomMessagesChannel']"),
+          controllerSourceMatches: controller?.source === source, syncing: controller?.syncing,
+          status: root.dataset.realtimeHealthState, present: !!container.querySelector("#" + expected),
+          http: performance.getEntriesByType("resource").filter(entry => {
+            try { return new URL(entry.name).pathname === endpoint } catch (_) { return false }
+          }).slice(-8).map(entry => ({status: entry.responseStatus || null, durationMs: Math.round(entry.duration)}))}
+      }
+    JS
+    fresh = b.messages.create!(user: bob, body: "The quantity regression report is ready for review; production has not been verified.")
+    begin
+      assert_selector "#messages-container #message_#{fresh.id}", wait: 15
+    rescue Minitest::Assertion
+      begin
+        trace = page.evaluate_script("window.__lateRoomDeliverySnapshot('message_#{fresh.id}')")
+        warn "LATE_ROOM_DELIVERY_DIAGNOSTIC #{JSON.generate(trace.merge('persisted' => Message.exists?(id: fresh.id, room_id: b.id)))}"
+      rescue StandardError => error
+        warn "LATE_ROOM_DELIVERY_DIAGNOSTIC_UNAVAILABLE #{error.class}"
+      end
+      raise
+    end
+  end
+
   test "mute and unmute only future notification events without blocking live messages" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
@@ -1035,8 +1227,22 @@ class ChatRealtimeSystemTest < ApplicationSystemTestCase
 
     within "#message_#{message.id}" do
       click_button "Message actions"
-      accept_confirm { click_button "Delete" }
+      click_button "Delete"
     end
+    page.document.find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+    assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+    assert_selector "#message_#{message.id}", text: edited
+    assert Message.exists?(message.id)
+    Capybara.using_session(:bob) do
+      assert_selector "#message_#{message.id}", text: edited
+    end
+    # The tray can close while the shared top-layer dialog is active.
+    # Reopen only if required, then explicitly confirm the same deletion.
+    within "#message_#{message.id}" do
+      click_button "Message actions" unless has_button?("Delete", wait: 0)
+      click_button "Delete"
+    end
+    page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
     assert_no_selector "#message_#{message.id}", wait: 15
     Capybara.using_session(:bob) do
       assert_no_selector "#message_#{message.id}", wait: 15

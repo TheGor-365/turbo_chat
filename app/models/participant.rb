@@ -5,8 +5,15 @@ class Participant < ApplicationRecord
   validates :group_role, inclusion: { in: %w[owner member] },
     if: -> { room&.private_group? }
   validate :owner_role_matches_room
+  after_commit :notify_context_membership_change, on: %i[create destroy]
 
   private
+
+  def notify_context_membership_change
+    # Also notify the departing account, whose old receipt cannot survive
+    # membership deletion/rejoin. The room check skips public/deleted rooms.
+    RoomInboxChannel.notify_ai_context(room_id: room_id, owner_id: user_id, shared: true)
+  end
 
   def owner_role_matches_room
     return unless room&.private_group?

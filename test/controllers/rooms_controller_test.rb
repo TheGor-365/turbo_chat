@@ -3,6 +3,90 @@ require "test_helper"
 class RoomsControllerTest < ActionDispatch::IntegrationTest
   include Devise::Test::IntegrationHelpers
 
+  test "room switcher lists only current memberships independent of inbox filters" do
+    alice, bob = users(:one), users(:two)
+    dm = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
+    group = Room.create!(name: "Switcher authorized group", kind: "private_group", is_private: true, owner: bob)
+    group.participants.create!(user: bob, group_role: "owner")
+    membership = group.participants.create!(user: alice, group_role: "member")
+    hidden = Room.create!(name: "Switcher hidden group", kind: "private_group", is_private: true, owner: bob)
+    hidden.participants.create!(user: bob, group_role: "owner")
+    # A wrong membership type must never grant access.
+    hidden.joinables.create!(user: alice)
+    discoverable = Room.create!(name: "Switcher public not joined")
+    discoverable.participants.create!(user: alice)
+    joined = Room.create!(name: "Switcher public joined")
+    joined.joinables.create!(user: alice)
+
+    sign_in alice
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "ConversationReadState.count"] do
+      get switcher_rooms_path, params: { visibility: "private", inbox: "unread", current_id: dm.id }
+      assert_response :success
+      assert_match(/private/, response.headers["Cache-Control"])
+      assert_match(/no-store/, response.headers["Cache-Control"])
+      payload = JSON.parse(response.body)
+      assert_equal({ "id" => dm.id, "label" => bob.chat_label, "path" => room_path(dm) }, payload.fetch("current"))
+      assert_equal [group.id], payload.fetch("rooms").map { |row| row.fetch("id") }
+      assert_not_includes response.body, dm.name
+      assert_not_includes response.body, hidden.name
+      assert_not_includes response.body, bob.email
+
+      get switcher_rooms_path, params: { visibility: "public", inbox: "unread", current_id: hidden.id }
+      assert_response :success
+      payload = JSON.parse(response.body)
+      assert_nil payload.fetch("current")
+      assert_equal [rooms(:one).id, joined.id].sort, payload.fetch("rooms").map { |row| row.fetch("id") }.sort
+      assert_not_includes response.body, discoverable.name
+      assert_not_includes response.body, hidden.name
+
+      membership.destroy!
+      get switcher_rooms_path, params: { visibility: "private", current_id: group.id }
+      assert_response :success
+      payload = JSON.parse(response.body)
+      assert_nil payload.fetch("current")
+      assert_equal [dm.id], payload.fetch("rooms").map { |row| row.fetch("id") }
+      assert_not_includes response.body, group.name
+      get room_path(group)
+      assert_response :forbidden
+    end
+  end
+
+  test "room switcher pages beyond inbox cap and pins authorized current room without duplication" do
+    alice = users(:one)
+    joined = 53.times.map do |index|
+      room = Room.create!(name: "Switcher page #{index}")
+      room.joinables.create!(user: alice)
+      room
+    end
+    sign_in alice
+    expected = ([rooms(:one).id] + joined.map(&:id)).sort
+    current_id = expected.last
+    get switcher_rooms_path, params: { visibility: "public", current_id: current_id }
+    assert_response :success
+    first = JSON.parse(response.body)
+    assert_equal current_id, first.fetch("current").fetch("id")
+    first_ids = first.fetch("rooms").map { |row| row.fetch("id") }
+    assert_equal 50, first_ids.length
+    assert_equal first_ids.last, first.fetch("next_after_id")
+    get switcher_rooms_path, params: { visibility: "public", current_id: current_id, after_id: first.fetch("next_after_id") }
+    assert_response :success
+    second = JSON.parse(response.body)
+    assert_equal current_id, second.fetch("current").fetch("id")
+    assert_nil second.fetch("next_after_id")
+    assert_equal expected, first_ids + second.fetch("rooms").map { |row| row.fetch("id") } + [current_id]
+  end
+
+  test "room switcher rejects anonymous and malformed requests" do
+    get switcher_rooms_path, params: { visibility: "private" }
+    assert_response :unauthorized
+    sign_in users(:one)
+    [{ visibility: "all" }, { visibility: "private", after_id: "-1" },
+      { visibility: "public", current_id: ["1"] }].each do |query|
+      get switcher_rooms_path, params: query
+      assert_response :bad_request
+    end
+  end
+
   test "signed-in non-admin may create a public room without elevating privacy or ownership" do
     alice, bob = users(:one), users(:two)
     alice.update!(role: :user)

@@ -3,8 +3,9 @@ import { Controller } from "@hotwired/stimulus"
 // One native membership <details> is the canonical roster state owner.
 // On narrow transformed chat layouts fixed-position children can be
 // positioned relative to the transformed ancestor, outside the viewport.
-// The native Popover API promotes the SAME menu to the top layer on mobile;
-// it does not clone membership, invite forms, ACL checks or click handlers.
+// Promote the SAME menu to the top layer at every width. The growing
+// conversation header must not move the roster beyond the chat viewport.
+// No cloned membership, invite forms, ACL checks or click handlers.
 export default class extends Controller {
   static values = { membershipUrl: String, roomsUrl: String }
 
@@ -125,6 +126,7 @@ export default class extends Controller {
     if (menu.matches(":popover-open")) menu.hidePopover()
     menu.removeAttribute("popover")
     menu.style.removeProperty("--sd-group-roster-top")
+    menu.style.removeProperty("--sd-group-roster-left")
   }
 
   syncPopover() {
@@ -135,21 +137,21 @@ export default class extends Controller {
     }
     const menu = this.menu
     if (!menu || !this.supportsTopLayer) return
-    if (!window.matchMedia("(max-width: 620px)").matches) {
-      this.closeTopLayer()
-      return
-    }
-
-    // Only mobile uses the top layer; desktop retains the original compact
-    // anchored dropdown and native <details> semantics.
+    // Both desktop and mobile use the existing native top layer. On desktop
+    // keep the compact anchored width but clamp it within the viewport;
+    // mobile retains its established full-width 8px inset.
     menu.setAttribute("popover", "manual")
     if (!this.element.open) {
       if (menu.matches(":popover-open")) menu.hidePopover()
       return
     }
     const trigger = this.element.getBoundingClientRect()
-    menu.style.setProperty("--sd-group-roster-top",
-      `${Math.max(8, Math.min(trigger.bottom + 6, window.innerHeight - 120))}px`)
+    const narrow = window.matchMedia("(max-width: 620px)").matches
+    const width = narrow ? window.innerWidth - 16 : Math.min(320, window.innerWidth - 16)
+    const left = narrow ? 8 : Math.max(8, Math.min(trigger.left, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(trigger.bottom + (narrow ? 6 : 8), window.innerHeight - 120))
+    menu.style.setProperty("--sd-group-roster-top", `${top}px`)
+    menu.style.setProperty("--sd-group-roster-left", `${left}px`)
     if (!menu.matches(":popover-open")) menu.showPopover()
   }
 

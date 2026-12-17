@@ -56,7 +56,8 @@ class LocalizedMessageBubbleContractTest < ActionDispatch::IntegrationTest
 
     get sync_room_messages_path(room), params: { after_id: previous.id }
     assert_response :success
-    assert_select 'turbo-stream[action="append"][target="messages-container"]', count: 1
+    assert_select "turbo-stream[action=append][targets=?]", room.message_stream_target, count: 1
+    assert_select "turbo-stream[action=append][target=messages-container]", count: 0
     assert_includes response.body, 'data-message-origin="ai_generated"'
     assert_includes response.body, I18n.t("ui.chat_messages.origin.ai_generated")
 

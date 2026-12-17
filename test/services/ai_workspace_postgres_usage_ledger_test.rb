@@ -1,5 +1,6 @@
 require "test_helper"
 require "securerandom"
+require "tmpdir"
 
 class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
   def setup
@@ -12,6 +13,16 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
 
   def reserve(actor: @alice, room: @room, id: SecureRandom.uuid, purpose: "beautify")
     @ledger.reserve!(actor: actor, room: room, request_id: id, purpose: purpose)
+  end
+
+  test "ordinary reservations retain no accounting row when outer scope rolls back" do
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_equal "reserved", AiUsageReservation.find(reserve.id).state
+        raise ActiveRecord::Rollback
+      end
+    end
+    assert_equal "reserved", AiUsageReservation.find(reserve.id).state
   end
 
   test "database reservation and UUID uniqueness reject duplicate spending" do
@@ -46,6 +57,32 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
         purpose: "beautify", operation_fingerprint: "invalid")
     end
     assert_equal 2, AiUsageReservation.count
+  end
+
+  test "read-only capacity uses shared quotas and legacy cutover without exposing balances" do
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "Notification.count"] do
+      assert_nil @ledger.observe_capacity(actor: @alice, room: @room)
+      assert_equal :usage_unavailable, @ledger.observe_capacity(actor: nil, room: @room)
+    end
+    holds = 3.times.map { reserve }
+    assert_no_difference "AiUsageReservation.count" do
+      assert_equal :shared_budget_unavailable, @ledger.observe_capacity(actor: @alice, room: @room)
+      assert_raises(AiWorkspace::Errors::BudgetExceeded) { reserve }
+    end
+    @now += 86_400
+    assert_equal :shared_budget_unavailable, @ledger.observe_capacity(actor: @alice, room: @room)
+    @ledger.settle!(reservation: holds.first, cost_ticks: 0)
+    assert_nil @ledger.observe_capacity(actor: @alice, room: @room)
+    Dir.mktmpdir("capacity_cutover") do |dir|
+      path = File.join(dir, "legacy.json")
+      raw = '{"entries":{"old":{"state":"reserved"}}}'
+      File.write(path, raw)
+      blocked = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now }, legacy_path: path)
+      assert_no_difference "AiUsageReservation.count" do
+        assert_equal :usage_unavailable, blocked.observe_capacity(actor: @alice, room: @room)
+      end
+      assert_equal raw, File.read(path)
+    end
   end
 
   test "atomic daily cap rejects fourth reservation and limits persist across instances" do
@@ -132,6 +169,58 @@ class AiWorkspacePostgresUsageLedgerTest < ActiveSupport::TestCase
     assert_equal false, AiWorkspace::Gateway.configured?
     assert_raises(AiWorkspace::Gateway::ProviderUnavailable) do
       AiWorkspace::Gateway.generate!
+    end
+  end
+  test "cutover never ignores historical charges or unknown holds for any durable purpose" do
+    Dir.mktmpdir("legacy_cutover") do |dir|
+      path = File.join(dir, "legacy.json")
+      ledger = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now }, legacy_path: path)
+      [ {"entries" => {"a" * 64 => {"state" => "settled", "charged_ticks" => 500_000}}},
+        {"entries" => {"b" * 64 => {"state" => "reserved", "charged_ticks" => 1_000_000_000}}},
+        {"entries" => {"c" * 64 => {"state" => "settled", "charged_ticks" => 0}}},
+        {"entries" => []}, {"unexpected" => {}}
+      ].each do |document|
+        raw = JSON.generate(document)
+        File.write(path, raw)
+        assert_no_difference "AiUsageReservation.count" do
+          %w[beautify contextual_answer reply_proposal conversation_outcome translation].each do |purpose|
+            assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+              ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid, purpose: purpose)
+            end
+          end
+        end
+        assert_equal raw, File.read(path)
+      end
+      ["", "{broken"].each do |raw|
+        File.write(path, raw)
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+          ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid, purpose: "reply_proposal")
+        end
+        assert_equal raw, File.read(path)
+      end
+      File.write(path, '{"entries":{}}')
+      row = ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid, purpose: "reply_proposal")
+      assert_equal "reserved", AiUsageReservation.find(row.id).state
+      assert_equal '{"entries":{}}', File.read(path)
+      File.write(path, '{"entries":{"old":{"state":"reserved"}}}')
+      assert ledger.settle!(reservation: row, cost_ticks: 0)
+      assert_equal "settled", AiUsageReservation.find(row.id).state
+    end
+  end
+
+  test "cutover accepts absent file without creating it and denies nonregular path" do
+    Dir.mktmpdir("legacy_cutover_absent") do |dir|
+      path = File.join(dir, "legacy.json")
+      ledger = AiWorkspace::PostgresUsageLedger.new(clock: -> { @now }, legacy_path: path)
+      assert ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+        purpose: "conversation_outcome")
+      assert_not File.exist?(path)
+      Dir.mkdir(path)
+      assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+        ledger.reserve!(actor: @alice, room: @room, request_id: SecureRandom.uuid,
+          purpose: "reply_proposal")
+      end
+      assert_equal 1, AiUsageReservation.count
     end
   end
 end

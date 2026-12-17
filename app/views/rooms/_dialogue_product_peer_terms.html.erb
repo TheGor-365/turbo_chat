@@ -1,0 +1,23 @@
+<% ns = "ui.dialogue_automation.product" %>
+<%# Only authorized, current terms are projected by GET. No identifiers or
+    peer private goal/script/source bodies are embedded in HTML or cache. %>
+<section id="sd-dialogue-product-peer-terms" class="sd-dialogue-peer-review"
+         data-dialogue-product-status-target="peerPanel" hidden inert
+         aria-labelledby="sd-dialogue-product-peer-title">
+  <h4 id="sd-dialogue-product-peer-title"><%= sd_icon("shield-check", size: 20) %><%= t("#{ns}.peer_terms") %></h4>
+  <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="peerFacts" hidden></dl>
+  <p class="sd-room-automation-summary__note" data-dialogue-product-status-target="peerNote"></p>
+  <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions"
+       data-dialogue-product-status-target="peerActions" hidden>
+    <button type="button" class="sd-room-ai-instructions__save"
+            data-dialogue-product-status-target="agree" data-action="click->dialogue-product-status#agree"
+            aria-label="<%= t("#{ns}.agree") %>" hidden disabled>
+      <%= sd_icon("check", size: 22) %><span><%= t("#{ns}.agree_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-peer-review__revoke"
+            data-dialogue-product-status-target="withdraw" data-action="click->dialogue-product-status#withdraw"
+            aria-label="<%= t("#{ns}.withdraw") %>" hidden disabled>
+      <%= sd_icon("slash", size: 22) %><span><%= t("#{ns}.withdraw_short") %></span>
+    </button>
+  </div>
+</section>

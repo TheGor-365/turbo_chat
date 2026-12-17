@@ -19,6 +19,11 @@ class RoomAiContextMessagesController < ApplicationController
     return head :not_found unless room
     return head :forbidden unless room.is_private? && room.accessible_to?(current_user)
 
+    # Resolve only IDs from the same authorized inventory; this is not a
+    # provider receipt. The canonical mode-specific preview must independently
+    # validate these IDs and compile a signed exact request.
+    return resolve_selection(room) if params.key?(:selection)
+
     page = params[:page].presence || "1"
     return head :unprocessable_entity unless page.is_a?(String) &&
       page.match?(/\A[1-9]\d{0,3}\z/)
@@ -114,8 +119,7 @@ class RoomAiContextMessagesController < ApplicationController
       excluded_departed_author: before.excluded_departed_author,
       filtered_total: total, page: page.to_i, page_size: PAGE_SIZE,
       has_more: page.to_i * PAGE_SIZE < total,
-      snapshot_fingerprint: Digest::SHA256.hexdigest(
-        before.source_sha256 + before.consent_sha256),
+      snapshot_fingerprint: snapshot_fingerprint(before),
       latest_incoming_id: before.sources.reverse.find { |source|
         source.author_id != current_user.id }&.message_id,
       participants: participants, messages: items
@@ -127,6 +131,69 @@ class RoomAiContextMessagesController < ApplicationController
   end
 
   private
+
+  def snapshot_fingerprint(report)
+    Digest::SHA256.hexdigest(report.source_sha256 + report.consent_sha256)
+  end
+
+  def resolve_selection(room)
+    raw = params[:selection]
+    return head :unprocessable_entity unless raw.is_a?(ActionController::Parameters)
+    fingerprint = raw[:snapshot_fingerprint]
+    return head :unprocessable_entity unless fingerprint.is_a?(String) &&
+      fingerprint.match?(/\A[0-9a-f]{64}\z/)
+    # Display filters and pages cannot silently narrow the selected scope.
+    return head :unprocessable_entity if %i[page q author_id from to].any? { |key| params.key?(key) }
+
+    case raw[:kind]
+    when "author"
+      return head :unprocessable_entity unless raw.keys.sort == %w[author_id kind snapshot_fingerprint]
+      author = raw[:author_id]
+      return head :unprocessable_entity unless author.instance_of?(Integer) &&
+        author.positive? && room.participants.exists?(user_id: author)
+    when "all_except"
+      return head :unprocessable_entity unless raw.keys.sort == %w[excluded_ids kind snapshot_fingerprint]
+      excluded = raw[:excluded_ids]
+      return head :unprocessable_entity unless excluded.is_a?(Array) &&
+        excluded.size.between?(1, AiWorkspace::ConversationCoverageSnapshotV2::MAX_MESSAGES) &&
+        excluded.all? { |id| id.instance_of?(Integer) && id.positive? } &&
+        excluded.uniq == excluded
+    else
+      return head :unprocessable_entity
+    end
+
+    snapshot = AiWorkspace::ConversationCoverageSnapshotV2.new(
+      access: AiWorkspace::RoomContextAccess::Independent.new)
+    before = snapshot.build(room: room, actor: current_user)
+    raise AiWorkspace::Errors::InvalidSelection unless snapshot_fingerprint(before) == fingerprint
+    sources = before.sources
+    if raw[:kind] == "author"
+      sources = sources.select { |source| source.author_id == author }
+    else
+      eligible_ids = sources.map(&:message_id)
+      # Unknown, revoked, deleted and other-room exclusions are not silently
+      # ignored. An old saved selection must be explicitly reviewed again.
+      raise AiWorkspace::Errors::InvalidSelection unless (excluded - eligible_ids).empty?
+      excluded_lookup = excluded.index_with(true)
+      sources = sources.reject { |source| excluded_lookup.key?(source.message_id) }
+    end
+    after = snapshot.build(room: room.reload, actor: current_user)
+    raise AiWorkspace::Errors::InvalidSelection unless snapshot_fingerprint(after) == fingerprint
+    count = sources.size
+    limit = AiWorkspace::ReplyContextBuilder::MAX_MESSAGES
+    if count.zero? || count > limit
+      return render json: { error: count.zero? ? "selection_empty" : "selection_exceeds_capacity",
+        selected_count: count, max_sources: limit }, status: :unprocessable_entity
+    end
+
+    render json: {
+      version: 1, room_id: room.id, state: "local_selection_only",
+      snapshot_fingerprint: fingerprint, selected_ids: sources.map(&:message_id),
+      selected_count: count, max_sources: limit,
+      has_incoming: sources.any? { |source| source.author_id != current_user.id },
+      model_receives_full_history: false
+    }
+  end
 
   def limit_requests
     enforce_request_limit(scope: "ai-context-studio-inventory", limit: 20,

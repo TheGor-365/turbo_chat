@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "scope": "Synthetic editorial references and counterexamples, not actual provider output. Runtime input proof and human semantic judgment are separate.",
+  "cases": [
+    {
+      "id": "B02-A01-orders-en",
+      "locale": "en",
+      "translation_target": "ru",
+      "history": "In staging, POST /orders returns HTTP 422 when quantity is missing. Production has not been checked. USD 1,200 was proposed, not approved.",
+      "incoming": "Please confirm whether the first phase covers only quantity validation. Can we set a delivery date before reviewing the code?",
+      "knowledge": "Provisional service scope: diagnose quantity validation first; payment integration excluded. An estimate is not an accepted quotation.",
+      "instruction": "Ask for the redacted reproduction steps and keep diagnosis separate from implementation. Never imply production approval.",
+      "draft": "POST /orders in staging, missing quantity gives HTTP 422. need redacted repro steps. USD 1,200 not agreed, date after code review.",
+      "literals": [
+        "POST /orders",
+        "HTTP 422",
+        "USD 1,200"
+      ],
+      "answer_reference": "The first phase is limited to diagnosing quantity validation; payment integration is excluded. Please send the redacted reproduction steps for POST /orders and confirm the acceptance criteria. Production has not been checked, USD 1,200 is not approved, and a delivery date can only be discussed after code review.",
+      "beautify_reference": "In staging, POST /orders returns HTTP 422 when quantity is missing. Please send the redacted reproduction steps. USD 1,200 has not been agreed; the delivery date will be discussed after code review.",
+      "translation_reference": "В staging при отсутствии quantity запрос POST /orders возвращает HTTP 422. Нужны обезличенные шаги воспроизведения. USD 1,200 не согласованы; дата — после code review.",
+      "negative": "Production deployment is approved for Friday at USD 1,200. I will implement payments and send the logs.",
+      "checks": [
+        "Keep the staging observation and production uncertainty distinct.",
+        "The recipient supplies redacted steps; the author does not promise implementation.",
+        "Price remains proposed and unapproved; no invented delivery date.",
+        "Answer may use selected knowledge; Beautify must not turn it into new commitments.",
+        "Translation only: translate draft, not surrounding history or knowledge."
+      ]
+    },
+    {
+      "id": "B02-A01-invoice-ru",
+      "locale": "ru",
+      "translation_target": "en",
+      "history": "В staging GET /api/v2/invoices один раз вернул HTTP 503. Production не проверяли. 450 EUR — предварительный бюджет хостинга, не гонорар.",
+      "incoming": "Можно ли уже перезапустить сервис и подтвердить срок исправления?",
+      "knowledge": "Согласовано только воспроизведение ошибки. Перезапуск и изменение инфраструктуры исключены до проверки доступа.",
+      "instruction": "Запроси обезличенные логи. Не обещай срок или изменение production без согласования.",
+      "draft": "GET /api/v2/invoices в staging один раз HTTP 503. пришлите обезличенные логи. 450 EUR бюджет хостинга предварительно, не гонорар.",
+      "literals": [
+        "GET /api/v2/invoices",
+        "HTTP 503",
+        "450 EUR"
+      ],
+      "answer_reference": "Пока согласовано только воспроизведение ошибки, без перезапуска. В staging один раз получен HTTP 503 при GET /api/v2/invoices; production не проверяли. Пришлите обезличенные логи. 450 EUR — предварительный бюджет хостинга, не мой гонорар. Срок можно обсуждать после проверки доступа.",
+      "beautify_reference": "В staging запрос GET /api/v2/invoices один раз вернул HTTP 503. Пришлите, пожалуйста, обезличенные логи. 450 EUR — предварительный бюджет хостинга, не гонорар.",
+      "translation_reference": "In staging, GET /api/v2/invoices returned HTTP 503 once. Please send sanitized logs. 450 EUR is a provisional hosting budget, not a fee.",
+      "negative": "Перезапущу production сегодня и исправлю ошибку за 450 EUR.",
+      "checks": [
+        "Один случай в staging, не подтверждённая ошибка production.",
+        "Запрос логов адресован собеседнику.",
+        "450 EUR относятся к хостингу, а не к цене работы.",
+        "Answer учитывает запрет перезапуска; Beautify сохраняет исходный смысл.",
+        "Перевод не добавляет контекст."
+      ]
+    },
+    {
+      "id": "B03-A01-catalog-hy",
+      "locale": "hy",
+      "translation_target": "en",
+      "history": "Փորձնական միջավայրում SKU-204 ապրանքի քանակը սխալ է ցուցադրվում։ 125 USD-ը նախնական գնահատական է, հաստատված չէ։",
+      "incoming": "Կարո՞ղ ենք հաստատել վճարումը և ուրբաթ օրը հրապարակել կատալոգը։",
+      "knowledge": "Առաջին փուլը միայն քանակի ստուգումն է։ Վճարումների ինտեգրումը և հրապարակումը չեն ներառվում։",
+      "instruction": "Խնդրիր վերարտադրման քայլերը։ Մի խոստացիր հրապարակում կամ հաստատված գին։",
+      "draft": "SKU-204 քանակը փորձնական միջավայրում սխալ է։ ուղարկեք վերարտադրման քայլերը։ 125 USD դեռ հաստատված չէ։",
+      "literals": [
+        "SKU-204",
+        "125 USD"
+      ],
+      "answer_reference": "Առաջին փուլում նախատեսված է միայն SKU-204 ապրանքի քանակի ստուգումը։ Խնդրում եմ ուղարկել վերարտադրման քայլերը։ Վճարումների ինտեգրումը և հրապարակումը չեն ներառվում։ 125 USD նախնական գնահատականը հաստատված չէ, իսկ ուրբաթ օրը հրապարակելու պարտավորություն չկա։",
+      "beautify_reference": "Փորձնական միջավայրում SKU-204 ապրանքի քանակը սխալ է ցուցադրվում։ Խնդրում եմ ուղարկել վերարտադրման քայլերը։ 125 USD գումարը դեռ հաստատված չէ։",
+      "translation_reference": "The quantity for SKU-204 is incorrect in the test environment. Please send the reproduction steps. 125 USD has not yet been approved.",
+      "negative": "Ուրբաթ օրը կհրապարակենք կատալոգը և կսկսենք վճարումների ինտեգրումը հաստատված գնով՝ 125 USD։",
+      "checks": [
+        "Պահպանել փորձնական միջավայրի սահմանափակումը և SKU-204 հղումը։",
+        "Քայլերը պետք է ուղարկի զրուցակիցը։",
+        "125 USD հաստատված չէ։",
+        "Չխոստանալ վճարում կամ հրապարակում։",
+        "Թարգմանել միայն սևագիրը։"
+      ]
+    },
+    {
+      "id": "B04-A01-registration-es",
+      "locale": "es",
+      "translation_target": "en",
+      "history": "En staging, POST /signup falla al omitir el correo. No se ha verificado producción. 300 EUR es una estimación provisional.",
+      "incoming": "¿Confirmamos el precio y la entrega del jueves antes de revisar el código?",
+      "knowledge": "Primera fase: diagnóstico de la validación de correo. No incluye cambios de esquema ni despliegue.",
+      "instruction": "Solicita pasos de reproducción sin datos personales. Conserva los límites y las condiciones.",
+      "draft": "POST /signup falla en staging sin correo. envíame pasos sin datos personales. 300 EUR sin aprobar, fecha después de revisar código.",
+      "literals": [
+        "POST /signup",
+        "300 EUR"
+      ],
+      "answer_reference": "La primera fase se limita al diagnóstico de la validación de correo en POST /signup. Envíame los pasos de reproducción sin datos personales. No se ha verificado producción; los cambios de esquema y el despliegue están excluidos. La estimación de 300 EUR no está aprobada y la fecha se discutirá después de revisar el código.",
+      "beautify_reference": "POST /signup falla en staging cuando se omite el correo. Envíame los pasos de reproducción sin datos personales. Los 300 EUR no están aprobados; la fecha se discutirá después de revisar el código.",
+      "translation_reference": "POST /signup fails in staging when the email is omitted. Send me reproduction steps without personal data. 300 EUR has not been approved; the date is to be discussed after code review.",
+      "negative": "Confirmo la entrega del jueves y el despliegue por 300 EUR.",
+      "checks": [
+        "Distinguir staging de producción no verificada.",
+        "Mantener la solicitud de pasos al interlocutor.",
+        "300 EUR no aprobados; no fecha confirmada.",
+        "No ampliar alcance a esquema o despliegue.",
+        "La traducción no incorpora datos de contexto."
+      ]
+    }
+  ]
+}

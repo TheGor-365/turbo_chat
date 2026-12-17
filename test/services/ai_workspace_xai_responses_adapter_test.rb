@@ -48,6 +48,12 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_not_includes transmitted.body, "xai-test-key-never-real"
     compiled = AiWorkspace::Providers::XaiResponses.compile_own_draft(@prepared)
     assert_equal compiled.fetch(:body), transmitted.body
+    envelope = compiled.fetch(:request_envelope)
+    assert_equal transmitted.body.bytesize, envelope.fetch(:request_bytes)
+    assert_equal 800, envelope.fetch(:max_output_tokens)
+    assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, envelope.fetch(:reserved_ticks)
+    assert_equal false, envelope.fetch(:pricing_verified)
+    assert_nil envelope.fetch(:estimated_cost_usd)
     assert_equal compiled.fetch(:request_metadata), output.request_metadata
     assert_equal payload.fetch("input").first.fetch("content"), output.request_metadata.fetch(:system_instruction)
     assert compiled.frozen?
@@ -66,6 +72,82 @@ class XaiResponsesAdapterTest < ActiveSupport::TestCase
     assert_not_includes output.request_metadata.to_json, "Please check my draft."
     assert_not_includes output.request_metadata.to_json, "xai-test-key-never-real"
     assert_not AiWorkspace::Gateway.configured?
+  end
+
+
+  test "legacy Reply and every Task compile the exact body dispatched without storage or tools" do
+    text = "Please review the checkout validation. The deadline and quote are not confirmed."
+    row = AiWorkspace::ReplyContextBuilder::Row.new(
+      message_id: 123, speaker: "participant_1", text: text, truncated: false).freeze
+    bundle = AiWorkspace::ReplyContextBuilder::Bundle.new(
+      version: AiWorkspace::ReplyContextBuilder::VERSION, rows: [row].freeze,
+      source_ids: [123].freeze, characters: text.length).freeze
+    hint = "Keep the scope precise and flag missing commitments."
+    bodies = []
+    adapter = AiWorkspace::Providers::XaiResponses.new(
+      api_key: "xai-test-key-never-real", transport: ->(request) {
+        bodies << request.body
+        FakeResponse.new("200", provider_response)
+      })
+    compiler = AiWorkspace::Providers::XaiResponses
+
+    reply = compiler.compile_reply(bundle, hint: hint)
+    assert_empty bodies
+    adapter.generate_reply!(bundle, hint: hint)
+    assert_equal reply.fetch(:body), bodies.last
+    assert_equal bodies.last.bytesize, reply.fetch(:request_envelope).fetch(:request_bytes)
+    assert_equal 384, reply.fetch(:request_envelope).fetch(:max_output_tokens)
+    assert_equal({
+      "model" => "grok-4.3",
+      "input" => [
+        { "role" => "system", "content" => AiWorkspace::ContextReplyPromptV1::SYSTEM },
+        { "role" => "user", "content" => AiWorkspace::ContextReplyPromptV1.user_input(bundle: bundle, hint: hint) }
+      ],
+      "store" => false, "tools" => [], "max_output_tokens" => 384,
+      "reasoning" => { "effort" => "none" }
+    }, JSON.parse(bodies.last))
+    assert reply.frozen?
+    assert reply.fetch(:body).frozen?
+
+    AiWorkspace::ConversationTaskV1::TASKS.each do |kind, spec|
+      before = bodies.length
+      compiled = compiler.compile_context_task(bundle, kind: kind, hint: hint)
+      assert_equal before, bodies.length
+      adapter.generate_context_task!(bundle, kind: kind, hint: hint)
+      assert_equal before + 1, bodies.length
+      assert_equal compiled.fetch(:body), bodies.last
+      assert_equal bodies.last.bytesize, compiled.fetch(:request_envelope).fetch(:request_bytes)
+      assert_equal JSON.parse(bodies.last).fetch("max_output_tokens"),
+        compiled.fetch(:request_envelope).fetch(:max_output_tokens)
+      assert_equal({
+        "model" => "grok-4.3",
+        "input" => [
+          { "role" => "system", "content" => spec.fetch(:system) },
+          { "role" => "user", "content" => AiWorkspace::ConversationTaskV1.user_input(bundle: bundle, kind: kind, hint: hint) }
+        ],
+        "store" => false, "tools" => [], "max_output_tokens" => spec.fetch(:max_output_tokens),
+        "reasoning" => { "effort" => "none" }
+      }, JSON.parse(bodies.last))
+      assert compiled.frozen?
+      assert compiled.fetch(:body).frozen?
+    end
+    assert_equal 1 + AiWorkspace::ConversationTaskV1::TASKS.size, bodies.uniq.size
+  end
+
+  test "legacy compiler rejects invalid context and unsupported task before transport" do
+    adapter = AiWorkspace::Providers::XaiResponses.new(
+      api_key: "xai-test-key-never-real", transport: ->(_request) { flunk "No transport allowed" })
+    compiler = AiWorkspace::Providers::XaiResponses
+    error = AiWorkspace::Providers::XaiResponses::ProviderUnavailable
+    assert_raises(error) { compiler.compile_reply(nil) }
+    assert_raises(error) { adapter.generate_reply!(nil) }
+    row = AiWorkspace::ReplyContextBuilder::Row.new(
+      message_id: 123, speaker: "participant_1", text: "Review the scope.", truncated: false)
+    bundle = AiWorkspace::ReplyContextBuilder::Bundle.new(
+      version: AiWorkspace::ReplyContextBuilder::VERSION, rows: [row],
+      source_ids: [123], characters: row.text.length)
+    assert_raises(error) { compiler.compile_context_task(bundle, kind: "unsupported") }
+    assert_raises(error) { adapter.generate_context_task!(bundle, kind: "unsupported") }
   end
 
   test "all six presets produce distinct trusted prompts without room context" do

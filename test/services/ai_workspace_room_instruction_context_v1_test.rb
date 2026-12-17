@@ -99,9 +99,12 @@ class AiWorkspaceRoomInstructionContextV1Test < ActiveSupport::TestCase
       original_count = Message.count
       AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
         ENV.stub(:fetch, "xai-test-nonsecret") do
-          result = service.call(actor: @alice, room: @room, kind: "client_brief",
-            confirmed: "1", request_id: SecureRandom.uuid, source_token: receipt,
-            selected_ids: bundle.source_ids, include_room_instructions: "1")
+          args = { actor: @alice, room: @room, kind: "client_brief",
+            request_id: SecureRandom.uuid, source_token: receipt,
+            selected_ids: bundle.source_ids, include_room_instructions: "1" }
+          review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(**args,
+            personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision)
+          result = service.call(**args, confirmed: "1", prepared_review_token: review.token)
           assert_equal 1, result.room_instruction_revision
           assert_equal approved.sha256, provider.snapshot.sha256
           assert_equal bundle.source_ids, provider.seen_sources

@@ -30,8 +30,58 @@ class G1B19OwnerUxSystemTest < ApplicationSystemTestCase
     visit room_path(group, ui_locale: :en)
     fill_in "chat-text", with: "B19 human message stays unsent"
 
-    assert_selector ".sd-g1-workspace-launch .sd-g1-launch-label", visible: true
-    assert_selector ".sd-g1-attachments-launch .sd-g1-launch-label", visible: true
+    assert_no_selector ".sd-g1-launch-label", visible: :all
+    reservations_before = AiUsageReservation.count
+    [320, 360, 390, 400, 430, 600].each do |width|
+      page.current_window.resize_to(width, 793)
+      assert_selector ".composer-controls > .sd-composer-live-status"
+      rail = page.evaluate_script(<<~JS)
+        (() => {
+          const settings = document.querySelector(".sd-g1-workspace-launch")
+          const tools = document.querySelector(".sd-g1-attachments-launch")
+          const status = document.querySelector(".sd-composer-live-status")
+          const badges = [...status.querySelectorAll(".sd-composer-indicator")]
+          const r = element => element.getBoundingClientRect()
+          const center = element => r(element).top + r(element).height / 2
+          const accent = document.createElement("span")
+          accent.style.color = "var(--sd-accent)"
+          settings.append(accent)
+          const expectedColor = getComputedStyle(accent).color
+          accent.remove()
+          return {
+            count:badges.length,
+            left:badges.every(b => r(b).right <= r(settings).left + 1),
+            row:[...badges,settings,tools].every(b => Math.abs(center(b)-center(settings)) < 2),
+            right:r(settings).right <= r(tools).left + 1,
+            targets:[...badges,settings,tools].every(b => r(b).width >= 43.5 && r(b).height >= 43.5),
+            icons:[settings,tools].every(b => b.textContent.trim() === "" &&
+              b.getAttribute("aria-label")?.length > 0 &&
+              r(b.querySelector(".sd-icon")).width >= 20 &&
+              getComputedStyle(b).color === expectedColor),
+            separators:[...status.querySelectorAll(".sd-composer-indicator-group")].every(
+              g => parseFloat(getComputedStyle(g).borderInlineStartWidth) === 0),
+            contained:r(tools).right <= r(document.querySelector(".composer-controls")).right + 1 &&
+              document.documentElement.scrollWidth <= innerWidth + 1
+          }
+        })()
+      JS
+      assert_equal 4, rail.fetch("count")
+      %w[left row right targets icons separators contained].each do |key|
+        assert rail.fetch(key), "#{key} at #{width}: #{rail.inspect}"
+      end
+    end
+    page.current_window.resize_to(400, 793)
+    assert_selector ".composer-controls > .sd-composer-live-status"
+    find(".sd-g1-workspace-launch").click
+    assert_selector "#sd-mobile-workspace[open]"
+    find("#sd-mobile-workspace .sd-mobile-workspace__close").click
+    assert_no_selector "#sd-mobile-workspace[open]"
+    find(".sd-g1-attachments-launch").click
+    assert_selector "#sd-mobile-attachments[open]"
+    find("#sd-mobile-attachments .sd-mobile-workspace__close").click
+    assert_no_selector "#sd-mobile-attachments[open]"
+    assert_equal reservations_before, AiUsageReservation.count
+    assert_field "chat-text", with: "B19 human message stays unsent"
     geometry = page.evaluate_script(<<~JS)
       (() => {
         const r = s => document.querySelector(s).getBoundingClientRect()
@@ -110,7 +160,8 @@ class G1B19OwnerUxSystemTest < ApplicationSystemTestCase
     find("#sd-mobile-workspace [data-workspace-tab='instructions']").click
     find(".sd-room-ai-instructions__current > summary").click
     assert_selector ".sd-room-ai-instructions__current-name", text: "Verified technical scope"
-    assert_field "chat-text", with: ""
+    # Reload preserves the human composer independently of the saved instruction name.
+    assert_field "chat-text", with: "Do not send"
     assert_equal 1, room.ai_instruction_revisions.count
     assert_equal 0, room.messages.count
   end

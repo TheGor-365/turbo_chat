@@ -17,7 +17,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
 
   teardown { Warden.test_reset! }
 
-  test "default is plain chat; one workspace entry and optional detail mode persist" do
+  test "default is plain chat; one workspace entry and no obsolete display mode" do
     visit room_path(@room)
     assert_selector "#chat-text"
     assert_selector ".sd-g1-workspace-launch", visible: true
@@ -26,15 +26,10 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
 
     open_message_settings_from_launcher
     within("#ai-draft-panel") { click_button "Room settings" }
-    find("#ai-room-settings .sd-room-settings-fold--display > summary").click
-    assert_selector "#ai-room-settings .sd-chat-simple-preferences", visible: true
-    find("input[data-simple-chat-target='detailToggle']").check
-    assert_equal "detailed", page.evaluate_script("document.body.dataset.chatUiMode")
-    # Canonical legacy state remains live for the actual task sheet.
+    assert_no_selector "#ai-room-settings .sd-room-settings-fold--display", visible: :all
+    assert_no_selector "input[data-simple-chat-target='detailToggle']", visible: :all
     assert_selector ".sd-composer-inspector--room [data-ai-draft-target='autoIndicator']",
       text: "AUTO OFF", visible: :all
-    find("input[data-simple-chat-target='detailToggle']").uncheck
-    assert_equal "simple", page.evaluate_script("document.body.dataset.chatUiMode")
     click_button "Close writing settings"
 
     # Room preferences now open through the one user-facing input launcher.
@@ -46,7 +41,7 @@ class IncomingTranslationChatTest < ApplicationSystemTestCase
     click_button "Close writing settings"
 
     visit room_path(@room)
-    assert_equal "simple", page.evaluate_script("document.body.dataset.chatUiMode")
+    assert_no_selector "body[data-chat-ui-mode]", visible: :all
     assert_equal @original, @message.reload.body
   end
 

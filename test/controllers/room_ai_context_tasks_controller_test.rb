@@ -10,6 +10,16 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     @room.messages.create!(user: @bob, body: "Please propose the next steps.")
   end
 
+  def signed_params
+    request_id = SecureRandom.uuid
+    review = AiWorkspace::PreparedSpendReview.issue_legacy_context!(
+      actor: @alice, room: @room, kind: "client_brief", request_id: request_id,
+      personal_revision: AiWorkspace::PersonalEnablement.read(actor: @alice).revision,
+      access: AiWorkspace::RoomContextAccess::Independent.new)
+    { task: { kind: "client_brief", request_id: request_id, consent: "1",
+      prepared_review_token: review.token } }
+  end
+
   test "context tasks are disabled independently in test and cannot publish" do
     sign_in @alice
     count = Message.count
@@ -55,9 +65,7 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     assert AiWorkspace::RoomContextAccess.new.authorize!(room: @room, actor: @alice).ready
     AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextTaskGeneration.stub(:new, ->(**_opts) { fake }) do
-        post generate_room_ai_context_task_path(@room), params: {
-          task: { kind: "client_brief", request_id: SecureRandom.uuid, consent: "1" }
-        }
+        post generate_room_ai_context_task_path(@room), params: signed_params
       end
     end
     assert_response :success
@@ -94,10 +102,7 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     before = Message.count
     AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextTaskGeneration.stub(:new, ->(**_opts) { fake }) do
-        post generate_room_ai_context_task_path(@room), params: {
-          task: { kind: "client_brief", request_id: SecureRandom.uuid,
-            consent: "1" }
-        }
+        post generate_room_ai_context_task_path(@room), params: signed_params
       end
     end
     assert_response :success
@@ -146,9 +151,7 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     sign_in @alice
     AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextTaskGeneration.stub(:new, ->(**_opts) { fake }) do
-        post generate_room_ai_context_task_path(@room), params: {
-          task: { kind: "client_brief", request_id: SecureRandom.uuid, consent: "1" }
-        }
+        post generate_room_ai_context_task_path(@room), params: signed_params
       end
     end
     assert_response :unprocessable_entity
@@ -195,11 +198,12 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     before = Message.count
     AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
       AiWorkspace::ContextTaskGeneration.stub(:new, ->(**_opts) { fake }) do
-        post generate_room_ai_context_task_path(@room), params: { task: { kind: "client_brief", request_id: SecureRandom.uuid, consent: "1" } }
+        signed = signed_params
+        post generate_room_ai_context_task_path(@room), params: signed
         assert_response :success
         assert_equal [incoming.id], JSON.parse(response.body).fetch("source_message_ids")
         grant.revoke!
-        post generate_room_ai_context_task_path(@room), params: { task: { kind: "client_brief", request_id: SecureRandom.uuid, consent: "1" } }
+        post generate_room_ai_context_task_path(@room), params: signed
         assert_response :unprocessable_entity
         assert_not_includes response.body, output.text
       end
@@ -207,4 +211,20 @@ class RoomAiContextTasksControllerTest < ActionDispatch::IntegrationTest
     assert_equal before, Message.count
   end
 
+  test "missing or malformed signed review is rejected before service creation" do
+    AiRoomContextConsent.find_or_initialize_by(room: @room, user: @bob).grant!
+    sign_in @alice
+    AiWorkspace::ContextTaskGeneration.stub(:enabled?, true) do
+      AiWorkspace::ContextTaskGeneration.stub(:new, ->(**_opts) { flunk "Service must not be constructed" }) do
+        assert_no_difference ["Message.count", "AiUsageReservation.count"] do
+          [nil, "x" * 4097].each do |token|
+            post generate_room_ai_context_task_path(@room), params: {
+              task: { consent: "1", request_id: SecureRandom.uuid, prepared_review_token: token, kind: "client_brief" }
+            }, as: :json
+            assert_response :unprocessable_entity
+          end
+        end
+      end
+    end
+  end
 end

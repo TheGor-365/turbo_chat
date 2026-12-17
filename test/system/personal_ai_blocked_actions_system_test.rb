@@ -20,9 +20,14 @@ class PersonalAiBlockedActionsSystemTest < ApplicationSystemTestCase
     click_button "Log in"
     assert_current_path root_path, ignore_query: true, wait: 10
 
-    %w[en ru hy es].each do |locale|
+    draft = "Synthetic QA: quantity=2 disappeared after permitted-params filtering."
+    %w[en ru hy es].each_with_index do |locale, index|
       visit room_path(@room, ui_locale: locale)
       assert_selector ".msg-form[data-personal-ai-enabled='false']", wait: 10
+      # Locale navigation preserves the human draft; deliberately clear it
+      # to exercise the empty-composer Answer action in each language.
+      assert_field "chat-text", with: index.zero? ? "" : draft
+      fill_in "chat-text", with: "" unless index.zero?
       assert_selector ".sd-ai-answer-entry:not([disabled])"
       find(".sd-ai-answer-entry").click
       assert_selector "[data-personal-ai-readiness-target='actionHint']:not([hidden])",
@@ -30,7 +35,6 @@ class PersonalAiBlockedActionsSystemTest < ApplicationSystemTestCase
       assert_selector ".sd-account-hint a[target='_blank'][rel~='noopener']",
         text: I18n.t("ui.personal_ai_enablement.title", locale: locale)
 
-      draft = "Synthetic QA: quantity=2 disappeared after permitted-params filtering."
       fill_in "chat-text", with: draft
       assert_selector ".sd-quick-beautify-trigger:not([disabled])"
       find(".sd-quick-beautify-trigger").click

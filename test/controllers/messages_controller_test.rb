@@ -35,7 +35,8 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "private, no-store", response.headers["Cache-Control"]
     assert_equal newest.id.to_s, response.headers["X-Chat-Last-Id"]
-    assert_select 'turbo-stream[action="append"][target="messages-container"]'
+    assert_select "turbo-stream[action=append][targets=?]", room.message_stream_target, count: 1
+    assert_select "turbo-stream[action=append][target=messages-container]", count: 0
     assert_includes response.body, "Missing from stale tab"
     assert_not_includes response.body, "Before sync"
   end
@@ -60,9 +61,9 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     }
     assert_response :success
     assert_select "turbo-stream[action=replace][target=?]", "message_#{edited.id}", count: 1
-    assert_select "turbo-stream[action=remove][target=?]", "message_#{removed.id}", count: 1
+    assert_select "turbo-stream[action=remove][targets=?]", "#{room.message_stream_target} > #message_#{removed.id}", count: 1
     assert_select "turbo-stream[action=replace][target=?]", "message_#{unchanged.id}", count: 0
-    assert_select "turbo-stream[action=append][target=messages-container]", count: 1
+    assert_select "turbo-stream[action=append][targets=?]", room.message_stream_target, count: 1
     assert_includes response.body, "Edited while disconnected"
     assert_not_includes response.body, "Before sync revision"
     assert_not_includes response.body, "Do not rerender unchanged"
@@ -77,7 +78,8 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
 
     get sync_room_messages_path(room), params: { after_id: alien.id, recheck: "#{alien.id}:#{version}" }
     assert_response :success
-    assert_select "turbo-stream[action=remove][target=?]", "message_#{alien.id}", count: 1
+    assert_select "turbo-stream[action=remove][targets=?]", "#{room.message_stream_target} > #message_#{alien.id}", count: 1
+    assert_select "turbo-stream[action=remove][target=?]", "message_#{alien.id}", count: 0
     assert_not_includes response.body, alien.body
 
     invalid = [
@@ -127,6 +129,50 @@ class MessagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "turbo-stream[action=replace][target=?]", "message_#{message.id}", count: 1
     assert_includes response.body, "React 🔥"
     assert_not_includes response.body, "Remove 👍 reaction"
+  end
+
+  test "reaction changes atomically advance HTTP version even with a repeated or older clock" do
+    room = rooms(:one)
+    alice, bob = users(:one), users(:two)
+    room.joinables.find_or_create_by!(user: bob)
+    message = room.messages.create!(user: alice, body: "Review the order validation before agreeing to delivery.")
+    # Simulate a persisted timestamp ahead of both application and DB clocks.
+    # Every change must advance it, never regress to the wall clock.
+    message.update_columns(updated_at: 1.day.from_now)
+    version = -> { (message.reload.updated_at.to_r * 1_000_000).to_i }
+    initial = version.call
+
+    MessageReaction.transaction(requires_new: true) do
+      message.message_reactions.create!(user: alice, emoji: "👍")
+      assert_operator version.call, :>, initial
+      raise ActiveRecord::Rollback
+    end
+    assert_equal initial, version.call
+    assert_empty message.message_reactions.reload
+
+    first = message.message_reactions.create!(user: alice, emoji: "👍")
+    added = version.call
+    assert_operator added, :>, initial
+    message.message_reactions.create_or_find_by!(user: alice, emoji: "👍")
+    assert_equal added, version.call, "duplicate reaction must not advance version"
+
+    sign_in alice
+    get sync_room_messages_path(room), params: { after_id: message.id, recheck: "#{message.id}:#{initial}" }
+    assert_response :success
+    assert_select "turbo-stream[action=replace][target=?]", "message_#{message.id}", count: 1
+    assert_includes response.body, "Remove 👍 reaction"
+
+    message.message_reactions.create!(user: bob, emoji: "🔥")
+    both = version.call
+    assert_operator both, :>, added
+    first.destroy!
+    assert_operator version.call, :>, both
+    get sync_room_messages_path(room), params: { after_id: message.id, recheck: "#{message.id}:#{both}" }
+    assert_response :success
+    assert_select "turbo-stream[action=replace][target=?]", "message_#{message.id}", count: 1
+    assert_includes response.body, "React 🔥"
+    assert_not_includes response.body, "Remove 👍 reaction"
+    assert_equal "Review the order validation before agreeing to delivery.", message.reload.body
   end
 
   test "private-room sync refuses unrelated users and guests" do

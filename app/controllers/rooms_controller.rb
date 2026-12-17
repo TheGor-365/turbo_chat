@@ -1,8 +1,14 @@
 class RoomsController < ApplicationController
   include RoomsHelper
+  # Background probes must never reinstall an old CookieStore response over
+  # a concurrent logout/login in another tab, including on Warden failure.
+  prepend_before_action :skip_composer_context_session_commit, only: :composer_draft_context
   before_action :authenticate_user!
   before_action :limit_room_changes, only: [:create, :join, :leave]
   before_action :limit_searches, only: :search
+  before_action :limit_room_switcher, only: :switcher
+
+  SWITCHER_PAGE_SIZE = 50
 
   def index
     load_sidebar
@@ -31,9 +37,69 @@ class RoomsController < ApplicationController
     }
   end
 
+  # Separate membership-scoped directory: never reuse the unread-filtered
+  # inbox or public discovery list. Keyset pagination has no hidden 50-room cap.
+  def switcher
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    visibility = params[:visibility]
+    return head :bad_request unless %w[private public].include?(visibility)
+
+    after_id = switcher_id(:after_id)
+    current_id = switcher_id(:current_id)
+    return head :bad_request if after_id == false || current_id == false
+
+    scope = if visibility == "private"
+      Room.where(is_private: true,
+        id: Participant.where(user_id: current_user.id).select(:room_id))
+    else
+      Room.where(is_private: false,
+        id: Joinable.where(user_id: current_user.id).select(:room_id))
+    end
+    # Pin the current room only after the SAME membership predicate. A
+    # forged current_id or cursor cannot expose a nonmember room.
+    current = scope.find_by(id: current_id) if current_id
+    page_scope = current ? scope.where.not(id: current.id) : scope
+    page_scope = page_scope.where("rooms.id > ?", after_id) if after_id
+    page = page_scope.order(:id).limit(SWITCHER_PAGE_SIZE + 1).to_a
+    more = page.length > SWITCHER_PAGE_SIZE
+    page = page.first(SWITCHER_PAGE_SIZE)
+
+    # Fetch only peers of the bounded set of direct messages. Never return
+    # internal private_* names, addresses, message bodies or membership lists.
+    direct_ids = (page + [current].compact).select(&:direct_message?).map(&:id)
+    peers = Participant.where(room_id: direct_ids).where.not(user_id: current_user.id)
+      .includes(:user).order(:id).group_by(&:room_id)
+    row = ->(room) {
+      label = if room.direct_message?
+        peers[room.id]&.first&.user&.chat_label || t("ui.conversation.direct_conversation")
+      else
+        room.name
+      end
+      { id: room.id, label: label, path: room_path(room) }
+    }
+
+    render json: { visibility: visibility, current: current && row.call(current),
+      rooms: page.map(&row), next_after_id: more ? page.last.id : nil }
+  end
+
+  # A stale document may ask whether its local namespace is still current.
+  # Do not allocate a namespace or return conversation content on this route.
+  def composer_draft_context
+    room = Room.find_by(id: params[:id])
+    return head :forbidden unless room&.accessible_to?(current_user)
+
+    context = ComposerDraftScope.for_room(session: session, actor: current_user,
+      room: room, allocate: false)
+    return head :conflict unless context
+
+    render json: context
+  end
+
   def show
     @single_room = Room.find(params[:id])
     return head :forbidden unless @single_room.accessible_to?(current_user)
+    response.headers["Cache-Control"] = "private, no-store"
 
     @message = Message.new
 
@@ -65,6 +131,10 @@ class RoomsController < ApplicationController
       @single_room.name
     end
 
+    # Prepare non-authenticating metadata only on an authorized room render.
+    # No draft text is accepted, returned or written by the server.
+    @composer_draft_context = ComposerDraftScope.for_room(session: session,
+      actor: current_user, room: @single_room)
     load_sidebar
     render "index"
   end
@@ -139,6 +209,12 @@ class RoomsController < ApplicationController
   end
 
   private
+
+  def skip_composer_context_session_commit
+    request.session_options[:skip] = true
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+  end
 
   def load_sidebar
     @room ||= Room.new
@@ -238,6 +314,17 @@ class RoomsController < ApplicationController
 
   def limit_room_changes
     enforce_request_limit(scope: "room-change", limit: 15, period: 60.seconds)
+  end
+
+  def switcher_id(key)
+    return nil unless params.key?(key)
+    value = params[key]
+    return false unless value.is_a?(String) && value.match?(/\A[1-9]\d{0,17}\z/)
+    value.to_i
+  end
+
+  def limit_room_switcher
+    enforce_request_limit(scope: "room-switcher", limit: 60, period: 60.seconds)
   end
 
   def limit_searches

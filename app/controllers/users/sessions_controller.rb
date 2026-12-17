@@ -16,8 +16,14 @@ class Users::SessionsController < Devise::SessionsController
 
   # DELETE /resource/sign_out
   def destroy
-    ActionCable.server.remote_connections.where(current_user: current_user).disconnect
-    current_user.update(status: User.statuses[:offline])
+    actor = current_user
+    if actor
+      # Persist revocation before publishing the anonymous response. A late
+      # response with the old encrypted CookieStore session cannot reauthorize.
+      RevokedLoginSession.revoke!(session: request.session, user: actor)
+      ActionCable.server.remote_connections.where(current_user: actor).disconnect
+      actor.update(status: User.statuses[:offline])
+    end
     super
   end
 

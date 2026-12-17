@@ -12,6 +12,7 @@ export default class extends Controller {
     this.lastConnected = false
     this.everConnected = false
     this.syncing = false
+    this.manualSyncQueued = false
     this.suspended = false
     this.request = null
 
@@ -22,6 +23,7 @@ export default class extends Controller {
       }
     }
     this.onOffline = () => {
+      this.manualSyncQueued = false
       this.request?.abort()
       this.setStatus("offline")
     }
@@ -58,6 +60,7 @@ export default class extends Controller {
 
   disconnect() {
     this.suspended = true
+    this.manualSyncQueued = false
     this.observer?.disconnect()
     this.request?.abort()
     document.removeEventListener("visibilitychange", this.onVisibility)
@@ -79,7 +82,7 @@ export default class extends Controller {
     }
     this.element.dataset.realtimeHealthState = state
     if (this.hasStatusTarget) this.statusTarget.textContent = labels[state] || labels.reconnecting
-    if (this.hasSyncButtonTarget) this.syncButtonTarget.disabled = this.syncing || state === "offline"
+    this.renderSyncButton(state === "offline")
   }
 
   isConnected() {
@@ -127,12 +130,31 @@ export default class extends Controller {
     }).filter(Boolean).join(",")
   }
 
+  renderSyncButton(offline = navigator.onLine === false) {
+    if (!this.hasSyncButtonTarget) return
+    this.syncButtonTarget.disabled = offline
+    this.syncButtonTarget.setAttribute("aria-busy", String(this.syncing || this.manualSyncQueued))
+  }
+
+  // A user request arriving during background recovery must get a fresh
+  // snapshot after that request, not silently reuse an older in-flight read.
+  // Coalesce repeated clicks into one follow-up; no parallel fetches.
+  syncNow() {
+    if (this.suspended || !this.hasSyncUrlValue || navigator.onLine === false) return
+    if (this.syncing) {
+      this.manualSyncQueued = true
+      this.renderSyncButton()
+      return
+    }
+    return this.sync()
+  }
+
   async sync() {
     if (this.suspended || this.syncing || !this.hasSyncUrlValue || navigator.onLine === false) return
     this.syncing = true
     const request = new AbortController()
     this.request = request
-    if (this.hasSyncButtonTarget) this.syncButtonTarget.disabled = true
+    this.renderSyncButton()
     try {
       let cursor = this.lastMessageId()
       // At most 250 messages per request cycle. Cursor never reaches across
@@ -155,7 +177,8 @@ export default class extends Controller {
         if (!response.ok) throw new Error("Sync HTTP " + response.status)
 
         const html = await response.text()
-        if (this.suspended || request.signal.aborted) return
+        if (this.suspended || request.signal.aborted || !this.element.isConnected ||
+            this.request !== request) return
         if (html.trim()) await window.Turbo.renderStreamMessage(html)
 
         const next = Number(response.headers.get("X-Chat-Last-Id"))
@@ -170,8 +193,14 @@ export default class extends Controller {
     } finally {
       this.syncing = false
       if (this.request === request) this.request = null
-      if (!this.suspended && this.hasSyncButtonTarget) {
-        this.syncButtonTarget.disabled = navigator.onLine === false
+      if (!this.suspended) {
+        const queued = this.manualSyncQueued
+        this.manualSyncQueued = false
+        if (queued && navigator.onLine !== false && !request.signal.aborted) {
+          void this.sync()
+        } else {
+          this.renderSyncButton()
+        }
       }
     }
   }

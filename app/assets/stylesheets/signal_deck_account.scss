@@ -98,12 +98,8 @@
 .sd-app .sd-account-secondary {background:var(--sd-surface-3);color:var(--sd-text);}
 .sd-app .sd-account-secondary:hover {background:var(--sd-soft-hover);color:var(--sd-text);}
 .sd-app .sd-account-save {
-  display:flex;align-items:center;gap:15px;flex-wrap:wrap;
-  padding:5px 0 22px;
-}
-.sd-app .sd-account-save > span {
-  display:inline-flex;align-items:center;gap:6px;
-  color:var(--sd-muted);font-size:11px;
+  display:flex;align-items:center;justify-content:flex-end;gap:var(--sd-space-3);flex-wrap:wrap;
+  padding:var(--sd-space-2) 0 var(--sd-space-7);
 }
 .sd-app .sd-account-preference {
   display:flex;align-items:center;justify-content:space-between;
@@ -184,8 +180,7 @@
   .sd-app .sd-account-page,.sd-app .sd-auth-page {width:calc(100% - 28px);padding:22px 0 65px;}
   .sd-app .sd-account-fields {grid-template-columns:minmax(0,1fr);}
   .sd-app .sd-account-settings .sd-settings-section {padding:20px 0;}
-  .sd-app .sd-account-save {align-items:stretch;flex-direction:column;}
-  .sd-app .sd-account-save .sd-account-primary {width:100%;}
+  .sd-app .sd-account-save .sd-account-primary {max-width:100%;}
   .sd-app .sd-account-preference > form {width:100%;}
   .sd-app .sd-account-preference .sd-account-secondary {width:100%;}
 }
@@ -195,13 +190,84 @@
 
 /* G1 profile starts at editable card, with room for the mobile bottom nav. */
 .sd-app .sd-account-page.sd-account-settings {
-  padding-top:12px;padding-bottom:calc(98px + env(safe-area-inset-bottom,0px));
+  padding-top:var(--sd-space-6);padding-bottom:calc(98px + env(safe-area-inset-bottom,0px));
 }
 .sd-app .sd-account-settings .sd-account-form > .sd-settings-section:first-of-type {
-  border-top:0;padding-top:0;
+  border-top:0;
 }
 @media(max-width:600px) {
   .sd-app .sd-account-page.sd-account-settings {
-    padding-top:8px;padding-bottom:calc(100px + env(safe-area-inset-bottom,0px));
+    padding-top:var(--sd-space-6);padding-bottom:calc(100px + env(safe-area-inset-bottom,0px));
   }
+}
+
+/* Owner D6 account polish: existing switch track, confirmed state, quiet removal. */
+.sd-app #account-personal-ai .sd-account-section-icon {
+  transition:color var(--sd-duration-fast) ease;
+}
+.sd-app #account-personal-ai[data-state="on"] .sd-account-section-icon,
+.sd-app #account-personal-ai[data-state="on"] .sd-account-ai-switch strong {color:var(--sd-success);}
+.sd-app #account-personal-ai[data-state="off"] .sd-account-section-icon,
+.sd-app #account-personal-ai[data-state="off"] .sd-account-ai-switch strong {color:var(--sd-danger);}
+.sd-app #account-personal-ai[data-state="unknown"] .sd-account-section-icon {color:var(--sd-muted);}
+.sd-app #account-personal-ai .sd-account-ai-switch {
+  display:inline-flex;align-items:center;gap:var(--sd-space-3);
+  min-height:var(--sd-hit);padding:var(--sd-space-2);
+  border:0;border-radius:var(--sd-radius-control);background:transparent;
+  color:var(--sd-text);cursor:pointer;font:inherit;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch .sd-ai-room-switch-track {
+  display:inline-flex;align-items:center;box-sizing:border-box;
+  padding:3px;border-radius:999px;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch .sd-ai-room-switch-track > span {
+  display:block;flex:none;border-radius:50%;
+}
+.sd-app #account-personal-ai .sd-account-ai-switch:not(:disabled):hover {background:var(--sd-soft-hover);}
+.sd-app #account-personal-ai .sd-account-ai-switch:disabled {opacity:.6;cursor:default;}
+.sd-app #account-personal-ai .sd-account-ai-switch:focus-visible,
+.sd-app .sd-account-removal .sd-settings-delete-link:focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app #account-personal-ai [data-state="success"] {color:var(--sd-success);}
+.sd-app #account-personal-ai [data-state="warning"] {color:var(--sd-warning);}
+.sd-app #account-personal-ai [data-state="error"] {color:var(--sd-danger);}
+.sd-app #account-personal-ai [role="status"]:empty {display:none;}
+.sd-app .sd-account-removal {margin:0;padding:0;}
+.sd-app .sd-account-removal .sd-settings-delete-link {
+  display:inline-flex;align-items:center;gap:var(--sd-space-2);
+  min-height:var(--sd-hit);padding:var(--sd-space-2);
+  border:0;border-radius:var(--sd-radius-control);background:transparent;
+  color:var(--sd-danger);font-size:12px;font-weight:600;cursor:pointer;
+  transition:background-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-account-removal .sd-settings-delete-link:hover {
+  background:color-mix(in srgb,var(--sd-danger) 10%,transparent);
+}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app #account-personal-ai :is(.sd-account-section-icon,.sd-account-ai-switch),
+  .sd-app .sd-account-removal .sd-settings-delete-link {transition:none;}
+}
+
+/* D6 profile actions: reuse semantic surfaces and visible keyboard focus. */
+.sd-app .sd-account-save .sd-account-primary,
+.sd-app #account-personal-ai .sd-account-secondary,
+.sd-app .sd-account-ai-actions .sd-account-secondary {
+  transition:background-color var(--sd-duration-fast) ease, color var(--sd-duration-fast) ease, filter var(--sd-duration-fast) ease;
+}
+.sd-app .sd-account-settings :is(.sd-account-save .sd-account-primary,#account-personal-ai .sd-account-secondary,.sd-account-ai-actions .sd-account-secondary):focus-visible {
+  outline:2px solid var(--sd-focus);outline-offset:2px;
+}
+.sd-app #account-personal-ai .sd-account-secondary {
+  background:var(--sd-surface-2);color:var(--sd-text);
+}
+.sd-app #account-personal-ai .sd-account-secondary:not(:disabled):hover {
+  background:var(--sd-soft-hover);color:var(--sd-accent);
+}
+.sd-app #account-personal-ai .sd-account-secondary:disabled {opacity:.6;cursor:default;}
+@media(prefers-reduced-motion:reduce) {
+  .sd-app .sd-account-save .sd-account-primary,
+  .sd-app #account-personal-ai .sd-account-secondary,
+  .sd-app .sd-account-ai-actions .sd-account-secondary {transition:none;}
 }

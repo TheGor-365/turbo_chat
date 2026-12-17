@@ -47,8 +47,21 @@ class AiWorkspaceOwnDraftPreflightTest < ActiveSupport::TestCase
     end
   end
 
+  test "Spanish translation prepares only the unsent draft and explicit target" do
+    prepared = @preflight.prepare(actor: @alice, room: @room,
+      draft_text: "Review the order before estimating.", preset_id: "translate_preserving_tone",
+      target_locale: "es", approved_preview: true)
+    assert_equal "own_draft", prepared.source
+    assert_equal "translate", prepared.operation
+    assert_equal "es", prepared.target_locale
+    assert_nil prepared.writing_language
+    assert_nil prepared.writing_tone
+    assert_nil prepared.rows.first.source_id
+    assert_equal "Review the order before estimating.", prepared.rows.first.text
+  end
+
   test "translation target must be explicit and other styles reject locale injection" do
-    [nil, "", "es", "EN", 7, ["ru"]].each do |invalid|
+    [nil, "", "fr", "EN", 7, ["ru"]].each do |invalid|
       assert_raises(AiWorkspace::Errors::InvalidSelection) do
         @preflight.prepare(actor: @alice, room: @room,
           draft_text: "Own draft", preset_id: "translate_preserving_tone",

@@ -1,0 +1,63 @@
+<%# Reuse the existing compact editor fields and action rail, not QA behavior.
+    All fields are unnamed: they must never submit the enclosing chat form. %>
+<% ns = "ui.dialogue_automation.product" %>
+<% owner = "ui.dialogue_automation.owner" %>
+<div class="sd-dialogue-owner-editor sd-dialogue-product-editor"
+     data-dialogue-product-status-target="editor" hidden inert
+     data-action="input->dialogue-product-status#edited change->dialogue-product-status#edited keydown->dialogue-product-status#guardEnter">
+  <div data-dialogue-product-status-target="fields" class="sd-dialogue-owner-editor__active">
+    <dl class="sd-room-automation-summary__facts">
+      <dt><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
+      <dt><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>
+    </dl>
+    <label>
+      <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("#{ns}.answer_language") %></span>
+      <select id="sd-product-answer-language" data-controller="ui-select" data-language-select data-dialogue-product-status-target="locale">
+        <option value=""><%= t("#{ns}.choose_language") %></option>
+        <% %w[en ru es hy].each do |code| %>
+          <option value="<%= code %>"><%= t("ui.chat_compose.room_pref_lang_#{code}") %></option>
+        <% end %>
+      </select>
+    </label>
+    <div class="sd-dialogue-owner-editor__grid">
+      <label><span><%= t("#{ns}.spend_usd") %></span><input class="sd-field" type="text" inputmode="decimal" maxlength="18" autocomplete="off" data-dialogue-product-status-target="budget"></label>
+      <label><span><%= t("#{owner}.turns") %></span><input class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="turns"></label>
+      <label><span><%= t("#{owner}.duration") %></span><input class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="duration"></label>
+    </div>
+    <details class="sd-room-ai-instructions__current" open>
+      <summary class="sd-room-ai-instructions__summary"><%= sd_icon("clock", size: 20) %><strong><%= t("#{owner}.schedule") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
+      <div class="sd-dialogue-owner-editor__detail">
+        <label><span><%= t("#{owner}.timezone") %></span><input class="sd-field" type="text" maxlength="100" autocomplete="off" placeholder="Etc/UTC" data-dialogue-product-status-target="timezone"></label>
+        <p class="sd-room-automation-summary__snapshot"><%= t("#{owner}.window_help") %></p>
+        <div class="sd-dialogue-owner-editor__windows" data-dialogue-product-status-target="windows"></div>
+        <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add" data-dialogue-product-status-target="addWindow" data-action="click->dialogue-product-status#addWindow">
+          <%= sd_icon("plus", size: 22) %><span><%= t("#{owner}.add_window") %></span>
+        </button>
+      </div>
+    </details>
+  </div>
+  <div class="sd-dialogue-owner-editor__detail" data-dialogue-product-status-target="reviewPanel" hidden>
+    <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="reviewFacts"></dl>
+    <p data-dialogue-product-status-target="reviewGoal" class="sd-dialogue-product-editor__goal"></p>
+    <p class="sd-room-automation-summary__note"><%= sd_icon("lock", size: 16) %><span><%= t("#{ns}.review_notice") %></span></p>
+  </div>
+  <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions">
+    <button type="button" class="sd-room-ai-instructions__history-button" data-dialogue-product-status-target="cancelEdit" data-action="click->dialogue-product-status#cancelEdit" aria-label="<%= t("#{ns}.close_editor") %>">
+      <%= sd_icon("x", size: 22) %><span><%= t("#{ns}.close_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__save" data-dialogue-product-status-target="review" data-action="click->dialogue-product-status#review" aria-label="<%= t("#{ns}.review") %>">
+      <%= sd_icon("shield-check", size: 22) %><span><%= t("#{ns}.review_short") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__save" data-dialogue-product-status-target="apply" data-action="click->dialogue-product-status#apply" aria-label="<%= t("#{ns}.apply") %>" hidden disabled>
+      <%= sd_icon("check", size: 22) %><span><%= t("#{ns}.apply_short") %></span>
+    </button>
+  </div>
+  <template data-dialogue-product-status-target="windowTemplate">
+    <div class="sd-dialogue-owner-editor__window" data-product-window>
+      <label><span><%= t("#{owner}.weekday") %></span><input class="sd-field" type="number" min="1" max="7" step="1" inputmode="numeric" data-window-day></label>
+      <label><span><%= t("#{owner}.from") %></span><input class="sd-field" type="text" maxlength="5" autocomplete="off" data-window-from></label>
+      <label><span><%= t("#{owner}.until") %></span><input class="sd-field" type="text" maxlength="5" autocomplete="off" data-window-until></label>
+      <button type="button" class="sd-room-ai-instructions__history-button" data-action="click->dialogue-product-status#removeWindow" aria-label="<%= t("#{owner}.remove_window") %>"><%= sd_icon("x", size: 22) %></button>
+    </div>
+  </template>
+</div>

@@ -1,7 +1,9 @@
 require "test_helper"
 require "minitest/mock"
+require_relative "../support/prepared_draft_review_fixture"
 
 class AiWorkspaceManualDraftPostgresTest < ActiveSupport::TestCase
+  include PreparedDraftReviewFixture
   def setup
     @alice, @bob = users(:one), users(:two)
     @room = Room.create_private_room([@alice, @bob],
@@ -27,10 +29,14 @@ class AiWorkspaceManualDraftPostgresTest < ActiveSupport::TestCase
     service = AiWorkspace::ManualDraftGeneration.new(provider_factory: ->(_key) { fake })
     with_service do
       assert_no_difference "Message.count" do
-        result = service.call(**@args, request_id: SecureRandom.uuid)
+        reviewed = signed_draft_args(@args.merge(request_id: SecureRandom.uuid))
+        result = service.call(**reviewed)
         assert_equal 500_000, result.cost_ticks
         assert_raises(AiWorkspace::Errors::BudgetExceeded) do
-          service.call(**@args, request_id: SecureRandom.uuid)
+          service.call(**reviewed)
+        end
+        assert_raises(AiWorkspace::Errors::BudgetExceeded) do
+          service.call(**signed_draft_args(@args.merge(request_id: SecureRandom.uuid)))
         end
       end
     end
@@ -54,10 +60,10 @@ class AiWorkspaceManualDraftPostgresTest < ActiveSupport::TestCase
     with_service do
       assert_no_difference "Message.count" do
         assert_raises(AiWorkspace::Errors::ProviderUnavailable) do
-          service.call(**@args, request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(@args.merge(request_id: SecureRandom.uuid)))
         end
         assert_raises(AiWorkspace::Errors::BudgetExceeded) do
-          service.call(**@args, request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(@args.merge(request_id: SecureRandom.uuid)))
         end
       end
     end
@@ -66,6 +72,47 @@ class AiWorkspaceManualDraftPostgresTest < ActiveSupport::TestCase
     assert_equal "uncertain", row.state
     assert_nil row.actual_ticks
     assert_equal AiWorkspace::PostgresUsageLedger::REQUEST_TICKS, row.allocated_ticks
+  end
+
+  test "missing malformed and forged draft reviews cannot reach reservation or provider" do
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    ledger.define_singleton_method(:reserve!) { |**_| raise "Unexpected reservation" }
+    service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger,
+      provider_factory: ->(_key) { flunk "No provider dispatch expected" })
+    with_service do
+      assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+        [nil, "", "forged", "x" * 4097, {unexpected: "token"}].each do |token|
+          assert_raises(AiWorkspace::Errors::InvalidSelection) do
+            service.call(**@args, request_id: SecureRandom.uuid, prepared_review_token: token)
+          end
+        end
+      end
+    end
+  end
+
+  test "review expiring after reservation settles zero without provider dispatch" do
+    ledger = AiWorkspace::PostgresUsageLedger.new
+    original_reserve = ledger.method(:reserve!)
+    clock = self
+    ledger.define_singleton_method(:reserve!) do |**args|
+      result = original_reserve.call(**args)
+      clock.travel 11.minutes
+      result
+    end
+    service = AiWorkspace::ManualDraftGeneration.new(ledger: ledger,
+      provider_factory: ->(_key) { flunk "No provider dispatch expected" })
+    with_service do
+      assert_no_difference "Message.count" do
+        reviewed = signed_draft_args(@args.merge(request_id: SecureRandom.uuid))
+        assert_raises(AiWorkspace::Errors::InvalidSelection) { service.call(**reviewed) }
+      end
+    end
+    row = AiUsageReservation.where(user: @alice, room: @room).sole
+    assert_equal "settled", row.state
+    assert_equal 0, row.actual_ticks
+    assert_equal 0, row.allocated_ticks
+  ensure
+    travel_back
   end
 
   test "personal revocation after reservation settles zero before provider dispatch" do
@@ -83,7 +130,7 @@ class AiWorkspaceManualDraftPostgresTest < ActiveSupport::TestCase
     with_service do
       assert_no_difference "Message.count" do
         assert_raises(AiWorkspace::Errors::ConsentRequired) do
-          service.call(**@args, request_id: SecureRandom.uuid)
+          service.call(**signed_draft_args(@args.merge(request_id: SecureRandom.uuid)))
         end
       end
     end

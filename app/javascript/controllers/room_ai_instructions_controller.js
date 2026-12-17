@@ -1,10 +1,11 @@
 import { Controller } from "@hotwired/stimulus"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 
 // Human-saved room text only. Nothing here authorizes provider access,
 // attaches chat history, runs xAI, or submits the surrounding message form.
 export default class extends Controller {
   static targets = [
-    "editor", "counter", "revision", "save", "status", "history",
+    "editor", "counter", "revision", "save", "cancelDraft", "status", "history",
     "historyToggle", "historyShell", "conflict", "conflictSummary",
     "currentPreview", "currentText", "currentVersion",
     "templateName", "templateTitle", "templateEdit", "templateConfirm", "inlineName",
@@ -188,6 +189,7 @@ export default class extends Controller {
     if (this.hasTemplateNameTarget) this.templateNameTarget.hidden = true
     if (this.hasTemplateEditTarget) this.templateEditTarget.hidden = false
     if (this.hasTemplateConfirmTarget) this.templateConfirmTarget.hidden = true
+    this.refreshSave()
   }
 
   inlineNameFocus() {
@@ -198,8 +200,13 @@ export default class extends Controller {
     this.inlineNameTarget.select()
   }
 
-  inlineNameCommit() {
+  inlineNameCommit(event) {
     if (!this.canEditValue || !this.hasInlineNameTarget) return
+    // Clicking Cancel editing must not commit the name on the preceding blur.
+    if (this.hasCancelDraftTarget && event?.relatedTarget === this.cancelDraftTarget) {
+      this.editingInlineName = false
+      return
+    }
     // Blur is the single commit boundary; preserve what was typed even if
     // other Stimulus renders ran during the edit.
     const typedName = this.inlineNameTarget.value
@@ -311,11 +318,21 @@ export default class extends Controller {
     if (imported) this.persistTemplates()
   }
 
-  applyTemplate(template) {
+  async applyTemplate(template) {
     if (!this.canEditValue || this.pending || !template) return false
-    if (this.dirty() && this.editorTarget.value !== template.content &&
-        !window.confirm(this.copyValue.template_confirm_discard)) return false
-    this.editorTarget.value = template.content
+    const original = this.editorTarget.value
+    const revision = this.revisionValue
+    const content = template.content
+    const name = template.name
+    if (this.dirty() && original !== content) {
+      const accepted = await requestConfirmation({
+        message: this.copyValue.template_confirm_discard, kind: "replace"
+      })
+      if (!accepted || !this.element.isConnected || !this.canEditValue || this.pending ||
+          this.revisionValue !== revision || this.editorTarget.value !== original ||
+          template.content !== content || template.name !== name) return false
+    }
+    this.editorTarget.value = content
     this.composingFresh = false
     this.draftName = template.name
     this.renderDraftName()
@@ -326,9 +343,26 @@ export default class extends Controller {
 
   // An explicit 'Apply to room' click saves a NEW version immediately.
   // Existing 'Load into draft' remains non-destructive.
-  activateTemplate(template) {
-    if (!this.applyTemplate(template)) return
+  async activateTemplate(template) {
+    if (!await this.applyTemplate(template)) return
     if (this.dirty()) void this.save()
+  }
+
+  // Only trusted server-rendered Signal Deck SVGs; all copy remains text.
+  decorateHistoryAction(button, action, key, iconOnly = false) {
+    const full = this.copyValue[key]
+    button.setAttribute("aria-label", full)
+    const icon = this.element.querySelector(`template[data-room-instruction-action-icon="${action}"]`)
+    if (icon) button.append(icon.content.cloneNode(true))
+    const label = document.createElement("span")
+    label.className = "sd-mobile-action-full"
+    label.textContent = full
+    if (iconOnly && icon) label.classList.add("visually-hidden")
+    const caption = document.createElement("span")
+    caption.className = "sd-mobile-action-caption"
+    caption.setAttribute("aria-hidden", "true")
+    caption.textContent = this.copyValue.mobile_actions[key]
+    button.append(label, caption)
   }
 
   renameStoredTemplate(id, input, controls) {
@@ -397,9 +431,50 @@ export default class extends Controller {
       if (this.element.isConnected) editor.style.height = next + "px"
     })
   }
+  unsavedDraftName() {
+    const fallback = this.defaultName(this.revisionValue + 1)
+    const expected = this.draftName === fallback ? "" : (this.draftName || "")
+    const typed = this.hasInlineNameTarget ? this.inlineNameTarget.value : expected
+    return typed !== expected || (this.composingFresh && expected.length > 0)
+  }
+
+  hasCancelableDraft() {
+    return !this.composingFresh || this.editorTarget.value.length > 0 || this.unsavedDraftName()
+  }
+
   refreshSave() {
     if (this.hasSaveTarget) this.saveTarget.disabled =
       !this.canEditValue || this.pending || !this.dirty()
+    if (this.hasCancelDraftTarget) this.cancelDraftTarget.disabled =
+      !this.canEditValue || this.pending || !this.hasCancelableDraft()
+  }
+
+  async cancelDraft() {
+    if (!this.canEditValue || this.pending || !this.hasCancelableDraft()) return
+    const snapshot = () => JSON.stringify([
+      this.editorTarget.value, this.draftName, this.composingFresh,
+      this.revisionValue, this.lastSaved,
+      this.hasInlineNameTarget ? this.inlineNameTarget.value : null
+    ])
+    const original = snapshot()
+    const conflict = this.serverConflict
+    if (this.dirty() || this.unsavedDraftName()) {
+      const accepted = await requestConfirmation({
+        message: this.copyValue.discard_draft_confirm,
+        action: this.copyValue.discard_draft_action, danger: true
+      })
+      if (!accepted || !this.element.isConnected || !this.canEditValue || this.pending ||
+          !this.element.closest("dialog")?.open || snapshot() !== original ||
+          this.serverConflict !== conflict) return
+    }
+    // Only the working copy is discarded. Never save or change the active revision.
+    this.editorTarget.value = ""
+    this.composingFresh = true
+    this.draftName = this.defaultName(this.revisionValue + 1)
+    this.editingInlineName = false
+    this.renderDraftName()
+    this.changed()
+    this.editorTarget.focus()
   }
 
   async save() {
@@ -602,10 +677,12 @@ export default class extends Controller {
       if (this.canEditValue) {
         const controls = document.createElement("div")
         controls.className = "sd-room-ai-instructions__history-tools"
+        const rail = document.createElement("div")
+        rail.className = "sd-room-ai-instructions__history-rail"
         const apply = document.createElement("button")
         apply.type = "button"
         apply.className = "sd-room-ai-instructions__history-button"
-        apply.textContent = this.copyValue.copy_version
+        this.decorateHistoryAction(apply, "draft", "copy_version")
         apply.addEventListener("click", () => this.applyTemplate(template))
         const nameInput = document.createElement("input")
         nameInput.type = "text"
@@ -618,9 +695,7 @@ export default class extends Controller {
         pencil.className = "sd-room-ai-instructions__history-button sd-room-ai-instructions__rename-button"
         pencil.setAttribute("aria-label", this.copyValue.rename_template)
         pencil.title = this.copyValue.rename_template
-        const pencilIcon = this.element.querySelector(".sd-room-ai-instructions__current-rename svg")
-        if (pencilIcon) pencil.append(pencilIcon.cloneNode(true))
-        else pencil.textContent = "✎"
+        this.decorateHistoryAction(pencil, "rename", "rename_template", true)
         pencil.addEventListener("click", () => {
           nameInput.hidden = false
           pencil.hidden = true
@@ -632,7 +707,7 @@ export default class extends Controller {
         check.type = "button"
         check.hidden = true
         check.className = "sd-room-ai-instructions__history-button"
-        check.textContent = this.copyValue.confirm_template_name
+        this.decorateHistoryAction(check, "confirm", "confirm_template_name")
         check.addEventListener("click", () => this.renameStoredTemplate(template.id, nameInput))
         // Name edits commit on blur or Enter, preserving immutable revision
         // content and avoiding extra server writes for local titles.
@@ -644,17 +719,23 @@ export default class extends Controller {
             event.preventDefault()
             this.renameStoredTemplate(template.id, nameInput)
           } else if (event.key === "Escape") {
+            // Cancel this inline edit, not the parent room-settings sheet.
+            event.preventDefault()
+            event.stopPropagation()
+            nameInput.value = template.name
             nameInput.hidden = true
             pencil.hidden = false
             check.hidden = true
+            pencil.focus()
           }
         })
         const activate = document.createElement("button")
         activate.type = "button"
         activate.className = "sd-room-ai-instructions__history-button sd-room-ai-instructions__apply-now"
-        activate.textContent = this.copyValue.apply_template_now
+        this.decorateHistoryAction(activate, "room", "apply_template_now")
         activate.addEventListener("click", () => this.activateTemplate(template))
-        controls.append(apply, activate, pencil, nameInput, check)
+        rail.append(apply, activate, pencil, check)
+        controls.append(rail, nameInput)
         section.append(controls)
       }
       this.historyTarget.append(section)
