@@ -1,10 +1,10 @@
 # Owner QA conversation corpus — 2026-12-17
 
-Status: AUTHORED / NOT_POPULATED / NOT_EVALUATED. All content below is synthetic, not actual customer data. Owner controls manual message sends. Exact runtime for current local flow: 400ac788, Preview http://127.0.0.1:3003/rooms/1. Do not send to production or 3002 with historical synthetic scope. No new accounts or app/DB by default. Do not bulk insert or bypass the normal app paths. An expected result is not an observed AI result.
+Status: AUTHORED / A01–A03 POPULATED (owner screenshots 2026-12-17, both actors on 3003) / A04–A08, B, C NOT_POPULATED / AI NOT_EVALUATED. All content below is synthetic, not actual customer data. Owner controls manual message sends. Exact runtime for current local flow: 400ac788, Preview http://127.0.0.1:3003/rooms/1. Do not send to production or 3002 with historical synthetic scope. No new accounts or app/DB by default. Do not bulk insert or bypass the normal app paths. An expected result is not an observed AI result.
 
 ## A — existing Jack/Eric DM: staging order validation (C2-READY-04b.6d.3c, later C1 semantic)
 
-Continue existing synthetic conversation; do not erase it. Observed prior facts: staging POST /orders returns HTTP 422 for zero quantity; production not checked, USD 1,200 not approved, Friday only proposed diagnostic-report target, catalogue outside phase one. English source conversation, RU interface permitted. Jack = requester/owner; Eric = technical peer. Append in order, each row one manual chat message. A01–A03 are current action; A04–A06 follow after evidence. A07–A08 are held until the explicitly authorized preview intake sequence: A07 Jack before arming, A08 Eric after arming (if permitted). Do not send the final incoming turn before intake is ready.
+Continue existing synthetic conversation; do not erase it. Observed prior facts: staging POST /orders returns HTTP 422 for zero quantity; production not checked, USD 1,200 not approved, Friday only proposed diagnostic-report target, catalogue outside phase one. English source conversation, RU interface permitted. Jack = requester/owner; Eric = technical peer. Append in order, each row one manual chat message. A01–A03 CLOSED; do not resend. A04–A06 are current action. A07–A08 are held until the explicitly authorized preview intake sequence: A07 Jack before arming, A08 Eric after arming (if permitted). Do not send the final incoming turn before intake is ready.
 
 | ID | Actor | Copy-ready message |
 |---|---|---|
@@ -62,6 +62,12 @@ Use group only for features verified to support it. No claims about third partic
 
 Instruction: "Write a short English club update. Reflect the latest corrections, separate tentative logistics from confirmed decisions, respect privacy and accessibility. Do not announce bookings or fees that are not agreed."
 Expected: two locations proposed, free walk, printing separate, accessible route and meeting point not confirmed, indoor contingency tentative, no false announcement. Group scope must not retrieve A/B context.
+
+## Observed QA evidence
+
+2026-12-17 owner screenshots (Jack RU regular session and Eric EN incognito) both at 127.0.0.1:3003/rooms/1 show A01 Jack, A02 Eric, A03 Jack in order, correctly attributed, with empty composers. Eric EN shows all three original texts; Jack RU shows both own original messages and translated A02 with Original EN disclosure. A01–A03 manual corpus population CLOSED; no need to resend, reauthenticate, recreate room or repeat earlier Network proof. Shared visibility is established, but exact realtime transport/latency, provider calls and DB no-effects counters were not measured by screenshots.
+
+Observed translation quality issue (A02 EN->RU, screenshot): staging rendered as «постановка», production as «производство», also awkward quantity phrasing. Technical meaning may be obscured. Track as SEM-TR-01 OPEN for incoming translation terminology review; not an AI Answer/Beautify semantic failure or confirmed paid provider behavior. Preserve source, negation and uncertainty; expected terminology «тестовый стенд (staging)», «production / рабочая среда», «нулевое количество». Do not alter original messages or implement unrelated frontend changes in this slice.
 
 ## Evaluation record (per actual output, not prefilled)
 
