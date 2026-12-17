@@ -1,5 +1,15 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-17 — git transport blocker diagnosed; standalone inspection transport prepared
+
+2026-12-17 owner terminal, cwd turbo_chat_dia6_qa: previous host command aborted at git fetch with fatal: not a git repository (.git absent in current or parent paths). set -e stopped before payload check, docker exec or Rails runner. No inspection output, DB write, activation, provider, Send or runtime mutation from this attempt. Delivery assumption (local Git worktree) was wrong, not a Rails/DB defect. Do not repeat git fetch in QA directory, search/clone a repo, rebuild or repeat accepted Eric agreement.
+
+Standalone transport prepared in chat: turbo_chat_preview_inspect.sh (SHA256 26be3b44358107d2a43fba408108bfbb0a3aa0455145aeb5bf3a52fcc8f7d47c). It embeds exact script/dialogue_owner_preview_inspect.rb from 45c9eeb, verified Git blob 471c0dc25ecabe8b45e3f7894de9e87143026795, payload SHA256 77c67986151151483e210b0e016537d4aca520bbd13f705108bfc9a3d2a8498a. Assistant sandbox Bash -n, Ruby syntax of payload and launcher, byte equality and digest PASS; local Docker execution NOT_RUN. Self-contained host Bash file needs no Git repo or network, uses checksum-verified temporary payload removed on exit, checks exact PID file/Puma/cwd/test env and absent offline scopes, inherits existing process environment internally without printing credentials, drops to existing UID/GID/groups before Rails runner. Existing Ruby guard verifies DB/room/revision/consent/corpus/schedule. Artifact delivered in chat, not a committed runtime file; source of truth is existing repo Ruby script. No new application code, environment or activation. Delivery correction IMPLEMENTED; actual inspection still OPEN.
+
+Exact 45c9eeb CI at inspection 4/6 SUCCESS (locale 50145483109, security 50145483057, Compose 50145483365, image/no deploy 50145483073); focused 50145483086 and Baseline 50145483022 IN_PROGRESS. Exact 8813ad5 5/6 SUCCESS, Baseline 50144750279 IN_PROGRESS. Prior 4d29589 C2-PRODUCT-RAIL-LOAD-01 full Chrome failure remains tracked; no root-cause claim or rerun. This checkpoint does not change runtime.
+
+Next: CURRENT INTAKE INSPECT gate; no repetition of accepted settings/consent.
+
 ### 2026-12-17 — Eric agreement rev2 CLOSED; scoped read-only intake inspection NEXT
 
 2026-12-17 owner screenshot image(20261217-200120).webp, Eric QA EN incognito 127.0.0.1:3003/rooms/1: policy revision 2, Your agreement Agreed, Withdraw available, Suggest/Chat/0.1 USD/2 turns/300s/Etc/UTC Thu 00:00–24:00, all six mandatory handoffs and no paid requests or automatic sending notices retained. C2 / 6d.3c PEER explicit decision outcome CLOSED; do not repeat Agree, revoke, reconfigure or recreate any actors/room. Exact event ID and DB counters not directly observed; read-only preflight next. No authorization for real model, funds, automated Send, worker or preview arming from agreement alone. A07/A08 not yet observed.
