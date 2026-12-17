@@ -621,3 +621,11 @@ SUPERSEDED 2026-12-15: dedicated Preview relay PID 1308781 is now running and ho
 Preview Puma PID 832 and dedicated host relay PID 1308781 are both running. Relay binds 127.0.0.1:3003 and forwards to 192.168.32.4:3001. Host health is 200 on P4 3001, DIA6 3002 and Preview 3003. Browser screenshot confirms /rooms/1 renders as Jack QA with Eric QA peer and shared history. Existing relay PID 338111 and source Puma PID 345 remain untouched.
 
 NEXT: click the composer AI Answer workspace launcher, select the Room tab, expand Dialogue automation. Observe automatic GET status and peer reads; result GET is conditional on a configured setup revision > 0. No Configure/Review/Apply/Agree/Withdraw/Stop/Discard/simulation/provider/worker/spend/Send. If setup is unconfigured, record that result GET was correctly skipped; do not create a setup just to produce a pending result. Product status and pending-result inspection remain NOT_RUN until owner browser evidence. Then continue remaining local changed-flow proof and UI01–UI11; do not repeat Puma, relay, room load, identity or history checks.
+
+### 2026-12-17 — DIA6 settings fold observed; Preview proof remains next
+
+Owner opened AI Answer -> room settings -> Dialogue automation fold, but screenshots are from 127.0.0.1:3002/rooms/1 (DIA6), not the isolated Preview relay at 127.0.0.1:3003. DIA6 display: automation unavailable, automatic sending disabled, test editor awaiting Load, Save disabled. This closes only the navigation/UI observation on DIA6; do not repeat it there, and do not click Load/Save. It does NOT close Preview UI proof or product GET status/peer/result verification.
+
+NEXT: open http://127.0.0.1:3003/rooms/1 in a new tab; open AI Answer -> room settings -> Dialogue automation fold; capture screenshot with 3003 visible. Inspect read-only status/peer GET and conditional result GET only on Preview. No product mutations, test-editor Load/Save, provider, worker, spend, simulation or Send.
+
+Exact docs commit eb041ab8451ad0856c2d319ad09bd2a6469ed1db: all six PR workflows completed SUCCESS — Baseline Rails CI #4075, Locale YAML integrity #835, Security audit #4001, Local Docker Compose smoke #2099, Production image build (no deploy) #2130, Focused Chrome #1210. PR #22 remains OPEN/DRAFT.

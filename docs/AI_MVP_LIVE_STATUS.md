@@ -1,5 +1,14 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-17 — DIA6 room-settings UI observed; Preview UI proof still pending
+
+2026-12-17 owner browser evidence: AI Answer workspace -> room settings -> Dialogue automation fold was opened, but all three screenshots show URL 127.0.0.1:3002/rooms/1, i.e. existing DIA6 host, NOT the isolated Preview relay 127.0.0.1:3003. DIA6 screenshot displays automation unavailable, automatic sending disabled, test automation editor awaiting Load, Load enabled, Save disabled, and history/test simulation collapsed. This is useful DIA6 UI evidence only; it is not Preview evidence and does not prove the product status/peer/result GETs ran against Preview. Do not click Load or Save in DIA6. Preview settings/fold and its GETs remain NOT_RUN. NEXT: navigate a new browser tab to http://127.0.0.1:3003/rooms/1, then open AI Answer -> room settings -> Dialogue automation fold and capture the Preview URL/state. No configuration, review, save, consent, stop, discard, simulation, provider, worker, spend or Send action.
+
+No button action was taken in the screenshots. The displayed "Загрузить" belongs to the test-only editor; do not treat it as product configuration or activate it on DIA6. The Preview relay was previously verified at 127.0.0.1:3003; the current screenshots are on the separate 3002 host and do not establish the Preview frontend state or Preview GET behavior.
+
+Exact docs commit eb041ab8451ad0856c2d319ad09bd2a6469ed1db: all six PR workflows completed SUCCESS — Baseline Rails CI #4075, Locale YAML integrity #835, Security audit #4001, Local Docker Compose smoke #2099, Production image build (no deploy) #2130, Focused Chrome #1210. PR #22 remains OPEN/DRAFT.
+
+
 ### 2026-12-15 — dedicated Preview relay and room browser load CLOSED; product status GET NEXT
 
 Owner terminal output confirms the independent local Preview relay was created at ~/.local/share/turbo_chat_dia6_qa/preview_relay_3003.py (syntax PASS), started as PID 1308781, and logged PREVIEW_RELAY_READY 127.0.0.1:3003 -> 192.168.32.4:3001. Safety prechecks were P4 host 3001/up=200, existing DIA6 host 3002/up=200, and Preview upstream 192.168.32.4:3001/up=200. After startup all three host origins returned HTTP 200: 3001 P4, 3002 DIA6, 3003 Preview. Existing relay PID 338111 and its hardcoded 3002 -> web:3000 mapping were not modified; existing source Puma PID 345 and Preview Puma PID 832 were not stopped. No Docker, DB, Rails source, migration, seed, product state, provider, worker, paid spend or Send mutation occurred.
