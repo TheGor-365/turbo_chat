@@ -683,7 +683,7 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 
 - [x] Owner QA corpus and environment reuse rule recorded in AGENTS.
 - [x] Exact cfd0995 retry and 1f936a8 CI green; no repeated infrastructure/Network checks.
-- [x] Corpus A/B/C authored with ordered roles, instructions and assertions; A01–A07 populated, A08 held, B/C not populated, actual semantics NOT_EVALUATED.
+- [x] Corpus A/B/C authored with ordered roles, instructions and assertions; A01–A08 populated, B/C not populated, actual semantics NOT_EVALUATED.
 - [x] A01–A03 manual synthetic messages on 3003 with existing actors; both screenshots verified.
 - [x] Exact 21b1503 six CI workflows SUCCESS; no runtime drift.
 - [ ] SEM-TR-01 incoming EN→RU technical terminology quality (observed A02); deferred to semantic review.
@@ -708,8 +708,10 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] A07 Jack manual send UI outcome CLOSED (17.12 screenshot, exact corpus).
 - [x] Standalone explicit scoped preview arm transport prepared; exact payload/hash/syntax checked, NOT_RUN locally.
 - [x] Explicit scoped preview ARM CLOSED (owner terminal, activation event1, grant3, exact A07, locked flags).
-- [x] Scoped A08 one-shot processing helper prepared, syntax checked; execution NOT_RUN.
-- [ ] ACTIVE: Eric A08 once, immediate bounded synthetic result processing, Jack pending UI.
+- [x] Scoped A08 one-shot processing helper executed successfully (source13/run1/seq5, five journal states, offline fixture, unchanged counts and locked flags).
+- [x] Eric A08 manual send and exact intake/planning/synthetic pending DB result CLOSED.
+- [ ] ACTIVE: Jack pending UI (readable if fresh, otherwise capture expired/unavailable), unsent draft; then Cancel/Discard.
+- [ ] C2-PG-LOCK-OID-01 nonblocking diagnostic warning observed; no lock failure evidenced.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
 - [x] SEM-TR-01/02 source localization and deterministic test coverage inspected: native browser Translator, no semantic validation; quality fixes remain open.
 - [x] C1 multi-turn owner corpus Answer input regression implemented (test-only; not semantic output proof).
@@ -768,4 +770,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c A08: ARM CLOSED activation1. Download and checksum-verify turbo_chat_preview_result.sh before sending; check Thursday UTC schedule still open (date -u), if closed stop/preserve grant. Eric QA EN incognito 3003 room1 sends only corpus A08 manually once. Immediately run supplied one-shot transport from any directory (no Git), capture pending_review JSON or exact error, then Jack regular session 3003 open workspace Room settings/Dialogue automation, capture Pending Result question while source fresh, no Discard yet. User may enter original unsent draft before opening settings. No extra chat turn between A08 and processing; 300s bound. Do not resend, rearm, change clock or schedule, start global worker/provider/spend/auto Send, new DB/accounts or restart. If error capture once; no blind retry. Pending cancel/discard, draft isolation, changed-runtime UI, translation/real semantic and commercial acceptance remain OPEN.
+ACTIVE NEXT C2 / 6d.3c PENDING UI: A01–A08 populated, exact source13/run1/sequence5 pending_review proven in DB; do not resend A08 or run processing/arm again. Jack QA regular browser 3003 room1: insert original unsent corpus draft (Please send the negative quantity staging result and the acceptance rule. USD 1,200 not approved. Production not checked.), open workspace Room settings/Dialogue automation, capture actual Pending Result question and retained draft if still readable; if expired capture actual pending-unavailable/empty state and any discard control, not a claimed readable pass. Do not click Discard yet. Next verify cancel then explicit discard of exact existing pending identity via normal UI, preserve original/edited draft per corpus, verify no Send/provider/spend. If result expired, restrictive discard remains a separate acceptance from readable preview; do not alter clock/schedule or resend to recreate. No global worker, new DB/accounts, restart or automatic Send. Pending local UI, draft durability, changed-runtime UI matrix, real semantic/translation and commercial acceptance remain OPEN. Independently inspect exact CI and OID warning if relevant.
