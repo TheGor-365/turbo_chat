@@ -636,7 +636,11 @@ Exact docs commit eb041ab8451ad0856c2d319ad09bd2a6469ed1db: all six PR workflows
 - [x] Correct Preview URL 3003, Room settings and automation fold screenshot; unconfigured/goal missing/auto-send off; no test controls visible in block.
 - [x] Owner clarified Answer generation action vs adjacent settings launcher; canonical code traced, commercial contract unchanged.
 - [x] Exact parent 9959100 six workflows SUCCESS; runtime diff docs-only.
-- [ ] Capture exact existing status/peer GET HTTP statuses and conditional result presence/skip.
+- [x] Resource timing Console capture attempted; no matching rows displayed, no HTTP proof. Do not repeat.
+- [x] Exact 033ca3e six workflows SUCCESS; runtime still docs-only.
+- [x] Not-configured revision 0 implies result GET skipped by code; actual Network trace not captured.
+- [x] Existing pending-result fixture/system tests inspected; do not execute their worker or setup on shared visual room 1.
+- [ ] Capture actual status/peer HTTP statuses and conditional result presence/skip in DevTools Network.
 - [ ] Guarded pending result preview/discard local fixture proof if needed; reuse existing system test coverage.
 - [ ] Remaining composer draft durability and changed-flow UI01–UI11 local owner proof.
 
@@ -646,4 +650,12 @@ Owner 2026-12-17 — AI Answer is the empty-composer contextual generation actio
 
 Exact parent 9959100777c55b2ef56649b5b6ba5645aeb43335 all six PR workflows SUCCESS: Baseline 50083003267, Focused Chrome 50083003190, locale 50083003257, security 50083003150, Compose 50083003174, production image (no deploy) 50083003209. Compare runtime 400ac7882f05a17a410387aeedc89ca35917dd99 -> parent ahead 15/behind 0, only three checkpoint docs changed. Active runtime unchanged; PR #22 OPEN/DRAFT. New docs-only SHA needs exact CI; no production/Railway or local DB changes.
 
-ACTIVE NEXT: on the already-open 3003 page inspect existing resource timing records for /rooms/1/ai/dialogue-setup, /peer and conditional /result, without issuing any requests or exposing payloads/tokens. If records absent, capture only those GETs in DevTools Network on one fold reopen; no repeated page navigation or infrastructure setup. Record exact status and result presence/skip. Then guarded local pending-result fixture/system-test preparation if no pending product result is present; reuse existing test/system/dialogue_product_status_system_test.rb pending preview/discard fixtures and exact CI evidence, no manual setup, real provider, spend, Send or worker. Then composer draft durability and remaining changed-flow UI01–UI11 local owner proof. No Load/Save/configure/review/apply/consent/stop/discard (until separate authorized fixture gate)/simulation/provider/worker/spend/Send.
+2026-12-17 owner Console screenshot at 127.0.0.1:3003/rooms/1: resource timing console.table probe completed with undefined and no displayed matching rows; no JS exception shown. This is an inconclusive capture, not a failed endpoint or HTTP PASS. Do not repeat the resource timing probe. Device emulation was enabled at 400x220; no responsive acceptance inferred from that incidental viewport.
+
+Source cross-check at unchanged runtime: DialoguePolicyStore#read_product_setup returns product_snapshot(:not_configured, 0) when no product setup exists; dialogue_product_status_controller#load requires a valid snapshot and revision > 0 before requesting result. Combined with the previously accepted rendered Not configured facts, this establishes the expected no-result branch (UI/code evidence, not a captured network trace). Exact status/peer HTTP codes and observed result absence remain NOT_CAPTURED.
+
+Exact 033ca3e743f94fce3a4f88065ad8607d761c10b4 all six PR workflows SUCCESS: Baseline 50087841034, Focused Chrome 50087841107, locale 50087841042, security 50087841040, Compose 50087841019, image/no deploy 50087841047. Compare 400ac788 -> 033ca3e remains docs-only (CURRENT, LIVE_STATUS, DIA3 queue); no app runtime drift.
+
+Next-slice source reviewed: test/system/dialogue_product_status_system_test.rb seed_pending_product_preview! constructs a new test room setup/goal, consent and test intake activation, creates a synthetic message, invokes DialogueProductWorker and records a synthetic result; existing system tests cover cancel, discard, stale source, draft preservation and no-spend/no-Send counters. Do not paste this fixture into the shared DIA6 visual DB or invoke its worker on existing room 1. Local owner pending-result proof remains open; prepare a separately isolated guarded fixture if required, reuse the existing tests and do not rerun already green coverage just for proof prose.
+
+ACTIVE NEXT: use DevTools Network (not Console timing again), turn off device emulation if needed, filter dialogue-setup and open the Room settings Dialogue automation fold once on 3003 using the adjacent sliders/settings launcher, not AI Answer. Capture method/status for status and peer GETs and observed conditional result absence/presence. No full headers or secrets. No Load/Save/configure/review/apply/consent/stop/discard/simulation/provider/worker/spend/Send. Then guarded separate fixture pending-result local proof, composer draft durability and remaining UI01–UI11. All infrastructure and previous Preview visual proof remain CLOSED.
