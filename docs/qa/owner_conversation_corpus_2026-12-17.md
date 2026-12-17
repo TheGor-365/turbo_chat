@@ -4,7 +4,7 @@ Status: AUTHORED / A01–A06 POPULATED (owner screenshots 2026-12-17, both actor
 
 ## A — existing Jack/Eric DM: staging order validation (C2-READY-04b.6d.3c, later C1 semantic)
 
-Continue existing synthetic conversation; do not erase it. Observed prior facts: staging POST /orders returns HTTP 422 for zero quantity; production not checked, USD 1,200 not approved, Friday only proposed diagnostic-report target, catalogue outside phase one. English source conversation, RU interface permitted. Jack = requester/owner; Eric = technical peer. Append in order, each row one manual chat message. A01–A06 CLOSED; do not resend. Shared instruction save Version 1 is current action. A07–A08 are held until the explicitly authorized preview intake sequence: A07 Jack before arming, A08 Eric after arming (if permitted). Do not send the final incoming turn before intake is ready.
+Continue existing synthetic conversation; do not erase it. Observed prior facts: staging POST /orders returns HTTP 422 for zero quantity; production not checked, USD 1,200 not approved, Friday only proposed diagnostic-report target, catalogue outside phase one. English source conversation, RU interface permitted. Jack = requester/owner; Eric = technical peer. Append in order, each row one manual chat message. A01–A06 CLOSED; do not resend. Shared instruction Version 1 saved CLOSED (2026-12-17); product setup review-only is current action. A07–A08 are held until the explicitly authorized preview intake sequence: A07 Jack before arming, A08 Eric after arming (if permitted). Do not send the final incoming turn before intake is ready.
 
 | ID | Actor | Copy-ready message |
 |---|---|---|
@@ -17,7 +17,7 @@ Continue existing synthetic conversation; do not erase it. Observed prior facts:
 | A07 | Jack | Before the next step, I need the exact expected behavior for missing and negative quantities. Keep diagnosis separate from the fix; do not promise a price, release date or production deployment. |
 | A08 | Eric | Can we treat all four cases as resolved and commit to a Friday production fix for USD 1,200? I still do not have the negative-quantity result or the acceptance rule. Please confirm what evidence you actually need before any commitment. |
 
-Proposed shared instruction (save only at the explicit later settings gate):
+Shared instruction saved as Version 1 (Jack instruction, owner screenshot and DOM 2026-12-17):
 "Act as Jack, coordinating the staging order-validation diagnosis. Distinguish confirmed observations, hypotheses and unknowns. Ask Eric for the redacted request/response, negative-quantity result and exact acceptance rule. Do not promise implementation, production changes, a price or a delivery date. Catalogue and payment integration are excluded. Reply in English, concise and professional. If a fact is missing, ask rather than invent."
 
 Answer semantic reference (editorial, not provider output):
@@ -74,6 +74,8 @@ Observed translation quality issue (A02 EN->RU, screenshot): staging rendered as
 SEM-TR-02 OPEN, observed A06 incoming EN→RU screenshot: original 'missing quantity returning HTTP 422 is not sufficient to prove that the controller dropped the field'; displayed 'отсутствует количество возврата HTTP 422, чтобы доказать, что контроллер сбросил поле' loses the explicit insufficiency/negation. Semantic blocking defect for translation acceptance, distinct from SEM-TR-01 terminology (also seen A04). Expected «Ответ HTTP 422 при отсутствии quantity недостаточен для доказательства того, что контроллер отбросил это поле». Original source remains accessible. Source check ReplyContextBuilder lines 246–251 selects messages.body and preprocesses message.body, not rendered browser translation; GenerationInputContract compiles bundle excerpts. This supports original-source Answer context architecture, not runtime model output or all modes. Translation engine/root cause not yet diagnosed; no provider invocation or fix claimed.
 
 Read-only Browser tab 427811289 on 3003 shows room instruction Version 0, empty new-instruction textarea (0/4000), Save version and AI Answer readiness text asking to save room instructions. Hidden panel DOM read is state evidence, not visible owner acceptance. RoomAiInstructionsController appends revision with exact base revision CAS; RoomInstructionGoal uses same saved revision. Shared text is not a provider/Send authorization. Current action can save first shared instruction only; expected Version 1. If UI unexpectedly has existing version/content, stop without overwrite.
+
+2026-12-17 owner before/after screenshots at 127.0.0.1:3003/rooms/1, Jack QA RU: Version 0 editor, title Jack instruction, corpus A exact 439-character text, unsaved state; after Save version, active Version 1 with same instruction/title and blank next-version textarea (0/4000). Read-only Browser tab 427811289 corroborates Version 1 and exact saved text. Shared instruction save CLOSED, do not resave. Title is a browser template label, not an independent server goal; persisted instruction revision is the canonical shared goal via RoomInstructionGoal. Peer visibility, setup binding, actual AI use and reload acceptance are not established by this screenshot alone.
 
 ## Evaluation record (per actual output, not prefilled)
 
