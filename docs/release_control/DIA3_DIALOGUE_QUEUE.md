@@ -711,7 +711,9 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] Scoped A08 one-shot processing helper executed successfully (source13/run1/seq5, five journal states, offline fixture, unchanged counts and locked flags).
 - [x] Eric A08 manual send and exact intake/planning/synthetic pending DB result CLOSED.
 - [x] Jack pending-unavailable UI and original draft visible (owner screenshot 2026-12-18); fresh readable preview NOT_OBSERVED.
-- [ ] ACTIVE: Cancel existing unavailable result confirmation, then confirmed Discard with edited draft; see CURRENT.
+- [x] Cancel existing unavailable result confirmation: styled RU dialog, canceled, result and original unsent draft retained (owner screenshots 2026-12-18). Server invariants pending final read-only inspection.
+- [ ] ACTIVE: Confirmed Discard existing result with edited unsent corpus draft; see CURRENT.
+- [ ] Final read-only journal/no-effects proof, fresh readable pending preview and remaining local UI gates.
 - [ ] C2-PG-LOCK-OID-01 nonblocking diagnostic warning observed; no lock failure evidenced.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
 - [x] SEM-TR-01/02 source localization and deterministic test coverage inspected: native browser Translator, no semantic validation; quality fixes remain open.
@@ -771,4 +773,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c CANCEL — unavailable pending result screenshot recorded; see CURRENT and latest LIVE_STATUS for evidence and owner actions. Fresh readable preview remains unverified. No resend/rearm/rerun, provider/Send, clock change or rebuild.
+ACTIVE NEXT C2 / 6d.3c CONFIRMED DISCARD — Cancel visual CLOSED; see CURRENT and latest LIVE_STATUS. Fresh readable preview remains unverified. No resend/rearm/rerun, provider/Send, clock change or rebuild.
