@@ -1,5 +1,15 @@
 # TURBO CHAT V2 — LIVE STATUS / ЕДИНАЯ ТОЧКА ПРОДОЛЖЕНИЯ
 
+### 2026-12-18 — explicit scoped preview ARM CLOSED; A08 one-shot next
+
+2026-12-17 UTC / 18.12 local +03 owner terminal: standalone arm artifact and embedded payload hashes OK; owner explicitly typed ARM-TEST. Actual committed result {status:armed,database:turbo_chat_dia6_visual,room_id:1,owner_id:1,peer_id:2,revision:2,consent_event_id:3,activation_event_id:1,corpus:A07_present,paid_authorized:false,send_authorized:false}. C2/6d.3c ARM CLOSED, A07 DB exact tail now proven by guard. No repeat arming/Agree/setup. No paid/provider/automatic Send/daemon authority. A08 not sent yet.
+
+Exact b5d76a9 and bfe9b7c CI 6/6 SUCCESS (Baseline 50147013006 and 50148547386; focused 50147013002 and 50148547378). Runtime remains verified 400ac788; no deployment or restart. Existing 400ac788 worker, evidence and journal APIs and canonical system test synthetic fixture inspected.
+
+Prepared scoped operator one-shot A08 processing source script/dialogue_owner_preview_result.rb and standalone transport turbo_chat_preview_result.sh, SHA256 08ecd574252f4b8a3041e8e770cf352c2f4955c4e0d0e642baf1769763ab431c, payload SHA256 b1e8f903e831cb6c0fca2d94e77552ff7e8513efe7e3b5619107f8abb5ab6b71 expected blob f2306df43bad7ad67d6ad361a4d9f78795010bb1. Bash and Ruby syntax PASS locally in assistant sandbox; owner execution NOT_RUN. Same verified transport and guards, current schedule, exact active event1/grant3, A07/A08 manual tail, source after arming and younger than 300s, one committed journal run exact source version and eligible/queue_planned, no other nonterminal product head for this actor/room. Explicit bounded worker limit2, evidence and canonical ask fixture, expected pending_review seq5, unchanged message/notification/usage/consent/policy/activation/simulation/owner receipt/transport/paid grant counts during processing; transactional rollback on guard failure, no model, no provider, no global worker/daemon, no automatic Send. Canonical question is a fixture, not actual model semantics. No local write occurred in this turn. Must process immediately after A08 and capture Jack pending UI before 300s source expiry; stale result may still be discardable but do not claim readable. Do not resend if expired.
+
+Next: CURRENT A08 gate.
+
 ### 2026-12-17 — A07 Jack CLOSED; explicit scoped preview ARM next
 
 2026-12-17 owner screenshot image(20261217-201620).webp Jack QA RU regular 127.0.0.1:3003/rooms/1: A07 outgoing message displayed verbatim from corpus, after A06, composer empty. A07 manual send UI outcome CLOSED; A01–A07 now populated (A07 Jack-side screenshot). Do not resend or repeat prior inspection/settings/Agree. A08 not observed and remains held. A06 original vs translation remains existing SEM-TR-02 evidence, not a new independent semantic pass. Exact database tail A07 will be revalidated by arm guard under room lock.
