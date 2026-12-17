@@ -10,7 +10,7 @@ def require_preview_fact!(condition, code)
 end
 
 require_preview_fact!(defined?(Rails) && Rails.env.test?, "test_environment_required")
-require_preview_fact!(ENV["TURBO_CHAT_OFFLINE_DIALOGUE_SCOPE"].blank?, "offline_scope_present")
+require_preview_fact!(%w[TURBO_CHAT_OFFLINE_DIALOGUE_SCOPE TURBO_CHAT_OFFLINE_DIALOGUE_CONFIG_SCOPE].all? { |key| ENV[key].blank? }, "offline_scope_present")
 require_preview_fact!(ENV["DIALOGUE_OWNER_QA_INSPECT"] == "1", "explicit_inspection_required")
 
 db = ActiveRecord::Base.connection
@@ -40,7 +40,7 @@ ActiveRecord::Base.uncached do
       setup[:preset] == "clarify_and_handoff_v1" && setup[:locale] == "en" &&
       setup[:goal_source] == "room_instructions" && terms[:status] == :configured &&
       expected.all? { |key, value| setup[key] == value && terms[key] == value } &&
-      setup[:revision] == terms[:revision] && setup[:revision].is_a?(Integer) && setup[:revision].positive?,
+      setup[:revision] == 2 && terms[:revision] == 2,
       "saved_terms_changed")
     require_preview_fact!([setup, terms].all? { |row| row[:runtime_status] == :unavailable &&
       row[:activation_available] == false && row[:paid_authorized] == false && row[:send_authorized] == false },
