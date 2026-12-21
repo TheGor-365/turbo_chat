@@ -1,5 +1,5 @@
 # TURBO CHAT — CURRENT / единая оперативная точка входа
-Обновлено 2026-12-21: persisted room-state/no-pending visual CLOSED; UI06 narrow viewport NEXT; SEC-2026-12-21 audit CLOSED, full CI 5/6 at inspection.
+Обновлено 2026-12-21: persisted room-state/no-pending visual CLOSED; UI06 narrow viewport NEXT; SEC-2026-12-21 exact candidate CI 6/6 CLOSED.
 
 ## Последний оперативный checkpoint (приоритет над историческими записями)
 
@@ -7,7 +7,7 @@ ACTIVE NEXT C2 / 6d.3c — remaining local UI06 narrow viewport owner visual pro
 
 **CLOSED C2 / 6d.3c post-reload persisted room-state/no pending visual** — 21.12 owner screenshots show exact edited draft, Suggestions, automatic Send OFF, goal revision1, peer agreed, runtime unavailable, readiness outside working hours and no pending result in visible full automation disclosure. Expected Monday block under previously agreed Thu UTC schedule. Reload inferred from prior owner response; no new DB/HTTP trace; no need to repeat accepted evidence. See LIVE_STATUS.
 
-**SEC-2026-12-21 security audit CLOSED; exact full CI PENDING:** exact dbe0d48 security 50839820405 SUCCESS, same advisory DB 1489 advisories and no vulnerabilities found, Brakeman 0 warnings, Yarn SUCCESS; previous eight findings no longer reported. 5/6 CI at inspection: Baseline 50839820509 IN_PROGRESS, other five SUCCESS. No runtime switch/deploy; release still blocked on exact full validation and other gates. See LIVE_STATUS.
+**SEC-2026-12-21 exact candidate security/full CI CLOSED:** dbe0d48 6/6; security 50839820405 SUCCESS, same advisory DB no vulnerabilities, Brakeman 0 warnings, Yarn SUCCESS; Baseline 50839820509 and all seven jobs SUCCESS. No runtime switch/deploy; release still blocked on remaining local/runtime/provider/production gates. Checkpoint-only descendants' CI separate. See LIVE_STATUS.
 
 **CLOSED C2 / 6d.3c FINAL DB PROOF** — owner terminal FINAL_DB_PROOF_PASS, read-only, all 17 checks true; exact journal seq6 escalated/human_takeover; no pending, no run-linked usage/receipts/transport, all ten new-row counts since seq5 zero. Absolute previous counts unavailable; full evidence in LIVE_STATUS. Prior visual Cancel/Discard and edited draft same-document proof CLOSED. Exact pre-checkpoint PR #22 HEAD 59563734593ed218371fba78c44456e1c2ce5b48 CI 6/6 SUCCESS verified 2026-12-21: Baseline 50163213039, focused Chrome 50163213008, security 50163213018, locale 50163213034, Compose 50163213110, image/no deploy 50163213038. Compare from verified local runtime 400ac7882f05a17a410387aeedc89ca35917dd99 ahead49/behind0 includes changed dialogue_product_status_controller.js and _dialogue_product_status.html.erb, operator scripts, tests, AGENTS/docs; not runtime parity. No update/restart now; do not inherit successor's visual evidence; checkpoint-only commit CI separate.
 
@@ -463,7 +463,7 @@ Drafts for no-Send preservation: Jack — Eric, please report whether zero quant
 - [x] 6d.3c final DB proof — CLOSED (2026-12-21 FINAL_DB_PROOF_PASS; see latest LIVE_STATUS).
 - [x] 6d.3c DRAFT01 scoped draft-retention visual subgate — exact edited draft retained on 21.12 owner screenshot in response to reload instructions (reload inferred; not independently traced).
 - [x] 6d.3c post-reload persisted room-state/no pending visual proof CLOSED (21.12 owner screenshots); outside approved working hours expected.
-- [x] SEC-2026-12-21 audit CLOSED for dbe0d48; no vulnerabilities same DB; exact full CI still pending.
+- [x] SEC-2026-12-21 audit and exact full CI CLOSED for dbe0d48 (6/6, Baseline all 7 jobs); no vulnerabilities same DB. No runtime activation or production.
 - [ ] **NEXT 6d.3c UI06 narrow local owner visual**, then remaining changed-flow UI01–UI11; fresh readable pending result NOT_OBSERVED/BLOCKED pending authorized fresh source in approved schedule, no A08 replay; live provider/worker/Send and release remain BLOCKED.
 - [ ] C2 commercial UX/automation release gate — QA-only controls excluded from normal UX; minimal setup, automatic authorized durable inbound-to-result lifecycle, compact controls, design-system and live proof (see COMMERCIAL_MVP §4; not implemented/accepted by DIA6 QA).
 - [ ] Live dispatch, semantic/provider/notification proof and pilot authorization (separate blocked release gates).

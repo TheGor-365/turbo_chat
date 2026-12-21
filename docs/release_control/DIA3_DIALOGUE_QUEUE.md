@@ -718,7 +718,7 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] Post-reload persisted room-state/no pending result visual proof CLOSED — 21.12 owner screenshots, desktop RU dark, Suggestions/goal1/Agreed/auto-send OFF/Unavailable/outside approved hours and exact edited draft retained, no pending card. Reload inferred from prior sequence; no new after-reload DB/network trace.
 - [ ] ACTIVE: remaining UI06 narrow local owner visual (390x844, existing dark RU room, read-only disclosure); see CURRENT.
 - [x] SEC-2026-12-21 security audit candidate CLOSED — exact dbe0d48 security workflow SUCCESS, same advisory DB no vulnerabilities; no local activation or production.
-- [ ] SEC-2026-12-21 exact full CI 5/6 at inspection (Baseline in progress); runtime validation separate.
+- [x] SEC-2026-12-21 exact full CI CLOSED — dbe0d48 6/6, Baseline 50839820509 and all 7 jobs SUCCESS; runtime validation separate.
 - [ ] Fresh readable pending preview NOT_OBSERVED/BLOCKED while schedule outside approved Thursday UTC and until fresh scoped authorization; no A08 replay, schedule/clock manipulation or forced new result. Remaining changed-runtime UI01–UI11 and semantic/commercial gates OPEN.
 - [ ] C2-PG-LOCK-OID-01 nonblocking diagnostic warning observed; no lock failure evidenced.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
@@ -779,4 +779,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c UI06 narrow owner visual — post-reload room-state/no-pending closure and security audit CLOSED. Follow CURRENT; no new result/Send/provider; full exact CI 5/6 at inspection.
+ACTIVE NEXT C2 / 6d.3c UI06 narrow owner visual — post-reload room-state/no-pending closure and security audit CLOSED. Follow CURRENT; no new result/Send/provider; candidate exact full CI 6/6 CLOSED; docs-only CI separate.
