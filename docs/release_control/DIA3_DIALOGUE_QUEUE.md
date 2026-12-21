@@ -711,9 +711,11 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] Scoped A08 one-shot processing helper executed successfully (source13/run1/seq5, five journal states, offline fixture, unchanged counts and locked flags).
 - [x] Eric A08 manual send and exact intake/planning/synthetic pending DB result CLOSED.
 - [x] Jack pending-unavailable UI and original draft visible (owner screenshot 2026-12-18); fresh readable preview NOT_OBSERVED.
-- [x] Cancel existing unavailable result confirmation: styled RU dialog, canceled, result and original unsent draft retained (owner screenshots 2026-12-18). Server invariants pending final read-only inspection.
+- [x] Cancel existing unavailable result confirmation: styled RU dialog, canceled, result and original unsent draft retained (owner screenshots 2026-12-18). Final post-Discard server invariants CLOSED (2026-12-21), not a separate intermediate Cancel DB snapshot.
 - [x] Confirmed Discard existing result and edited unsent corpus draft retained, same-document visual proof (owner screenshot 2026-12-18).
-- [ ] ACTIVE: final read-only journal/no-effects proof (expected seq6 escalated/human_takeover), then draft durability, fresh readable pending preview and remaining local UI gates.
+- [x] Final read-only journal/no-effects proof CLOSED — owner FINAL_DB_PROOF_PASS (2026-12-21), all 17 checks true, exact seq6 escalated/human_takeover, pending empty; all ten new-row checks since seq5 zero, no run-linked usage/receipt/transport. Absolute baseline unavailable; see LIVE_STATUS.
+- [ ] ACTIVE: DRAFT01 same-tab reload durability — follow guarded owner action in CURRENT; no replay.
+- [ ] Fresh readable pending preview NOT_OBSERVED; remaining changed-runtime UI01–UI11 and semantic/commercial gates OPEN.
 - [ ] C2-PG-LOCK-OID-01 nonblocking diagnostic warning observed; no lock failure evidenced.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
 - [x] SEM-TR-01/02 source localization and deterministic test coverage inspected: native browser Translator, no semantic validation; quality fixes remain open.
@@ -773,4 +775,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c FINAL DB PROOF — Cancel and Confirmed Discard visual CLOSED, original and edited drafts retained in same document. See CURRENT and latest LIVE_STATUS; no repeat, no new result, no provider/Send.
+ACTIVE NEXT C2 / 6d.3c DRAFT01 SAME-TAB RELOAD — final DB proof CLOSED, no repeat. Follow CURRENT; verify pre-reload edited draft, reload once only if present, no Send/provider/new result.
