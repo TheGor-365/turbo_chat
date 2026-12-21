@@ -715,16 +715,18 @@ SUPERSEDED: use owner reuse and corpus checkpoint below.
 - [x] Confirmed Discard existing result and edited unsent corpus draft retained, same-document visual proof (owner screenshot 2026-12-18).
 - [x] Final read-only journal/no-effects proof CLOSED — owner FINAL_DB_PROOF_PASS (2026-12-21), all 17 checks true, exact seq6 escalated/human_takeover, pending empty; all ten new-row checks since seq5 zero, no run-linked usage/receipt/transport. Absolute baseline unavailable; see LIVE_STATUS.
 - [x] DRAFT01 scoped draft-retention visual subgate CLOSED — 21.12 owner screenshot in response to Ctrl+R action, exact edited unsent draft visible; reload inferred from requested sequence, not independently observed.
-- [ ] ACTIVE: post-reload persisted room-state/no pending result visual proof — existing room settings, no reload/replay. See CURRENT.
-- [ ] SEC-2026-12-21 — eight new Ruby advisory findings; minimal compatible dependency candidate prepared; exact CI/audit PENDING.
-- [ ] Fresh readable pending preview NOT_OBSERVED; remaining changed-runtime UI01–UI11 and semantic/commercial gates OPEN.
+- [x] Post-reload persisted room-state/no pending result visual proof CLOSED — 21.12 owner screenshots, desktop RU dark, Suggestions/goal1/Agreed/auto-send OFF/Unavailable/outside approved hours and exact edited draft retained, no pending card. Reload inferred from prior sequence; no new after-reload DB/network trace.
+- [ ] ACTIVE: remaining UI06 narrow local owner visual (390x844, existing dark RU room, read-only disclosure); see CURRENT.
+- [x] SEC-2026-12-21 security audit candidate CLOSED — exact dbe0d48 security workflow SUCCESS, same advisory DB no vulnerabilities; no local activation or production.
+- [ ] SEC-2026-12-21 exact full CI 5/6 at inspection (Baseline in progress); runtime validation separate.
+- [ ] Fresh readable pending preview NOT_OBSERVED/BLOCKED while schedule outside approved Thursday UTC and until fresh scoped authorization; no A08 replay, schedule/clock manipulation or forced new result. Remaining changed-runtime UI01–UI11 and semantic/commercial gates OPEN.
 - [ ] C2-PG-LOCK-OID-01 nonblocking diagnostic warning observed; no lock failure evidenced.
 - [ ] SEM-TR-02 loss of negation in A06 incoming translation; original-source Answer path inspected, actual model semantics NOT_RUN.
 - [x] SEM-TR-01/02 source localization and deterministic test coverage inspected: native browser Translator, no semantic validation; quality fixes remain open.
 - [x] C1 multi-turn owner corpus Answer input regression implemented (test-only; not semantic output proof).
 - [x] Exact 50fd66d new regression Rails suite step SUCCESS (job 154551795032; full Baseline remains open).
 - [x] Exact 50fd66d full Baseline Chrome SUCCESS; peer-clear not reproduced. Root cause remains unknown, recurrence investigation still open.
-- [ ] Pending Result / Discard local proof, draft and remaining UI matrix.
+- [x] Scoped unavailable Pending Result / Cancel / confirmed Discard / draft-retention / final DB and persisted-room-state visual proof CLOSED. Fresh readable preview not observed; broader draft isolation and remaining UI matrix OPEN.
 - [ ] Later actual semantic evidence for supported modes; no paid/provider authorization inferred.
 
 Owner 2026-12-17 — meaningful multi-turn QA corpus and reuse: prefer the already-running 3001/3002/3003 environments and existing synthetic Jack QA/Eric QA accounts; no additional database, accounts or app instance merely to exercise a UI unless a demonstrated isolation requirement makes it necessary and owner agrees. Owner authorizes creating separate synthetic chats/rooms and manually sending assistant-authored meaningful test messages; use varied business, personal and interest-group scenarios with enough turns to test context, corrections, uncertainty, instruction adherence, semantic accuracy and outcomes. Supply all copy-ready text, role, order, expected/forbidden assertions; keep synthetic results separate from real-provider semantic proof. Do not bypass ACL, DM uniqueness, consent, paid/automatic Send gates, or overwrite existing history. New topic does not imply a new direct room for the same pair. Use docs/qa/owner_conversation_corpus_2026-12-17.md as the ordered corpus; record actual populated turns and result evidence, not just authored examples.
@@ -777,4 +779,4 @@ Read-only 3003 tab rechecked: form fields still blank in captured DOM (budget cu
 
 Final exact 50fd66dce820502e6d8721645bab5c59cd2e3bff CI 6/6 SUCCESS (Baseline 50123555879, job 154551795032 logs: Rails 1124 runs/21910 assertions/0 failures/0 errors/3 skips; full Chrome 292 runs/8898 assertions/0 failures/0 errors/0 skips). The added test increases Rails suite by one run and 33 assertions versus preceding 1123/21877. C2-PEER-CLEAR did not reproduce in this full suite; no fix or root-cause claim, keep intermittent issue tracked for recurrence, no additional rerun of this SHA. Exact a59ec36 5/6 at inspection, Baseline still in progress. Owner local review remains the first unfinished action.
 
-ACTIVE NEXT C2 / 6d.3c post-reload room-state verification — final DB proof and scoped draft-retention visual subgate CLOSED. Follow CURRENT; expand existing Dialogue automation fold only, no new result, no provider/Send; security candidate CI PENDING.
+ACTIVE NEXT C2 / 6d.3c UI06 narrow owner visual — post-reload room-state/no-pending closure and security audit CLOSED. Follow CURRENT; no new result/Send/provider; full exact CI 5/6 at inspection.
