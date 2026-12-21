@@ -536,6 +536,100 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "room stream during snapshot read refreshes once and keeps repeated invalidation fail closed" do
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify the staging POST /orders zero quantity validation; no production change, price or deadline is approved.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 0, 1440]]),
+      goal_source: "room_instructions", use_instruction: true}
+    reviewed = store.review_product_preset!(actor: @owner, room: @room, **selection)
+    store.apply_product_preset!(actor: @owner, room: @room, confirmed: true, review_token: reviewed.fetch(:review_token))
+    before = [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+      AiDialogueSimulation.count, AiDialogueSimulationEvent.count, AiDialogueIntakeActivationEvent.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+    page.current_window.resize_to(400, 793)
+    visit room_path(@room, ui_locale: :en)
+    draft = "The staging request returns HTTP 422 for zero quantity. Please confirm the validation rule before any estimate."
+    fill_in "chat-text", with: draft
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    root = "#sd-dialogue-product-status"
+    fold = "#sd-room-dialogue-automation"
+    stale = I18n.t("ui.dialogue_automation.product.stale", locale: :en)
+    retry_label = I18n.t("ui.dialogue_automation.product.retry", locale: :en)
+    # Keep real HTTP responses pending at the client boundary. Even responses
+    # delivered after abort must not render or start another request chain.
+    page.execute_script(<<~JS, root)
+      const element = document.querySelector(arguments[0])
+      const normalize = url => new URL(url, location.href).href
+      const urls = ["Url", "PeerUrl", "ResultUrl"].map(key =>
+        normalize(element.dataset["dialogueProductStatus" + key + "Value"]))
+      const original = window.fetch
+      const probe = window.dialogueReadProbe = {calls: [], releases: [], hold: true, original}
+      probe.release = () => probe.releases.splice(0).forEach(resolve => resolve())
+      probe.stream = () => {
+        // Dispatch the stream lifecycle event synchronously without changing
+        // room DOM or pretending that a Cable delivery occurred.
+        const target = document.createElement("div")
+        target.setAttribute("target", "messages-container")
+        document.body.append(target)
+        target.dispatchEvent(new CustomEvent("turbo:before-stream-render", {bubbles: true}))
+        target.remove()
+      }
+      window.fetch = (url, options = {}) => {
+        if (!urls.includes(normalize(url))) return original(url, options)
+        probe.calls.push({method: options.method || "GET", signal: options.signal})
+        if (!probe.hold) return original(url, options)
+        const gate = new Promise(resolve => probe.releases.push(resolve))
+        return Promise.all([original(url, {...options, signal: undefined}), gate]).then(([response]) => response)
+      }
+    JS
+
+    find("#{fold} > summary").click
+    assert_selector "#{root}[aria-busy='true']"
+    assert_equal 2, page.evaluate_script("window.dialogueReadProbe.calls.length")
+    page.execute_script("window.dialogueReadProbe.hold = false; window.dialogueReadProbe.stream()")
+    assert_selector "#{root} [data-automation-mode='suggest']"
+    assert_selector "#{root} button[data-dialogue-product-status-target='configure']:not([disabled])"
+    assert_no_text stale
+    assert_equal 5, page.evaluate_script("window.dialogueReadProbe.calls.length")
+    assert_equal true, page.evaluate_script("window.dialogueReadProbe.calls.slice(0, 2).every(call => call.signal.aborted)")
+    page.execute_script("window.dialogueReadProbe.release()")
+
+    # The automatic refresh is bounded to one per read chain. Repeated
+    # invalidation must not start unbounded GETs or enable mutations.
+    find("#{fold} > summary").click
+    assert_no_selector "#{root} [data-dialogue-product-status-target='facts'] dt", visible: :all
+    page.execute_script("window.dialogueReadProbe.calls = []; window.dialogueReadProbe.hold = true")
+    find("#{fold} > summary").click
+    assert_selector "#{root}[aria-busy='true']"
+    page.execute_script("window.dialogueReadProbe.stream(); window.dialogueReadProbe.stream()")
+    within(root) do
+      assert_text stale
+      assert_no_selector "[data-automation-mode='suggest']"
+      assert_no_selector "button[data-dialogue-product-status-target='configure']:not([disabled])"
+      assert_no_selector "button[data-dialogue-product-status-target='stop']:not([disabled])"
+    end
+    assert_equal 4, page.evaluate_script("window.dialogueReadProbe.calls.length")
+    assert_equal true, page.evaluate_script("window.dialogueReadProbe.calls.every(call => call.signal.aborted && call.method === 'GET')")
+    page.execute_script("window.dialogueReadProbe.hold = false; window.dialogueReadProbe.release()")
+    within(root) { product_action("retry", retry_label) }
+    assert_selector "#{root} [data-automation-mode='suggest']"
+    assert_selector "#{root} button[data-dialogue-product-status-target='stop']:not([disabled])"
+    assert_equal 7, page.evaluate_script("window.dialogueReadProbe.calls.length")
+    assert_equal true, page.evaluate_script("window.dialogueReadProbe.calls.every(call => call.method === 'GET')")
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_equal before, [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
+      AiDialogueSimulation.count, AiDialogueSimulationEvent.count, AiDialogueIntakeActivationEvent.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
+  ensure
+    page.execute_script("window.dialogueReadProbe?.release(); if (window.dialogueReadProbe?.original) window.fetch = window.dialogueReadProbe.original")
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."

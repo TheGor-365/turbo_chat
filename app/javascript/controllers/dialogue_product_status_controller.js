@@ -51,9 +51,10 @@ export default class extends Controller {
       this.sync()
     }
     this.close = () => this.clear()
-    // Message changes can invalidate the canonical evidence. Clear before
-    // applying a relevant Turbo stream; reload only on explicit retry or
-    // reopening the fold (no request loop during a burst of messages).
+    // Message changes can invalidate canonical evidence. An interrupted
+    // read-only snapshot may restart once; pending previews, review/write
+    // operations and further invalidations require explicit retry. Never
+    // replay a mutation or loop requests during a burst of messages.
     this.streamChanged = event => {
       const target = event.target?.getAttribute?.("target")
       const targets = event.target?.getAttribute?.("targets")
@@ -61,7 +62,12 @@ export default class extends Controller {
       const append = roomId && targets === "#messages-container[data-room-id='" + roomId + "']"
       if (!this.active() || !(append || target === "messages-container" || /^message_\d+$/.test(target || ""))) return
       if (!this.pendingResult && !this.operation) return
+      const refresh = !this.pendingResult && this.operation && this.operation === this.refreshableRead
       this.clear()
+      if (refresh) {
+        this.load(false)
+        return
+      }
       this.loaded = true
       this.statusTarget.textContent = this.copyValue.stale
       this.actions(true)
@@ -148,6 +154,7 @@ export default class extends Controller {
   clear() {
     this.operation?.abort()
     this.operation = null
+    this.refreshableRead = null
     this.loaded = false
     this.setup = null
     this.sharedGoal = null
@@ -194,7 +201,7 @@ export default class extends Controller {
     return response.json()
   }
 
-  async load() {
+  async load(allowStreamRefresh = true) {
     if (!this.active() || this.operation) return
     if (Date.now() < (this.retryAfter || 0)) {
       this.loaded = true
@@ -205,6 +212,7 @@ export default class extends Controller {
     this.clear()
     const operation = new AbortController()
     this.operation = operation
+    this.refreshableRead = allowStreamRefresh ? operation : null
     this.element.setAttribute("aria-busy", "true")
     this.statusTarget.textContent = this.copyValue.loading
     try {
@@ -485,6 +493,7 @@ export default class extends Controller {
   end(operation) {
     if (this.operation !== operation) return
     this.operation = null
+    this.refreshableRead = null
     this.element.removeAttribute("aria-busy")
     this.refreshEditorControls()
     if (this.editorTarget.hidden) this.restoreActions()
