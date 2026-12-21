@@ -4,6 +4,9 @@ git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 ruby "3.4.13"
 
 gem "rails", "~> 8.1.0", ">= 8.1.4.1"
+# Security advisory DB 2026-12-21: patched Trix and CSS parser transitive dependencies.
+gem "action_text-trix", ">= 2.1.20", "< 3.0", require: false
+gem "crass", ">= 1.0.10", "< 2.0", require: false
 # GHSA-pf93-24xc-xgxc: keep Action Cable above the vulnerable driver series.
 gem "websocket-driver", ">= 0.9.1", "< 1.0", require: false
 gem "sprockets-rails"
