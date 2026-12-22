@@ -1,6 +1,7 @@
 name: AI Answer / Quiet Depth focused Chrome CI
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'app/javascript/controllers/ai_answer_entry_controller.js'
@@ -8,7 +9,17 @@ on:
       - 'test/system/**'
       - '.github/workflows/ai-answer-focused.yml'
   push:
-    branches: [feat/ai-answer-quiet-depth-2026-11-19, feat/ai-personal-policy-2026-11-24]
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'lib/**'
+      - 'config/**'
+      - 'test/**'
+      - 'Gemfile'
+      - 'Gemfile.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ai-answer-focused.yml'
 
 jobs:
   test:

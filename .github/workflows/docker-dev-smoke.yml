@@ -1,6 +1,7 @@
 name: Local Docker Compose smoke
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'Dockerfile.dev'
@@ -17,15 +18,20 @@ on:
       - 'config/environments/production.rb'
       - '.github/workflows/docker-dev-smoke.yml'
   push:
-    branches: [main, feat/security-baseline-2026-11-03, feat/ai-personal-policy-2026-11-24]
+    branches: [main]
     paths:
       - 'Dockerfile.dev'
-      - '.ruby-version'
-      - '.tool-versions'
-      - 'Gemfile'
-      - 'Gemfile.lock'
       - 'compose.yaml'
       - 'Procfile.docker'
+      - '.dockerignore'
+      - '.tool-versions'
+      - '.ruby-version'
+      - 'Gemfile'
+      - 'Gemfile.lock'
+      - 'config/database.yml'
+      - 'config/cable.yml'
+      - 'config/storage.yml'
+      - 'config/environments/production.rb'
       - '.github/workflows/docker-dev-smoke.yml'
 
 jobs:

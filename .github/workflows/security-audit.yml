@@ -1,10 +1,20 @@
 name: Security audit
 
 on:
+  schedule:
+    - cron: '27 4 * * 1'
   pull_request:
   workflow_dispatch:
   push:
-    branches: [main, feat/security-baseline-2026-11-03, feat/ai-personal-policy-2026-11-24]
+    branches: [main]
+    paths-ignore:
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'README.ru.md'
+      - 'docs/release_control/CURRENT.md'
+      - 'docs/release_control/EXECUTION.md'
+      - 'docs/release_control/COMMERCIAL_MVP.md'
+      - 'docs/release_control/LAUNCH_PILOT.md'
 
 permissions:
   contents: read

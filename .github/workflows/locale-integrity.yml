@@ -1,13 +1,14 @@
 name: Locale YAML integrity
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'config/locales/**'
       - 'script/check_locale_syntax.rb'
       - '.github/workflows/locale-integrity.yml'
   push:
-    branches: [main, feat/ai-answer-readiness-master-2026-11-20, feat/ai-personal-policy-2026-11-24]
+    branches: [main]
     paths:
       - 'config/locales/**'
       - 'script/check_locale_syntax.rb'
