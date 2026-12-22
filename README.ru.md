@@ -1,8 +1,6 @@
 # Turbo Chat / Relay Workspace
 
-**Статус:** кандидат для локальной демонстрации, ветка
-[`feat/security-baseline-2026-11-03`](https://github.com/TheGor-365/turbo_chat/pull/2),
-Draft PR #2. **Публичный demo, платные подписки, SLA и E2EE не подтверждены.**
+**Статус 22.12.2026:** единственная активная ветка — `main`. [Railway](https://turbo-chat-web-production.up.railway.app/) — техническая тестовая версия R0. Платные подписки, публичная регистрация, SLA и E2EE не подтверждены. [CURRENT](docs/release_control/CURRENT.md) — ближайшая задача.
 
 ## Назначение
 
@@ -24,7 +22,7 @@ Client Brief из допустимых выдержек → проверил ф�
 
 ## Стек
 
-Ruby 3.4.12, Rails 8.1.x, PostgreSQL, Redis, Action Cable, Hotwire,
+Ruby 3.4.13, Rails 8.1.x, PostgreSQL, Redis, Action Cable, Hotwire,
 ERB, Bootstrap 5, Active Storage, Devise, Docker.
 Тесты: Minitest, Chrome в двух независимых сессиях, Redis, security
 audit, smoke и отдельная сборка production-образа. **Проверять на текущем SHA.**
@@ -33,7 +31,7 @@ audit, smoke и отдельная сборка production-образа. **Пр�
 
 ```bash
 git fetch origin
-git switch feat/security-baseline-2026-11-03 || git switch --track origin/feat/security-baseline-2026-11-03
+git switch main
 git pull --ff-only
 docker compose up -d --build
 docker compose logs --tail=50 web
@@ -46,11 +44,10 @@ volumes не очищать. Никакого `db:reset`, `db:drop`,
 
 ## Что ещё не готово
 
-Публичный HTTPS/WSS, проверенный production backup/restore, внешний
+HTTPS главной и /up проверен; авторизованный realtime/WSS, production backup/restore, внешний
 email/reset, коммерческий биллинг, роли команд/клиентов, правовые
 документы и подтверждённая безопасность клиентских данных.
-Отдельный контейнер и Railway runbook подготовлены, но не означают,
-что сервис уже запущен публично.
+Технический деплой Railway подтверждён; это не коммерческий релиз.
 
 [Архитектура](docs/ARCHITECTURE.md) ·
 [План Railway](docs/DEPLOY_RAILWAY.md) ·

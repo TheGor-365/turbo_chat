@@ -1,9 +1,6 @@
 # Turbo Chat / Relay Workspace
 
-**Status:** Rails development release candidate in
-[`feat/security-baseline-2026-11-03`](https://github.com/TheGor-365/turbo_chat/pull/2)
-(Draft PR #2). **No public production demo, paid service, SLA or E2EE claim.**
-Only synthetic or owner-authorized test data belongs in this environment.
+**Status (2026-12-22):** active development branch `main`; current [Railway test deployment](https://turbo-chat-web-production.up.railway.app/) is the verified R0 technical baseline. Commercial subscriptions, public registration, autonomous paid AI, SLA and E2EE are not claimed. Synthetic or owner-authorized test data only. See [CURRENT](docs/release_control/CURRENT.md).
 
 ## Product
 
@@ -59,7 +56,7 @@ This uses **local-only** containers and deliberately binds the HTTP port to
 
 ```bash
 git fetch origin
-git switch feat/security-baseline-2026-11-03 || git switch --track origin/feat/security-baseline-2026-11-03
+git switch main
 git pull --ff-only
 docker compose up -d --build
 docker compose logs --tail=50 web
@@ -76,7 +73,7 @@ Developer-only setup details:
 
 ## Current release boundaries
 
-- Public HTTPS/WSS deployment, production email/reset, billing, tenant isolation,
+- Public landing/health HTTPS verified; end-to-end authenticated WSS, production email/reset, billing, tenant isolation,
   support, retention policy, backup and restore, and security acceptance **open**.
 - AI handling of room content requires explicit current consent/scope/budget;
   no claim of fact verification or legal approval from an AI output.
@@ -92,4 +89,4 @@ Developer-only setup details:
 
 **Engineering portfolio / pilot inquiries:** see
 [TheGor-365 on GitHub](https://github.com/TheGor-365).
-No subscriptions or public trial are available until a separately approved R2.
+No verified subscriptions or public trial are available until commercial acceptance.
