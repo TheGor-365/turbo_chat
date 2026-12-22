@@ -3,7 +3,8 @@
 module AiWorkspace
   # One transactional outbox for offline planning and explicitly armed
   # product preview intake. No new queue, provider, ledger or Send.
-  # Product preview remains test/development only.
+  # Live intake is a separately scoped production-only append, not a
+  # provider or Send capability; preview authority cannot cross over.
   class DialogueTransactionalEventProducer
     def self.scoped?(message, scope = DialogueOfflineScope.current)
       offline_scoped?(message, scope) || product_scoped?(message)
@@ -20,7 +21,10 @@ module AiWorkspace
     end
 
     def self.product_scoped?(message)
-      product_preview? && message.new_record? && message.room_id.present? &&
+      scope = DialoguePilotScope.current
+      permitted = product_preview? || (scope && message.room_id == scope.room_id &&
+        [scope.owner_id, scope.customer_id].include?(message.user_id))
+      permitted && message.new_record? && message.room_id.present? &&
         message.has_attribute?(:ai_assisted) && message.has_attribute?(:origin) &&
         !message.ai_assisted? && [nil, "manual"].include?(message.origin) &&
         product_schema_ready? &&
@@ -78,39 +82,46 @@ module AiWorkspace
     # an offline environment scope. A human owner reply pauses only that
     # owner's exact activation; it may also be the other owner's inbound.
     def capture_product!(message, room)
-      return unless self.class.product_preview? && room.direct_message?
+      preview = self.class.product_preview?
+      scope = DialoguePilotScope.current unless preview
+      return unless room.direct_message? && (preview || scope&.room_id == room.id)
       ActiveRecord::Base.uncached do
         ids = room.participants.order(:user_id).pluck(:user_id)
         next unless ids.size == 2 && ids.uniq.size == 2 && ids.include?(message.user_id)
+        next unless preview || ids == [scope.owner_id, scope.customer_id].sort
         store = DialoguePolicyStore.new
         ids.each do |id|
+          next unless preview || id == scope.owner_id
           actor = User.find_by(id: id)
           next unless actor
           row = AiDialoguePolicyRevision.where(room: room, user_id: id).order(revision: :desc).first
-          next unless row&.product_setup?
+          next unless row&.product_setup? && row.pilot_live? == !preview
           activation = AiDialogueIntakeActivationEvent.where(ai_dialogue_policy_revision: row).order(id: :desc).first
           next unless activation&.enabled?
           if id == message.user_id
             # Pause remains available after a stale grant/goal. Do not
             # rewrite historical runs or publish a fresh policy.
-            store.set_product_intake_activation!(actor: actor, room: room,
+            setter = preview ? :set_product_intake_activation! : :set_pilot_intake_activation!
+            store.public_send(setter, actor: actor, room: room,
               expected_revision: row.revision, expected_consent_event_id: activation.consent_event_id,
               expected_activation_event_id: activation.id, enabled: false, confirmed: true)
           else
-            capture_product_inbound!(message, actor, room, row, activation, store)
+            capture_product_inbound!(message, actor, room, row, activation, store, live: !preview)
           end
         end
       end
     end
 
-    def capture_product_inbound!(message, actor, room, row, activation, store)
-      observation = store.observe_armed_product_inbound(actor: actor, room: room,
+    def capture_product_inbound!(message, actor, room, row, activation, store, live:)
+      observer = live ? :observe_pilot_armed_inbound : :observe_armed_product_inbound
+      observation = store.public_send(observer, actor: actor, room: room,
         source_message_id: message.id, expected_revision: row.revision,
         expected_activation_event_id: activation.id)
       # Expected eligibility/capacity blocks do not block ordinary chat.
       # Journal write failures are NOT swallowed; they abort source INSERT.
       return unless observation.status == :event_observed
-      DialogueSimulationJournal.new.accept_product_inbound!(actor: actor, room: room,
+      intake = live ? :accept_pilot_inbound! : :accept_product_inbound!
+      DialogueSimulationJournal.new.public_send(intake, actor: actor, room: room,
         source_message_id: message.id, expected_revision: row.revision,
         expected_activation_event_id: activation.id, expected_consent_event_id: activation.consent_event_id,
         expected_source_version: observation.source_version)

@@ -16,6 +16,13 @@ class AiDialoguePolicyRevision < ApplicationRecord
     publication_origin == "product_setup"
   end
 
+  # Product provenance is retained; live origin is explicit, immutable and
+  # distinct from all preview/rehearsal configurations. Never infer it from mode.
+  def pilot_live?
+    product_setup? && configuration.is_a?(Hash) &&
+      configuration["pilot_origin"] == AiWorkspace::DialogueConfiguration::PILOT_ORIGIN
+  end
+
   def readonly?
     persisted? || super
   end

@@ -60,9 +60,21 @@ module AiWorkspace
       def send_authorized? = false
     end
 
-    def accept_product_inbound!(actor:, room:, source_message_id:, expected_revision:,
-        expected_activation_event_id:, expected_consent_event_id:, expected_source_version:)
-      raise Errors::Unauthorized unless Rails.env.test? || Rails.env.development?
+    def accept_product_inbound!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      accept_product_inbound_for!(**attributes, live: false)
+    end
+
+    # Production authority is rederived by the policy store under the same
+    # canonical room/dependency locks; no synthetic result or provider call.
+    def accept_pilot_inbound!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      accept_product_inbound_for!(**attributes, live: true)
+    end
+
+    private def accept_product_inbound_for!(actor:, room:, source_message_id:, expected_revision:,
+        expected_activation_event_id:, expected_consent_event_id:, expected_source_version:, live:)
+      raise Errors::Unauthorized unless (live ? Rails.env.production? : (Rails.env.test? || Rails.env.development?))
       invalid! unless [source_message_id, expected_revision, expected_activation_event_id,
         expected_consent_event_id].all? { |id| id.instance_of?(Integer) && id.positive? } &&
         expected_source_version.instance_of?(String) && expected_source_version.bytesize == 27
@@ -72,13 +84,15 @@ module AiWorkspace
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
           row = AiDialoguePolicyRevision.where(room: current, user: actor).order(revision: :desc).first
-          invalid! unless row&.product_setup? && row.revision == expected_revision && row.mode == "suggest"
+          invalid! unless row&.product_setup? && row.revision == expected_revision && row.pilot_live? == live &&
+            row.mode == (live ? "auto_limited" : "suggest")
           config = row.snapshot.configuration
           invalid! unless config&.script
           lock_product_intake_dependencies!(actor, current, config, source_message_id)
           store = DialoguePolicyStore.new
           revalidate = lambda do
-            result = store.observe_armed_product_inbound(actor: actor, room: current,
+            observer = live ? :observe_pilot_armed_inbound : :observe_armed_product_inbound
+            result = store.public_send(observer, actor: actor, room: current,
               source_message_id: source_message_id, expected_revision: expected_revision,
               expected_activation_event_id: expected_activation_event_id)
             invalid! unless result.status == :event_observed &&
@@ -98,6 +112,13 @@ module AiWorkspace
               activation_event_id: existing.activation_event_id).freeze
           end
 
+          # A live event may not be republished as another run even if a
+          # policy/activation is superseded at the same timestamp.
+          if live
+            invalid! if AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+              .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id})
+              .exists?(source_message_id: source_message_id)
+          end
           run = AiDialogueSimulation.create!(ai_dialogue_policy_revision: row,
             source_message_id: source_message_id, consent_event_id: expected_consent_event_id,
             activation_event_id: expected_activation_event_id, machine_version: DialogueStateMachine::VERSION,
@@ -127,7 +148,7 @@ module AiWorkspace
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
           pending = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
-            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup", mode: "suggest"})
             .where.not(ai_dialogue_simulations: {activation_event_id: nil})
             .where(state: DialogueOfflinePoller::NEXT_EVENTS.keys)
             .where(DialogueOfflinePoller::LATEST_ONLY)
@@ -578,14 +599,14 @@ module AiWorkspace
 
     def pending_product_results(actor, room)
       AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
-        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup"})
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup", mode: "suggest"})
         .where.not(ai_dialogue_simulations: {activation_event_id: nil})
         .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
     end
 
     def checked_product_head(actor, room)
       last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
-        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup"})
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup", mode: "suggest"})
         .where.not(ai_dialogue_simulations: {activation_event_id: nil})
         .where(state: "policy_checked").where(DialogueOfflinePoller::LATEST_ONLY)
         .order(:ai_dialogue_simulation_id).first

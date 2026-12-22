@@ -86,7 +86,7 @@ module AiWorkspace
     # means no product configuration, not the global revision counter.
     # No HTTP caller or runtime activation is enabled by these methods.
     def publish_product_setup!(**attributes)
-      raise Errors::InvalidSelection if attributes.key?(:publication_origin)
+      raise Errors::InvalidSelection if (attributes.keys & %i[publication_origin pilot_scope_fingerprint]).any?
       publish_revision!(**attributes, publication_origin: "product_setup")
     end
 
@@ -104,36 +104,61 @@ module AiWorkspace
     }.freeze
 
     def review_product_preset!(actor:, room:, **selection)
-      raise Errors::InvalidSelection if selection.key?(:check_revision)
+      review_preset!(actor: actor, room: room, live: false, selection: selection)
+    end
+
+    def apply_product_preset!(actor:, room:, review_token:, confirmed:, **selection)
+      apply_preset!(actor: actor, room: room, live: false, review_token: review_token,
+        confirmed: confirmed, selection: selection)
+    end
+
+    # Live setup is a fresh reviewed revision, never promotion of a preview.
+    # No caller can choose a mode, peer, scope or live-origin marker.
+    def review_pilot_preset!(actor:, room:, **selection)
+      review_preset!(actor: actor, room: room, live: true, selection: selection)
+    end
+
+    def apply_pilot_preset!(actor:, room:, review_token:, confirmed:, **selection)
+      apply_preset!(actor: actor, room: room, live: true, review_token: review_token,
+        confirmed: confirmed, selection: selection)
+    end
+
+    private def review_preset!(actor:, room:, live:, selection:)
+      raise Errors::InvalidSelection if (selection.keys & %i[check_revision pilot_scope]).any?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
-          prepared = prepare_product_preset!(actor, current, **selection)
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner) if live
+          prepared = prepare_product_preset!(actor, current, **selection, pilot_scope: scope)
+          signer = live ? pilot_review_signer : product_review_signer
           product_snapshot(:review, prepared.fetch(:attributes).fetch(:expected_revision),
             **prepared.fetch(:terms),
-            review_token: product_review_signer.generate(prepared.fetch(:fingerprint),
+            review_token: signer.generate(prepared.fetch(:fingerprint),
               expires_in: PRODUCT_REVIEW_TTL, purpose: PRODUCT_PRESET))
         end
       end
     end
 
-    def apply_product_preset!(actor:, room:, review_token:, confirmed:, **selection)
-      raise Errors::InvalidSelection if selection.key?(:check_revision)
+    private def apply_preset!(actor:, room:, live:, review_token:, confirmed:, selection:)
+      raise Errors::InvalidSelection if (selection.keys & %i[check_revision pilot_scope]).any?
       raise Errors::InvalidSelection unless confirmed == true && review_token.instance_of?(String) &&
         review_token.bytesize.between?(1, 4096)
-      reviewed = product_review_signer.verified(review_token, purpose: PRODUCT_PRESET)
+      signer = live ? pilot_review_signer : product_review_signer
+      reviewed = signer.verified(review_token, purpose: PRODUCT_PRESET)
       raise Errors::InvalidSelection unless reviewed.instance_of?(String) && reviewed.match?(/\A[0-9a-f]{64}\z/)
 
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock(requires_new: true) do
           current = authorized_room!(actor, room)
-          prepared = prepare_product_preset!(actor, current, **selection)
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner) if live
+          prepared = prepare_product_preset!(actor, current, **selection, pilot_scope: scope)
           raise Conflict unless ActiveSupport::SecurityUtils.secure_compare(reviewed, prepared.fetch(:fingerprint))
-          published = publish_product_setup!(actor: actor, room: current, confirmed: true,
-            **prepared.fetch(:attributes))
-          # Recheck dependencies after the append within the savepoint.
-          # The expected product revision was consumed by our own write.
-          after = prepare_product_preset!(actor, current, **selection, check_revision: false)
+          published = publish_revision!(actor: actor, room: current, confirmed: true,
+            publication_origin: "product_setup", **prepared.fetch(:attributes))
+          # Invalidate a reviewed token on dependency/allowlist changes.
+          after_scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner) if live
+          after = prepare_product_preset!(actor, current, **selection,
+            pilot_scope: after_scope, check_revision: false)
           raise Conflict unless ActiveSupport::SecurityUtils.secure_compare(reviewed, after.fetch(:fingerprint))
           published
         end
@@ -141,7 +166,7 @@ module AiWorkspace
     end
 
     def publish!(**attributes)
-      raise Errors::InvalidSelection if attributes.key?(:publication_origin)
+      raise Errors::InvalidSelection if (attributes.keys & %i[publication_origin pilot_scope_fingerprint]).any?
       publish_revision!(**attributes, publication_origin: "offline")
     end
 
@@ -230,6 +255,15 @@ module AiWorkspace
     # which product revision can be reviewed. Never expose the owner's
     # private goal, script, source identifiers, text, or receipt.
     def review_product_peer(actor:, room:)
+      review_product_peer_for!(actor: actor, room: room, live: false)
+    end
+
+    def review_pilot_peer(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      review_product_peer_for!(actor: actor, room: room, live: true)
+    end
+
+    private def review_product_peer_for!(actor:, room:, live:)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
@@ -239,7 +273,7 @@ module AiWorkspace
           raise Errors::Unauthorized unless members.size == 2 && owner && peer &&
             User.exists?(owner.user_id)
           row = latest(current, owner.user_id)
-          next product_snapshot(:not_configured, 0) unless row&.product_setup? && row.mode != "off"
+          next product_snapshot(:not_configured, 0) unless row&.product_setup? && row.mode != "off" && row.pilot_live? == live
           next product_snapshot(:not_configured, 0) unless row.actor_membership_id == owner.id &&
             row.peer_membership_id == peer.id && row.peer_id == actor.id
 
@@ -250,6 +284,14 @@ module AiWorkspace
           valid = current_dependencies?(row, owner.user, current)
           config = row.snapshot.configuration if valid
           valid = !!(valid && config&.script && configuration_current?(config, owner.user, current))
+          if live && valid
+            begin
+              scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :customer)
+              valid = live_policy_scope?(row, scope)
+            rescue Errors::Unauthorized
+              valid = false
+            end
+          end
           controls = {peer_decision: decision, expected_event_id: event&.id,
             grant_available: valid && [:pending, :revoked].include?(decision),
             withdraw_available: decision == :granted}
@@ -285,7 +327,7 @@ module AiWorkspace
         allowed_peer_ids: [], max_spend_ticks: nil, max_turns: nil,
         max_duration_seconds: nil, goal_revision: nil, schedule: nil,
         channel: nil, instruction_revision: nil, knowledge_receipt: nil, script: nil,
-        product_preset: nil, product_locale: nil, product_goal_source: nil)
+        product_preset: nil, product_locale: nil, product_goal_source: nil, pilot_scope_fingerprint: nil)
       raise Errors::InvalidSelection unless confirmed == true &&
         expected_revision.instance_of?(Integer) && expected_revision >= 0
 
@@ -294,8 +336,16 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           current = latest(current_room, actor.id)
           product = publication_origin == "product_setup"
+          live = !pilot_scope_fingerprint.nil?
+          if live
+            scope = DialoguePilotScope.authorize!(actor: actor, room: current_room, role: :owner)
+            raise Errors::InvalidSelection unless product && mode == "auto_limited" &&
+              scope.fingerprint == pilot_scope_fingerprint && product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+              allowed_peer_ids == [scope.customer_id] && valid_pilot_limits?(max_spend_ticks, max_turns, max_duration_seconds)
+          end
+          raise Errors::Unauthorized if current&.pilot_live? && !live
           if product_preset || product_locale || product_goal_source
-            raise Errors::InvalidSelection unless product && mode == "suggest" &&
+            raise Errors::InvalidSelection unless product && mode == (live ? "auto_limited" : "suggest") &&
               product_preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(product_locale)
           end
           if product_goal_source
@@ -321,7 +371,8 @@ module AiWorkspace
             end
             configuration = build_configuration!(current_room, actor, schedule: schedule,
               channel: channel, instruction_revision: instruction_revision, knowledge_receipt: knowledge_receipt, script: script,
-              product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source)
+              product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source,
+              pilot_scope_fingerprint: pilot_scope_fingerprint)
             attributes[:configuration] = configuration.to_storage
             attributes.merge!(actor_membership_id: membership.fetch(actor.id),
               peer_membership_id: membership.fetch(config.allowed_peer_ids.first),
@@ -338,16 +389,21 @@ module AiWorkspace
     # Only the actual peer can record a decision for the current owner's
     # exact revision. A revoke does not require AI readiness.
     def record_peer_consent!(**attributes)
-      raise Errors::InvalidSelection if attributes.key?(:product)
-      record_peer_consent_for!(**attributes, product: false)
+      raise Errors::InvalidSelection if (attributes.keys & %i[product live]).any?
+      record_peer_consent_for!(**attributes, product: false, live: false)
     end
 
     def record_product_peer_consent!(**attributes)
-      raise Errors::InvalidSelection if attributes.key?(:product)
-      record_peer_consent_for!(**attributes, product: true)
+      raise Errors::InvalidSelection if (attributes.keys & %i[product live]).any?
+      record_peer_consent_for!(**attributes, product: true, live: false)
     end
 
-    private def record_peer_consent_for!(product:, actor:, room:, owner_id:, expected_revision:,
+    def record_pilot_peer_consent!(**attributes)
+      raise Errors::InvalidSelection if (attributes.keys & %i[product live]).any?
+      record_peer_consent_for!(**attributes, product: true, live: true)
+    end
+
+    private def record_peer_consent_for!(product:, live:, actor:, room:, owner_id:, expected_revision:,
         expected_event_id:, granted:, confirmed:)
       unless confirmed == true && [true, false].include?(granted) &&
           owner_id.instance_of?(Integer) && owner_id != actor&.id &&
@@ -361,7 +417,15 @@ module AiWorkspace
           current_room = authorized_room!(actor, room)
           record = latest(current_room, owner_id)
           raise Conflict unless record && record.revision == expected_revision
-          raise Errors::Unauthorized unless record.product_setup? == product
+          raise Errors::Unauthorized unless record.product_setup? == product && record.pilot_live? == live
+          if live
+            raise Errors::Unauthorized unless Rails.env.production?
+            # Revocation remains available even after kill switch/scope drift.
+            if granted
+              scope = DialoguePilotScope.authorize!(actor: actor, room: current_room, role: :customer)
+              raise Errors::Unauthorized unless live_policy_scope?(record, scope)
+            end
+          end
           unless record.mode != "off" && record.peer_id == actor.id
             raise Errors::Unauthorized
           end
@@ -401,20 +465,24 @@ module AiWorkspace
         expected_revision: expected_revision, claimed_run: nil)
     end
 
-    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:, intent: false)
+    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:, intent: false, live: false)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
           row = latest(current, actor.id)
-          next product_inbound_block(:product_setup_required) unless row&.product_setup?
+          next product_inbound_block(:product_setup_required) unless row&.product_setup? && row.pilot_live? == live
           next product_inbound_block(:stale_policy) unless expected_revision.instance_of?(Integer) &&
             expected_revision == row.revision
           next product_inbound_block(:policy_off) if row.mode == "off"
           config = row.snapshot
           # Do not promote a historical/private-goal preview or the generic
           # product publication API's other modes into this first preset.
-          unless product_intake_policy?(config)
+          unless (live ? pilot_intake_policy?(config) : product_intake_policy?(config))
             next product_inbound_block(:product_preset_required)
+          end
+          if live
+            scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+            next product_inbound_block(:pilot_scope_changed) unless live_policy_scope?(row, scope)
           end
           reason = policy_dependency_block(row, config, actor, current)
           next product_inbound_block(reason) if reason
@@ -433,7 +501,8 @@ module AiWorkspace
               [nil, "manual"].include?(source.origin)
             next product_inbound_block(:invalid_event)
           end
-          next product_inbound_block(:event_before_consent) if source.created_at < event.created_at
+          next product_inbound_block(:event_before_consent) if source.created_at < event.created_at ||
+            (live && source.created_at == event.created_at)
           reason = if claimed_run
             if claimed_run.ai_dialogue_policy_revision_id != row.id ||
                 claimed_run.source_message_id != source.id ||
@@ -480,8 +549,8 @@ module AiWorkspace
     # C2-READY-04b.1: owner authorization for future durable intake ONLY.
     # A distinct append-only event is necessary: neither setup publication
     # nor peer agreement is the owner's activation decision. This server
-    # contract is preview-only, has no HTTP/worker/dispatch call site, and
-    # deliberately does not change product UI runtime/paid/Send flags.
+    # contract separates preview from scoped live intake; it has no
+    # provider/dispatch call site or paid/Send authority.
     IntakeActivationObservation = Struct.new(:status, :reason, :revision,
       :activation_event_id, :consent_event_id, keyword_init: true) do
       def runtime_status = :unavailable
@@ -489,9 +558,19 @@ module AiWorkspace
       def send_authorized? = false
     end
 
-    def set_product_intake_activation!(actor:, room:, expected_revision:,
-        expected_consent_event_id:, expected_activation_event_id:, enabled:, confirmed:)
-      raise Errors::Unauthorized unless product_intake_preview?
+    def set_product_intake_activation!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      set_intake_activation_for!(**attributes, live: false)
+    end
+
+    def set_pilot_intake_activation!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      set_intake_activation_for!(**attributes, live: true)
+    end
+
+    private def set_intake_activation_for!(actor:, room:, expected_revision:,
+        expected_consent_event_id:, expected_activation_event_id:, enabled:, confirmed:, live:)
+      raise Errors::Unauthorized unless (live ? Rails.env.production? : product_intake_preview?)
       unless confirmed.equal?(true) && [true, false].include?(enabled) &&
           valid_intake_id?(expected_revision) && valid_intake_id?(expected_consent_event_id) &&
           (expected_activation_event_id.nil? || valid_intake_id?(expected_activation_event_id))
@@ -501,11 +580,15 @@ module AiWorkspace
         authorized_room!(actor, room).with_lock(requires_new: true) do
           current = authorized_room!(actor, room)
           row = latest(current, actor.id)
-          raise Conflict unless row&.product_setup? && row.revision == expected_revision
-          raise Errors::InvalidSelection unless product_intake_policy?(row.snapshot)
+          raise Conflict unless row&.product_setup? && row.revision == expected_revision && row.pilot_live? == live
+          raise Errors::InvalidSelection unless (live ? pilot_intake_policy?(row.snapshot) : product_intake_policy?(row.snapshot))
           previous = latest_intake_activation(row)
           raise Conflict unless previous&.id == expected_activation_event_id
           if enabled
+            if live
+              scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+              raise Errors::Unauthorized unless live_policy_scope?(row, scope)
+            end
             reason = policy_dependency_block(row, row.snapshot, actor, current)
             raise Errors::ConsentRequired if reason
             grant = latest_consent(row)
@@ -526,6 +609,10 @@ module AiWorkspace
             # second observation is not a future atomic execution permit.
             raise Conflict unless latest_consent(row)&.id == expected_consent_event_id &&
               policy_dependency_block(row, row.snapshot, actor, current).nil?
+            if live
+              scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+              raise Conflict unless live_policy_scope?(row, scope)
+            end
           end
           event.id
         end
@@ -533,13 +620,26 @@ module AiWorkspace
     end
 
     def observe_product_intake_activation(actor:, room:)
-      return intake_activation_result(:blocked, :runtime_unavailable) unless product_intake_preview?
+      observe_intake_activation_for(actor: actor, room: room, live: false)
+    end
+
+    def observe_pilot_intake_activation(actor:, room:)
+      observe_intake_activation_for(actor: actor, room: room, live: true)
+    end
+
+    private def observe_intake_activation_for(actor:, room:, live:)
+      return intake_activation_result(:blocked, :runtime_unavailable) unless (live ? Rails.env.production? : product_intake_preview?)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
           row = latest(current, actor.id)
-          next intake_activation_result(:blocked, :product_setup_required) unless row&.product_setup?
-          next intake_activation_result(:blocked, :product_preset_required) unless product_intake_policy?(row.snapshot)
+          next intake_activation_result(:blocked, :product_setup_required) unless row&.product_setup? && row.pilot_live? == live
+          matching_mode = live ? pilot_intake_policy?(row.snapshot) : product_intake_policy?(row.snapshot)
+          next intake_activation_result(:blocked, :product_preset_required) unless matching_mode
+          if live
+            scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+            next intake_activation_result(:blocked, :pilot_scope_changed) unless live_policy_scope?(row, scope)
+          end
           event = latest_intake_activation(row)
           next intake_activation_result(:not_armed, :owner_activation_required, row) unless event
           next intake_activation_result(:paused, :owner_paused, row, event) unless event.enabled?
@@ -564,6 +664,13 @@ module AiWorkspace
       observe_armed_product_inbound_with_hold(actor: actor, room: room, source_message_id: source_message_id,
         expected_revision: expected_revision, expected_activation_event_id: expected_activation_event_id,
         claimed_run: nil)
+    end
+
+    # Production intake remains metadata-only; it cannot use test holds.
+    def observe_pilot_armed_inbound(actor:, room:, source_message_id:, expected_revision:, expected_activation_event_id:)
+      observe_armed_product_inbound_with_hold(actor: actor, room: room, source_message_id: source_message_id,
+        expected_revision: expected_revision, expected_activation_event_id: expected_activation_event_id,
+        claimed_run: nil, live: true)
     end
 
     # Separate test-only path: ordinary callers cannot waive capacity.
@@ -596,12 +703,12 @@ module AiWorkspace
     end
 
     private def observe_armed_product_inbound_with_hold(actor:, room:, source_message_id:,
-        expected_revision:, expected_activation_event_id:, claimed_run:, intent: false)
-      return product_inbound_block(:runtime_unavailable) unless product_intake_preview?
+        expected_revision:, expected_activation_event_id:, claimed_run:, intent: false, live: false)
+      return product_inbound_block(:runtime_unavailable) unless (live ? Rails.env.production? : product_intake_preview?)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
-          activation = observe_product_intake_activation(actor: actor, room: current)
+          activation = observe_intake_activation_for(actor: actor, room: current, live: live)
           next product_inbound_block(activation.reason) unless activation.status == :armed
           unless expected_revision.eql?(activation.revision) &&
               expected_activation_event_id.eql?(activation.activation_event_id)
@@ -611,8 +718,8 @@ module AiWorkspace
             observe_product_inbound_with_hold(actor: actor, room: current,
               source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent)
           else
-            observe_product_inbound(actor: actor, room: current,
-              source_message_id: source_message_id, expected_revision: expected_revision)
+            observe_product_inbound_with_hold(actor: actor, room: current,
+              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: nil, live: live)
           end
           next observation unless observation.status == :event_observed
           unless observation.consent_event_id == activation.consent_event_id
@@ -620,7 +727,8 @@ module AiWorkspace
           end
           created = current.messages.where(id: source_message_id).pick(:created_at)
           armed_at = AiDialogueIntakeActivationEvent.where(id: activation.activation_event_id).pick(:created_at)
-          next product_inbound_block(:event_before_activation) unless created && armed_at && created >= armed_at
+          next product_inbound_block(:event_before_activation) unless created && armed_at &&
+            (live ? created > armed_at : created >= armed_at)
           ProductInboundObservation.new(**observation.to_h.merge(
             activation_event_id: activation.activation_event_id)).freeze
         end
@@ -634,7 +742,16 @@ module AiWorkspace
     private def product_intake_policy?(config)
       config.mode == "suggest" &&
         config.configuration&.product_preset == PRODUCT_PRESET &&
-        config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL
+        config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+        config.configuration.pilot_scope_fingerprint.nil?
+    end
+
+    private def pilot_intake_policy?(config)
+      config.mode == "auto_limited" &&
+        config.configuration&.product_preset == PRODUCT_PRESET &&
+        config.configuration.product_goal_source == DialogueConfiguration::SHARED_GOAL &&
+        config.configuration.pilot_scope_fingerprint.present? &&
+        valid_pilot_limits?(config.max_spend_ticks, config.max_turns, config.max_duration_seconds)
     end
 
     private def product_intake_preview?
@@ -733,9 +850,25 @@ module AiWorkspace
       Rails.application.message_verifier("ai-workspace/dialogue-product-setup/v1")
     end
 
+    def pilot_review_signer
+      Rails.application.message_verifier("ai-workspace/dialogue-live-pilot-setup/v1")
+    end
+
+    def valid_pilot_limits?(spend, turns, duration)
+      spend.instance_of?(Integer) && spend.between?(PostgresUsageLedger::REQUEST_TICKS, PostgresUsageLedger::USER_MONTHLY_TICKS) &&
+        turns.instance_of?(Integer) && turns.between?(1, spend / PostgresUsageLedger::REQUEST_TICKS) &&
+        duration.instance_of?(Integer) && duration.between?(1, 300)
+    end
+
+    def live_policy_scope?(record, scope)
+      record.pilot_live? && record.mode == "auto_limited" &&
+        [record.room_id, record.user_id, record.peer_id] == [scope.room_id, scope.owner_id, scope.customer_id] &&
+        record.snapshot.configuration&.pilot_scope_fingerprint == scope.fingerprint
+    end
+
     def prepare_product_preset!(actor, room, expected_revision:, preset:, locale:,
         max_spend_ticks:, max_turns:, max_duration_seconds:, schedule:, use_instruction:,
-        goal_source: nil, check_revision: true)
+        goal_source: nil, check_revision: true, pilot_scope: nil)
       raise Errors::InvalidSelection unless goal_source.nil? ||
         (goal_source == DialogueConfiguration::SHARED_GOAL && use_instruction == true)
       raise Errors::InvalidSelection unless preset == PRODUCT_PRESET && PRODUCT_QUESTIONS.key?(locale) &&
@@ -744,6 +877,12 @@ module AiWorkspace
         [max_turns, max_duration_seconds].all? { |n| n.instance_of?(Integer) && n.between?(1, 2_147_483_647) } &&
         schedule.instance_of?(DialogueSchedule) && [true, false].include?(use_instruction)
       row = latest(room, actor.id)
+      if pilot_scope
+        raise Errors::InvalidSelection unless goal_source == DialogueConfiguration::SHARED_GOAL &&
+          valid_pilot_limits?(max_spend_ticks, max_turns, max_duration_seconds)
+      else
+        raise Errors::Unauthorized if row&.pilot_live?
+      end
       if check_revision && expected_revision != (row&.product_setup? ? row.revision : 0)
         raise Conflict
       end
@@ -765,13 +904,16 @@ module AiWorkspace
       knowledge = KnowledgeAssets.new.discover_product_setup!(room: room, actor: actor)
       question = PRODUCT_QUESTIONS.fetch(locale)
       script = product_preset_script(locale)
-      attributes = {expected_revision: expected_revision, mode: "suggest", allowed_peer_ids: [peer.user_id],
+      mode = pilot_scope ? "auto_limited" : "suggest"
+      raise Errors::Unauthorized if pilot_scope && peer.user_id != pilot_scope.customer_id
+      attributes = {expected_revision: expected_revision, mode: mode, allowed_peer_ids: [peer.user_id],
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         goal_revision: goal.revision, schedule: schedule, channel: DialogueConfiguration::CHANNEL,
         instruction_revision: instruction&.revision, knowledge_receipt: knowledge.fetch(:receipt),
         script: script.definition, product_preset: PRODUCT_PRESET, product_locale: locale,
         product_goal_source: goal_source}
-      terms = {preset: PRODUCT_PRESET, locale: locale, configured_mode: "suggest",
+      attributes[:pilot_scope_fingerprint] = pilot_scope.fingerprint if pilot_scope
+      terms = {preset: PRODUCT_PRESET, locale: locale, configured_mode: mode,
         max_spend_ticks: max_spend_ticks, max_turns: max_turns, max_duration_seconds: max_duration_seconds,
         schedule: {timezone: schedule.timezone, windows: schedule.windows}.freeze,
         goal_revision: goal.revision, goal: goal.public_snapshot.freeze, question: question,
@@ -785,6 +927,10 @@ module AiWorkspace
           personal.revision, context_fingerprint(room), goal_identity, goal.public_snapshot,
           instruction && [instruction.revision, instruction.sha256], knowledge.fetch(:receipt),
           max_spend_ticks, max_turns, max_duration_seconds, schedule.timezone, schedule.windows, script.sha256]))
+      # Separate signed domain and bind the exact operator scope epoch.
+      if pilot_scope
+        fingerprint = Digest::SHA256.hexdigest(JSON.generate([fingerprint, pilot_scope.fingerprint, mode]))
+      end
       {attributes: attributes, terms: terms, fingerprint: fingerprint}.freeze
     end
 
@@ -886,7 +1032,7 @@ module AiWorkspace
     end
 
     def build_configuration!(room, actor, schedule:, channel:, instruction_revision:, knowledge_receipt:, script:,
-        product_preset: nil, product_locale: nil, product_goal_source: nil)
+        product_preset: nil, product_locale: nil, product_goal_source: nil, pilot_scope_fingerprint: nil)
       # Do not silently adopt a newer instruction or an unreviewed Knowledge
       # revision. Existing canonical validators enforce text and source ACL.
       instruction = nil
@@ -898,7 +1044,9 @@ module AiWorkspace
       configuration = DialogueConfiguration.new(schedule: schedule, channel: channel,
         instruction_revision: instruction_revision, instruction_sha256: instruction&.sha256,
         knowledge_receipt: knowledge_receipt, script: script,
-        product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source)
+        product_preset: product_preset, product_locale: product_locale, product_goal_source: product_goal_source,
+        pilot_origin: (DialogueConfiguration::PILOT_ORIGIN if pilot_scope_fingerprint),
+        pilot_scope_fingerprint: pilot_scope_fingerprint)
       raise Errors::InvalidSelection unless configuration_current?(configuration, actor, room)
       configuration
     end
