@@ -545,7 +545,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC", windows: [[1, 0, 1440]]),
       goal_source: "room_instructions", use_instruction: true}
     reviewed = store.review_product_preset!(actor: @owner, room: @room, **selection)
-    store.apply_product_preset!(actor: @owner, room: @room, confirmed: true, review_token: reviewed.fetch(:review_token))
+    store.apply_product_preset!(actor: @owner, room: @room, **selection, confirmed: true, review_token: reviewed.fetch(:review_token))
     before = [AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiUsageReservation.count,
       AiDialogueSimulation.count, AiDialogueSimulationEvent.count, AiDialogueIntakeActivationEvent.count,
       AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, @room.messages.count, Notification.count]
