@@ -10,6 +10,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
 
   setup do
     @old_scope = ENV.delete(Scope::ENV_KEY)
+    @old_api_key = ENV.delete("XAI_API_KEY")
     @owner, @customer = users(:one), users(:two)
     @room = Room.create_private_room([@owner, @customer],
       "private_#{[@owner.id, @customer.id].sort.join('_')}")
@@ -23,6 +24,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
 
   teardown do
     ENV[Scope::ENV_KEY] = @old_scope
+    ENV["XAI_API_KEY"] = @old_api_key
     travel_back
   end
 
@@ -244,6 +246,159 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       assert_equal live.revision + 1, next_policy.revision
       assert_no_difference ["AiDialogueSimulation.count", "AiUsageReservation.count", "AiDialoguePaidGrantEvent.count"] do
         inbound
+      end
+    end
+  end
+
+  # Synthetic persisted metadata, constructed locally without transport.
+  # The production guard runs against the isolated test DB only.
+  def pilot_profile(origin: "live_api")
+    verifier = AiWorkspace::XaiAccountProfileVerifier
+    ENV["XAI_API_KEY"] = "xai-pilot-test-never-real"
+    prices = verifier::PRICE_FIELDS.to_h { |field| [field, 1] }.merge("unit" => "usd_cents_per_100m_tokens")
+    catalog = {model_catalog_id: "grok-4.3", model_aliases: ["grok-4.3-latest"],
+      model_fingerprint: "synthetic-pilot-model", model_input_modalities: ["text"],
+      model_output_modalities: ["text"], model_pricing: prices}
+    identity = {provider: "xai", model: "grok-4.3", verification_origin: origin,
+      credential_fingerprint: verifier.credential_fingerprint(ENV.fetch("XAI_API_KEY")),
+      provider_api_key_id: "synthetic-key", provider_user_id: "synthetic-user",
+      provider_team_id: "synthetic-team", zdr_status: "zdr",
+      api_key_acls: ["api-key:model:grok-4.3", "api-key:endpoint:*"],
+      model_catalog_fingerprint: verifier.model_catalog_fingerprint_for(**catalog),
+      verified_at: Time.current, expires_at: Time.current + 5.minutes}
+    AiDialogueProviderProfile.create!(**identity, **catalog,
+      profile_fingerprint: verifier.profile_fingerprint_for(**identity))
+  end
+
+  def live_grant_args(policy, armed, profile)
+    {actor: @owner, room: @room, expected_revision: policy.revision,
+      expected_activation_event_id: armed, expected_event_id: nil,
+      expected_profile_fingerprint: profile.profile_fingerprint,
+      max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000, max_turns: 1,
+      expires_at: Time.current + 2.minutes, confirmed: true}
+  end
+
+  test "live paid decision is bounded, immutable, one per revision and withdrawable after kill switch" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    service = AiWorkspace::DialogueLivePaidGrant.new
+    profile = pilot_profile
+    assert profile.integrity_valid?
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      args = live_grant_args(live, armed, profile)
+      assert_equal :not_recorded, service.observe(actor: @owner, room: @room)[:status]
+      recorded = nil
+      assert_difference "AiDialoguePaidGrantEvent.count", 1 do
+        assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulation.count", "Message.count",
+          "AiDialogueOwnerTransportEvent.count"] do
+          recorded = service.grant!(**args)
+        end
+      end
+      assert_equal :recorded, recorded[:status]
+      refute recorded[:paid_authorized]
+      refute recorded[:send_authorized]
+      event = AiDialoguePaidGrantEvent.find(recorded[:event_id])
+      assert event.readonly?
+      policy_id = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: live.revision).id
+      assert_equal ["live_pilot", policy_id, armed, profile.profile_fingerprint],
+        [event.origin, event.ai_dialogue_policy_revision_id, event.activation_event_id, event.profile_fingerprint]
+      assert_raises(ActiveRecord::ReadOnlyRecord) { event.update!(max_turns: 2) }
+      # The database still rejects any unrecognized paid origin, even if
+      # a caller bypasses model validation via an insert.
+      assert_no_difference "AiDialoguePaidGrantEvent.count" do
+        assert_raises(ActiveRecord::StatementInvalid) do
+          AiDialoguePaidGrantEvent.transaction(requires_new: true) do
+            attrs = event.attributes.except("id", "created_at", "updated_at")
+            AiDialoguePaidGrantEvent.insert_all!([attrs.merge("origin" => "untrusted", "previous_event_id" => event.id)])
+          end
+        end
+      end
+      observed = AiWorkspace::DialogueLivePaidGrant.new.observe(actor: @owner, room: @room)
+      assert_equal :current, observed[:status]
+      assert_equal recorded[:fingerprint], observed[:fingerprint]
+      refute observed[:paid_authorized]
+      refute observed[:send_authorized]
+      assert_no_difference "AiDialoguePaidGrantEvent.count" do
+        assert_raises(Store::Conflict) { service.grant!(**args) }
+        assert_raises(Errors::Unauthorized) { service.revoke!(actor: @customer, room: @room,
+          expected_event_id: event.id, confirmed: true) }
+      end
+      ENV.delete(Scope::ENV_KEY)
+      assert_equal :unavailable, service.observe(actor: @owner, room: @room)[:status]
+      revoked = nil
+      assert_difference "AiDialoguePaidGrantEvent.count", 1 do
+        assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+          revoked = service.revoke!(actor: @owner, room: @room, expected_event_id: event.id, confirmed: true)
+        end
+      end
+      assert_equal :revoked, revoked[:status]
+      refute AiDialoguePaidGrantEvent.find(revoked[:event_id]).granted?
+      assert_equal event.id, AiDialoguePaidGrantEvent.find(revoked[:event_id]).previous_event_id
+      scope
+      assert_equal :revoked, service.observe(actor: @owner, room: @room)[:status]
+      assert_raises(Store::Conflict) { service.grant!(**args) }
+      assert_raises(Store::Conflict) { service.revoke!(actor: @owner, room: @room,
+        expected_event_id: event.id, confirmed: true) }
+    end
+  end
+
+  test "live grant rejects test profile, disabled scope, stale confirmation and invalid bounds without writes" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    service = AiWorkspace::DialogueLivePaidGrant.new
+    fixture = pilot_profile(origin: "test_fixture")
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      args = live_grant_args(live, armed, fixture)
+      assert_no_difference ["AiDialoguePaidGrantEvent.count", "AiUsageReservation.count", "Message.count"] do
+        assert_raises(Errors::ConsentRequired) { service.grant!(**args) }
+        profile = pilot_profile
+        args = live_grant_args(live, armed, profile)
+        assert_raises(Errors::Unauthorized) { service.grant!(**args.merge(actor: @customer)) }
+        assert_raises(Errors::InvalidSelection) { service.grant!(**args.merge(confirmed: false)) }
+        assert_raises(Store::Conflict) { service.grant!(**args.merge(expected_revision: live.revision + 1)) }
+        assert_raises(Errors::ConsentRequired) { service.grant!(**args.merge(expected_activation_event_id: armed + 1)) }
+        assert_raises(Errors::ConsentRequired) { service.grant!(**args.merge(expected_profile_fingerprint: "0" * 64)) }
+        assert_raises(Errors::InvalidSelection) { service.grant!(**args.merge(max_total_ticks: 2_000_000_000)) }
+        assert_raises(Errors::InvalidSelection) { service.grant!(**args.merge(max_request_ticks: 1)) }
+        assert_raises(Errors::InvalidSelection) { service.grant!(**args.merge(max_turns: 2)) }
+        assert_raises(Errors::InvalidSelection) { service.grant!(**args.merge(expires_at: Time.current + 6.minutes)) }
+        ENV.delete(Scope::ENV_KEY)
+        assert_raises(Errors::Unauthorized) { service.grant!(**args) }
+        scope
+        activation(live.revision, peer, previous: armed, enabled: false)
+        assert_raises(Errors::ConsentRequired) { service.grant!(**args) }
+      end
+    end
+    assert_raises(Errors::Unauthorized) { service.grant!(**live_grant_args(
+      AiDialoguePolicyRevision.where(room: @room, user: @owner).last, 1, fixture)) }
+  end
+
+  test "live paid decision fails closed on profile rotation, consent drift and expiry" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    service = AiWorkspace::DialogueLivePaidGrant.new
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      args = live_grant_args(live, armed, profile)
+      service.grant!(**args)
+      assert_no_difference ["AiDialoguePaidGrantEvent.count", "AiUsageReservation.count", "Message.count"] do
+        ENV["XAI_API_KEY"] = "xai-pilot-test-rotated"
+        assert_equal :profile_unavailable, service.observe(actor: @owner, room: @room)[:status]
+        ENV["XAI_API_KEY"] = "xai-pilot-test-never-real"
+        assert_equal :current, service.observe(actor: @owner, room: @room)[:status]
+        consent(live.revision, previous: peer, granted: false)
+        assert_equal :stale, service.observe(actor: @owner, room: @room)[:status]
+        travel 2.minutes
+        assert_equal :expired, service.observe(actor: @owner, room: @room)[:status]
       end
     end
   end

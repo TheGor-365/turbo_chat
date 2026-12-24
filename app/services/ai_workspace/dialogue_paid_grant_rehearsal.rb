@@ -6,8 +6,8 @@ require "openssl"
 
 module AiWorkspace
   # 04b.6c.3a.2a: durable owner-decision rehearsal, NOT live authorization.
-  # No HTTP/job caller. The DB itself forbids a live origin. Never use this
-  # record or its fingerprint as proof of a verified account or paid grant.
+  # No HTTP/job caller. Its test database gate and origin remain strict.
+  # Never use this record or fingerprint as verified account/paid authority.
   class DialoguePaidGrantRehearsal
     ORIGIN = "test_rehearsal"
     PROFILE = Digest::SHA256.hexdigest("turbo_chat.dialogue.unverified_test_profile.v1").freeze
@@ -20,7 +20,7 @@ module AiWorkspace
         (expected_event_id.nil? || positive?(expected_event_id))
       with_scope(actor, room) do |current|
         policy = latest_policy(actor, current)
-        raise Conflict unless policy&.product_setup? && policy.mode == "suggest" &&
+        raise Conflict unless policy&.product_setup? && !policy.pilot_live? && policy.mode == "suggest" &&
           policy.revision == expected_revision
         previous = latest_event(policy)
         raise Conflict unless previous&.id == expected_event_id
@@ -70,9 +70,9 @@ module AiWorkspace
     def observe(actor:, room:)
       with_scope(actor, room) do |current|
         policy = latest_policy(actor, current)
-        next snapshot(:not_recorded) unless policy&.product_setup? && policy.mode == "suggest"
+        next snapshot(:not_recorded) unless policy&.product_setup? && !policy.pilot_live? && policy.mode == "suggest"
         event = latest_event(policy)
-        next snapshot(:not_recorded) unless event
+        next snapshot(:not_recorded) unless event&.origin == ORIGIN
         next snapshot(:rehearsal_revoked) unless event.granted?
         next snapshot(:expired) unless event.expires_at > Time.current
         activation = current_activation(actor, current)

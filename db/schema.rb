@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_12_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_24_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -156,7 +156,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_12_200000) do
     t.index ["previous_event_id"], name: "idx_dialogue_paid_grant_successor", unique: true, where: "(previous_event_id IS NOT NULL)"
     t.check_constraint "activation_event_id > 0 AND (previous_event_id IS NULL OR previous_event_id > 0) AND (granted OR previous_event_id IS NOT NULL)", name: "dialogue_paid_grant_identity"
     t.check_constraint "max_request_ticks > 0 AND max_total_ticks >= max_request_ticks AND max_turns > 0 AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_paid_grant_bounds"
-    t.check_constraint "origin::text = 'test_rehearsal'::text AND purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text", name: "dialogue_paid_grant_rehearsal_only"
+    t.check_constraint "purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text AND (origin::text = ANY (ARRAY['test_rehearsal'::character varying, 'live_pilot'::character varying]::text[]))", name: "dialogue_paid_grant_origin"
   end
 
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
