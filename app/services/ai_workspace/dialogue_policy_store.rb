@@ -503,6 +503,11 @@ module AiWorkspace
           end
           next product_inbound_block(:event_before_consent) if source.created_at < event.created_at ||
             (live && source.created_at == event.created_at)
+          # A human owner reply invalidates live admission even if an
+          # activation pause has not been observed yet.
+          if live && current.messages.where(user_id: actor.id).where("created_at >= ?", source.created_at).exists?
+            next product_inbound_block(:human_takeover)
+          end
           reason = if claimed_run
             if claimed_run.ai_dialogue_policy_revision_id != row.id ||
                 claimed_run.source_message_id != source.id ||
@@ -511,7 +516,9 @@ module AiWorkspace
               :claim_changed
             else
               ledger = PostgresUsageLedger.new
-              if intent
+              if live
+                ledger.observe_live_pilot_hold_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+              elsif intent
                 # Conservative takeover: owner message at or after source.
                 # Never release the uncertain allocation.
                 if current.messages.where(user_id: actor.id).where("created_at >= ?", source.created_at).exists?
@@ -673,6 +680,30 @@ module AiWorkspace
         claimed_run: nil, live: true)
     end
 
+    # Live attributed observation independently rederives ownership and
+    # exact persisted hold; never uses test rehearsal or waives capacity.
+    def observe_pilot_claimed_inbound(actor:, room:, run_id:)
+      return product_inbound_block(:runtime_unavailable) unless Rails.env.production?
+      ActiveRecord::Base.uncached do
+        authorized_room!(actor, room).with_lock do
+          current = authorized_room!(actor, room)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          run = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+            .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+            .find_by(id: run_id)
+          next product_inbound_block(:claim_changed) unless run&.activation_event_id &&
+            run.ai_dialogue_policy_revision.pilot_live?
+          observe_armed_product_inbound_with_hold(actor: actor, room: current, source_message_id: run.source_message_id,
+            expected_revision: run.ai_dialogue_policy_revision.revision,
+            expected_activation_event_id: run.activation_event_id, claimed_run: run, live: true)
+        end
+      end
+    rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
+      product_inbound_block(:permission_required)
+    rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      product_inbound_block(:usage_unavailable)
+    end
+
     # Separate test-only path: ordinary callers cannot waive capacity.
     def observe_claimed_product_inbound(actor:, room:, run_id:)
       observe_attributed_product_inbound(actor: actor, room: room, run_id: run_id, intent: false)
@@ -716,7 +747,7 @@ module AiWorkspace
           end
           observation = if claimed_run
             observe_product_inbound_with_hold(actor: actor, room: current,
-              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent)
+              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent, live: live)
           else
             observe_product_inbound_with_hold(actor: actor, room: current,
               source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: nil, live: live)

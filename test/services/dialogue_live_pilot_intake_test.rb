@@ -402,4 +402,160 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       end
     end
   end
+
+  def live_claim
+    AiWorkspace::PostgresUsageLedger.new.claim_next_pilot_attempt!(actor: @owner, room: @room)
+  end
+
+  def states(run)
+    run.ai_dialogue_simulation_events.order(:sequence).pluck(:state)
+  end
+
+  test "live FIFO claim persists exact grant and journal atomically without providing a dispatch handle" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(live, armed, profile))
+      travel 2.seconds
+      first = inbound
+      travel 1.second
+      second = @room.messages.create!(user: @customer,
+        body: "For clarity, the staging validator should reject zero quantity. Is the documented rule available?")
+      a = AiDialogueSimulation.find_by!(source_message_id: first.id)
+      b = AiDialogueSimulation.find_by!(source_message_id: second.id)
+      assert_equal :waiting, live_claim[:status]
+      travel 3.seconds
+      receipt = nil
+      assert_difference({"AiUsageReservation.count" => 1, "AiDialogueSimulationEvent.count" => 3}) do
+        assert_no_difference ["Message.count", "AiDialoguePaidGrantEvent.count",
+          "AiDialogueOwnerTransportEvent.count", "AiDialogueOwnerReceipt.count"] do
+          receipt = live_claim
+        end
+      end
+      assert_equal :claimed, receipt[:status]
+      assert_equal a.id, receipt[:run_id]
+      refute receipt[:paid_authorized]
+      refute receipt[:send_authorized]
+      hold = AiUsageReservation.find(receipt[:reservation_id])
+      assert_equal [a.id, grant[:event_id], @owner.id, @room.id, "reserved", 1_000_000_000],
+        [hold.dialogue_simulation_id, hold.live_paid_grant_event_id, hold.user_id, hold.room_id, hold.state, hold.allocated_ticks]
+      assert_nil hold.product_evidence_fingerprint
+      assert_nil hold.product_test_dispatch_intent_at
+      assert_equal %w[eligible queue_planned context_planned policy_checked generation_planned], states(a)
+      assert_equal %w[eligible queue_planned], states(b)
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count"] do
+        assert_equal :already_claimed, live_claim[:status]
+        assert_equal :event_observed, @store.observe_pilot_claimed_inbound(
+          actor: @owner, room: @room, run_id: a.id).status
+        assert_raises(Errors::Unauthorized) do
+          AiWorkspace::PostgresUsageLedger.new.claim_next_pilot_attempt!(actor: @customer, room: @room)
+        end
+        # An attributed claim cannot be settled or refunded via the generic
+        # gateway handle, even if its metadata is known.
+        handle = AiWorkspace::PostgresUsageLedger::Reservation.new(id: hold.id,
+          request_key_hash: hold.request_key_hash, reserved_ticks: hold.reserved_ticks, state: "reserved")
+        assert_raises(Errors::BudgetExceeded) do
+          AiWorkspace::PostgresUsageLedger.new.settle!(reservation: handle, cost_ticks: 0)
+        end
+        assert_raises(Errors::BudgetExceeded) do
+          AiWorkspace::PostgresUsageLedger.new.mark_uncertain!(reservation: handle)
+        end
+      end
+      assert_equal "reserved", hold.reload.state
+      AiWorkspace::DialogueLivePaidGrant.new.revoke!(actor: @owner, room: @room,
+        expected_event_id: grant[:event_id], confirmed: true)
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count"] do
+        assert_equal :blocked, live_claim[:status]
+        assert_equal :blocked, @store.observe_pilot_claimed_inbound(actor: @owner, room: @room, run_id: a.id).status
+      end
+      assert_equal 1_000_000_000, hold.reload.allocated_ticks
+      # A fresh policy and grant do not erase the unresolved prior allocation.
+      replacement = publish_live(revision: live.revision)
+      replacement_peer = consent(replacement.revision)
+      replacement_armed = activation(replacement.revision, replacement_peer)
+      AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(replacement, replacement_armed, profile))
+      travel 2.seconds
+      assert_no_difference ["AiDialogueSimulation.count", "AiUsageReservation.count"] do
+        inbound
+        assert_equal :blocked, live_claim[:status]
+      end
+      assert_equal 1_000_000_000, hold.reload.allocated_ticks
+    end
+  end
+
+  test "live claim rollback after hold insertion or outer rollback leaves the same FIFO head retryable" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(live, armed, profile))
+      travel 2.seconds
+      source = inbound
+      run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+      travel 3.seconds
+      journal = AiWorkspace::DialogueSimulationJournal.new
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count"] do
+        # Simulate a failure after the ledger has inserted its hold, before
+        # the journal can publish a planned generation.
+        journal.stub(:complete_next_pilot_claim!, ->(**) { raise Errors::InvalidSelection }) do
+          AiWorkspace::DialogueSimulationJournal.stub(:new, journal) do
+            assert_raises(Errors::InvalidSelection) { live_claim }
+          end
+        end
+        ActiveRecord::Base.transaction(requires_new: true) do
+          assert_equal :claimed, live_claim[:status]
+          raise ActiveRecord::Rollback
+        end
+      end
+      assert_equal %w[eligible queue_planned], states(run)
+      assert_difference("AiUsageReservation.count", 1) do
+        assert_equal :claimed, live_claim[:status]
+      end
+      assert_equal "generation_planned", states(run).last
+    end
+  end
+
+  test "live claim does not spend on pre-grant input, edited source or changed scope" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      travel 2.seconds
+      old = inbound
+      travel 3.seconds
+      assert_no_difference "AiUsageReservation.count" do
+        assert_equal :blocked, live_claim[:status]
+      end
+      AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(live, armed, profile))
+      travel 2.seconds
+      edited = inbound
+      travel 3.seconds
+      edited.update_columns(body: "Correction: the staging response is still unverified.", updated_at: Time.current)
+      assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+        ENV.delete(Scope::ENV_KEY)
+        assert_raises(Errors::Unauthorized) { live_claim }
+        scope
+        assert_equal :retired, live_claim[:status]
+        assert_equal "failed", states(AiDialogueSimulation.find_by!(source_message_id: old.id)).last
+        assert_equal :retired, live_claim[:status]
+        assert_equal "failed", states(AiDialogueSimulation.find_by!(source_message_id: edited.id)).last
+      end
+      travel 1.second
+      next_source = inbound
+      travel 3.seconds
+      assert_equal :claimed, live_claim[:status]
+      assert_equal "generation_planned", states(AiDialogueSimulation.find_by!(source_message_id: next_source.id)).last
+    end
+    assert_raises(Errors::Unauthorized) { live_claim }
+  end
 end

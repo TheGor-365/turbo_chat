@@ -186,6 +186,79 @@ module AiWorkspace
       end
     end
 
+    # P1-A2b: FIFO metadata preparation. The ledger owns the enclosing
+    # transaction and is the only writer of a live accounting reservation.
+    # This method cannot select a client-supplied source or grant.
+    def prepare_next_pilot_claim!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          candidate = pilot_claim_head(actor, current)
+          next pilot_claim_result(:empty) unless candidate
+          run, machine, row, config = candidate
+          # Never replace or refund a surviving allocation, including after
+          # crash, pause, expiry, or a new policy revision.
+          if machine.state == :generation_planned
+            reason = pilot_claim_block(run, row, config, actor, current, claimed: true)
+            next pilot_claim_result(reason ? :blocked : :already_claimed)
+          end
+          next pilot_claim_result(:waiting) if Time.current - run.created_at < 2.seconds
+          reason = pilot_claim_block(run, row, config, actor, current)
+          if reason
+            if PRODUCT_CHECKED_PERMISSION_STOPS.include?(reason) ||
+                %i[pilot_scope_changed event_expired human_takeover source_changed].include?(reason)
+              stop = reason == :event_expired ? "limit_exhausted" : "permission_changed"
+              append!(run, machine, :fail, reason: stop)
+              next pilot_claim_result(:retired)
+            end
+            # Temporary capacity, availability and unknown failures leave
+            # the FIFO head in place. Never skip it to spend on a newer run.
+            next pilot_claim_result(:blocked)
+          end
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          if %i[expired revoked].include?(grant[:status])
+            append!(run, machine, :fail, reason: "permission_changed")
+            next pilot_claim_result(:retired)
+          end
+          next pilot_claim_result(:blocked) unless DialogueLiveClaimBinding.fingerprint(run: run, grant: grant)
+          unless DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+            append!(run, machine, :fail, reason: "permission_changed")
+            next pilot_claim_result(:retired)
+          end
+          pilot_claim_result(:ready, run_id: run.id, grant_event_id: grant[:event_id],
+            grant_fingerprint: grant[:fingerprint])
+        end
+      end
+    end
+
+    # Complete only with the exact already-persisted live hold, rechecking
+    # the same FIFO head and authority. No callback/receipt supplied by an
+    # external caller can advance a run. Only planned states are appended,
+    # NOT context compilation, generation, billing or Send evidence.
+    def complete_next_pilot_claim!(actor:, room:, run_id:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          candidate = pilot_claim_head(actor, current)
+          invalid! unless candidate
+          run, machine, row, config = candidate
+          invalid! unless run.id == run_id && %i[queue_planned context_planned policy_checked].include?(machine.state)
+          invalid! if pilot_claim_block(run, row, config, actor, current, claimed: true)
+          while (transition = DialogueOfflinePoller::NEXT_EVENTS[machine.state.to_s])
+            machine = append!(run, machine, transition)
+          end
+          invalid! unless machine.state == :policy_checked
+          machine = append!(run, machine, :plan_generation)
+          invalid! if pilot_claim_block(run, row, config, actor, current, claimed: true)
+          pilot_claim_result(:claimed, run_id: run.id)
+        end
+      end
+    end
+
     # Product suggest is not an automatic accounting attempt. Select
     # the oldest checked product run on the server, rederive its authority
     # under the same locks, and return metadata only. A stale head is
@@ -602,6 +675,48 @@ module AiWorkspace
         .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup", mode: "suggest"})
         .where.not(ai_dialogue_simulations: {activation_event_id: nil})
         .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
+    end
+
+    def pilot_claim_result(status, **attributes)
+      {status: status, paid_authorized: false, send_authorized: false}.merge(attributes).freeze
+    end
+
+    def pilot_claim_head(actor, room)
+      last = AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id,
+          publication_origin: "product_setup", mode: "auto_limited"})
+        .where("ai_dialogue_policy_revisions.configuration ->> 'pilot_origin' = ?", DialogueLivePaidGrant::ORIGIN)
+        .where.not(ai_dialogue_simulations: {activation_event_id: nil})
+        .where(state: %w[queue_planned context_planned policy_checked generation_planned])
+        .where(DialogueOfflinePoller::LATEST_ONLY).order(:ai_dialogue_simulation_id).first
+      return unless last
+      run = last.ai_dialogue_simulation
+      machine = replay!(run)
+      row = run.ai_dialogue_policy_revision
+      config = row.snapshot.configuration
+      invalid! unless row.pilot_live? && config&.script &&
+        machine.sequence == last.sequence && machine.state.to_s == last.state
+      [run, machine, row, config]
+    end
+
+    def pilot_claim_block(run, row, config, actor, room, claimed: false)
+      lock_product_intake_dependencies!(actor, room, config, run.source_message_id)
+      store = DialoguePolicyStore.new
+      result = if claimed
+        store.observe_pilot_claimed_inbound(actor: actor, room: room, run_id: run.id)
+      else
+        store.observe_pilot_armed_inbound(actor: actor, room: room,
+          source_message_id: run.source_message_id, expected_revision: row.revision,
+          expected_activation_event_id: run.activation_event_id)
+      end
+      return result.reason || :permission_changed unless result.status == :event_observed
+      return :source_changed unless result.revision == row.revision &&
+        result.source_message_id == run.source_message_id && result.source_version == run.source_version &&
+        result.consent_event_id == run.consent_event_id && result.activation_event_id == run.activation_event_id
+
+      nil
+    rescue Errors::InvalidSelection, Errors::Unauthorized, Errors::ConsentRequired
+      :permission_changed
     end
 
     def checked_product_head(actor, room)

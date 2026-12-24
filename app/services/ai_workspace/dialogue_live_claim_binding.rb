@@ -1,0 +1,48 @@
+# frozen_string_literal: true
+
+require "digest"
+require "json"
+
+module AiWorkspace
+  # P1-A2b: immutable accounting identity, not a dispatch credential.
+  # The caller must rederive the current grant and source under writer locks.
+  class DialogueLiveClaimBinding
+    def self.fingerprint(run:, grant:)
+      return unless grant[:status] == :current && grant[:fingerprint]&.match?(/\A[0-9a-f]{64}\z/) &&
+        grant[:policy_revision] == run.ai_dialogue_policy_revision.revision &&
+        grant[:activation_event_id] == run.activation_event_id &&
+        run.ai_dialogue_policy_revision.pilot_live?
+
+      Digest::SHA256.hexdigest(JSON.generate(["dialogue-live-claim-v1", run.id,
+        run.ai_dialogue_policy_revision_id, run.source_message_id, run.source_version,
+        run.consent_event_id, run.activation_event_id, run.script_sha256, run.machine_version,
+        grant[:event_id], grant[:fingerprint], DialogueRuntimeLimits::PURPOSE]))
+    end
+
+    def self.request_id(fingerprint)
+      key = fingerprint[0, 32]
+      [key[0, 8], key[8, 4], key[12, 4], key[16, 4], key[20, 12]].join("-")
+    end
+
+    def self.source_after_grant?(run:, grant:)
+      event = AiDialoguePaidGrantEvent.find_by(id: grant[:event_id], granted: true,
+        origin: DialogueLivePaidGrant::ORIGIN, ai_dialogue_policy_revision_id: run.ai_dialogue_policy_revision_id,
+        activation_event_id: run.activation_event_id)
+      source_time = Message.where(room_id: run.ai_dialogue_policy_revision.room_id,
+        id: run.source_message_id).pick(:created_at)
+      event && source_time && source_time > event.created_at
+    end
+
+    def self.exact_hold?(hold, actor:, room:, run:, grant:)
+      expected = fingerprint(run: run, grant: grant)
+      expected && hold && hold.user_id == actor.id && hold.room_id == room.id &&
+        hold.dialogue_simulation_id == run.id && hold.live_paid_grant_event_id == grant[:event_id] &&
+        hold.operation_fingerprint == expected &&
+        hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id(expected)}") &&
+        hold.purpose == DialogueRuntimeLimits::PURPOSE && hold.state == "reserved" &&
+        hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS && hold.allocated_ticks == hold.reserved_ticks &&
+        hold.actual_ticks.nil? && hold.uncertain_at.nil? && hold.settled_at.nil? &&
+        hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil?
+    end
+  end
+end

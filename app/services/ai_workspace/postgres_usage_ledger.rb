@@ -56,6 +56,93 @@ module AiWorkspace
       :usage_unavailable
     end
 
+    # P1-A2b: one durable, FIFO live accounting claim. No source, grant,
+    # amount or precomputed authority is accepted from the caller. Both
+    # the hold and journal planning commit or roll back together.
+    # The result is metadata, never a Reservation or a dispatch handle.
+    def claim_next_pilot_attempt!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      with_reservation_scope(actor, room) do |current|
+        DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        db = ActiveRecord::Base.connection
+        deny! unless db.adapter_name == "PostgreSQL" && db.select_value("SELECT pg_is_in_recovery()") == false &&
+          db.column_exists?(:ai_usage_reservations, :live_paid_grant_event_id)
+
+        journal = DialogueSimulationJournal.new
+        candidate = journal.prepare_next_pilot_claim!(actor: actor, room: current)
+        next candidate unless candidate[:status] == :ready
+        run = AiDialogueSimulation.joins(:ai_dialogue_policy_revision)
+          .where(ai_dialogue_policy_revisions: {room_id: current.id, user_id: actor.id, publication_origin: "product_setup"})
+          .find_by(id: candidate[:run_id])
+        deny! unless run
+
+        # Preparation acquired source/dependency locks before the shared
+        # advisory lock. Never take the accounting lock first.
+        locked_transaction do
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          fingerprint = DialogueLiveClaimBinding.fingerprint(run: run, grant: grant)
+          deny! unless fingerprint && grant[:event_id] == candidate[:grant_event_id] &&
+            grant[:fingerprint] == candidate[:grant_fingerprint] &&
+            DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+          deny! if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain]).exists? ||
+            live_grant_exhausted?(grant, additional_turns: 1, additional_ticks: REQUEST_TICKS)
+          reservation = reserve_accounting!(actor: actor, room: current,
+            request_id: DialogueLiveClaimBinding.request_id(fingerprint),
+            purpose: DialogueRuntimeLimits::PURPOSE, operation_fingerprint: fingerprint,
+            dialogue_simulation_id: run.id, live_paid_grant_event_id: grant[:event_id])
+          result = journal.complete_next_pilot_claim!(actor: actor, room: current, run_id: run.id)
+          deny! unless result[:status] == :claimed
+          result.merge(reservation_id: reservation.id).freeze
+        end
+      end
+    end
+
+    # Re-admit only the exact own persisted live hold for a read/transition.
+    # It already counts in grant, policy and shared budgets. No extra
+    # allocation and no implicit refund on revoke, expiry or restart.
+    def observe_live_pilot_hold_capacity(actor:, room:, policy:, run:)
+      return :usage_unavailable unless Rails.env.production? &&
+        policy&.pilot_live? && policy.id == run.ai_dialogue_policy_revision_id &&
+        policy.user_id == actor.id && policy.room_id == room.id
+      with_reservation_scope(actor, room) do |current|
+        locked_transaction do
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
+          next :claim_changed unless DialogueLiveClaimBinding.exact_hold?(hold,
+            actor: actor, room: current, run: run, grant: grant) &&
+            DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+          now = Time.current.utc
+          config = policy.snapshot
+          created = current.messages.where(id: run.source_message_id).pick(:created_at)
+          next :event_expired unless created && created >= config.enabled_at && created <= now &&
+            created > DialogueRuntimeLimits.event_cutoff(policy: config, now: now)
+          next :claim_changed unless hold.created_at >= created && hold.created_at <= now &&
+            hold.created_at < grant[:expires_at] && hold.day_utc == now.to_date &&
+            hold.month_utc == now.to_date.beginning_of_month
+          next :outstanding_usage if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain])
+            .where.not(id: hold.id).exists?
+          usage = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: DialogueRuntimeLimits::PURPOSE)
+          current_usage = usage.where("created_at >= ?", config.enabled_at)
+          next :turn_limit_reached if current_usage.count > config.max_turns
+          next :spend_limit_reached if current_usage.sum(:allocated_ticks) > config.max_spend_ticks
+          next :grant_limit_reached if live_grant_exhausted?(grant, additional_turns: 0, additional_ticks: 0)
+          prior = usage.where.not(id: hold.id).maximum(:created_at)
+          next :cooldown_active if prior && hold.created_at - prior < DialogueRuntimeLimits::COOLDOWN_SECONDS
+          quota_exhausted?(actor, current, now, additional_ticks: 0) ? :shared_budget_unavailable : nil
+        end
+      end
+    rescue Errors::BudgetExceeded, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid
+      :usage_unavailable
+    end
+
+    private def live_grant_exhausted?(grant, additional_turns:, additional_ticks:)
+      return true unless grant[:status] == :current && grant[:max_request_ticks] == REQUEST_TICKS
+      usage = AiUsageReservation.where(live_paid_grant_event_id: grant[:event_id])
+      usage.count + additional_turns > grant[:max_turns] ||
+        usage.sum(:allocated_ticks) + additional_ticks > grant[:max_total_ticks]
+    end
+
     # Exact own hold already counts in all accounting sums, no extra turn.
     # Other unresolved user holds conservatively block this test path.
     def observe_product_test_hold_capacity(actor:, room:, policy:, run:)
@@ -210,10 +297,10 @@ module AiWorkspace
     end
 
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
-        dialogue_simulation_id: nil, product_evidence_fingerprint: nil)
+        dialogue_simulation_id: nil, product_evidence_fingerprint: nil, live_paid_grant_event_id: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
-      at = @clock.call.utc
+      at = live_paid_grant_event_id ? Time.current.utc : @clock.call.utc
       today = at.to_date
       month = today.beginning_of_month
       key = Digest::SHA256.hexdigest("#{actor.id}:#{request_id.downcase}")
@@ -238,10 +325,16 @@ module AiWorkspace
           reserved_ticks: REQUEST_TICKS, allocated_ticks: REQUEST_TICKS,
           operation_fingerprint: operation_fingerprint, created_at: at}
         if dialogue_simulation_id
-          deny! unless Rails.env.test? && purpose == DialogueRuntimeLimits::PURPOSE &&
+          live = Rails.env.production? && live_paid_grant_event_id.instance_of?(Integer) &&
+            live_paid_grant_event_id.positive? && product_evidence_fingerprint.nil?
+          test = Rails.env.test? && live_paid_grant_event_id.nil?
+          deny! unless (live || test) && purpose == DialogueRuntimeLimits::PURPOSE &&
             !AiUsageReservation.exists?(dialogue_simulation_id: dialogue_simulation_id) &&
             !AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: operation_fingerprint)
           attributes[:dialogue_simulation_id] = dialogue_simulation_id
+          attributes[:live_paid_grant_event_id] = live_paid_grant_event_id if live
+        elsif live_paid_grant_event_id
+          deny!
         end
         if product_evidence_fingerprint
           deny! unless Rails.env.test? && dialogue_simulation_id &&

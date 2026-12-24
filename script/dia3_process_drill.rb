@@ -570,6 +570,142 @@ class Dia3ProcessDrill
     ENV.delete(SCOPE_KEY)
   end
 
+  # P1-A2b: actual independent PostgreSQL claim transactions against the
+  # guarded synthetic CI DB. Only Rails.env is simulated; no network calls.
+  def run_live_claim_lifecycle
+    check!(Message.count.zero? && AiDialogueSimulation.count.zero? && AiUsageReservation.count.zero?,
+      "not an empty live claim drill database")
+    require "minitest/mock"
+    @owner = User.create!(email: "dia3-live-owner@example.test", password: "synthetic-password-123")
+    @peer = User.create!(email: "dia3-live-peer@example.test", password: "synthetic-password-123")
+    @room = Room.create_private_room([@owner, @peer], "private_#{[@owner.id, @peer.id].sort.join('_')}")
+    [@owner, @peer].each { |user| AiRoomContextConsent.find_or_initialize_by(room: @room, user: user).grant! }
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Clarify redacted staging order validation. No price, deadline or production fix is approved.")
+    ENV[AiWorkspace::DialoguePilotScope::ENV_KEY] = "#{@room.id}:#{@owner.id}:#{@peer.id}:#{'a' * 32}"
+    ENV["XAI_API_KEY"] = "xai-synthetic-live-claim-drill-never-real"
+    verifier = AiWorkspace::XaiAccountProfileVerifier
+    catalog = {model_catalog_id: "grok-4.3", model_aliases: ["grok-4.3-latest"],
+      model_fingerprint: "synthetic-live-claim-model", model_input_modalities: ["text"],
+      model_output_modalities: ["text"],
+      model_pricing: verifier::PRICE_FIELDS.to_h { |field| [field, 1] }.merge("unit" => "usd_cents_per_100m_tokens")}
+    now = Time.current.utc.change(usec: 0)
+    identity = {provider: "xai", model: "grok-4.3", verification_origin: "live_api",
+      credential_fingerprint: verifier.credential_fingerprint(ENV.fetch("XAI_API_KEY")),
+      provider_api_key_id: "synthetic-key", provider_user_id: "synthetic-user", provider_team_id: "synthetic-team",
+      zdr_status: "zdr", api_key_acls: ["api-key:model:grok-4.3", "api-key:endpoint:*"],
+      model_catalog_fingerprint: verifier.model_catalog_fingerprint_for(**catalog),
+      verified_at: now, expires_at: now + 5.minutes}
+    profile = AiDialogueProviderProfile.create!(**identity, **catalog,
+      profile_fingerprint: verifier.profile_fingerprint_for(**identity))
+    check!(profile.integrity_valid?, "synthetic profile integrity mismatch")
+    args = {actor: @owner, room: @room}
+    grant = source = newer = nil
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      store = AiWorkspace::DialoguePolicyStore.new
+      selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
+        max_spend_ticks: 1_000_000_000, max_turns: 1, max_duration_seconds: 300,
+        schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+          windows: (1..7).map { |day| [day, 0, 1440] }),
+        goal_source: "room_instructions", use_instruction: true}
+      review = store.review_pilot_preset!(**args, **selection)
+      live = store.apply_pilot_preset!(**args, **selection, review_token: review.fetch(:review_token), confirmed: true)
+      peer = store.record_pilot_peer_consent!(actor: @peer, room: @room, owner_id: @owner.id,
+        expected_revision: live.revision, expected_event_id: nil, granted: true, confirmed: true)
+      armed = store.set_pilot_intake_activation!(**args, expected_revision: live.revision,
+        expected_consent_event_id: peer, expected_activation_event_id: nil, enabled: true, confirmed: true)
+      grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**args, expected_revision: live.revision,
+        expected_activation_event_id: armed, expected_event_id: nil, expected_profile_fingerprint: profile.profile_fingerprint,
+        max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000, max_turns: 1,
+        expires_at: Time.current + 4.minutes, confirmed: true)
+      settle_debounce!
+      source = source!("Staging POST /orders returns 422 for zero quantity; is this the documented validator?")
+      newer = source!("Please clarify the validation rule only. No delivery estimate is approved.")
+    end
+    settle_debounce!
+    queued = %w[eligible queue_planned]
+    planned = %w[eligible queue_planned context_planned policy_checked generation_planned]
+    check!(states(source.id) == queued && states(newer.id) == queued, "live source not queued")
+    baseline = [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+
+    crashed = live_claim_contender!("live_claim_hold")
+    command(crashed, "run")
+    frame = receive(crashed)
+    check!(frame.fetch("phase") == "live_claim_uncommitted" && frame.fetch("status") == "claimed" &&
+      AiUsageReservation.count.zero? && states(source.id) == queued, "partial live claim leaked before commit")
+    terminate(crashed)
+    check!(AiUsageReservation.count.zero? && states(source.id) == queued, "crashed live claim survived")
+    puts "P1_LIVE_CLAIM_DRILL CRASH_ATOMIC_ROLLBACK PASS"
+
+    contenders = Array.new(2) { live_claim_contender!("live_claim_one") }
+    pids = contenders.map(&:claim_backend_pid)
+    check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "live claim sessions not independent")
+    Room.transaction do
+      Room.lock.find(@room.id)
+      contenders.each { |child| command(child, "run") }
+      wait_for_locks!(pids)
+      check!(AiUsageReservation.count.zero? && states(source.id) == queued, "live claim visible while room locked")
+    end
+    statuses = contenders.map do |child|
+      result = receive(child)
+      check!(result.fetch("phase") == "live_claim_done", "claim child did not finish")
+      finish(child)
+      result.fetch("status")
+    end
+    check!(statuses.sort == %w[already_claimed claimed], "live competition did not yield exactly one claim")
+    hold = AiUsageReservation.sole
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    check!(hold.dialogue_simulation_id == run.id && hold.live_paid_grant_event_id == grant[:event_id] &&
+      hold.state == "reserved" && hold.allocated_ticks == 1_000_000_000 && states(source.id) == planned &&
+      states(newer.id) == queued, "wrong FIFO live claim")
+    puts "P1_LIVE_CLAIM_DRILL CONCURRENT_FIFO_EXACTLY_ONE PASS"
+
+    restarted = live_claim_contender!("live_claim_one")
+    command(restarted, "run")
+    frame = receive(restarted)
+    check!(frame.fetch("status") == "already_claimed", "new interpreter reclaimed live hold")
+    finish(restarted)
+    check!(AiUsageReservation.count == 1 && hold.reload.state == "reserved" && states(source.id) == planned &&
+      [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
+      "restart or claim generated external effects")
+    puts "P1_LIVE_CLAIM_DRILL RESTART_RETAINS_HOLD PASS"
+    puts "P1_LIVE_CLAIM_DRILL ALL PASS"
+  ensure
+    @children.each { |child| cleanup(child) }
+    ENV.delete(AiWorkspace::DialoguePilotScope::ENV_KEY)
+    ENV.delete("XAI_API_KEY")
+  end
+
+  def live_claim_child_run(mode, room_id, owner_id)
+    require "minitest/mock"
+    room = Room.find(Integer(room_id, 10))
+    owner = User.find(Integer(owner_id, 10))
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    report = ->(payload) { output.puts(JSON.generate(payload)) }
+    report.call(phase: "live_claim_ready", backend_pid: backend_pid)
+    check!(input.gets&.strip == "run", "invalid live claim command")
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      claim = -> {
+        result = AiWorkspace::PostgresUsageLedger.new.claim_next_pilot_attempt!(actor: owner, room: room)
+        check!(!result[:paid_authorized] && !result[:send_authorized], "live claim granted dispatch")
+        result.fetch(:status)
+      }
+      if mode == "live_claim_hold"
+        ActiveRecord::Base.transaction do
+          report.call(phase: "live_claim_uncommitted", status: claim.call)
+          check!(input.gets&.strip == "commit", "unexpected live claim release")
+        end
+      else
+        report.call(phase: "live_claim_done", status: claim.call)
+      end
+    end
+  ensure
+    output&.close
+    input&.close
+  end
+
   # Isolated real PostgreSQL process proof of the test-only dispatch
   # marker. No provider request or authorization is possible here.
   def run_product_dispatch_intent_lifecycle
@@ -706,6 +842,15 @@ class Dia3ProcessDrill
     [Message.count, Notification.count, AiDialogueSimulation.count, AiDialogueSimulationEvent.count,
       AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count, AiEvidenceReviewEvent.count,
       AiDialoguePolicyRevision.count, AiDialogueConsentEvent.count, AiDialogueIntakeActivationEvent.count]
+  end
+
+  def live_claim_contender!(mode)
+    child = product_child(mode)
+    frame = receive(child)
+    check!(frame.fetch("phase") == "live_claim_ready" && frame.fetch("backend_pid") != backend_pid,
+      "live claim contender not ready")
+    child.claim_backend_pid = frame.fetch("backend_pid")
+    child
   end
 
   def product_claim_contender!(mode)
@@ -2236,6 +2381,11 @@ elsif ARGV == ["supervisor_lifecycle"]
   drill.run_supervisor_lifecycle
 elsif ARGV == ["product_claim_lifecycle"]
   drill.run_product_claim_lifecycle
+elsif ARGV == ["live_claim_lifecycle"]
+  drill.run_live_claim_lifecycle
+elsif %w[live_claim_hold live_claim_one].include?(ARGV.first)
+  abort "Unexpected live claim child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
+  drill.live_claim_child_run(*ARGV)
 elsif ARGV == ["product_dispatch_intent_lifecycle"]
   drill.run_product_dispatch_intent_lifecycle
 elsif %w[checkpoint_page checkpoint_hold].include?(ARGV.first)
