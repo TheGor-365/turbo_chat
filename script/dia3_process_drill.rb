@@ -572,7 +572,7 @@ class Dia3ProcessDrill
 
   # P1-A2b: actual independent PostgreSQL claim transactions against the
   # guarded synthetic CI DB. Only Rails.env is simulated; no network calls.
-  def run_live_claim_lifecycle
+  def run_live_claim_lifecycle(dispatch: false)
     check!(Message.count.zero? && AiDialogueSimulation.count.zero? && AiUsageReservation.count.zero?,
       "not an empty live claim drill database")
     require "minitest/mock"
@@ -627,6 +627,10 @@ class Dia3ProcessDrill
     planned = %w[eligible queue_planned context_planned policy_checked generation_planned]
     check!(states(source.id) == queued && states(newer.id) == queued, "live source not queued")
     baseline = [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    if dispatch
+      run_live_dispatch_proof!(source, newer, baseline)
+      return
+    end
 
     crashed = live_claim_contender!("live_claim_hold")
     command(crashed, "run")
@@ -724,6 +728,88 @@ class Dia3ProcessDrill
     ENV.delete(AiWorkspace::DialoguePilotScope::ENV_KEY)
     ENV.delete("XAI_API_KEY")
     ENV.delete(AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV)
+    ENV.delete(AiWorkspace::DialogueLiveDispatch::ENV_KEY)
+  end
+
+  # Only this independently executed disposable-DB drill stubs the missing
+  # admission verifier and injects an HTTP response into the real adapter.
+  # Never set these gates or use this transport on a deployed database.
+  def run_live_dispatch_proof!(source, newer, baseline)
+    args = {actor: @owner, room: @room}
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+    ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      ledger = AiWorkspace::PostgresUsageLedger.new
+      claim = ledger.claim_next_pilot_attempt!(**args)
+      check!(claim[:status] == :claimed, "dispatch drill missing claim")
+      hold = AiUsageReservation.find(claim.fetch(:reservation_id))
+      observer = AiWorkspace::DialogueEvidenceObservation.new
+      wire = observer.prepare_next_live_request!(**args)
+      expected = wire.metadata.fetch(:request_hmac)
+      run_args = args.merge(confirmed: true, expected_request_hmac: expected)
+      dispatch = AiWorkspace::DialogueLiveDispatch.new
+
+      denied = dispatch.run!(**run_args)
+      check!(denied[:status] == :blocked && denied[:missing].include?(:account_billing_and_cap) &&
+        !denied[:transport_entered] && hold.reload.state == "reserved" && hold.live_dispatch_intent_at.nil?,
+        "unverified real admission was not denied before marker")
+      puts "P1_LIVE_DISPATCH_DRILL REAL_GATE_FAIL_CLOSED PASS"
+
+      # No caller can substitute a stale or unquoted request fingerprint.
+      begin
+        dispatch.run!(**run_args.merge(expected_request_hmac: "0" * 64))
+        raise "incorrect exact request admitted"
+      rescue AiWorkspace::Errors::InvalidSelection
+        check!(hold.reload.live_dispatch_intent_at.nil?, "mismatched wire wrote intent")
+      end
+
+      facts = wire.script.definition.fetch("facts").map do |id|
+        {id: id, state: "unknown", value: nil, source_ref: nil}
+      end
+      text = JSON.generate(version: 1, proposed_action: "handoff", risk_flags: ["missing_required_fact"], facts: facts)
+      response_body = JSON.generate(status: "completed", model: AiWorkspace::Providers::XaiResponses::MODEL,
+        output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
+        usage: {input_tokens: 400, output_tokens: 80, cost_in_usd_ticks: 7_000_000})
+      calls = 0
+      transport = lambda do |request|
+        calls += 1
+        row = AiUsageReservation.find(hold.id)
+        check!(calls == 1 && !ActiveRecord::Base.connection.transaction_open? &&
+          row.state == "uncertain" && row.live_dispatch_request_hmac == expected &&
+          request.body == wire.body && request.path == "/v1/responses",
+          "wire changed or transport entered before committed marker")
+        Struct.new(:code, :body).new("200", response_body)
+      end
+      provider_class = AiWorkspace::Providers::XaiResponses
+      adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: transport)
+      # Stub only the future external-evidence gate; no real credentials or
+      # network. The actual adapter consumes and validates the exact wire.
+      admission = Object.new
+      admission.define_singleton_method(:verify!) { |prepared:| prepared.metadata.fetch(:request_hmac) == expected }
+      AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, admission) do
+        provider_class.stub(:new, adapter) do
+          result = dispatch.run!(**run_args)
+          check!(result[:status] == :response_observed && result[:response_observed] &&
+            result[:request_hmac] == expected && result[:response_hmac]&.match?(/\A[0-9a-f]{64}\z/) &&
+            result[:reported_cost_ticks] == 7_000_000 && !result[:settlement_authorized] &&
+            !result[:send_authorized] && !result[:retry_authorized] && calls == 1,
+            "structured fake response was not safely observed")
+          begin
+            AiWorkspace::DialogueLiveDispatch.new.run!(**run_args)
+            raise "persisted intent resumed"
+          rescue AiWorkspace::Errors::InvalidSelection
+            check!(calls == 1, "replayed intent reached transport")
+          end
+        end
+      end
+      hold.reload
+      check!(hold.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks &&
+        hold.actual_ticks.nil? && states(source.id).last == "generation_planned" &&
+        states(newer.id) == %w[eligible queue_planned] && AiUsageReservation.count == 1 &&
+        [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
+        "dispatch rehearsal settled, sent or advanced unrelated state")
+      puts "P1_LIVE_DISPATCH_DRILL EXACT_COMMITTED_WIRE_NO_REPLAY PASS"
+    end
   end
 
   def live_claim_child_run(mode, room_id, owner_id)
@@ -2440,6 +2526,8 @@ elsif ARGV == ["product_claim_lifecycle"]
   drill.run_product_claim_lifecycle
 elsif ARGV == ["live_claim_lifecycle"]
   drill.run_live_claim_lifecycle
+elsif ARGV == ["live_dispatch_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: true)
 elsif %w[live_claim_hold live_claim_one live_intent_hold live_intent_one].include?(ARGV.first)
   abort "Unexpected live claim child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.live_claim_child_run(*ARGV)

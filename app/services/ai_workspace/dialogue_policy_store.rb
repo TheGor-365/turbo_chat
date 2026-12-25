@@ -517,7 +517,11 @@ module AiWorkspace
             else
               ledger = PostgresUsageLedger.new
               if live
-                ledger.observe_live_pilot_hold_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+                if intent
+                  ledger.observe_live_pilot_intent_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+                else
+                  ledger.observe_live_pilot_hold_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+                end
               elsif intent
                 # Conservative takeover: owner message at or after source.
                 # Never release the uncertain allocation.
@@ -682,7 +686,15 @@ module AiWorkspace
 
     # Live attributed observation independently rederives ownership and
     # exact persisted hold; never uses test rehearsal or waives capacity.
-    def observe_pilot_claimed_inbound(actor:, room:, run_id:)
+    def observe_pilot_claimed_inbound(**scope)
+      observe_pilot_attributed_inbound(**scope, intent: false)
+    end
+
+    def observe_pilot_intended_inbound(**scope)
+      observe_pilot_attributed_inbound(**scope, intent: true)
+    end
+
+    private def observe_pilot_attributed_inbound(actor:, room:, run_id:, intent:)
       return product_inbound_block(:runtime_unavailable) unless Rails.env.production?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -695,7 +707,7 @@ module AiWorkspace
             run.ai_dialogue_policy_revision.pilot_live?
           observe_armed_product_inbound_with_hold(actor: actor, room: current, source_message_id: run.source_message_id,
             expected_revision: run.ai_dialogue_policy_revision.revision,
-            expected_activation_event_id: run.activation_event_id, claimed_run: run, live: true)
+            expected_activation_event_id: run.activation_event_id, claimed_run: run, live: true, intent: intent)
         end
       end
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection

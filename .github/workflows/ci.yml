@@ -558,3 +558,18 @@ jobs:
           createdb "$DIA3_DRILL_DB"
           bin/rails db:migrate
           timeout --kill-after=10s 180s bundle exec ruby script/dia3_process_drill.rb live_claim_lifecycle
+      - name: P1 independent live dispatch exact committed wire (fake transport)
+        timeout-minutes: 4
+        env:
+          DIA3_DRILL_DB: turbo_chat_dia3_process_drill
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/turbo_chat_dia3_process_drill
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RAILS_ENV" = test
+          test "$DIA3_DRILL_DB" = turbo_chat_dia3_process_drill
+          test "$DATABASE_URL" = postgresql://postgres:postgres@localhost:5432/turbo_chat_dia3_process_drill
+          trap 'dropdb --if-exists --force "$DIA3_DRILL_DB"' EXIT
+          createdb "$DIA3_DRILL_DB"
+          bin/rails db:migrate
+          timeout --kill-after=10s 180s bundle exec ruby script/dia3_process_drill.rb live_dispatch_lifecycle

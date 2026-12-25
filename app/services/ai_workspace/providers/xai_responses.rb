@@ -269,6 +269,33 @@ module AiWorkspace
         raise ProviderUnavailable, "Provider unavailable."
       end
 
+      # Internal one-wire transport used only after the orchestrator owns a
+      # newly committed intent. Recheck the strict envelope and HMAC without
+      # recompiling/altering bytes. As for other adapter methods, this is not
+      # an authorization, settlement or retry API.
+      def generate_live_dialogue_wire!(prepared)
+        unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
+            DialoguePaidRequestBinding.build!(body: prepared.body, **prepared.scope) == prepared.binding
+          raise ProviderUnavailable.new(reason: "invalid_dialogue_binding", request_not_sent: true)
+        end
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request["Authorization"] = "Bearer #{@api_key}"
+        request["Content-Type"] = "application/json"
+        request["Accept"] = "application/json"
+        request.body = prepared.body
+        response = @transport ? @transport.call(request) : send_request(request)
+        validate_http_response!(response)
+        body = response.body
+        fail_provider!("invalid_response_body") unless body.is_a?(String) &&
+          body.bytesize.between?(1, MAX_RESPONSE_BYTES)
+        parse_response(JSON.parse(body, max_nesting: 16, allow_nan: false))
+      rescue Errors::InvalidSelection
+        raise ProviderUnavailable.new(reason: "invalid_dialogue_binding")
+      rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
+        OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::ProtocolError
+        raise ProviderUnavailable.new(reason: "dialogue_response_unavailable")
+      end
+
       private
 
       def self.request_envelope!(body)

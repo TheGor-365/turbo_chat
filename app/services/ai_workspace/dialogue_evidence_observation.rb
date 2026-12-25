@@ -128,6 +128,12 @@ module AiWorkspace
     # room/dependency/ledger locks through both captures and final selection.
     # Return metadata only; the wire is neither persisted nor transmitted.
     def observe_next_live_request!(actor:, room:)
+      prepare_next_live_request!(actor: actor, room: room)&.metadata
+    end
+
+    # Internal wire reconstruction. In intended mode it is explicitly a
+    # read-only verification of a quarantined intent, never a resume API.
+    def prepare_next_live_request!(actor:, room:, intent: false)
       raise Errors::Unauthorized unless Rails.env.production? &&
         actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
       ActiveRecord::Base.uncached do
@@ -137,13 +143,20 @@ module AiWorkspace
             User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
           DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
           journal = DialogueSimulationJournal.new
-          candidate = journal.observe_next_pilot_dispatch_candidate!(actor: actor, room: current)
+          select_candidate = -> {
+            if intent
+              journal.observe_next_pilot_intended_candidate!(actor: actor, room: current)
+            else
+              journal.observe_next_pilot_dispatch_candidate!(actor: actor, room: current)
+            end
+          }
+          candidate = select_candidate.call
           next nil unless candidate
           run = AiDialogueSimulation.find_by!(id: candidate.id)
-          first = capture_live_request!(actor, current, run, candidate)
-          second = capture_live_request!(actor, current, run, candidate)
-          invalid! unless first == second &&
-            journal.observe_next_pilot_dispatch_candidate!(actor: actor, room: current) == candidate
+          first = capture_live_request!(actor, current, run, candidate, intent: intent)
+          second = capture_live_request!(actor, current, run, candidate, intent: intent)
+          invalid! unless first.metadata == second.metadata && first.body == second.body &&
+            first.scope == second.scope && select_candidate.call == candidate
           second
         end
       end
@@ -259,22 +272,22 @@ module AiWorkspace
       block_given? ? yield(snapshot, row) : snapshot
     end
 
-    def capture_live_request!(actor, room, run, candidate)
+    def capture_live_request!(actor, room, run, candidate, intent:)
       policy = run.ai_dialogue_policy_revision
       invalid! unless policy.pilot_live? && policy.room_id == room.id && policy.user_id == actor.id &&
         run.activation_event_id.present? && policy.revision == candidate.policy_revision
       grant = DialogueLivePaidGrant.new.observe(actor: actor, room: room)
       hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
-      invalid! unless DialogueLiveClaimBinding.exact_hold?(hold, actor: actor, room: room, run: run, grant: grant) &&
-        DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+      identity = {actor: actor, room: room, run: run, grant: grant}
+      exact = intent ? DialogueLiveClaimBinding.exact_intent_hold?(hold, **identity) :
+        DialogueLiveClaimBinding.exact_hold?(hold, **identity)
+      invalid! unless exact && DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
       capture_bound!(actor, room, policy, run, candidate.policy_revision, candidate.sequence,
         live_activation: run.activation_event_id) do |evidence, row|
         invalid! if evidence.source_truncated || %w[disputed withdrawn stale].include?(evidence.personal_stance)
-        binding = DialogueLiveRequestBinding.build!(row: row, script: policy.snapshot.configuration.script,
-          actor: actor, room: room, run: run, sequence: candidate.sequence, hold: hold, evidence: evidence, grant: grant)
-        {run_id: run.id, reservation_id: hold.id, sequence: candidate.sequence,
-          attempt_fingerprint: hold.operation_fingerprint.dup.freeze,
-          evidence_fingerprint: evidence.fingerprint, request_hmac: binding.fetch(:request_hmac)}.freeze
+        DialogueLiveRequestBinding.prepare!(row: row, script: policy.snapshot.configuration.script,
+          actor: actor, room: room, run: run, sequence: candidate.sequence, hold: hold, evidence: evidence,
+          grant: grant, intent: intent)
       end
     end
 

@@ -33,17 +33,32 @@ module AiWorkspace
       event && source_time && source_time > event.created_at
     end
 
-    def self.exact_hold?(hold, actor:, room:, run:, grant:)
+    def self.exact_hold?(hold, **identity)
+      exact_identity?(hold, **identity) && hold.state == "reserved" && hold.uncertain_at.nil? &&
+        (!hold.has_attribute?(:live_dispatch_intent_at) || hold.live_dispatch_intent_at.nil?)
+    end
+
+    # Observational identity only, never permission to retry a persisted
+    # intent. A separate in-process commit winner is the only dispatch path.
+    def self.exact_intent_hold?(hold, **identity)
+      exact_identity?(hold, **identity) && hold.state == "uncertain" &&
+        hold.has_attribute?(:live_dispatch_intent_at) && hold.live_dispatch_intent_at.present? &&
+        hold.live_dispatch_intent_at == hold.uncertain_at && hold.live_dispatch_intent_at >= hold.created_at &&
+        hold.live_dispatch_request_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
+        hold.live_dispatch_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/)
+    end
+
+    def self.exact_identity?(hold, actor:, room:, run:, grant:)
       expected = fingerprint(run: run, grant: grant)
       expected && hold && hold.user_id == actor.id && hold.room_id == room.id &&
         hold.dialogue_simulation_id == run.id && hold.live_paid_grant_event_id == grant[:event_id] &&
         hold.operation_fingerprint == expected &&
         hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id(expected)}") &&
-        hold.purpose == DialogueRuntimeLimits::PURPOSE && hold.state == "reserved" &&
+        hold.purpose == DialogueRuntimeLimits::PURPOSE &&
         hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS && hold.allocated_ticks == hold.reserved_ticks &&
-        hold.actual_ticks.nil? && hold.uncertain_at.nil? && hold.settled_at.nil? &&
-        hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil? &&
-        (!hold.has_attribute?(:live_dispatch_intent_at) || hold.live_dispatch_intent_at.nil?)
+        hold.actual_ticks.nil? && hold.settled_at.nil? &&
+        hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil?
     end
+    private_class_method :exact_identity?
   end
 end

@@ -1,0 +1,111 @@
+# frozen_string_literal: true
+
+module AiWorkspace
+  # P1-B2a same-process dispatch boundary. The single caller that records
+  # a new intent may proceed; persisted intents are never resume handles.
+  # No worker, controller or schedule calls this. Actual admission remains
+  # closed until quote/account/privacy proof. No settlement or Send.
+  class DialogueLiveDispatch
+    ENV_KEY = "DIALOGUE_LIVE_PILOT_DISPATCH"
+
+    def run!(actor:, room:, expected_request_hmac:, confirmed:)
+      committed = transport_entered = response_observed = false
+      raise Errors::Unauthorized unless enabled? && confirmed.equal?(true) &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless expected_request_hmac.instance_of?(String) &&
+        DialoguePaidRequestBinding::SHA.match?(expected_request_hmac)
+      # A nested transaction/savepoint could return a marker which later
+      # rolls back. Do not permit network from such a transaction.
+      require_committed_boundary!
+      observer = DialogueEvidenceObservation.new
+      prepared = observer.prepare_next_live_request!(actor: actor, room: room)
+      invalid! unless prepared && ActiveSupport::SecurityUtils.secure_compare(
+        prepared.binding.fetch(:request_hmac), expected_request_hmac)
+      admission = DialogueLiveDispatchAdmission.new
+      invalid! unless admission.verify!(prepared: prepared).equal?(true)
+      key = exact_current_key!(prepared)
+
+      # Exact expected digest must still match INSIDE the ledger write.
+      # The winner gets only a metadata receipt; a competing call loses.
+      marker = PostgresUsageLedger.new.record_live_pilot_dispatch_intent!(actor: actor, room: room,
+        confirmed: true, expected_request_hmac: expected_request_hmac)
+      committed = true
+      invalid! unless marker[:status] == :live_intent_recorded &&
+        marker[:reservation_id] == prepared.metadata.fetch(:reservation_id)
+      require_committed_boundary!
+
+      # Re-derive permission/dependencies/hold/wire after COMMIT. Neither a
+      # lost process nor any API receiving a persisted marker can reach here.
+      fresh = observer.prepare_next_live_request!(actor: actor, room: room, intent: true)
+      invalid! unless enabled? && same_request?(prepared, fresh)
+      invalid! unless admission.verify!(prepared: fresh).equal?(true)
+      invalid! unless exact_current_key!(fresh) == key
+      require_committed_boundary!
+      invalid! unless enabled?
+      transport_entered = true
+      result = Providers::XaiResponses.new(api_key: key).generate_live_dialogue_wire!(fresh)
+      response_observed = true
+      response = DialoguePaidRequestBinding.observe_structured_response!(body: fresh.body,
+        expected_request_hmac: expected_request_hmac, result: result, script: fresh.script,
+        source_message_id: fresh.source_message_id, **fresh.scope)
+
+      # A stop, edit, revoke, key rotation or expiration during the call
+      # prevents further action; the uncertain hold is not released.
+      current = observer.prepare_next_live_request!(actor: actor, room: room, intent: true)
+      unless enabled? && same_request?(fresh, current) && response[:status] == :structure_observed
+        return outcome(:quarantined, transport_entered, response_observed)
+      end
+      outcome(:response_observed, transport_entered, response_observed,
+        request_hmac: response.fetch(:request_hmac), response_hmac: response.fetch(:response_hmac),
+        reported_input_tokens: response.fetch(:reported_input_tokens),
+        reported_output_tokens: response.fetch(:reported_output_tokens),
+        reported_cost_ticks: response.fetch(:reported_cost_ticks))
+    rescue DialogueLiveDispatchAdmission::Blocked => error
+      return outcome(:blocked, false, false, missing: error.missing) unless committed
+      outcome(:quarantined, transport_entered, response_observed)
+    rescue Errors::Unauthorized, Errors::InvalidSelection, Errors::ConsentRequired, Errors::BudgetExceeded,
+        ActiveRecord::RecordNotFound, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid,
+        Providers::XaiResponses::ProviderUnavailable, XaiAccountProfileVerifier::VerificationFailed
+      raise unless committed
+      outcome(:quarantined, transport_entered, response_observed)
+    end
+
+    private
+
+    def enabled?
+      Rails.env.production? && ENV[ENV_KEY] == "1" && ENV[PostgresUsageLedger::LIVE_INTENT_ENV] == "1"
+    end
+
+    def require_committed_boundary!
+      db = ActiveRecord::Base.connection
+      invalid! unless db.adapter_name == "PostgreSQL" && !db.transaction_open? &&
+        db.select_value("SELECT pg_is_in_recovery()") == false
+    end
+
+    def same_request?(before, after)
+      after && before.metadata == after.metadata && before.scope == after.scope && before.body == after.body
+    end
+
+    def exact_current_key!(prepared)
+      key = ENV["XAI_API_KEY"].to_s
+      fingerprint = XaiAccountProfileVerifier.credential_fingerprint(key)
+      profile = DialogueProviderProfileStore.new.observe_current
+      invalid! unless profile[:status] == :verified &&
+        profile[:profile_fingerprint] == prepared.scope.fetch(:provider_profile_fingerprint)
+      row = AiDialogueProviderProfile.find_by(id: profile[:profile_id], verification_origin: "live_api",
+        profile_fingerprint: profile[:profile_fingerprint], credential_fingerprint: fingerprint)
+      invalid! unless row&.integrity_valid? && row.expires_at > Time.current
+      key.dup.freeze
+    end
+
+    def invalid!
+      raise Errors::InvalidSelection, "Live Dialogue dispatch unavailable or changed."
+    end
+
+    def outcome(status, entered, observed, **metadata)
+      {status: status, transport_entered: entered, response_observed: observed,
+        provider_provenance_verified: false, settlement_authorized: false, retry_authorized: false,
+        paid_authorized: false, send_authorized: false, result_access_authorized: false}.merge(metadata).freeze
+    end
+  end
+end

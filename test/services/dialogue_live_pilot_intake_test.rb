@@ -12,6 +12,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
     @old_scope = ENV.delete(Scope::ENV_KEY)
     @old_api_key = ENV.delete("XAI_API_KEY")
     @old_intent = ENV.delete(AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV)
+    @old_dispatch = ENV.delete(AiWorkspace::DialogueLiveDispatch::ENV_KEY)
     @owner, @customer = users(:one), users(:two)
     @room = Room.create_private_room([@owner, @customer],
       "private_#{[@owner.id, @customer.id].sort.join('_')}")
@@ -27,6 +28,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
     ENV[Scope::ENV_KEY] = @old_scope
     ENV["XAI_API_KEY"] = @old_api_key
     ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = @old_intent
+    ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = @old_dispatch
     travel_back
   end
 
@@ -442,6 +444,12 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       assert_match(/\A[0-9a-f]{64}\z/, observed[:request_hmac])
       assert_match(/\A[0-9a-f]{64}\z/, observed[:evidence_fingerprint])
       assert_equal observed, AiWorkspace::DialogueEvidenceObservation.new.observe_next_live_request!(actor: @owner, room: @room)
+      observer = AiWorkspace::DialogueEvidenceObservation.new
+      wire = observer.prepare_next_live_request!(actor: @owner, room: @room)
+      assert_equal observed, wire.metadata
+      refute_includes wire.inspect, source.body
+      assert_raises(Errors::BudgetExceeded) { live_intent(expected_request_hmac: "0" * 64) }
+      assert_nil hold.reload.live_dispatch_intent_at
       assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count",
         "AiDialogueOwnerTransportEvent.count", "AiDialogueOwnerReceipt.count"] do
         receipt = live_intent
@@ -464,6 +472,10 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       assert_equal "generation_planned", states(AiDialogueSimulation.find_by!(source_message_id: source.id)).last
       refute hold.update(live_dispatch_request_hmac: "a" * 64)
       assert_equal observed[:request_hmac], hold.reload.live_dispatch_request_hmac
+      intended = observer.prepare_next_live_request!(actor: @owner, room: @room, intent: true)
+      assert_equal wire.body, intended.body
+      assert_equal wire.metadata, intended.metadata
+      assert_nil observer.prepare_next_live_request!(actor: @owner, room: @room)
     end
     assert_raises(Errors::Unauthorized) { live_intent }
   end
@@ -504,6 +516,32 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       activation(live.revision, peer, previous: armed, enabled: false)
       assert_raises(Errors::BudgetExceeded) { live_intent }
       assert_equal hold.reserved_ticks, hold.reload.allocated_ticks
+    end
+  end
+
+  test "intended wire reconstruction refuses stale authorization and cannot be resumed" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+    production do
+      hold, _source, grant = prepared_live_hold
+      observer = AiWorkspace::DialogueEvidenceObservation.new
+      wire = observer.prepare_next_live_request!(actor: @owner, room: @room)
+      assert_equal :live_intent_recorded, live_intent(expected_request_hmac: wire.metadata.fetch(:request_hmac))[:status]
+      assert_equal wire.metadata, observer.prepare_next_live_request!(actor: @owner, room: @room, intent: true).metadata
+      args = {actor: @owner, room: @room, confirmed: true, expected_request_hmac: wire.metadata.fetch(:request_hmac)}
+      assert_raises(Errors::Unauthorized) { AiWorkspace::DialogueLiveDispatch.new.run!(**args) }
+      ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
+      ActiveRecord::Base.transaction(requires_new: true) do
+        # A savepoint cannot be mistaken for a durable marker / network permission.
+        assert_raises(Errors::InvalidSelection) { AiWorkspace::DialogueLiveDispatch.new.run!(**args) }
+      end
+      AiWorkspace::DialogueLivePaidGrant.new.revoke!(actor: @owner, room: @room,
+        expected_event_id: grant[:event_id], confirmed: true)
+      assert_nil observer.prepare_next_live_request!(actor: @owner, room: @room, intent: true)
+      assert_equal "uncertain", hold.reload.state
+      assert_equal hold.reserved_ticks, hold.allocated_ticks
+      assert_equal wire.metadata.fetch(:request_hmac), hold.live_dispatch_request_hmac
     end
   end
 

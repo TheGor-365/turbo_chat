@@ -101,7 +101,15 @@ module AiWorkspace
     # Re-admit only the exact own persisted live hold for a read/transition.
     # It already counts in grant, policy and shared budgets. No extra
     # allocation and no implicit refund on revoke, expiry or restart.
-    def observe_live_pilot_hold_capacity(actor:, room:, policy:, run:)
+    def observe_live_pilot_hold_capacity(**scope)
+      observe_live_pilot_allocation_capacity(**scope, intent: false)
+    end
+
+    def observe_live_pilot_intent_capacity(**scope)
+      observe_live_pilot_allocation_capacity(**scope, intent: true)
+    end
+
+    private def observe_live_pilot_allocation_capacity(actor:, room:, policy:, run:, intent:)
       return :usage_unavailable unless Rails.env.production? &&
         policy&.pilot_live? && policy.id == run.ai_dialogue_policy_revision_id &&
         policy.user_id == actor.id && policy.room_id == room.id
@@ -109,9 +117,10 @@ module AiWorkspace
         locked_transaction do
           grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
           hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
-          next :claim_changed unless DialogueLiveClaimBinding.exact_hold?(hold,
-            actor: actor, room: current, run: run, grant: grant) &&
-            DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+          identity = {actor: actor, room: current, run: run, grant: grant}
+          exact = intent ? DialogueLiveClaimBinding.exact_intent_hold?(hold, **identity) :
+            DialogueLiveClaimBinding.exact_hold?(hold, **identity)
+          next :claim_changed unless exact && DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
           now = Time.current.utc
           config = policy.snapshot
           created = current.messages.where(id: run.source_message_id).pick(:created_at)
@@ -120,6 +129,7 @@ module AiWorkspace
           next :claim_changed unless hold.created_at >= created && hold.created_at <= now &&
             hold.created_at < grant[:expires_at] && hold.day_utc == now.to_date &&
             hold.month_utc == now.to_date.beginning_of_month
+          next :claim_changed if intent && (hold.live_dispatch_intent_at > now || hold.live_dispatch_intent_at >= grant[:expires_at])
           next :outstanding_usage if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain])
             .where.not(id: hold.id).exists?
           usage = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: DialogueRuntimeLimits::PURPOSE)
@@ -303,10 +313,12 @@ module AiWorkspace
     # a restart cannot make the request eligible to send or refund.
     LIVE_INTENT_ENV = "DIALOGUE_LIVE_PILOT_INTENT"
 
-    def record_live_pilot_dispatch_intent!(actor:, room:, confirmed:)
+    def record_live_pilot_dispatch_intent!(actor:, room:, confirmed:, expected_request_hmac: nil)
       raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true) &&
         ENV[LIVE_INTENT_ENV] == "1" && actor.is_a?(User) && actor.persisted? &&
         room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless expected_request_hmac.nil? ||
+        (expected_request_hmac.instance_of?(String) && DialoguePaidRequestBinding::SHA.match?(expected_request_hmac))
       with_reservation_scope(actor, room) do |current|
         DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
         db = ActiveRecord::Base.connection
@@ -317,7 +329,8 @@ module AiWorkspace
         # Observer re-selects and locks all dependencies before acquiring
         # the shared accounting lock. No caller-supplied bearer snapshot.
         fresh = DialogueEvidenceObservation.new.observe_next_live_request!(actor: actor, room: current)
-        deny! unless fresh
+        deny! unless fresh && (expected_request_hmac.nil? ||
+          ActiveSupport::SecurityUtils.secure_compare(expected_request_hmac, fresh.fetch(:request_hmac)))
         locked_transaction do
           run = AiDialogueSimulation.find_by(id: fresh[:run_id])
           hold = AiUsageReservation.lock.find_by(id: fresh[:reservation_id])
