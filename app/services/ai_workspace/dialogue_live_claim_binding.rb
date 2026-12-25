@@ -42,7 +42,8 @@ module AiWorkspace
         hold.purpose == DialogueRuntimeLimits::PURPOSE && hold.state == "reserved" &&
         hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS && hold.allocated_ticks == hold.reserved_ticks &&
         hold.actual_ticks.nil? && hold.uncertain_at.nil? && hold.settled_at.nil? &&
-        hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil?
+        hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil? &&
+        (!hold.has_attribute?(:live_dispatch_intent_at) || hold.live_dispatch_intent_at.nil?)
     end
   end
 end

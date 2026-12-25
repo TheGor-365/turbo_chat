@@ -296,6 +296,48 @@ module AiWorkspace
       end
     end
 
+    # P1-B1: durable production-intent rehearsal. Do not enable this flag
+    # on a live deployment before the exact quote/privacy/execution gates.
+    # No scheduler, transport or dispatch handle exists here. The full
+    # reservation becomes uncertain in the same transaction as the marker;
+    # a restart cannot make the request eligible to send or refund.
+    LIVE_INTENT_ENV = "DIALOGUE_LIVE_PILOT_INTENT"
+
+    def record_live_pilot_dispatch_intent!(actor:, room:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true) &&
+        ENV[LIVE_INTENT_ENV] == "1" && actor.is_a?(User) && actor.persisted? &&
+        room.is_a?(Room) && room.persisted?
+      with_reservation_scope(actor, room) do |current|
+        DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        db = ActiveRecord::Base.connection
+        deny! unless db.adapter_name == "PostgreSQL" && db.select_value("SELECT pg_is_in_recovery()") == false &&
+          %i[live_dispatch_intent_at live_dispatch_request_hmac live_dispatch_evidence_fingerprint].all? { |column|
+            db.column_exists?(:ai_usage_reservations, column)
+          }
+        # Observer re-selects and locks all dependencies before acquiring
+        # the shared accounting lock. No caller-supplied bearer snapshot.
+        fresh = DialogueEvidenceObservation.new.observe_next_live_request!(actor: actor, room: current)
+        deny! unless fresh
+        locked_transaction do
+          run = AiDialogueSimulation.find_by(id: fresh[:run_id])
+          hold = AiUsageReservation.lock.find_by(id: fresh[:reservation_id])
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          deny! unless run && DialogueLiveClaimBinding.exact_hold?(hold, actor: actor,
+            room: current, run: run, grant: grant) && DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant) &&
+            hold.operation_fingerprint == fresh[:attempt_fingerprint] &&
+            hold.live_dispatch_request_hmac.nil? && hold.live_dispatch_evidence_fingerprint.nil?
+          now = Time.current.utc
+          deny! unless ENV[LIVE_INTENT_ENV] == "1" && now >= hold.created_at &&
+            now < grant[:expires_at] && hold.day_utc == now.to_date && hold.month_utc == now.to_date.beginning_of_month
+          hold.update!(state: "uncertain", uncertain_at: now, live_dispatch_intent_at: now,
+            live_dispatch_request_hmac: fresh.fetch(:request_hmac),
+            live_dispatch_evidence_fingerprint: fresh.fetch(:evidence_fingerprint))
+          {status: :live_intent_recorded, reservation_id: hold.id, provider_called: false,
+            paid_authorized: false, send_authorized: false, retry_authorized: false}.freeze
+        end
+      end
+    end
+
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
         dialogue_simulation_id: nil, product_evidence_fingerprint: nil, live_paid_grant_event_id: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))

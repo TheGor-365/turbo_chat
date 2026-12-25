@@ -11,6 +11,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
   setup do
     @old_scope = ENV.delete(Scope::ENV_KEY)
     @old_api_key = ENV.delete("XAI_API_KEY")
+    @old_intent = ENV.delete(AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV)
     @owner, @customer = users(:one), users(:two)
     @room = Room.create_private_room([@owner, @customer],
       "private_#{[@owner.id, @customer.id].sort.join('_')}")
@@ -25,6 +26,7 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
   teardown do
     ENV[Scope::ENV_KEY] = @old_scope
     ENV["XAI_API_KEY"] = @old_api_key
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = @old_intent
     travel_back
   end
 
@@ -405,6 +407,104 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
 
   def live_claim
     AiWorkspace::PostgresUsageLedger.new.claim_next_pilot_attempt!(actor: @owner, room: @room)
+  end
+
+  def prepared_live_hold
+    live = publish_live
+    peer = consent(live.revision)
+    armed = activation(live.revision, peer)
+    profile = pilot_profile
+    grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(live, armed, profile))
+    travel 2.seconds
+    source = inbound
+    travel 3.seconds
+    claimed = live_claim
+    assert_equal :claimed, claimed[:status]
+    [AiUsageReservation.find(claimed.fetch(:reservation_id)), source, grant, live, peer, armed]
+  end
+
+  def live_intent(**overrides)
+    AiWorkspace::PostgresUsageLedger.new.record_live_pilot_dispatch_intent!(
+      **{actor: @owner, room: @room, confirmed: true}.merge(overrides))
+  end
+
+  test "live intent binds exact selected source and quarantines once without network or Send" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    production do
+      hold, source = prepared_live_hold
+      assert_raises(Errors::Unauthorized) { live_intent }
+      ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+      assert_raises(Errors::Unauthorized) { live_intent(confirmed: false) }
+      assert_raises(Errors::Unauthorized) { live_intent(actor: @customer) }
+      observed = AiWorkspace::DialogueEvidenceObservation.new.observe_next_live_request!(actor: @owner, room: @room)
+      assert_equal hold.id, observed[:reservation_id]
+      assert_match(/\A[0-9a-f]{64}\z/, observed[:request_hmac])
+      assert_match(/\A[0-9a-f]{64}\z/, observed[:evidence_fingerprint])
+      assert_equal observed, AiWorkspace::DialogueEvidenceObservation.new.observe_next_live_request!(actor: @owner, room: @room)
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueSimulationEvent.count", "Message.count",
+        "AiDialogueOwnerTransportEvent.count", "AiDialogueOwnerReceipt.count"] do
+        receipt = live_intent
+        assert_equal :live_intent_recorded, receipt[:status]
+        refute receipt[:provider_called]
+        refute receipt[:paid_authorized]
+        refute receipt[:send_authorized]
+        refute receipt[:retry_authorized]
+        assert_raises(Errors::BudgetExceeded) { live_intent }
+        assert_equal :blocked, live_claim[:status]
+      end
+      hold.reload
+      assert_equal "uncertain", hold.state
+      assert_equal hold.uncertain_at, hold.live_dispatch_intent_at
+      assert_equal observed[:request_hmac], hold.live_dispatch_request_hmac
+      assert_equal observed[:evidence_fingerprint], hold.live_dispatch_evidence_fingerprint
+      assert_nil hold.product_test_dispatch_intent_at
+      assert_nil hold.actual_ticks
+      assert_equal hold.reserved_ticks, hold.allocated_ticks
+      assert_equal "generation_planned", states(AiDialogueSimulation.find_by!(source_message_id: source.id)).last
+      refute hold.update(live_dispatch_request_hmac: "a" * 64)
+      assert_equal observed[:request_hmac], hold.reload.live_dispatch_request_hmac
+    end
+    assert_raises(Errors::Unauthorized) { live_intent }
+  end
+
+  test "live intent refuses changed source and revoked authorization without releasing hold" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+    production do
+      hold, source, grant = prepared_live_hold
+      travel 1.second
+      source.update_columns(body: "Correction: the staging response is not verified.", updated_at: Time.current)
+      assert_raises(Errors::BudgetExceeded) { live_intent }
+      AiWorkspace::DialogueLivePaidGrant.new.revoke!(actor: @owner, room: @room,
+        expected_event_id: grant[:event_id], confirmed: true)
+      assert_raises(Errors::BudgetExceeded) { live_intent }
+      assert_equal "reserved", hold.reload.state
+      assert_nil hold.live_dispatch_intent_at
+      assert_equal hold.reserved_ticks, hold.allocated_ticks
+    end
+  end
+
+  test "live intent outer rollback preserves exact reserved hold and no marker" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+    production do
+      hold, _source, _grant, live, peer, armed = prepared_live_hold
+      ActiveRecord::Base.transaction(requires_new: true) do
+        assert_equal :live_intent_recorded, live_intent[:status]
+        assert_equal "uncertain", hold.reload.state
+        raise ActiveRecord::Rollback
+      end
+      assert_equal "reserved", hold.reload.state
+      assert_nil hold.live_dispatch_intent_at
+      assert_nil hold.live_dispatch_request_hmac
+      assert_nil hold.live_dispatch_evidence_fingerprint
+      activation(live.revision, peer, previous: armed, enabled: false)
+      assert_raises(Errors::BudgetExceeded) { live_intent }
+      assert_equal hold.reserved_ticks, hold.reload.allocated_ticks
+    end
   end
 
   def states(run)

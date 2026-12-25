@@ -123,6 +123,32 @@ module AiWorkspace
       end
     end
 
+    # P1-B1: compile only the canonical claimed inbound source. No caller
+    # supplied IDs, wire, evidence, text or permission assertion. Retain
+    # room/dependency/ledger locks through both captures and final selection.
+    # Return metadata only; the wire is neither persisted nor transmitted.
+    def observe_next_live_request!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      ActiveRecord::Base.uncached do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current = Room.lock.find_by(id: room.id)
+          raise Errors::Unauthorized unless current&.direct_message? && current.accessible_to?(actor) &&
+            User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          journal = DialogueSimulationJournal.new
+          candidate = journal.observe_next_pilot_dispatch_candidate!(actor: actor, room: current)
+          next nil unless candidate
+          run = AiDialogueSimulation.find_by!(id: candidate.id)
+          first = capture_live_request!(actor, current, run, candidate)
+          second = capture_live_request!(actor, current, run, candidate)
+          invalid! unless first == second &&
+            journal.observe_next_pilot_dispatch_candidate!(actor: actor, room: current) == candidate
+          second
+        end
+      end
+    end
+
     # An old observation cannot authorize a future claim or even a fresh
     # evidence read. Re-select and rebuild; do not accept its IDs as input.
     def revalidate_next_product!(actor:, room:, snapshot:)
@@ -184,7 +210,7 @@ module AiWorkspace
 
     # Shared canonical evidence compiler; both entry points authenticate
     # and rederive journal identity before reaching this private method.
-    def capture_bound!(actor, room, policy, run, revision, sequence, product_activation: nil)
+    def capture_bound!(actor, room, policy, run, revision, sequence, product_activation: nil, live_activation: nil)
       source = room.messages.select(:id, :created_at, :updated_at).find_by(id: run.source_message_id)
       invalid! unless source && run.source_version.present? &&
         source.updated_at.utc.iso8601(6) == run.source_version &&
@@ -223,12 +249,33 @@ module AiWorkspace
       # Preserve existing offline fingerprints. Product evidence has a
       # separate domain and binds the immutable exact activation event.
       identity += ["product_suggest", product_activation] if product_activation
+      identity += ["live_pilot", live_activation] if live_activation
       fingerprint = OpenSSL::HMAC.hexdigest("SHA256",
         Rails.application.key_generator.generate_key("ai-dialogue-evidence-observation-v1", 32),
         JSON.generate(identity)).freeze
-      Snapshot.new(run_id: run.id, policy_revision: revision, sequence: sequence,
+      snapshot = Snapshot.new(run_id: run.id, policy_revision: revision, sequence: sequence,
         source_message_id: source.id, personal_stance: stance.freeze,
         source_truncated: row.truncated, fingerprint: fingerprint).freeze
+      block_given? ? yield(snapshot, row) : snapshot
+    end
+
+    def capture_live_request!(actor, room, run, candidate)
+      policy = run.ai_dialogue_policy_revision
+      invalid! unless policy.pilot_live? && policy.room_id == room.id && policy.user_id == actor.id &&
+        run.activation_event_id.present? && policy.revision == candidate.policy_revision
+      grant = DialogueLivePaidGrant.new.observe(actor: actor, room: room)
+      hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
+      invalid! unless DialogueLiveClaimBinding.exact_hold?(hold, actor: actor, room: room, run: run, grant: grant) &&
+        DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
+      capture_bound!(actor, room, policy, run, candidate.policy_revision, candidate.sequence,
+        live_activation: run.activation_event_id) do |evidence, row|
+        invalid! if evidence.source_truncated || %w[disputed withdrawn stale].include?(evidence.personal_stance)
+        binding = DialogueLiveRequestBinding.build!(row: row, script: policy.snapshot.configuration.script,
+          actor: actor, room: room, run: run, sequence: candidate.sequence, hold: hold, evidence: evidence, grant: grant)
+        {run_id: run.id, reservation_id: hold.id, sequence: candidate.sequence,
+          attempt_fingerprint: hold.operation_fingerprint.dup.freeze,
+          evidence_fingerprint: evidence.fingerprint, request_hmac: binding.fetch(:request_hmac)}.freeze
+      end
     end
 
     def invalid!

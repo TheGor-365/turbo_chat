@@ -669,11 +669,61 @@ class Dia3ProcessDrill
       [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
       "restart or claim generated external effects")
     puts "P1_LIVE_CLAIM_DRILL RESTART_RETAINS_HOLD PASS"
+    ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
+
+    crashed_intent = live_claim_contender!("live_intent_hold")
+    command(crashed_intent, "run")
+    frame = receive(crashed_intent)
+    check!(frame.fetch("phase") == "live_claim_uncommitted" && frame.fetch("status") == "live_intent_recorded" &&
+      hold.reload.state == "reserved" && hold.live_dispatch_intent_at.nil?, "partial live intent leaked")
+    terminate(crashed_intent)
+    check!(hold.reload.state == "reserved" && hold.live_dispatch_intent_at.nil? &&
+      hold.live_dispatch_request_hmac.nil? && hold.live_dispatch_evidence_fingerprint.nil?,
+      "crashed live intent survived")
+    puts "P1_LIVE_INTENT_DRILL CRASH_ATOMIC_ROLLBACK PASS"
+
+    intents = Array.new(2) { live_claim_contender!("live_intent_one") }
+    pids = intents.map(&:claim_backend_pid)
+    check!(pids.uniq.size == 2 && !pids.include?(backend_pid), "live intent sessions not independent")
+    Room.transaction do
+      Room.lock.find(@room.id)
+      intents.each { |child| command(child, "run") }
+      wait_for_locks!(pids)
+      check!(hold.reload.live_dispatch_intent_at.nil?, "live intent visible while room locked")
+    end
+    statuses = intents.map do |child|
+      frame = receive(child)
+      check!(frame.fetch("phase") == "live_claim_done", "live intent child did not finish")
+      finish(child)
+      frame.fetch("status")
+    end
+    check!(statuses.sort == %w[blocked live_intent_recorded], "live intent competition did not quarantine exactly once")
+    hold.reload
+    marker = hold.live_dispatch_intent_at
+    request = hold.live_dispatch_request_hmac
+    evidence = hold.live_dispatch_evidence_fingerprint
+    check!(marker && marker == hold.uncertain_at && request&.match?(/\A[0-9a-f]{64}\z/) &&
+      evidence&.match?(/\A[0-9a-f]{64}\z/) && hold.state == "uncertain" &&
+      hold.actual_ticks.nil? && hold.allocated_ticks == hold.reserved_ticks, "wrong live intent binding")
+    puts "P1_LIVE_INTENT_DRILL CONCURRENT_EXACTLY_ONE PASS"
+
+    fresh = live_claim_contender!("live_intent_one")
+    command(fresh, "run")
+    frame = receive(fresh)
+    check!(frame.fetch("status") == "blocked", "new interpreter repeated live intent")
+    finish(fresh)
+    check!(hold.reload.live_dispatch_intent_at == marker && hold.live_dispatch_request_hmac == request &&
+      hold.live_dispatch_evidence_fingerprint == evidence && hold.state == "uncertain" &&
+      AiUsageReservation.count == 1 && states(source.id) == planned && states(newer.id) == queued &&
+      [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
+      "restart changed live intent or triggered external effects")
+    puts "P1_LIVE_INTENT_DRILL RESTART_RETAINS_QUARANTINE PASS"
     puts "P1_LIVE_CLAIM_DRILL ALL PASS"
   ensure
     @children.each { |child| cleanup(child) }
     ENV.delete(AiWorkspace::DialoguePilotScope::ENV_KEY)
     ENV.delete("XAI_API_KEY")
+    ENV.delete(AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV)
   end
 
   def live_claim_child_run(mode, room_id, owner_id)
@@ -687,12 +737,19 @@ class Dia3ProcessDrill
     report.call(phase: "live_claim_ready", backend_pid: backend_pid)
     check!(input.gets&.strip == "run", "invalid live claim command")
     Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
-      claim = -> {
-        result = AiWorkspace::PostgresUsageLedger.new.claim_next_pilot_attempt!(actor: owner, room: room)
-        check!(!result[:paid_authorized] && !result[:send_authorized], "live claim granted dispatch")
+      claim = lambda do
+        ledger = AiWorkspace::PostgresUsageLedger.new
+        result = if mode.start_with?("live_intent_")
+          ledger.record_live_pilot_dispatch_intent!(actor: owner, room: room, confirmed: true)
+        else
+          ledger.claim_next_pilot_attempt!(actor: owner, room: room)
+        end
+        check!(!result[:paid_authorized] && !result[:send_authorized] && !result[:provider_called], "live claim granted dispatch")
         result.fetch(:status)
-      }
-      if mode == "live_claim_hold"
+      rescue AiWorkspace::Errors::BudgetExceeded
+        "blocked"
+      end
+      if %w[live_claim_hold live_intent_hold].include?(mode)
         ActiveRecord::Base.transaction do
           report.call(phase: "live_claim_uncommitted", status: claim.call)
           check!(input.gets&.strip == "commit", "unexpected live claim release")
@@ -2383,7 +2440,7 @@ elsif ARGV == ["product_claim_lifecycle"]
   drill.run_product_claim_lifecycle
 elsif ARGV == ["live_claim_lifecycle"]
   drill.run_live_claim_lifecycle
-elsif %w[live_claim_hold live_claim_one].include?(ARGV.first)
+elsif %w[live_claim_hold live_claim_one live_intent_hold live_intent_one].include?(ARGV.first)
   abort "Unexpected live claim child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.live_claim_child_run(*ARGV)
 elsif ARGV == ["product_dispatch_intent_lifecycle"]

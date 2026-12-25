@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -371,6 +371,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_130000) do
     t.string "product_evidence_fingerprint", limit: 64
     t.datetime "product_test_dispatch_intent_at"
     t.bigint "live_paid_grant_event_id"
+    t.datetime "live_dispatch_intent_at"
+    t.string "live_dispatch_request_hmac", limit: 64
+    t.string "live_dispatch_evidence_fingerprint", limit: 64
     t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
     t.index ["live_paid_grant_event_id"], name: "idx_usage_live_paid_grant", where: "(live_paid_grant_event_id IS NOT NULL)"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
@@ -382,6 +385,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_130000) do
     t.index ["user_id", "operation_fingerprint", "created_at"], name: "index_ai_usage_reservations_operation_cooldown"
     t.index ["user_id"], name: "index_ai_usage_reservations_on_user_id"
     t.check_constraint "dialogue_simulation_id IS NULL OR dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_dialogue_attribution"
+    t.check_constraint "live_dispatch_intent_at IS NULL AND live_dispatch_request_hmac IS NULL AND live_dispatch_evidence_fingerprint IS NULL OR live_dispatch_intent_at IS NOT NULL AND live_dispatch_request_hmac IS NOT NULL AND live_dispatch_evidence_fingerprint IS NOT NULL AND live_paid_grant_event_id IS NOT NULL AND live_dispatch_request_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_dispatch_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND live_dispatch_intent_at = uncertain_at AND live_dispatch_intent_at >= created_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks", name: "usage_live_dispatch_intent"
     t.check_constraint "live_paid_grant_event_id IS NULL OR live_paid_grant_event_id > 0 AND dialogue_simulation_id IS NOT NULL AND product_evidence_fingerprint IS NULL AND product_test_dispatch_intent_at IS NULL", name: "usage_live_paid_grant_binding"
     t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND dialogue_simulation_id IS NOT NULL AND dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_product_evidence_binding"
     t.check_constraint "product_test_dispatch_intent_at IS NULL OR product_evidence_fingerprint IS NOT NULL AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND product_test_dispatch_intent_at = uncertain_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks AND product_test_dispatch_intent_at >= created_at", name: "usage_product_test_dispatch_intent"

@@ -259,6 +259,25 @@ module AiWorkspace
       end
     end
 
+    # Production dispatch preparation: exact server FIFO head only, without
+    # moving the journal or treating a planned state as a provider receipt.
+    # The canonical claim guard takes dependency locks before accounting.
+    def observe_next_pilot_dispatch_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          candidate = pilot_claim_head(actor, current)
+          next nil unless candidate
+          run, machine, row, config = candidate
+          next nil unless machine.state == :generation_planned
+          next nil if pilot_claim_block(run, row, config, actor, current, claimed: true)
+          snapshot(run, machine)
+        end
+      end
+    end
+
     # Product suggest is not an automatic accounting attempt. Select
     # the oldest checked product run on the server, rederive its authority
     # under the same locks, and return metadata only. A stale head is

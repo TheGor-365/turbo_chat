@@ -20,6 +20,7 @@ class AiUsageReservation < ApplicationRecord
     allow_nil: true
   validates :day_utc, :month_utc, presence: true
   validate :settlement_consistency
+  validate :live_dispatch_identity_immutable, on: :update
 
   # Identity and scope are immutable. State/cost may change only in the ledger.
   attr_readonly :request_key_hash, :user_id, :room_id, :purpose,
@@ -27,6 +28,13 @@ class AiUsageReservation < ApplicationRecord
     :product_evidence_fingerprint, :live_paid_grant_event_id
 
   private
+
+  def live_dispatch_identity_immutable
+    %i[live_dispatch_intent_at live_dispatch_request_hmac live_dispatch_evidence_fingerprint].each do |attribute|
+      next unless has_attribute?(attribute) && attribute_in_database(attribute).present?
+      errors.add(attribute, "cannot change recorded live intent") if will_save_change_to_attribute?(attribute)
+    end
+  end
 
   def settlement_consistency
     if state == "settled"
