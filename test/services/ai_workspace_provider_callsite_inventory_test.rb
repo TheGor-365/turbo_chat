@@ -11,11 +11,13 @@ class AiWorkspaceProviderCallsiteInventoryTest < ActiveSupport::TestCase
       app/services/ai_workspace/context_reply_generation.rb
       app/services/ai_workspace/context_task_generation.rb
     ]
+    live_dispatch = "app/services/ai_workspace/dialogue_live_dispatch.rb"
     adapter = "app/services/ai_workspace/providers/xai_responses.rb"
     profile_verifier = "app/services/ai_workspace/xai_account_profile_verifier.rb"
     patterns = {
-      construction: [/\bXaiResponses\s*\.\s*new\b/, services],
+      construction: [/\bXaiResponses\s*\.\s*new\b/, services + [live_dispatch]],
       dispatch: [/\.\s*generate_(?:reply|context_task|contextual_draft|compiled)!\s*\(|\.\s*generate!\s*\(prepared\)/, services],
+      live_dispatch: [/\.\s*generate_live_dialogue_wire!\s*\(/, [live_dispatch]],
       endpoint: [/api\.x\.ai/i, [adapter, profile_verifier]]
     }
     seen = Hash.new { |hash, key| hash[key] = [] }
@@ -32,8 +34,9 @@ class AiWorkspaceProviderCallsiteInventoryTest < ActiveSupport::TestCase
         seen[kind] << relative
       end
     end
-    assert_equal services.sort, seen.fetch(:construction).sort
+    assert_equal (services + [live_dispatch]).sort, seen.fetch(:construction).sort
     assert_equal services.sort, seen.fetch(:dispatch).sort
+    assert_equal [live_dispatch], seen.fetch(:live_dispatch)
     assert_equal [adapter, profile_verifier].sort, seen.fetch(:endpoint).sort
     profile_source = File.read(Rails.root.join(profile_verifier), encoding: "UTF-8")
     assert_match(/Net::HTTP::Get\.new/, profile_source)

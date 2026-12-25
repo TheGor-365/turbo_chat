@@ -11,7 +11,8 @@ gem "crass", ">= 1.0.10", "< 2.0", require: false
 gem "websocket-driver", ">= 0.9.1", "< 1.0", require: false
 gem "sprockets-rails"
 gem "pg", "~> 1.1"
-gem "puma", "~> 8.0", ">= 8.0.4"
+# Security advisory DB 2026-12-25: fixed 8.0.x; exclude vulnerable 8.1.0–8.1.2.
+gem "puma", "~> 8.0.5"
 gem "jsbundling-rails"
 gem "turbo-rails"
 gem "stimulus-rails"
