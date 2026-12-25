@@ -628,7 +628,7 @@ class Dia3ProcessDrill
     check!(states(source.id) == queued && states(newer.id) == queued, "live source not queued")
     baseline = [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
     if dispatch
-      run_live_dispatch_proof!(source, newer, baseline)
+      run_live_dispatch_proof!(source, newer, baseline, mode: dispatch)
       return
     end
 
@@ -734,7 +734,7 @@ class Dia3ProcessDrill
   # Only this independently executed disposable-DB drill stubs the missing
   # admission verifier and injects an HTTP response into the real adapter.
   # Never set these gates or use this transport on a deployed database.
-  def run_live_dispatch_proof!(source, newer, baseline)
+  def run_live_dispatch_proof!(source, newer, baseline, mode:)
     args = {actor: @owner, room: @room}
     ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
     ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
@@ -763,53 +763,195 @@ class Dia3ProcessDrill
         check!(hold.reload.live_dispatch_intent_at.nil?, "mismatched wire wrote intent")
       end
 
-      facts = wire.script.definition.fetch("facts").map do |id|
-        {id: id, state: "unknown", value: nil, source_ref: nil}
+      # A receipt on a merely reserved hold must fail at the database,
+      # even if a careless writer bypasses model callbacks.
+      begin
+        AiUsageReservation.transaction(requires_new: true) do
+          hold.update_columns(live_response_observed_at: Time.current)
+        end
+        raise "partial receipt without committed intent accepted"
+      rescue ActiveRecord::StatementInvalid
+        check!(hold.reload.live_response_observed_at.nil?, "invalid receipt survived")
       end
-      text = JSON.generate(version: 1, proposed_action: "handoff", risk_flags: ["missing_required_fact"], facts: facts)
-      response_body = JSON.generate(status: "completed", model: AiWorkspace::Providers::XaiResponses::MODEL,
-        output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
-        usage: {input_tokens: 400, output_tokens: 80, cost_in_usd_ticks: 7_000_000})
-      calls = 0
-      transport = lambda do |request|
-        calls += 1
-        row = AiUsageReservation.find(hold.id)
-        check!(calls == 1 && !ActiveRecord::Base.connection.transaction_open? &&
-          row.state == "uncertain" && row.live_dispatch_request_hmac == expected &&
-          request.body == wire.body && request.path == "/v1/responses",
-          "wire changed or transport entered before committed marker")
-        Struct.new(:code, :body).new("200", response_body)
-      end
-      provider_class = AiWorkspace::Providers::XaiResponses
-      adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: transport)
-      # Stub only the future external-evidence gate; no real credentials or
-      # network. The actual adapter consumes and validates the exact wire.
-      admission = Object.new
-      admission.define_singleton_method(:verify!) { |prepared:| prepared.metadata.fetch(:request_hmac) == expected }
-      AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, admission) do
-        provider_class.stub(:new, adapter) do
+
+      if mode == :crash
+        child = spawn_child("live_response_hold", @room.id.to_s, @owner.id.to_s)
+        frame = receive(child)
+        check!(frame.fetch("phase") == "live_response_uncommitted" &&
+          frame.fetch("backend_pid") != backend_pid && hold.reload.state == "uncertain" &&
+          hold.live_dispatch_request_hmac == expected && hold.live_response_observed_at.nil?,
+          "receipt became visible before commit or intent was not durable")
+        terminate(child)
+        check!(hold.reload.live_response_observed_at.nil? && hold.live_response_receipt_hmac.nil? &&
+          hold.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks && hold.actual_ticks.nil?,
+          "receipt crash lost the full uncertain hold or leaked a partial receipt")
+        begin
+          dispatch.run!(**run_args)
+          raise "crashed intent resumed"
+        rescue AiWorkspace::Errors::InvalidSelection
+          # The persisted intent is not a resume handle.
+        end
+        puts "P1_LIVE_RESPONSE_DRILL CRASH_BEFORE_RECEIPT_COMMIT PASS"
+      else
+        with_live_fixture_adapter(wire, hold, stop: mode == :stop, overage: mode == :overage) do |calls, adapter_result|
           result = dispatch.run!(**run_args)
-          check!(result[:status] == :response_observed && result[:response_observed] &&
-            result[:request_hmac] == expected && result[:response_hmac]&.match?(/\A[0-9a-f]{64}\z/) &&
-            result[:reported_cost_ticks] == 7_000_000 && !result[:settlement_authorized] &&
-            !result[:send_authorized] && !result[:retry_authorized] && calls == 1,
-            "structured fake response was not safely observed")
+          if mode == :stop
+            check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
+              !result.key?(:response_hmac), "stopped scope exposed response or lost observation")
+            ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
+          elsif mode == :overage
+            check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
+              !result.key?(:response_hmac), "overage exposed response or lost observation")
+          else
+            check!(result[:status] == :response_observed && result[:response_observed] && result[:receipt_recorded] &&
+              result[:request_hmac] == expected && result[:response_hmac]&.match?(/\A[0-9a-f]{64}\z/) &&
+              result[:reported_cost_ticks] == 7_000_000, "structured fake response was not safely recorded")
+          end
+          check!(!result[:settlement_authorized] && !result[:send_authorized] && !result[:retry_authorized] &&
+            !result[:provider_provenance_verified] && calls.call == 1, "observation granted authority")
+          hold.reload
+          expected_status = mode == :overage ? "reported_cost_exceeds_reservation" : "structure_observed"
+          expected_cost = mode == :overage ? hold.reserved_ticks + 1 : 7_000_000
+          check!(hold.live_response_observed_at && hold.live_response_observed_at >= hold.live_dispatch_intent_at &&
+            hold.live_response_origin == "fixture_transport" && hold.live_response_status == expected_status &&
+            hold.live_response_receipt_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
+            hold.live_provider_response_id_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
+            (mode == :overage ? hold.live_structured_response_hmac.nil? : hold.live_structured_response_hmac&.match?(/\A[0-9a-f]{64}\z/)) &&
+            [hold.live_response_input_tokens, hold.live_response_output_tokens, hold.live_response_cost_ticks] ==
+              [400, 80, expected_cost] && AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold),
+            "durable receipt metadata missing")
+          # Even an out-of-band metadata change is detectable, without
+          # promoting local integrity to provider/billing provenance.
+          AiUsageReservation.transaction(requires_new: true) do
+            hold.update_columns(live_response_cost_ticks: expected_cost + 1)
+            check!(!AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold.reload),
+              "mutated receipt still verified")
+            raise ActiveRecord::Rollback
+          end
+          hold.reload
+          immutable = hold.live_response_receipt_hmac
+          check!(!hold.update(live_response_receipt_hmac: "0" * 64) &&
+            hold.reload.live_response_receipt_hmac == immutable, "receipt identity was mutable")
+          begin
+            ledger.record_live_pilot_response_observation!(prepared: wire, result: adapter_result.call)
+            raise "duplicate receipt write admitted"
+          rescue AiWorkspace::Errors::BudgetExceeded
+            check!(hold.reload.live_response_receipt_hmac == immutable, "receipt overwrite")
+          end
           begin
             AiWorkspace::DialogueLiveDispatch.new.run!(**run_args)
             raise "persisted intent resumed"
           rescue AiWorkspace::Errors::InvalidSelection
-            check!(calls == 1, "replayed intent reached transport")
+            check!(calls.call == 1, "replayed intent reached transport")
           end
         end
+        # A fresh process must see the committed receipt and full hold.
+        reader = spawn_child("live_response_read", hold.id.to_s)
+        persisted = receive(reader)
+        finish(reader)
+        check!(persisted.fetch("receipt_hmac") == hold.reload.live_response_receipt_hmac &&
+          persisted.fetch("state") == "uncertain" && persisted.fetch("full_hold") && persisted.fetch("integrity_valid"),
+          "independent process lost recorded receipt")
+        label = {stop: "STOP_AFTER_RESPONSE_RETAINS_RECEIPT", overage: "OVERAGE_RETAINS_REPORTED_COST",
+          ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
+        puts "P1_LIVE_RESPONSE_DRILL #{label} PASS"
       end
       hold.reload
-      check!(hold.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks &&
+      handle = AiWorkspace::PostgresUsageLedger::Reservation.new(id: hold.id,
+        request_key_hash: hold.request_key_hash, reserved_ticks: hold.reserved_ticks, state: "uncertain")
+      begin
+        ledger.settle!(reservation: handle, cost_ticks: 0)
+        raise "generic settlement refunded live response hold"
+      rescue AiWorkspace::Errors::BudgetExceeded
+        # Explicit separately trusted settlement remains unimplemented.
+      end
+      check!(hold.reload.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks &&
         hold.actual_ticks.nil? && states(source.id).last == "generation_planned" &&
         states(newer.id) == %w[eligible queue_planned] && AiUsageReservation.count == 1 &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "dispatch rehearsal settled, sent or advanced unrelated state")
       puts "P1_LIVE_DISPATCH_DRILL EXACT_COMMITTED_WIRE_NO_REPLAY PASS"
     end
+  end
+
+  # The same actual adapter parses the fake HTTP envelope in every drill.
+  # Capture its typed result without issuing a second request.
+  def with_live_fixture_adapter(wire, hold, stop: false, overage: false)
+    expected = wire.metadata.fetch(:request_hmac)
+    facts = wire.script.definition.fetch("facts").map do |id|
+      {id: id, state: "unknown", value: nil, source_ref: nil}
+    end
+    text = JSON.generate(version: 1, proposed_action: "handoff", risk_flags: ["missing_required_fact"], facts: facts)
+    response_body = JSON.generate(id: "synthetic-response-id", status: "completed",
+      model: AiWorkspace::Providers::XaiResponses::MODEL,
+      output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
+      usage: {input_tokens: 400, output_tokens: 80, cost_in_usd_ticks: overage ? hold.reserved_ticks + 1 : 7_000_000})
+    calls = 0
+    transport = lambda do |request|
+      calls += 1
+      row = AiUsageReservation.find(hold.id)
+      check!(calls == 1 && !ActiveRecord::Base.connection.transaction_open? &&
+        row.state == "uncertain" && row.live_dispatch_request_hmac == expected &&
+        row.live_response_observed_at.nil? && request.body == wire.body && request.path == "/v1/responses",
+        "wire changed or transport entered before committed marker")
+      ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "0" if stop
+      Struct.new(:code, :body).new("200", response_body)
+    end
+    provider_class = AiWorkspace::Providers::XaiResponses
+    adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: transport)
+    captured = nil
+    original = adapter.method(:generate_live_dialogue_wire!)
+    capture = ->(prepared) { captured = original.call(prepared) }
+    admission = Object.new
+    admission.define_singleton_method(:verify!) { |prepared:| prepared.metadata.fetch(:request_hmac) == expected }
+    AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, admission) do
+      provider_class.stub(:new, adapter) do
+        adapter.stub(:generate_live_dialogue_wire!, capture) do
+          yield -> { calls }, -> { captured }
+        end
+      end
+    end
+  end
+
+  def live_response_hold_child(room_id, owner_id)
+    require "minitest/mock"
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    pid = backend_pid
+    # Stop the actual receipt writer after the UPDATE but before COMMIT.
+    AiUsageReservation.after_update do
+      if saved_change_to_live_response_receipt_hmac? && live_response_receipt_hmac.present?
+        output.puts(JSON.generate(phase: "live_response_uncommitted", backend_pid: pid))
+        raise "receipt crash barrier unexpectedly released" unless input.gets&.strip == "commit"
+      end
+    end
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      args = {actor: User.find(Integer(owner_id, 10)), room: Room.find(Integer(room_id, 10))}
+      wire = AiWorkspace::DialogueEvidenceObservation.new.prepare_next_live_request!(**args)
+      hold = AiUsageReservation.find(wire.metadata.fetch(:reservation_id))
+      with_live_fixture_adapter(wire, hold) do
+        AiWorkspace::DialogueLiveDispatch.new.run!(**args, confirmed: true,
+          expected_request_hmac: wire.metadata.fetch(:request_hmac))
+      end
+      raise "receipt crash drill did not stop"
+    end
+  ensure
+    output&.close
+    input&.close
+  end
+
+  def live_response_read_child(hold_id)
+    require "minitest/mock"
+    output = IO.for_fd(3, "w")
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      row = AiUsageReservation.find(Integer(hold_id, 10))
+      output.puts(JSON.generate(receipt_hmac: row.live_response_receipt_hmac,
+        state: row.state, full_hold: row.allocated_ticks == row.reserved_ticks && row.actual_ticks.nil?,
+        integrity_valid: AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(row)))
+    end
+  ensure
+    output&.close
   end
 
   def live_claim_child_run(mode, room_id, owner_id)
@@ -2527,7 +2669,19 @@ elsif ARGV == ["product_claim_lifecycle"]
 elsif ARGV == ["live_claim_lifecycle"]
   drill.run_live_claim_lifecycle
 elsif ARGV == ["live_dispatch_lifecycle"]
-  drill.run_live_claim_lifecycle(dispatch: true)
+  drill.run_live_claim_lifecycle(dispatch: :ok)
+elsif ARGV == ["live_dispatch_stop_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :stop)
+elsif ARGV == ["live_dispatch_overage_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :overage)
+elsif ARGV == ["live_dispatch_crash_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :crash)
+elsif ARGV.first == "live_response_hold"
+  abort "Unexpected live response hold arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
+  drill.live_response_hold_child(*ARGV.drop(1))
+elsif ARGV.first == "live_response_read"
+  abort "Unexpected live response read arguments" unless ARGV.size == 2 && /\A[1-9][0-9]*\z/.match?(ARGV.last)
+  drill.live_response_read_child(ARGV.last)
 elsif %w[live_claim_hold live_claim_one live_intent_hold live_intent_one].include?(ARGV.first)
   abort "Unexpected live claim child arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.live_claim_child_run(*ARGV)

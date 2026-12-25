@@ -151,6 +151,48 @@ module AiWorkspace
         response_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze).freeze
     end
 
+    # Only the live adapter sets this narrow metadata shape. A typed result
+    # or an HTTP label is still not independent provider/billing evidence.
+    # Its content is safe to retain on the existing uncertain allocation.
+    def self.observe_live_response!(prepared:, result:)
+      invalid! unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
+        result.instance_of?(Providers::XaiResponses::Result)
+      transport = result.request_metadata
+      invalid! unless transport.instance_of?(Hash) &&
+        transport.keys.sort == %i[live_response_origin provider_response_id_hmac].sort &&
+        %w[fixture_transport http_observed].include?(transport[:live_response_origin]) &&
+        (transport[:provider_response_id_hmac].nil? ||
+          (transport[:provider_response_id_hmac].instance_of?(String) &&
+            SHA.match?(transport[:provider_response_id_hmac])))
+      observed = observe_structured_response!(body: prepared.body,
+        expected_request_hmac: prepared.metadata.fetch(:request_hmac), result: result,
+        script: prepared.script, source_message_id: prepared.source_message_id, **prepared.scope)
+      observed.merge(live_response_origin: transport.fetch(:live_response_origin),
+        provider_response_id_hmac: transport.fetch(:provider_response_id_hmac)).freeze
+    end
+
+    # Durable storage integrity only, not proof of an external account
+    # charge. The canonical digest can be rechecked after process restart.
+    def self.live_response_observation_hmac(row)
+      invalid! unless row.instance_of?(AiUsageReservation) && row.id &&
+        row.live_dispatch_request_hmac&.match?(SHA) && row.live_response_observed_at
+      identity = ["turbo_chat.dialogue_live_response_observation", 1, row.id,
+        row.live_dispatch_request_hmac, row.live_response_observed_at.utc.iso8601(6),
+        row.live_response_origin, row.live_response_status, row.live_provider_response_id_hmac,
+        row.live_structured_response_hmac, row.live_response_input_tokens,
+        row.live_response_output_tokens, row.live_response_cost_ticks]
+      key = Rails.application.key_generator.generate_key("ai-dialogue-live-response-observation-v1", 32)
+      OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze
+    end
+
+    def self.live_response_observation_integrity_valid?(row)
+      row.instance_of?(AiUsageReservation) && row.has_attribute?(:live_response_receipt_hmac) &&
+        row.live_response_receipt_hmac&.match?(SHA) && ActiveSupport::SecurityUtils.secure_compare(
+          row.live_response_receipt_hmac, live_response_observation_hmac(row))
+    rescue Errors::InvalidSelection
+      false
+    end
+
     def self.exact_keys?(value, keys)
       value.is_a?(Hash) && value.keys.sort == keys.sort
     end

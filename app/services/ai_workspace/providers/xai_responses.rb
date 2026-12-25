@@ -2,6 +2,7 @@
 
 require "json"
 require "net/http"
+require "openssl"
 
 module AiWorkspace
   module Providers
@@ -288,7 +289,18 @@ module AiWorkspace
         body = response.body
         fail_provider!("invalid_response_body") unless body.is_a?(String) &&
           body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        parse_response(JSON.parse(body, max_nesting: 16, allow_nan: false))
+        data = JSON.parse(body, max_nesting: 16, allow_nan: false)
+        # No raw provider ID or body is retained. A transport label is
+        # diagnostic, not proof of account billing or provider provenance.
+        provider_id = data["id"] if data.is_a?(Hash)
+        id_hmac = if provider_id.is_a?(String) && /\A[\x21-\x7e]{1,200}\z/.match?(provider_id)
+          key = Rails.application.key_generator.generate_key("ai-dialogue-provider-response-id-v1", 32)
+          OpenSSL::HMAC.hexdigest("SHA256", key, provider_id).freeze
+        end
+        parse_response(data, request_metadata: {
+          live_response_origin: @transport ? "fixture_transport" : "http_observed",
+          provider_response_id_hmac: id_hmac
+        }.freeze)
       rescue Errors::InvalidSelection
         raise ProviderUnavailable.new(reason: "invalid_dialogue_binding")
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,

@@ -21,11 +21,16 @@ class AiUsageReservation < ApplicationRecord
   validates :day_utc, :month_utc, presence: true
   validate :settlement_consistency
   validate :live_dispatch_identity_immutable, on: :update
+  validate :live_response_observation_immutable, on: :update
 
   # Identity and scope are immutable. State/cost may change only in the ledger.
   attr_readonly :request_key_hash, :user_id, :room_id, :purpose,
     :reserved_ticks, :day_utc, :month_utc, :operation_fingerprint, :dialogue_simulation_id,
     :product_evidence_fingerprint, :live_paid_grant_event_id
+
+  LIVE_RESPONSE_COLUMNS = %i[live_response_observed_at live_response_origin live_response_status
+    live_response_receipt_hmac live_provider_response_id_hmac live_structured_response_hmac
+    live_response_input_tokens live_response_output_tokens live_response_cost_ticks].freeze
 
   private
 
@@ -33,6 +38,15 @@ class AiUsageReservation < ApplicationRecord
     %i[live_dispatch_intent_at live_dispatch_request_hmac live_dispatch_evidence_fingerprint].each do |attribute|
       next unless has_attribute?(attribute) && attribute_in_database(attribute).present?
       errors.add(attribute, "cannot change recorded live intent") if will_save_change_to_attribute?(attribute)
+    end
+  end
+
+  # Includes optional nil fields: an absent ID or structured digest cannot
+  # be filled in later to turn an observation into a stronger receipt.
+  def live_response_observation_immutable
+    return unless has_attribute?(:live_response_observed_at) && attribute_in_database(:live_response_observed_at).present?
+    LIVE_RESPONSE_COLUMNS.each do |attribute|
+      errors.add(attribute, "cannot change recorded live response observation") if will_save_change_to_attribute?(attribute)
     end
   end
 

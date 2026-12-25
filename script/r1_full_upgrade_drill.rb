@@ -18,7 +18,8 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000 20261212190000 20261212200000 20261224120000 20261224130000 20261225130000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000 20261212190000 20261212200000 20261224120000 20261224130000 20261225130000 20261225140000].freeze
+  LIVE_RESPONSE_VERSION = "20261225140000"
   LIVE_INTENT_VERSION = "20261225130000"
   LIVE_CLAIM_VERSION = "20261224130000"
   LIVE_GRANT_VERSION = "20261224120000"
@@ -65,6 +66,7 @@ class R1FullUpgradeDrill
     case stage
     when "seed" then seed!
     when "verify_up" then verify_up!
+    when "verify_live_response_down" then verify_up!(live_response: false)
     when "verify_live_intent_down" then verify_up!(live_intent: false)
     when "verify_live_claim_down" then verify_up!(live_claim: false)
     when "verify_live_grant_down" then verify_up!(live_grant: false)
@@ -165,11 +167,11 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding, paid_grant: product_test_dispatch_intent, provider_profile: paid_grant, live_grant: provider_profile, live_claim: live_grant, live_intent: live_claim)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding, paid_grant: product_test_dispatch_intent, provider_profile: paid_grant, live_grant: provider_profile, live_claim: live_grant, live_intent: live_claim, live_response: live_intent)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION]) - (paid_grant ? [] : [PAID_GRANT_VERSION]) - (provider_profile ? [] : [PROVIDER_PROFILE_VERSION]) - (live_grant ? [] : [LIVE_GRANT_VERSION]) - (live_claim ? [] : [LIVE_CLAIM_VERSION]) - (live_intent ? [] : [LIVE_INTENT_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION]) - (paid_grant ? [] : [PAID_GRANT_VERSION]) - (provider_profile ? [] : [PROVIDER_PROFILE_VERSION]) - (live_grant ? [] : [LIVE_GRANT_VERSION]) - (live_claim ? [] : [LIVE_CLAIM_VERSION]) - (live_intent ? [] : [LIVE_INTENT_VERSION]) - (live_response ? [] : [LIVE_RESPONSE_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE]) - (paid_grant ? [] : [PAID_GRANT_TABLE]) - (provider_profile ? [] : [PROVIDER_PROFILE_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
@@ -300,6 +302,19 @@ class R1FullUpgradeDrill
     else
       check!(DIALOGUE_TABLES.none? { |table| @db.table_exists?(table) },
         "dialogue rollback left tables")
+    end
+    %w[live_response_observed_at live_response_origin live_response_status live_response_receipt_hmac live_provider_response_id_hmac live_structured_response_hmac live_response_input_tokens live_response_output_tokens live_response_cost_ticks].each do |name|
+      check!(columns("ai_usage_reservations").include?(name) == live_response, "unexpected live response column #{name}")
+      if live_response
+        column = @db.columns("ai_usage_reservations").find { |c| c.name == name }
+        check!(column.null && column.default.nil?, "unsafe live response default")
+      end
+    end
+    if live_response
+      check!(@db.check_constraints("ai_usage_reservations").any? { |c| c.name == "usage_live_response_observation" },
+        "live response observation constraint missing")
+      check!(@db.select_value("SELECT COUNT(*) FROM ai_usage_reservations WHERE live_response_observed_at IS NOT NULL").to_i.zero?,
+        "fabricated historical live response")
     end
     %w[live_dispatch_intent_at live_dispatch_request_hmac live_dispatch_evidence_fingerprint].each do |name|
       check!(columns("ai_usage_reservations").include?(name) == live_intent, "unexpected live intent column #{name}")

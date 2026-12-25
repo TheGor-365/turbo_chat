@@ -351,6 +351,49 @@ module AiWorkspace
       end
     end
 
+    # P1-B2b: an accounting observation, not a settlement credential.
+    # The dispatch winner records the received adapter result even when
+    # consent/scope expired during transport. Never read customer data,
+    # regain permission, retry, settle, release or advance the journal here.
+    # No parent locks: like settlement this only updates an existing hold.
+    def record_live_pilot_response_observation!(prepared:, result:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      db = ActiveRecord::Base.connection
+      deny! unless db.adapter_name == "PostgreSQL" && !db.transaction_open? &&
+        db.select_value("SELECT pg_is_in_recovery()") == false
+      observed = DialoguePaidRequestBinding.observe_live_response!(prepared: prepared, result: result)
+      scope = prepared.scope
+      request = observed.fetch(:request_hmac)
+      status = observed.fetch(:status) == :structure_observed ? "structure_observed" : observed.fetch(:reason).to_s
+      locked_transaction do
+        row = AiUsageReservation.lock.find_by(id: prepared.metadata.fetch(:reservation_id))
+        deny! unless row && row.user_id == scope.fetch(:actor_id) && row.room_id == scope.fetch(:room_id) &&
+          row.dialogue_simulation_id == scope.fetch(:run_id) && row.live_paid_grant_event_id.present? &&
+          row.purpose == DialogueRuntimeLimits::PURPOSE &&
+          row.operation_fingerprint == scope.fetch(:attempt_fingerprint) &&
+          row.live_dispatch_request_hmac == request &&
+          row.live_dispatch_evidence_fingerprint == scope.fetch(:evidence_fingerprint) &&
+          row.live_dispatch_intent_at.present? && row.live_dispatch_intent_at == row.uncertain_at &&
+          row.state == "uncertain" && row.actual_ticks.nil? && row.settled_at.nil? &&
+          row.reserved_ticks == observed.fetch(:reserved_ticks) && row.allocated_ticks == row.reserved_ticks &&
+          row.has_attribute?(:live_response_observed_at) && row.live_response_observed_at.nil?
+        now = Time.current.utc
+        now = now.change(usec: now.usec) # match PostgreSQL timestamp precision
+        deny! unless now >= row.live_dispatch_intent_at
+        row.assign_attributes(live_response_observed_at: now,
+          live_response_origin: observed.fetch(:live_response_origin), live_response_status: status,
+          live_provider_response_id_hmac: observed.fetch(:provider_response_id_hmac),
+          live_structured_response_hmac: observed.fetch(:response_hmac),
+          live_response_input_tokens: observed.fetch(:reported_input_tokens),
+          live_response_output_tokens: observed.fetch(:reported_output_tokens),
+          live_response_cost_ticks: observed.fetch(:reported_cost_ticks))
+        receipt = DialoguePaidRequestBinding.live_response_observation_hmac(row)
+        row.live_response_receipt_hmac = receipt
+        row.save!
+        observed.merge(receipt_recorded: true, receipt_hmac: receipt).freeze
+      end
+    end
+
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
         dialogue_simulation_id: nil, product_evidence_fingerprint: nil, live_paid_grant_event_id: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))

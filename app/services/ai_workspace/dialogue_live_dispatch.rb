@@ -9,7 +9,7 @@ module AiWorkspace
     ENV_KEY = "DIALOGUE_LIVE_PILOT_DISPATCH"
 
     def run!(actor:, room:, expected_request_hmac:, confirmed:)
-      committed = transport_entered = response_observed = false
+      committed = transport_entered = response_observed = receipt_recorded = false
       raise Errors::Unauthorized unless enabled? && confirmed.equal?(true) &&
         actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
       raise Errors::InvalidSelection unless expected_request_hmac.instance_of?(String) &&
@@ -45,29 +45,32 @@ module AiWorkspace
       transport_entered = true
       result = Providers::XaiResponses.new(api_key: key).generate_live_dialogue_wire!(fresh)
       response_observed = true
-      response = DialoguePaidRequestBinding.observe_structured_response!(body: fresh.body,
-        expected_request_hmac: expected_request_hmac, result: result, script: fresh.script,
-        source_message_id: fresh.source_message_id, **fresh.scope)
+      # Persist bounded accounting evidence before any current-permission
+      # recheck. Failure here leaves the full committed uncertain hold;
+      # no result is delivered, settlement or retry authorized.
+      response = PostgresUsageLedger.new.record_live_pilot_response_observation!(prepared: fresh, result: result)
+      receipt_recorded = response.fetch(:receipt_recorded)
 
       # A stop, edit, revoke, key rotation or expiration during the call
       # prevents further action; the uncertain hold is not released.
       current = observer.prepare_next_live_request!(actor: actor, room: room, intent: true)
       unless enabled? && same_request?(fresh, current) && response[:status] == :structure_observed
-        return outcome(:quarantined, transport_entered, response_observed)
+        return outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
       end
       outcome(:response_observed, transport_entered, response_observed,
+        receipt_recorded: receipt_recorded,
         request_hmac: response.fetch(:request_hmac), response_hmac: response.fetch(:response_hmac),
         reported_input_tokens: response.fetch(:reported_input_tokens),
         reported_output_tokens: response.fetch(:reported_output_tokens),
         reported_cost_ticks: response.fetch(:reported_cost_ticks))
     rescue DialogueLiveDispatchAdmission::Blocked => error
       return outcome(:blocked, false, false, missing: error.missing) unless committed
-      outcome(:quarantined, transport_entered, response_observed)
+      outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
     rescue Errors::Unauthorized, Errors::InvalidSelection, Errors::ConsentRequired, Errors::BudgetExceeded,
         ActiveRecord::RecordNotFound, ActiveRecord::ConnectionNotEstablished, ActiveRecord::StatementInvalid,
         Providers::XaiResponses::ProviderUnavailable, XaiAccountProfileVerifier::VerificationFailed
       raise unless committed
-      outcome(:quarantined, transport_entered, response_observed)
+      outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
     end
 
     private
@@ -79,7 +82,8 @@ module AiWorkspace
     def require_committed_boundary!
       db = ActiveRecord::Base.connection
       invalid! unless db.adapter_name == "PostgreSQL" && !db.transaction_open? &&
-        db.select_value("SELECT pg_is_in_recovery()") == false
+        db.select_value("SELECT pg_is_in_recovery()") == false &&
+        AiUsageReservation::LIVE_RESPONSE_COLUMNS.all? { |column| db.column_exists?(:ai_usage_reservations, column) }
     end
 
     def same_request?(before, after)
@@ -103,7 +107,7 @@ module AiWorkspace
     end
 
     def outcome(status, entered, observed, **metadata)
-      {status: status, transport_entered: entered, response_observed: observed,
+      {status: status, transport_entered: entered, response_observed: observed, receipt_recorded: false,
         provider_provenance_verified: false, settlement_authorized: false, retry_authorized: false,
         paid_authorized: false, send_authorized: false, result_access_authorized: false}.merge(metadata).freeze
     end

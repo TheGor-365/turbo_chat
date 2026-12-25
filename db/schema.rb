@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -374,6 +374,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
     t.datetime "live_dispatch_intent_at"
     t.string "live_dispatch_request_hmac", limit: 64
     t.string "live_dispatch_evidence_fingerprint", limit: 64
+    t.datetime "live_response_observed_at"
+    t.string "live_response_origin", limit: 20
+    t.string "live_response_status", limit: 48
+    t.string "live_response_receipt_hmac", limit: 64
+    t.string "live_provider_response_id_hmac", limit: 64
+    t.string "live_structured_response_hmac", limit: 64
+    t.bigint "live_response_input_tokens"
+    t.bigint "live_response_output_tokens"
+    t.bigint "live_response_cost_ticks"
     t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
     t.index ["live_paid_grant_event_id"], name: "idx_usage_live_paid_grant", where: "(live_paid_grant_event_id IS NOT NULL)"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
@@ -387,6 +396,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_130000) do
     t.check_constraint "dialogue_simulation_id IS NULL OR dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_dialogue_attribution"
     t.check_constraint "live_dispatch_intent_at IS NULL AND live_dispatch_request_hmac IS NULL AND live_dispatch_evidence_fingerprint IS NULL OR live_dispatch_intent_at IS NOT NULL AND live_dispatch_request_hmac IS NOT NULL AND live_dispatch_evidence_fingerprint IS NOT NULL AND live_paid_grant_event_id IS NOT NULL AND live_dispatch_request_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_dispatch_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND live_dispatch_intent_at = uncertain_at AND live_dispatch_intent_at >= created_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks", name: "usage_live_dispatch_intent"
     t.check_constraint "live_paid_grant_event_id IS NULL OR live_paid_grant_event_id > 0 AND dialogue_simulation_id IS NOT NULL AND product_evidence_fingerprint IS NULL AND product_test_dispatch_intent_at IS NULL", name: "usage_live_paid_grant_binding"
+    t.check_constraint "live_response_observed_at IS NULL AND live_response_origin IS NULL AND live_response_status IS NULL AND live_response_receipt_hmac IS NULL AND live_provider_response_id_hmac IS NULL AND live_structured_response_hmac IS NULL AND live_response_input_tokens IS NULL AND live_response_output_tokens IS NULL AND live_response_cost_ticks IS NULL OR live_response_observed_at IS NOT NULL AND live_response_origin IS NOT NULL AND live_response_status IS NOT NULL AND live_response_receipt_hmac IS NOT NULL AND live_response_input_tokens IS NOT NULL AND live_response_output_tokens IS NOT NULL AND live_response_cost_ticks IS NOT NULL AND live_dispatch_intent_at IS NOT NULL AND live_response_observed_at >= live_dispatch_intent_at AND live_response_origin::text ~ '^(fixture_transport|http_observed)$'::text AND live_response_status::text ~ '^(structure_observed|reported_output_exceeds_request|reported_cost_exceeds_reservation|invalid_structured_output)$'::text AND live_response_receipt_hmac::text ~ '^[0-9a-f]{64}$'::text AND (live_provider_response_id_hmac IS NULL OR live_provider_response_id_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_structured_response_hmac IS NULL OR live_structured_response_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_response_status::text = 'structure_observed'::text AND live_structured_response_hmac IS NOT NULL OR live_response_status::text <> 'structure_observed'::text AND live_structured_response_hmac IS NULL) AND live_response_input_tokens > 0 AND live_response_output_tokens > 0 AND live_response_cost_ticks >= 0", name: "usage_live_response_observation"
     t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND dialogue_simulation_id IS NOT NULL AND dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_product_evidence_binding"
     t.check_constraint "product_test_dispatch_intent_at IS NULL OR product_evidence_fingerprint IS NOT NULL AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND product_test_dispatch_intent_at = uncertain_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks AND product_test_dispatch_intent_at >= created_at", name: "usage_product_test_dispatch_intent"
     t.check_constraint "reserved_ticks > 0 AND allocated_ticks >= 0 AND (actual_ticks IS NULL OR actual_ticks >= 0)", name: "ai_usage_reservations_nonnegative_ticks"
