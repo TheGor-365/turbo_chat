@@ -279,17 +279,19 @@ module AiWorkspace
             DialoguePaidRequestBinding.build!(body: prepared.body, **prepared.scope) == prepared.binding
           raise ProviderUnavailable.new(reason: "invalid_dialogue_binding", request_not_sent: true)
         end
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri)
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri, @transport ? {} : { "Accept-Encoding" => "identity" })
         request["Authorization"] = "Bearer #{@api_key}"
         request["Content-Type"] = "application/json"
         request["Accept"] = "application/json"
         request.body = prepared.body
-        response = @transport ? @transport.call(request) : send_request(request)
-        validate_http_response!(response)
-        body = response.body
-        fail_provider!("invalid_response_body") unless body.is_a?(String) &&
-          body.bytesize.between?(1, MAX_RESPONSE_BYTES)
-        data = JSON.parse(body, max_nesting: 16, allow_nan: false)
+        body = if @transport
+          response = @transport.call(request)
+          validate_http_response!(response)
+          response.body
+        else
+          live_response_body(request)
+        end
+        data = parse_live_body(body)
         # No raw provider ID or body is retained. A transport label is
         # diagnostic, not proof of account billing or provider provenance.
         provider_id = data["id"] if data.is_a?(Hash)
@@ -363,6 +365,56 @@ module AiWorkspace
         [validated.text, prompt]
       rescue AiWorkspace::Errors::InvalidPreset, AiWorkspace::Errors::InvalidSelection
         raise ProviderUnavailable, "Provider unavailable."
+      end
+
+      class UniqueResponseObject < Hash
+        def []=(key, value)
+          raise JSON::ParserError, "Duplicate response field" if key?(key)
+          super
+        end
+      end
+      private_constant :UniqueResponseObject
+
+      def parse_live_body(body)
+        fail_provider!("invalid_response_body") unless body.is_a?(String) &&
+          body.bytesize.between?(1, MAX_RESPONSE_BYTES)
+        JSON.parse(body, max_nesting: 16, allow_nan: false, object_class: UniqueResponseObject)
+      end
+
+      def live_connection
+        http = Net::HTTP.new(ENDPOINT.host, ENDPOINT.port, nil)
+        http.use_ssl = true
+        http.verify_mode = OpenSSL::SSL::VERIFY_PEER
+        http.verify_hostname = true
+        http.open_timeout = OPEN_TIMEOUT
+        http.read_timeout = 30
+        http.write_timeout = 5
+        http.max_retries = 0
+        http
+      end
+
+      def live_response_body(request)
+        live_connection.start do |connection|
+          fail_provider!("missing_peer_certificate") unless connection.peer_cert
+          body = String.new(encoding: Encoding::BINARY)
+          connection.request(request) do |response|
+            read_live_body(response, body)
+          end
+          body
+        end
+      end
+
+      def read_live_body(response, body)
+        validate_http_response!(response)
+        encoding = response["Content-Encoding"]
+        fail_provider!("invalid_response_body") unless encoding.nil? || encoding.casecmp?("identity")
+        size = response.content_length
+        fail_provider!("invalid_response_body") if size && size > MAX_RESPONSE_BYTES
+        response.read_body do |chunk|
+          fail_provider!("invalid_response_body") if chunk.bytesize > MAX_RESPONSE_BYTES - body.bytesize
+          body << chunk
+        end
+        fail_provider!("invalid_response_body") if size && body.bytesize != size
       end
 
       def send_request(request)
