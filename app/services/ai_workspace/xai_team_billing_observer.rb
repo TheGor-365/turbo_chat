@@ -67,13 +67,27 @@ module AiWorkspace
 
       balance = get_json("/v1/billing/teams/#{team}/prepaid/balance", management_key)
       # The example represents purchased credits with negative val. Keep
-      # the signed provider value; do not turn it into available credit,
-      # infer top-up policy, or retain raw history/invoice/payment fields.
+      # the signed provider value; do not infer available credit or top-up policy.
       prepaid_total = cents!(balance.fetch("total"), signed: true)
       changes = balance["changes"]
       invalid!(:invalid_response) unless changes.is_a?(Array) && changes.all? { |change|
         change.is_a?(Hash) && (!change.key?("teamId") || change["teamId"] == team)
       }
+      still_current!(profile, inference_key, management_key, started)
+
+      # Invoice preview adds the current cycle's prepaid-credit accounting
+      # and effective postpaid limit. It does not expose the separate
+      # console auto-top-up configuration, so this remains diagnostic only.
+      invoice_payload = get_json("/v1/billing/teams/#{team}/postpaid/invoice/preview", management_key)
+      invoice = invoice_payload.fetch("coreInvoice")
+      invalid!(:invalid_response) unless invoice.is_a?(Hash)
+      invoice_prepaid = cents!(invoice.fetch("prepaidCredits"), signed: true)
+      invoice_prepaid_used = cents!(invoice.fetch("prepaidCreditsUsed"), signed: false)
+      invoice_limit = cents_string!(invoice_payload.fetch("effectiveSpendingLimit"), signed: false)
+      cycle = invoice_payload.fetch("billingCycle")
+      invalid!(:invalid_response) unless cycle.is_a?(Hash) &&
+        cycle.fetch("year").instance_of?(Integer) && cycle.fetch("year").between?(2000, 2100) &&
+        cycle.fetch("month").instance_of?(Integer) && cycle.fetch("month").between?(1, 12)
       observed = still_current!(profile, inference_key, management_key, started)
 
       snapshot(@transport ? :fixture_observed : :observed,
@@ -81,7 +95,12 @@ module AiWorkspace
         observed_at: observed.iso8601(6).freeze, currency: "USD",
         effective_postpaid_hard_limit_cents: effective_hard,
         effective_postpaid_soft_limit_cents: effective_soft,
-        prepaid_total_reported_cents: prepaid_total)
+        prepaid_total_reported_cents: prepaid_total,
+        invoice_prepaid_credits_reported_cents: invoice_prepaid,
+        invoice_prepaid_credits_used_cents: invoice_prepaid_used,
+        invoice_effective_postpaid_limit_cents: invoice_limit,
+        invoice_billing_cycle_year: cycle.fetch("year"),
+        invoice_billing_cycle_month: cycle.fetch("month"))
     rescue ObservationFailed => error
       snapshot(:unavailable, reason: error.reason)
     rescue XaiAccountProfileVerifier::VerificationFailed
@@ -123,7 +142,10 @@ module AiWorkspace
 
     def cents!(value, signed:)
       invalid!(:invalid_response) unless value.is_a?(Hash) && value.keys == ["val"]
-      raw = value["val"]
+      cents_string!(value["val"], signed: signed)
+    end
+
+    def cents_string!(raw, signed:)
       pattern = signed ? /\A(?:0|-?[1-9][0-9]{0,15})\z/ : /\A(?:0|[1-9][0-9]{0,15})\z/
       invalid!(:invalid_response) unless raw.is_a?(String) && pattern.match?(raw)
       amount = Integer(raw, 10)
@@ -183,8 +205,8 @@ module AiWorkspace
     end
 
     def snapshot(status, **fields)
-      {status: status, account_cap_verified: false, exact_quote_verified: false,
-        per_request_billing_verified: false, settlement_authorized: false,
+      {status: status, account_cap_verified: false, prepaid_auto_topup_verified: false,
+        exact_quote_verified: false, per_request_billing_verified: false, settlement_authorized: false,
         paid_authorized: false, send_authorized: false}.merge(fields).freeze
     end
   end

@@ -9,6 +9,7 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
   TEAM = "65c1e471-205f-4566-9c5a-07198bcdf4ce"
   POSTPAID = "/v1/billing/teams/#{TEAM}/postpaid/spending-limits"
   PREPAID = "/v1/billing/teams/#{TEAM}/prepaid/balance"
+  INVOICE = "/v1/billing/teams/#{TEAM}/postpaid/invoice/preview"
 
   def setup
     @now = Time.utc(2026, 12, 25, 12)
@@ -21,7 +22,10 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
         "effectiveSl" => {"val" => "20000"}}},
       PREPAID => {"total" => {"val" => "-1000"},
         "changes" => [{"teamId" => TEAM, "invoiceNumber" => "fixture-private-invoice",
-          "paymentProcessor" => {"kind" => "fixture-private-processor"}}]}
+          "paymentProcessor" => {"kind" => "fixture-private-processor"}}]},
+      INVOICE => {"coreInvoice" => {"prepaidCredits" => {"val" => "-800"},
+        "prepaidCreditsUsed" => {"val" => "200"}},
+        "effectiveSpendingLimit" => "20000", "billingCycle" => {"year" => 2026, "month" => 12}}
     }
   end
 
@@ -63,11 +67,13 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
   end
 
   def assert_no_authority(result)
-    %i[account_cap_verified exact_quote_verified per_request_billing_verified
-      settlement_authorized paid_authorized send_authorized].each { |flag| refute result.fetch(flag) }
+    %i[account_cap_verified prepaid_auto_topup_verified exact_quote_verified
+      per_request_billing_verified settlement_authorized paid_authorized send_authorized].each do |flag|
+      refute result.fetch(flag)
+    end
   end
 
-  test "reads exact team's two billing endpoints only and distinguishes reported signed amounts from cap" do
+  test "reads exact team's three billing endpoints and distinguishes reported amounts from spend authority" do
     row = profile!
     assert row.integrity_valid?
     result = nil
@@ -76,9 +82,12 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
     end
     assert_equal :fixture_observed, result.fetch(:status)
     assert_equal row.profile_fingerprint, result.fetch(:profile_fingerprint)
-    assert_equal [22_500, 20_000, -1_000], result.values_at(:effective_postpaid_hard_limit_cents,
-      :effective_postpaid_soft_limit_cents, :prepaid_total_reported_cents)
-    assert_equal [POSTPAID, PREPAID], @requests.map(&:path)
+    assert_equal [22_500, 20_000, -1_000, -800, 200, 20_000, 2026, 12],
+      result.values_at(:effective_postpaid_hard_limit_cents, :effective_postpaid_soft_limit_cents,
+        :prepaid_total_reported_cents, :invoice_prepaid_credits_reported_cents,
+        :invoice_prepaid_credits_used_cents, :invoice_effective_postpaid_limit_cents,
+        :invoice_billing_cycle_year, :invoice_billing_cycle_month)
+    assert_equal [POSTPAID, PREPAID, INVOICE], @requests.map(&:path)
     assert @requests.all? { |request| request.method == "GET" && request.body.nil? }
     assert @requests.all? { |request| request["Authorization"] == "Bearer fixture-management-never-real" }
     assert @requests.all? { |request| request["Accept-Encoding"] == "identity" }
@@ -92,10 +101,12 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
     profile!
     @responses[POSTPAID]["spendingLimits"]["effectiveSl"]["val"] = "0"
     @responses[PREPAID]["total"]["val"] = "300"
+    @responses[INVOICE]["coreInvoice"]["prepaidCredits"]["val"] = "500"
     result = observe
     assert_equal :fixture_observed, result[:status]
     assert_equal 0, result[:effective_postpaid_soft_limit_cents]
     assert_equal 300, result[:prepaid_total_reported_cents]
+    assert_equal 500, result[:invoice_prepaid_credits_reported_cents]
     assert_no_authority result
   end
 
@@ -158,7 +169,7 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
     assert @requests.all? { |request| request.path == POSTPAID }
   end
 
-  test "redirect failure or second endpoint mismatch never returns partial amounts" do
+  test "redirect failure or prepaid endpoint mismatch never returns partial amounts" do
     profile!
     original = @responses.fetch(PREPAID)
     [Response.new("302", "{}"), Response.new("403", "{}"),
@@ -173,6 +184,33 @@ class XaiTeamBillingObserverTest < ActiveSupport::TestCase
     end
     @responses[PREPAID] = original
     assert_equal :fixture_observed, observe[:status]
-    assert @requests.all? { |request| [POSTPAID, PREPAID].include?(request.path) && request.method == "GET" }
+    assert @requests.all? { |request| [POSTPAID, PREPAID, INVOICE].include?(request.path) && request.method == "GET" }
+  end
+
+  test "invoice preview mismatch or malformed cents discards the complete snapshot" do
+    profile!
+    original = @responses.fetch(INVOICE)
+    [
+      Response.new("302", "{}"),
+      {"coreInvoice" => {"prepaidCredits" => {"val" => "-1"},
+        "prepaidCreditsUsed" => {"val" => "1.5"}}, "effectiveSpendingLimit" => "20000",
+        "billingCycle" => {"year" => 2026, "month" => 12}},
+      {"coreInvoice" => {"prepaidCredits" => {"val" => "-1"},
+        "prepaidCreditsUsed" => {"val" => "1"}}, "effectiveSpendingLimit" => "-1",
+        "billingCycle" => {"year" => 2026, "month" => 12}},
+      {"coreInvoice" => {"prepaidCredits" => {"val" => "-1"},
+        "prepaidCreditsUsed" => {"val" => "1"}}, "effectiveSpendingLimit" => "20000",
+        "billingCycle" => {"year" => 2026, "month" => 13}}
+    ].each do |response|
+      @responses[INVOICE] = response
+      result = observe
+      assert_equal :unavailable, result[:status]
+      refute result.key?(:effective_postpaid_soft_limit_cents)
+      refute result.key?(:prepaid_total_reported_cents)
+      refute result.key?(:invoice_prepaid_credits_reported_cents)
+      assert_no_authority result
+    end
+    @responses[INVOICE] = original
+    assert_equal :fixture_observed, observe[:status]
   end
 end
