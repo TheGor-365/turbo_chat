@@ -25,10 +25,13 @@ module AiWorkspace
     Reservation = Struct.new(:id, :request_key_hash, :reserved_ticks,
       :state, keyword_init: true)
 
-    def initialize(clock: -> { Time.current.utc },
-      legacy_path: Rails.root.join("storage", "ai_h3_local_budget.json"))
+    def initialize(clock: -> { Time.current.utc }, legacy_path: nil)
       @clock = clock
-      @legacy_path = legacy_path
+      @legacy_path = legacy_path || if Rails.env.test?
+        Rails.root.join("tmp", "ai_h3_local_budget_test_#{Process.pid}.json")
+      else
+        Rails.root.join("storage", "ai_h3_local_budget.json")
+      end
     end
 
     def reserve!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil)
