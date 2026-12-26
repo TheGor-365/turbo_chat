@@ -26,7 +26,13 @@ module AiWorkspace
           profile[:profile_fingerprint] == prepared.scope.fetch(:provider_profile_fingerprint) &&
           profile[:provider_identity_verified] && profile[:model_access_verified]
         missing << :provider_identity_or_model_access
+      else
+        case DialogueLiveAccountReview.retention(profile)
+        when :unknown then missing << :retention_status_unknown
+        when :no_zdr_reported then missing << :zero_retention_not_enabled
+        end
       end
+      missing.concat(%i[prepaid_auto_topup_unverified processing_region_unverified privacy_terms_unverified])
       # No exact Responses framing / total fee proof or verified provider
       # account cap and applicable privacy contract currently exists. Even
       # a catalog observed flag must not waive these independent gates.
