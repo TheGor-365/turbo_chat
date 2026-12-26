@@ -1044,7 +1044,9 @@ class Dia3ProcessDrill
     request = wire.binding.fetch(:request_hmac)
     check!(match.call(receipt, @faq_question, request)&.hmac == wire.faq_hmac, "FAQ evidence changed")
     check!(match.call(receipt, @faq_question + " extra", request).nil?, "partial question matched")
-    check!(match.call(receipt, @faq_question, "0" * 64)&.hmac != wire.faq_hmac, "FAQ moved to other request")
+    other_request = match.call(receipt, @faq_question, "0" * 64)
+    check!(other_request.present? && other_request.hmac.present? &&
+      other_request.hmac != wire.faq_hmac, "FAQ moved to other request")
     stale = lambda do |selection|
       begin
         match.call(selection, @faq_question, request)
