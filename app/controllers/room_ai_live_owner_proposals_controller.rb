@@ -3,6 +3,7 @@
 # Owner-only read surface for durable live FAQ proposals. It never approves,
 # writes a chat message, schedules work, invokes a provider or sends.
 class RoomAiLiveOwnerProposalsController < ApplicationController
+  wrap_parameters false
   before_action :no_store
   before_action :authenticate_user!
   before_action :load_room!
