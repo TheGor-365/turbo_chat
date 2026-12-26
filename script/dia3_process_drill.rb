@@ -952,14 +952,17 @@ class Dia3ProcessDrill
     end
     hold.update_columns(live_response_receipt_hmac: receipt)
     original_day = hold.day_utc
-    hold.update_columns(day_utc: original_day - 1)
+    # Simulate out-of-band database drift, bypassing the model's attr_readonly.
+    allocation = AiUsageReservation.where(id: hold.id)
+    check!(allocation.update_all(day_utc: original_day - 1) == 1, "missing test allocation")
     begin
       recovery.call
       raise "changed accounting scope accepted"
     rescue AiWorkspace::Errors::BudgetExceeded
       check!(hold.reload.state == "uncertain", "changed scope settled")
     end
-    hold.update_columns(day_utc: original_day)
+    check!(allocation.update_all(day_utc: original_day) == 1, "failed to restore test allocation")
+    hold.reload
     result = recovery.call
     check!(result[:status] == :settled && !result[:already_settled] && result[:actual_ticks] == cost &&
       result[:overage] == (mode == :overage) && !result[:send_authorized] && !result[:retry_authorized] &&
