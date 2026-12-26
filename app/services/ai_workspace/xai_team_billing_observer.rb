@@ -46,7 +46,18 @@ module AiWorkspace
       @clock = clock
     end
 
-    def observe_team_billing!(confirmed:)
+    def observe_team_billing!(confirmed:, postpaid_ceiling_cents: nil)
+      raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true)
+      return read_team_billing!(confirmed: confirmed) if postpaid_ceiling_cents.nil?
+
+      DialogueLiveAccountReview.new.compare!(postpaid_ceiling_cents: postpaid_ceiling_cents) do
+        read_team_billing!(confirmed: confirmed)
+      end
+    end
+
+    private
+
+    def read_team_billing!(confirmed:)
       raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true)
       started = @clock.call.utc
       inference_key = ENV["XAI_API_KEY"].to_s.dup.freeze

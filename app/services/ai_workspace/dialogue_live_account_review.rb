@@ -17,8 +17,7 @@ module AiWorkspace
 
     # Explicit read-only operator entry point. A comparison threshold is not
     # spending authorization. Never expose profile IDs, keys or raw invoices.
-    def observe!(confirmed:, postpaid_ceiling_cents:)
-      raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true)
+    def compare!(postpaid_ceiling_cents:)
       unless postpaid_ceiling_cents.instance_of?(Integer) &&
           postpaid_ceiling_cents.between?(0, XaiTeamBillingObserver::MAX_CENTS)
         raise Errors::InvalidSelection
@@ -27,7 +26,7 @@ module AiWorkspace
       store = DialogueProviderProfileStore.new
       before = store.observe_current
       return report(:profile_unavailable) unless current?(before)
-      billing = XaiTeamBillingObserver.new.observe_team_billing!(confirmed: true)
+      billing = yield
       after = store.observe_current
       unless current?(after) && before[:profile_id] == after[:profile_id] &&
           before[:profile_fingerprint] == after[:profile_fingerprint] && before[:zdr_status] == after[:zdr_status]

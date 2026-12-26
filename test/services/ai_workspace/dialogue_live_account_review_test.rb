@@ -22,16 +22,14 @@ class DialogueLiveAccountReviewTest < ActiveSupport::TestCase
     queue = [before, after]
     store = Object.new
     store.define_singleton_method(:observe_current) { queue.shift }
-    observer = Object.new
-    observer.define_singleton_method(:observe_team_billing!) do |confirmed:|
+    observer = AiWorkspace::XaiTeamBillingObserver.new
+    observer.define_singleton_method(:read_team_billing!) do |confirmed:|
       raise "unexpected billing read" unless confirmed && billing
       billing
     end
     Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
       AiWorkspace::DialogueProviderProfileStore.stub(:new, store) do
-        AiWorkspace::XaiTeamBillingObserver.stub(:new, observer) do
-          Review.new.observe!(confirmed: confirmed, postpaid_ceiling_cents: ceiling)
-        end
+        observer.observe_team_billing!(confirmed: confirmed, postpaid_ceiling_cents: ceiling)
       end
     end
   end
@@ -77,9 +75,9 @@ class DialogueLiveAccountReviewTest < ActiveSupport::TestCase
   end
 
   test "confirmation range environment and profile checked before management API" do
-    assert_raises(AiWorkspace::Errors::Unauthorized) { Review.new.observe!(confirmed: true, postpaid_ceiling_cents: 0) }
+    assert_raises(AiWorkspace::Errors::Unauthorized) { AiWorkspace::XaiTeamBillingObserver.new.observe_team_billing!(confirmed: true, postpaid_ceiling_cents: 0) }
     assert_raises(AiWorkspace::Errors::Unauthorized) { review(confirmed: false, billing: nil) }
-    [-1, 0.1, "0", nil].each do |amount|
+    [-1, 0.1, "0", false].each do |amount|
       assert_raises(AiWorkspace::Errors::InvalidSelection) { review(ceiling: amount, billing: nil) }
     end
     assert_equal :profile_unavailable, review(before: profile.merge(status: :expired), billing: nil)[:status]
