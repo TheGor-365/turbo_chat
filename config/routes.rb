@@ -44,6 +44,9 @@ Rails.application.routes.draw do
   patch "rooms/:room_id/ai/shared-writing-preference", to: "room_ai_shared_writing_preferences#update"
 
   # Human-authored room context metadata, no automatic provider call.
+  # Owner-only, read-only inbox for settled live FAQ candidates. No Send.
+  get "rooms/:room_id/ai/live-owner-proposals", to: "room_ai_live_owner_proposals#index",
+    as: :room_ai_live_owner_proposals
   get "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#index", as: :room_ai_knowledge_assets
   post "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#create"
   get "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#show", as: :room_ai_knowledge_asset
