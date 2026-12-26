@@ -819,6 +819,7 @@ class Dia3ProcessDrill
               result[:status] == :faq_planned && result[:receipt_recorded] && !result[:result_access_authorized] &&
               !wire.body.include?(@faq_answer) && !result.inspect.include?(@faq_answer),
               "FAQ match missing or answer leaked")
+            verify_owner_proposal_review!(result)
           elsif mode == :retention
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac) && !result[:result_access_authorized] &&
@@ -1030,6 +1031,39 @@ class Dia3ProcessDrill
       check!(error.message.include?("idx_usage_unique_native_response"), "wrong replay constraint")
     end
     puts "P1_LIVE_RESPONSE_DRILL TLS_INTEGRITY_AND_REPLAY PASS"
+  end
+
+  def verify_owner_proposal_review!(result)
+    proposal_id = result.fetch(:owner_proposal_id)
+    inbox = AiWorkspace::DialogueLiveOwnerProposalInbox.new
+    candidate = inbox.list!(actor: @owner, room: @room).find { |item| item.fetch(:id) == proposal_id }
+    check!(candidate && candidate.fetch(:status) == "pending" &&
+      candidate.fetch(:candidate_body) == @faq_answer &&
+      !candidate.fetch(:paid_authorized) && !candidate.fetch(:send_authorized),
+      "exact durable FAQ proposal was not available to its owner")
+
+    effects_before = [Message.count, Notification.count, AiUsageReservation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    accepted = inbox.decide!(actor: @owner, room: @room, proposal_id: proposal_id,
+      decision: "accept", expected_status: "pending")
+    check!(accepted.fetch(:status) == "accepted" &&
+      accepted.fetch(:candidate_body) == @faq_answer &&
+      !accepted.fetch(:paid_authorized) && !accepted.fetch(:send_authorized),
+      "owner acceptance granted authority or changed candidate")
+
+    begin
+      inbox.decide!(actor: @owner, room: @room, proposal_id: proposal_id,
+        decision: "reject", expected_status: "pending")
+      raise "accepted owner proposal allowed a second decision"
+    rescue AiWorkspace::DialogueLiveOwnerProposalInbox::Conflict
+      # The row lock and expected pending state reject a competing/replayed decision.
+    end
+
+    check!(AiDialogueLiveOwnerProposal.find(proposal_id).status == "accepted" &&
+      effects_before == [Message.count, Notification.count, AiUsageReservation.count,
+        AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
+      "owner review created a message, notification, receipt, transport event or spend")
+    puts "P1_OWNER_PROPOSAL_DRILL EXACT_OWNER_ACCEPT_NO_SEND_NO_SPEND PASS"
   end
 
   def verify_faq_revisions!(wire)
