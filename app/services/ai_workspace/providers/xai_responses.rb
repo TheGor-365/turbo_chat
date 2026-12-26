@@ -15,6 +15,7 @@ module AiWorkspace
       OUTPUT_TOKENS = 800
       OPEN_TIMEOUT = 15
       MAX_RESPONSE_BYTES = 64_000
+      RETENTION_STATES = %w[enabled disabled missing invalid].freeze
       SystemInstruction = DraftPromptV1::POLISH
       Result = Struct.new(:text, :model, :input_tokens, :output_tokens,
         :cost_in_usd_ticks, :request_metadata, keyword_init: true)
@@ -294,7 +295,7 @@ module AiWorkspace
           validate_http_response!(response)
           response.body
         else
-          raw, peer = live_response_body(request)
+          raw, peer, retention = live_response_body(request)
           raw
         end
         data = parse_live_body(body)
@@ -313,7 +314,7 @@ module AiWorkspace
         fail_provider!("missing_response_identity") unless id_hmac
         fail_provider!("profile_not_current") unless XaiResponses.send(:current_profile?, prepared, api_key)
         key = Rails.application.key_generator.generate_key("ai-dialogue-tls-body-v1", 32)
-        evidence = {peer_sha256: peer, body_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, body).freeze}
+        evidence = {peer_sha256: peer, retention: retention, body_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, body).freeze}
         evidence[:mac] = XaiResponses.send(:exchange_mac, prepared, result, evidence, api_key)
         sealed = result.dup
         sealed.text = result.text.dup.freeze
@@ -332,7 +333,7 @@ module AiWorkspace
           result.instance_of?(Result) && result.request_metadata.instance_of?(Hash) &&
           result.request_metadata[:live_response_origin] == "http_observed"
         proof = result.request_metadata[:tls_evidence]
-        return false unless proof.instance_of?(Hash) && proof.size == 3 &&
+        return false unless proof.instance_of?(Hash) && proof.size == 4 && RETENTION_STATES.include?(proof[:retention]) &&
           [proof[:peer_sha256], proof[:body_hmac], proof[:mac],
             result.request_metadata[:provider_response_id_hmac]].all? { |v| v.instance_of?(String) && /\A[0-9a-f]{64}\z/.match?(v) }
         api_key = ENV["XAI_API_KEY"].to_s.freeze
@@ -347,7 +348,7 @@ module AiWorkspace
       def self.current_profile?(prepared, api_key)
         return false if api_key.empty? || ENV["XAI_API_KEY"] != api_key
         profile = DialogueProviderProfileStore.new.observe_current
-        profile[:status] == :verified && profile[:provider_identity_verified] &&
+        profile[:status] == :verified && profile[:zdr_status] == "zdr" && profile[:provider_identity_verified] &&
           profile[:model_access_verified] && profile[:profile_fingerprint] == prepared.scope.fetch(:provider_profile_fingerprint) &&
           ENV["XAI_API_KEY"] == api_key
       end
@@ -357,7 +358,7 @@ module AiWorkspace
       end
 
       def self.exchange_mac(prepared, result, proof, api_key)
-        identity = [1, ENDPOINT.to_s, prepared.binding.fetch(:request_hmac),
+        identity = [2, ENDPOINT.to_s, proof.fetch(:retention), prepared.binding.fetch(:request_hmac),
           prepared.metadata.fetch(:reservation_id), prepared.scope.fetch(:provider_profile_fingerprint),
           XaiAccountProfileVerifier.credential_fingerprint(api_key), proof.fetch(:peer_sha256),
           proof.fetch(:body_hmac), result.request_metadata.fetch(:provider_response_id_hmac),
@@ -456,10 +457,23 @@ module AiWorkspace
           fail_provider!("missing_peer_certificate") unless certificate
           peer = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).freeze
           body = String.new(encoding: Encoding::BINARY)
+          retention = nil
           connection.request(request) do |response|
+            retention = response_retention(response)
             read_live_body(response, body)
           end
-          [body, peer]
+          [body, peer, retention]
+        end
+      end
+
+      # Net::HTTP#[] combines duplicate fields. Inspect the original field list
+      # so a duplicate or comma-joined value can never establish ZDR.
+      def response_retention(response)
+        case response.get_fields("x-zero-data-retention")
+        when nil then "missing"
+        when ["true"] then "enabled"
+        when ["false"] then "disabled"
+        else "invalid"
         end
       end
 

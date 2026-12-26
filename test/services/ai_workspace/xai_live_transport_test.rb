@@ -6,6 +6,10 @@ require "minitest/mock"
 class XaiLiveTransportTest < ActiveSupport::TestCase
   Provider = AiWorkspace::Providers::XaiResponses
   Response = Struct.new(:code, :content_length, :chunks, :encoding) do
+    def get_fields(name)
+      ["true"] if name == "x-zero-data-retention"
+    end
+
     def [](name)
       encoding if name == "Content-Encoding"
     end
@@ -94,7 +98,7 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
   end
 
   class OfflineConnection
-    attr_reader :requests
+    attr_reader :requests, :response
     attr_accessor :after_request, :peer_cert
 
     def initialize(raw)
@@ -127,6 +131,7 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
       assert_equal OpenSSL::Digest::SHA256.hexdigest("offline-certificate"), proof.fetch(:peer_sha256)
       refute_includes result.request_metadata.inspect, "offline-response-id"
       observed = AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: result)
+      assert_equal "enabled", observed[:response_retention]
       assert_equal :structure_observed, observed[:status]
       assert_equal 5, observed[:reported_cost_ticks]
       %i[settlement_authorized send_authorized retry_authorized billing_verified paid_authorized].each do |field|
@@ -164,6 +169,44 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     end
   end
 
+  test "only one true field confirms retention with the HTTP header parser" do
+    [[[], "missing"], [["true"], "enabled"], [["false"], "disabled"], [["True"], "invalid"],
+      [["true", "true"], "invalid"], [["true", "false"], "invalid"], [["true, false"], "invalid"]].each do |values, expected|
+      response = Net::HTTPOK.new("1.1", "200", "OK")
+      values.each { |value| response.add_field("X-Zero-Data-Retention", value) }
+      assert_equal expected, @provider.send(:response_retention, response)
+    end
+  end
+
+  test "negative ambiguous and missing fields remain signed for accounting" do
+    [[nil, "missing"], [["false"], "disabled"], [["true", "false"], "invalid"]].each do |fields, expected|
+      offline_exchange do |wire, connection, _|
+        connection.response.define_singleton_method(:get_fields) { |_name| fields }
+        result = @provider.generate_live_dialogue_wire!(wire)
+        observed = AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: result)
+        assert_equal expected, observed[:response_retention]
+        assert_equal 5, observed[:reported_cost_ticks]
+        refute observed[:result_access_authorized]
+        altered = result.dup
+        forged = result.request_metadata.fetch(:tls_evidence).merge(retention: "enabled").freeze
+        altered.request_metadata = result.request_metadata.merge(tls_evidence: forged).freeze
+        refute Provider.live_evidence_valid?(prepared: wire, result: altered.freeze)
+        assert_equal 1, connection.requests.size
+      end
+    end
+  end
+
+  test "unconfirmed profile retention blocks before sending" do
+    [nil, "no_zdr"].each do |status|
+      offline_exchange do |wire, connection, profile|
+        profile[:zdr_status] = status
+        error = assert_raises(Provider::ProviderUnavailable) { @provider.generate_live_dialogue_wire!(wire) }
+        assert error.request_not_sent?
+        assert_empty connection.requests
+      end
+    end
+  end
+
   test "missing peer certificate prevents request" do
     offline_exchange do |wire, connection, _|
       connection.peer_cert = nil
@@ -179,7 +222,7 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     previous = ENV["XAI_API_KEY"]
     wire = offline_wire
     profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
-      profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
+      zdr_status: "zdr", profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
     store = Struct.new(:observe_current).new(profile)
     text = JSON.generate(version: 1, proposed_action: "ask", risk_flags: [],
       facts: [{id: "ready", state: "unknown", value: nil, source_ref: nil}])
@@ -222,7 +265,7 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
   end
 
   def signed_proof(result)
-    proof = {peer_sha256: "d" * 64, body_hmac: "e" * 64}
+    proof = {peer_sha256: "d" * 64, body_hmac: "e" * 64, retention: "enabled"}
     proof.merge(mac: Provider.send(:exchange_mac, prepared, result, proof, "xai-test-only-key"))
   end
 

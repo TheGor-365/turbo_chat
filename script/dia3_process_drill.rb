@@ -800,12 +800,16 @@ class Dia3ProcessDrill
         end
         puts "P1_LIVE_RESPONSE_DRILL CRASH_BEFORE_RECEIPT_COMMIT PASS"
       else
-        with_live_fixture_adapter(wire, hold, stop: mode == :stop, overage: mode == :overage) do |calls, adapter_result|
+        with_live_fixture_adapter(wire, hold, stop: mode == :stop, overage: mode == :overage, retention: mode == :retention ? "disabled" : "enabled") do |calls, adapter_result|
           result = dispatch.run!(**run_args)
           if mode == :stop
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac), "stopped scope exposed response or lost observation")
             ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
+          elsif mode == :retention
+            check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
+              !result.key?(:response_hmac) && !result[:result_access_authorized] &&
+              hold.reload.live_response_retention == "disabled", "retention mismatch exposed result or lost evidence")
           elsif mode == :overage
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac), "overage exposed response or lost observation")
@@ -866,7 +870,7 @@ class Dia3ProcessDrill
           persisted.fetch("full_hold") == (mode == :stop) && persisted.fetch("integrity_valid"),
           "independent process lost recorded receipt")
         label = {stop: "STOP_AFTER_RESPONSE_RETAINS_RECEIPT", overage: "OVERAGE_RETAINS_REPORTED_COST",
-          ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
+          retention: "RETENTION_MISMATCH_QUARANTINED", ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
         puts "P1_LIVE_RESPONSE_DRILL #{label} PASS"
       end
       hold.reload
@@ -879,7 +883,7 @@ class Dia3ProcessDrill
         # Only the separately verified accounting method can settle.
       end
       hold.reload
-      if %i[ok overage].include?(mode)
+      if %i[ok overage retention].include?(mode)
         check!(hold.state == "settled" && hold.allocated_ticks == hold.live_response_cost_ticks &&
           hold.actual_ticks == hold.live_response_cost_ticks, "dispatch did not settle exactly")
       else
@@ -918,7 +922,7 @@ class Dia3ProcessDrill
       return
     end
 
-    if %i[ok overage].include?(mode)
+    if %i[ok overage retention].include?(mode)
       snapshot = hold.attributes
       replay = attempt.call(receipt)
       check!(replay[:already_settled] && replay[:overage] == (mode == :overage) && hold.reload.attributes == snapshot,
@@ -977,6 +981,13 @@ class Dia3ProcessDrill
   end
 
   def verify_live_exchange_storage!(hold)
+    AiUsageReservation.transaction(requires_new: true) do
+      hold.update_columns(live_response_retention: "missing")
+      check!(!AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold.reload),
+        "changed retention label verified")
+      raise ActiveRecord::Rollback
+    end
+    hold.reload
     check!(hold.live_tls_peer_sha256 == "a" * 64 && hold.live_tls_body_hmac.present? &&
       hold.live_tls_exchange_hmac.present?, "missing native exchange proof")
     check!(!hold.update(live_tls_exchange_hmac: "b" * 64), "exchange proof mutable")
@@ -1005,7 +1016,7 @@ class Dia3ProcessDrill
     puts "P1_LIVE_RESPONSE_DRILL TLS_INTEGRITY_AND_REPLAY PASS"
   end
 
-  def with_live_fixture_adapter(wire, hold, stop: false, overage: false)
+  def with_live_fixture_adapter(wire, hold, stop: false, overage: false, retention: "enabled")
     expected = wire.metadata.fetch(:request_hmac)
     facts = wire.script.definition.fetch("facts").map do |id|
       {id: id, state: "unknown", value: nil, source_ref: nil}
@@ -1031,7 +1042,7 @@ class Dia3ProcessDrill
     unless stop
       # Exercise native signing and persistence, with no connection or real key.
       adapter.define_singleton_method(:live_connection) { raise "network forbidden in drill" }
-      adapter.define_singleton_method(:live_response_body) { |request| [transport.call(request).body, "a" * 64] }
+      adapter.define_singleton_method(:live_response_body) { |request| [transport.call(request).body, "a" * 64, retention] }
     end
     captured = nil
     original = adapter.method(:generate_live_dialogue_wire!)
@@ -2817,6 +2828,8 @@ elsif ARGV == ["live_dispatch_stop_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :stop)
 elsif ARGV == ["live_dispatch_overage_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :overage)
+elsif ARGV == ["live_dispatch_retention_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :retention)
 elsif ARGV == ["live_dispatch_recovery_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :recover)
 elsif ARGV == ["live_dispatch_crash_lifecycle"]

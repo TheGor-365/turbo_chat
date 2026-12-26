@@ -174,7 +174,8 @@ module AiWorkspace
         expected_request_hmac: prepared.metadata.fetch(:request_hmac), result: result,
         script: prepared.script, source_message_id: prepared.source_message_id, **prepared.scope)
       if transport.key?(:tls_evidence)
-        observed = observed.merge(tls_evidence: transport.fetch(:tls_evidence))
+        observed = observed.merge(tls_evidence: transport.fetch(:tls_evidence),
+          response_retention: transport.fetch(:tls_evidence).fetch(:retention))
       end
       observed.merge(live_response_origin: transport.fetch(:live_response_origin),
         provider_response_id_hmac: transport.fetch(:provider_response_id_hmac)).freeze
@@ -203,6 +204,11 @@ module AiWorkspace
               row.purpose, row.operation_fingerprint, row.live_dispatch_evidence_fingerprint,
               row.live_dispatch_intent_at.utc.iso8601(6), row.request_key_hash, row.reserved_ticks,
               row.day_utc.iso8601, row.month_utc.iso8601])
+            if row.has_attribute?(:live_response_retention) && !row.live_response_retention.nil?
+              invalid! unless Providers::XaiResponses::RETENTION_STATES.include?(row.live_response_retention)
+              identity[1] = 4
+              identity << row.live_response_retention
+            end
           end
         end
       end
@@ -217,6 +223,7 @@ module AiWorkspace
       return false if require_scope && !native
       return true if ActiveSupport::SecurityUtils.secure_compare(
         row.live_response_receipt_hmac, live_response_observation_hmac(row))
+      return false if row.has_attribute?(:live_response_retention) && !row.live_response_retention.nil?
       !require_scope && native && ActiveSupport::SecurityUtils.secure_compare(
         row.live_response_receipt_hmac, live_response_observation_hmac(row, legacy: true))
     rescue Errors::InvalidSelection

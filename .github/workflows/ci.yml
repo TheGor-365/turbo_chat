@@ -402,6 +402,8 @@ jobs:
           # Roundtrip the new revocation and dialogue tables only. Keep all
           # historical rows intact. This is a disposable CI database.
           bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_retention_down
+          bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_live_settlement_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_tls_evidence_down
@@ -445,7 +447,7 @@ jobs:
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_configuration_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
-          bin/rails db:migrate VERSION=20261226160000
+          bin/rails db:migrate VERSION=20261226180000
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
       - name: DIA3 independent PostgreSQL process recovery and contention
         # 64 independent scenarios exceeded the former 240s outer cap
@@ -591,7 +593,7 @@ jobs:
           test "$DIA3_DRILL_DB" = turbo_chat_dia3_process_drill
           test "$DATABASE_URL" = postgresql://postgres:postgres@localhost:5432/turbo_chat_dia3_process_drill
           trap 'dropdb --if-exists --force "$DIA3_DRILL_DB"' EXIT
-          for scenario in live_dispatch_stop_lifecycle live_dispatch_overage_lifecycle live_dispatch_crash_lifecycle live_dispatch_recovery_lifecycle; do
+          for scenario in live_dispatch_stop_lifecycle live_dispatch_overage_lifecycle live_dispatch_crash_lifecycle live_dispatch_recovery_lifecycle live_dispatch_retention_lifecycle; do
             createdb "$DIA3_DRILL_DB"
             bin/rails db:migrate
             timeout --kill-after=10s 110s bundle exec ruby script/dia3_process_drill.rb "$scenario"

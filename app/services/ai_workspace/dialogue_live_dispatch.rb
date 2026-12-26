@@ -60,7 +60,7 @@ module AiWorkspace
           expected_receipt_hmac: response.fetch(:receipt_hmac))
       end
       unless enabled? && same_request?(fresh, current) && response[:status] == :structure_observed &&
-          accounting[:status] == :settled && !accounting[:overage] && !accounting[:already_settled]
+          response[:response_retention] == "enabled" && accounting[:status] == :settled && !accounting[:overage] && !accounting[:already_settled]
         return outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
       end
       outcome(:response_observed, transport_entered, response_observed,

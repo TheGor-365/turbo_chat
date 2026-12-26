@@ -391,9 +391,9 @@ module AiWorkspace
           live_response_output_tokens: observed.fetch(:reported_output_tokens),
           live_response_cost_ticks: observed.fetch(:reported_cost_ticks))
         if row.live_response_origin == "http_observed"
-          deny! unless row.has_attribute?(:live_tls_exchange_hmac)
+          deny! unless row.has_attribute?(:live_tls_exchange_hmac) && row.has_attribute?(:live_response_retention)
           proof = observed.fetch(:tls_evidence)
-          row.assign_attributes(live_tls_peer_sha256: proof.fetch(:peer_sha256),
+          row.assign_attributes(live_response_retention: proof.fetch(:retention), live_tls_peer_sha256: proof.fetch(:peer_sha256),
             live_tls_body_hmac: proof.fetch(:body_hmac), live_tls_exchange_hmac: proof.fetch(:mac))
         end
         receipt = DialoguePaidRequestBinding.live_response_observation_hmac(row)

@@ -31,7 +31,7 @@ class AiUsageReservation < ApplicationRecord
   LIVE_RESPONSE_COLUMNS = %i[live_response_observed_at live_response_origin live_response_status
     live_response_receipt_hmac live_provider_response_id_hmac live_structured_response_hmac
     live_response_input_tokens live_response_output_tokens live_response_cost_ticks
-    live_tls_peer_sha256 live_tls_body_hmac live_tls_exchange_hmac].freeze
+    live_tls_peer_sha256 live_tls_body_hmac live_tls_exchange_hmac live_response_retention].freeze
 
   private
 
