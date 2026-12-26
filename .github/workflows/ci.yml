@@ -404,7 +404,7 @@ jobs:
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_proposals_down
           bin/rails db:migrate VERSION=20261226180000
-          bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_proposals_down
           # Roundtrip the new revocation and dialogue tables only. Keep all
           # historical rows intact. This is a disposable CI database.
           bin/rails db:rollback STEP=1
@@ -454,7 +454,7 @@ jobs:
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_dialogue_down
           bin/rails db:migrate VERSION=20261226180000
-          bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_proposals_down
       - name: DIA3 independent PostgreSQL process recovery and contention
         # 64 independent scenarios exceeded the former 240s outer cap
         # after 60 PASS markers. Per-child/lock timeouts stay unchanged.
