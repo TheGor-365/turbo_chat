@@ -42,10 +42,11 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
 
   test "acknowledgement cannot carry an alternate action or Send request" do
     sign_in @owner
-    patch acknowledge_room_ai_live_operator_handoff_path(@room, 1),
-      params: {handoff: {confirmed: true, expected_status: "pending", send: true}}, as: :json
-    assert_response :unprocessable_content
-    assert_no_difference "Message.count"
+    assert_no_difference "Message.count" do
+      patch acknowledge_room_ai_live_operator_handoff_path(@room, 1),
+        params: {handoff: {confirmed: true, expected_status: "pending", send: true}}, as: :json
+      assert_response :unprocessable_content
+    end
   end
 
   test "outsiders cannot inspect another owner's handoff queue" do
