@@ -414,19 +414,41 @@ module AiWorkspace
       scope = prepared.scope
       binding = DialoguePaidRequestBinding.build!(body: prepared.body, **scope)
       deny! unless binding == prepared.binding && binding.fetch(:request_hmac) == prepared.metadata.fetch(:request_hmac)
-      locked_transaction do
-        row = AiUsageReservation.lock.find_by(id: prepared.metadata.fetch(:reservation_id))
-        deny! unless row && row.user_id == scope.fetch(:actor_id) && row.room_id == scope.fetch(:room_id) &&
-          row.dialogue_simulation_id == scope.fetch(:run_id) && row.live_paid_grant_event_id.present? &&
-          row.purpose == DialogueRuntimeLimits::PURPOSE && row.operation_fingerprint == scope.fetch(:attempt_fingerprint) &&
+      finalize_live_receipt!(prepared.metadata.fetch(:reservation_id), expected_receipt_hmac) do |row|
+        deny! unless row.user_id == scope.fetch(:actor_id) && row.room_id == scope.fetch(:room_id) &&
+          row.dialogue_simulation_id == scope.fetch(:run_id) && row.operation_fingerprint == scope.fetch(:attempt_fingerprint) &&
           row.live_dispatch_request_hmac == binding.fetch(:request_hmac) &&
           row.live_dispatch_evidence_fingerprint == scope.fetch(:evidence_fingerprint) &&
-          row.reserved_ticks == binding.fetch(:reserved_ticks) &&
+          row.reserved_ticks == binding.fetch(:reserved_ticks)
+      end
+    rescue KeyError, Errors::InvalidSelection
+      deny!
+    end
+
+    # Accounting only. A committed v3 receipt authenticates the original allocation
+    # without reconstructing customer content or reopening a dispatch intent.
+    def recover_live_pilot_settlement!(reservation_id:, expected_receipt_hmac:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      db = ActiveRecord::Base.connection
+      deny! unless db.adapter_name == "PostgreSQL" && !db.transaction_open? &&
+        db.select_value("SELECT pg_is_in_recovery()") == false &&
+        reservation_id.instance_of?(Integer) && reservation_id.positive? &&
+        expected_receipt_hmac.instance_of?(String) && DialoguePaidRequestBinding::SHA.match?(expected_receipt_hmac)
+      finalize_live_receipt!(reservation_id, expected_receipt_hmac) do |row|
+        deny! unless DialoguePaidRequestBinding.live_response_observation_integrity_valid?(row, require_scope: true)
+      end
+    end
+
+    private def finalize_live_receipt!(reservation_id, expected_receipt_hmac)
+      locked_transaction do
+        row = AiUsageReservation.lock.find_by(id: reservation_id)
+        deny! unless row && row.live_paid_grant_event_id.present? && row.purpose == DialogueRuntimeLimits::PURPOSE &&
           row.live_dispatch_intent_at.present? && row.live_dispatch_intent_at == row.uncertain_at &&
           row.live_response_origin == "http_observed" && row.live_tls_exchange_hmac.present? &&
           row.live_response_cost_ticks&.positive? &&
           DialoguePaidRequestBinding.live_response_observation_integrity_valid?(row) &&
           ActiveSupport::SecurityUtils.secure_compare(expected_receipt_hmac, row.live_response_receipt_hmac)
+        yield row
         actual = row.live_response_cost_ticks
         replay = row.state == "settled"
         if replay

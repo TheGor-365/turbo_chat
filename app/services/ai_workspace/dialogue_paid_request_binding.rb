@@ -182,7 +182,7 @@ module AiWorkspace
 
     # Durable storage integrity only, not proof of an external account
     # charge. The canonical digest can be rechecked after process restart.
-    def self.live_response_observation_hmac(row)
+    def self.live_response_observation_hmac(row, legacy: false)
       invalid! unless row.instance_of?(AiUsageReservation) && row.id &&
         row.live_dispatch_request_hmac&.match?(SHA) && row.live_response_observed_at
       identity = ["turbo_chat.dialogue_live_response_observation", 1, row.id,
@@ -197,16 +197,28 @@ module AiWorkspace
             row.live_provider_response_id_hmac&.match?(SHA) && evidence.all? { |value| value&.match?(SHA) }
           identity[1] = 2
           identity.concat(evidence)
+          unless legacy
+            identity[1] = 3
+            identity.concat([row.user_id, row.room_id, row.dialogue_simulation_id, row.live_paid_grant_event_id,
+              row.purpose, row.operation_fingerprint, row.live_dispatch_evidence_fingerprint,
+              row.live_dispatch_intent_at.utc.iso8601(6), row.request_key_hash, row.reserved_ticks,
+              row.day_utc.iso8601, row.month_utc.iso8601])
+          end
         end
       end
       key = Rails.application.key_generator.generate_key("ai-dialogue-live-response-observation-v1", 32)
       OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze
     end
 
-    def self.live_response_observation_integrity_valid?(row)
-      row.instance_of?(AiUsageReservation) && row.has_attribute?(:live_response_receipt_hmac) &&
-        row.live_response_receipt_hmac&.match?(SHA) && ActiveSupport::SecurityUtils.secure_compare(
-          row.live_response_receipt_hmac, live_response_observation_hmac(row))
+    def self.live_response_observation_integrity_valid?(row, require_scope: false)
+      return false unless row.instance_of?(AiUsageReservation) && row.has_attribute?(:live_response_receipt_hmac) &&
+        row.live_response_receipt_hmac&.match?(SHA)
+      native = row.has_attribute?(:live_tls_exchange_hmac) && row.live_tls_exchange_hmac.present?
+      return false if require_scope && !native
+      return true if ActiveSupport::SecurityUtils.secure_compare(
+        row.live_response_receipt_hmac, live_response_observation_hmac(row))
+      !require_scope && native && ActiveSupport::SecurityUtils.secure_compare(
+        row.live_response_receipt_hmac, live_response_observation_hmac(row, legacy: true))
     rescue Errors::InvalidSelection
       false
     end

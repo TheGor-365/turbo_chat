@@ -4,7 +4,7 @@ module AiWorkspace
   # P1-B2a same-process dispatch boundary. The single caller that records
   # a new intent may proceed; persisted intents are never resume handles.
   # No worker, controller or schedule calls this. Actual admission remains
-  # closed until quote/account/privacy proof. No settlement or Send.
+  # closed until quote/account/privacy proof. Accounting only, no Send.
   class DialogueLiveDispatch
     ENV_KEY = "DIALOGUE_LIVE_PILOT_DISPATCH"
 
@@ -51,10 +51,16 @@ module AiWorkspace
       response = PostgresUsageLedger.new.record_live_pilot_response_observation!(prepared: fresh, result: result)
       receipt_recorded = response.fetch(:receipt_recorded)
 
-      # A stop, edit, revoke, key rotation or expiration during the call
-      # prevents further action; the uncertain hold is not released.
-      current = observer.prepare_next_live_request!(actor: actor, room: room, intent: true)
-      unless enabled? && same_request?(fresh, current) && response[:status] == :structure_observed
+      # The observer requires an uncertain hold. Recheck before settlement,
+      # but never let loss of delivery permission erase an observed expense.
+      begin
+        current = observer.prepare_next_live_request!(actor: actor, room: room, intent: true) if enabled?
+      ensure
+        accounting = PostgresUsageLedger.new.settle_live_pilot_response!(prepared: fresh,
+          expected_receipt_hmac: response.fetch(:receipt_hmac))
+      end
+      unless enabled? && same_request?(fresh, current) && response[:status] == :structure_observed &&
+          accounting[:status] == :settled && !accounting[:overage] && !accounting[:already_settled]
         return outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
       end
       outcome(:response_observed, transport_entered, response_observed,

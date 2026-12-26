@@ -774,7 +774,14 @@ class Dia3ProcessDrill
         check!(hold.reload.live_response_observed_at.nil?, "invalid receipt survived")
       end
 
-      if mode == :crash
+      if mode == :recover
+        child = spawn_child("live_response_hold", @room.id.to_s, @owner.id.to_s, "after_commit")
+        frame = receive(child)
+        check!(frame.fetch("phase") == "live_response_committed" && frame.fetch("backend_pid") != backend_pid &&
+          hold.reload.state == "uncertain" && hold.live_response_receipt_hmac.present?, "receipt not committed")
+        terminate(child)
+        check!(hold.reload.actual_ticks.nil? && hold.allocated_ticks == hold.reserved_ticks, "partial settlement")
+      elsif mode == :crash
         child = spawn_child("live_response_hold", @room.id.to_s, @owner.id.to_s)
         frame = receive(child)
         check!(frame.fetch("phase") == "live_response_uncommitted" &&
@@ -823,7 +830,7 @@ class Dia3ProcessDrill
           # Even an out-of-band metadata change is detectable, without
           # promoting local integrity to provider/billing provenance.
           AiUsageReservation.transaction(requires_new: true) do
-            hold.update_columns(live_response_cost_ticks: expected_cost + 1)
+            hold.update_columns(live_response_input_tokens: 401)
             check!(!AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold.reload),
               "mutated receipt still verified")
             raise ActiveRecord::Rollback
@@ -850,12 +857,13 @@ class Dia3ProcessDrill
             check!(calls.call == 1, "replayed intent reached transport")
           end
         end
-        # A fresh process must see the committed receipt and full hold.
+        # A fresh process must see the accounting outcome.
         reader = spawn_child("live_response_read", hold.id.to_s)
         persisted = receive(reader)
         finish(reader)
         check!(persisted.fetch("receipt_hmac") == hold.reload.live_response_receipt_hmac &&
-          persisted.fetch("state") == "uncertain" && persisted.fetch("full_hold") && persisted.fetch("integrity_valid"),
+          persisted.fetch("state") == (mode == :stop ? "uncertain" : "settled") &&
+          persisted.fetch("full_hold") == (mode == :stop) && persisted.fetch("integrity_valid"),
           "independent process lost recorded receipt")
         label = {stop: "STOP_AFTER_RESPONSE_RETAINS_RECEIPT", overage: "OVERAGE_RETAINS_REPORTED_COST",
           ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
@@ -870,8 +878,15 @@ class Dia3ProcessDrill
       rescue AiWorkspace::Errors::BudgetExceeded
         # Only the separately verified accounting method can settle.
       end
-      check!(hold.reload.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks &&
-        hold.actual_ticks.nil? && states(source.id).last == "generation_planned" &&
+      hold.reload
+      if %i[ok overage].include?(mode)
+        check!(hold.state == "settled" && hold.allocated_ticks == hold.live_response_cost_ticks &&
+          hold.actual_ticks == hold.live_response_cost_ticks, "dispatch did not settle exactly")
+      else
+        check!(hold.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks && hold.actual_ticks.nil?,
+          "unverified dispatch lost its hold")
+      end
+      check!(states(source.id).last == "generation_planned" &&
         states(newer.id) == %w[eligible queue_planned] && AiUsageReservation.count == 1 &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "dispatch rehearsal settled, sent or advanced unrelated state")
@@ -903,6 +918,16 @@ class Dia3ProcessDrill
       return
     end
 
+    if %i[ok overage].include?(mode)
+      snapshot = hold.attributes
+      replay = attempt.call(receipt)
+      check!(replay[:already_settled] && replay[:overage] == (mode == :overage) && hold.reload.attributes == snapshot,
+        "dispatch charged twice")
+      check!(!hold.update(state: "uncertain", actual_ticks: nil, allocated_ticks: hold.reserved_ticks, settled_at: nil) &&
+        hold.reload.attributes == snapshot, "settled hold reopened")
+      puts "P1_LIVE_SETTLEMENT_DRILL #{mode.to_s.upcase} AUTO_EXACT_NO_REPLAY PASS"
+      return
+    end
     rejected.call("0" * 64)
     cost = hold.live_response_cost_ticks
     hold.update_columns(live_response_cost_ticks: cost + 1)
@@ -916,14 +941,33 @@ class Dia3ProcessDrill
     rescue ActiveRecord::StatementInvalid => error
       check!(error.message.include?("usage_live_dispatch_intent"), "wrong settlement constraint")
     end
-    result = attempt.call(receipt)
+    recovery = -> { ledger.recover_live_pilot_settlement!(reservation_id: hold.id, expected_receipt_hmac: receipt) }
+    legacy = AiWorkspace::DialoguePaidRequestBinding.live_response_observation_hmac(hold, legacy: true)
+    hold.update_columns(live_response_receipt_hmac: legacy)
+    begin
+      ledger.recover_live_pilot_settlement!(reservation_id: hold.id, expected_receipt_hmac: legacy)
+      raise "legacy receipt accepted for recovery without the prepared request"
+    rescue AiWorkspace::Errors::BudgetExceeded
+      check!(hold.reload.state == "uncertain", "legacy scope settled")
+    end
+    hold.update_columns(live_response_receipt_hmac: receipt)
+    original_day = hold.day_utc
+    hold.update_columns(day_utc: original_day - 1)
+    begin
+      recovery.call
+      raise "changed accounting scope accepted"
+    rescue AiWorkspace::Errors::BudgetExceeded
+      check!(hold.reload.state == "uncertain", "changed scope settled")
+    end
+    hold.update_columns(day_utc: original_day)
+    result = recovery.call
     check!(result[:status] == :settled && !result[:already_settled] && result[:actual_ticks] == cost &&
       result[:overage] == (mode == :overage) && !result[:send_authorized] && !result[:retry_authorized] &&
       !result[:result_access_authorized] && !result[:paid_authorized], "incorrect settlement outcome")
     check!(hold.reload.state == "settled" && hold.actual_ticks == cost && hold.allocated_ticks == cost &&
       hold.settled_at >= hold.live_response_observed_at, "actual spend was lost")
     snapshot = hold.attributes
-    check!(attempt.call(receipt)[:already_settled] && hold.reload.attributes == snapshot, "settlement replay wrote twice")
+    check!(recovery.call[:already_settled] && attempt.call(receipt)[:already_settled] && hold.reload.attributes == snapshot, "settlement replay wrote twice")
     check!(!hold.update(state: "uncertain", actual_ticks: nil, allocated_ticks: hold.reserved_ticks, settled_at: nil) &&
       hold.reload.attributes == snapshot, "settled hold reopened")
     puts "P1_LIVE_SETTLEMENT_DRILL #{mode.to_s.upcase} EXACT_NO_REPLAY PASS"
@@ -1008,16 +1052,17 @@ class Dia3ProcessDrill
     end
   end
 
-  def live_response_hold_child(room_id, owner_id)
+  def live_response_hold_child(room_id, owner_id, phase = "before_commit")
     require "minitest/mock"
     output = IO.for_fd(3, "w")
     input = IO.for_fd(4, "r")
     output.sync = true
     pid = backend_pid
-    # Stop the actual receipt writer after the UPDATE but before COMMIT.
-    AiUsageReservation.after_update do
+    # Block the receipt writer on either side of COMMIT, before accounting.
+    hook = phase == "after_commit" ? :after_update_commit : :after_update
+    AiUsageReservation.public_send(hook) do
       if saved_change_to_live_response_receipt_hmac? && live_response_receipt_hmac.present?
-        output.puts(JSON.generate(phase: "live_response_uncommitted", backend_pid: pid))
+        output.puts(JSON.generate(phase: (phase == "after_commit" ? "live_response_committed" : "live_response_uncommitted"), backend_pid: pid))
         raise "receipt crash barrier unexpectedly released" unless input.gets&.strip == "commit"
       end
     end
@@ -2769,6 +2814,8 @@ elsif ARGV == ["live_dispatch_stop_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :stop)
 elsif ARGV == ["live_dispatch_overage_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :overage)
+elsif ARGV == ["live_dispatch_recovery_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :recover)
 elsif ARGV == ["live_dispatch_crash_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :crash)
 elsif ARGV.first == "live_response_hold"
