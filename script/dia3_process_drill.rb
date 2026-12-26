@@ -1042,9 +1042,9 @@ class Dia3ProcessDrill
       end
     end
     request = wire.binding.fetch(:request_hmac)
-    check!(match.call(receipt, @faq_question, request) == wire.faq_hmac, "FAQ evidence changed")
+    check!(match.call(receipt, @faq_question, request)&.hmac == wire.faq_hmac, "FAQ evidence changed")
     check!(match.call(receipt, @faq_question + " extra", request).nil?, "partial question matched")
-    check!(match.call(receipt, @faq_question, "0" * 64) != wire.faq_hmac, "FAQ moved to other request")
+    check!(match.call(receipt, @faq_question, "0" * 64)&.hmac != wire.faq_hmac, "FAQ moved to other request")
     stale = lambda do |selection|
       begin
         match.call(selection, @faq_question, request)
@@ -1060,7 +1060,7 @@ class Dia3ProcessDrill
     stale.call(receipt)
     updated = assets.prepare!(**args, ids: [entry.id]).receipt
     revised = match.call(updated, @faq_question, request)
-    check!(revised.present? && revised != wire.faq_hmac, "revised FAQ reused old proof")
+    check!(revised.present? && revised.hmac != wire.faq_hmac, "revised FAQ reused old proof")
     other = assets.create!(**args, text: "FAQ/1\nQ: #{@faq_question}\nA: Alternative rule.")
     assets.share!(**args, id: other.id, expected_revision: other.lock_version, confirmed: true)
     ambiguous = assets.prepare!(**args, ids: [entry.id, other.id]).receipt
