@@ -3,7 +3,7 @@
 # Durable operator handoff after a settled, verified live response.
 # Stores only bounded reason and evidence identities/HMACs, never provider text.
 class CreateAiDialogueLiveOperatorHandoffs < ActiveRecord::Migration[8.1]
-  def change
+  def up
     create_table :ai_dialogue_live_operator_handoffs do |t|
       t.references :room, null: false, foreign_key: { on_delete: :cascade }
       t.references :owner, null: false, foreign_key: { to_table: :users, on_delete: :cascade }
@@ -36,5 +36,14 @@ class CreateAiDialogueLiveOperatorHandoffs < ActiveRecord::Migration[8.1]
       t.check_constraint "(status = 'pending' AND acknowledged_at IS NULL) OR (status <> 'pending' AND acknowledged_at IS NOT NULL)",
         name: "live_operator_handoff_ack_time"
     end
+  end
+
+  def down
+    return unless table_exists?(:ai_dialogue_live_operator_handoffs)
+    if select_value("SELECT EXISTS (SELECT 1 FROM ai_dialogue_live_operator_handoffs)")
+      raise ActiveRecord::IrreversibleMigration,
+        "Live operator handoffs exist; preserve them before rolling back this migration."
+    end
+    drop_table :ai_dialogue_live_operator_handoffs
   end
 end
