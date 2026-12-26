@@ -50,6 +50,7 @@ module AiWorkspace
       return false unless hold && hold.state == "settled" &&
         hold.live_response_origin == "http_observed" &&
         hold.live_response_retention == "enabled" &&
+        hold.live_dispatch_request_hmac == proposal.request_hmac &&
         hold.live_structured_response_hmac == proposal.response_hmac &&
         DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold)
 
