@@ -132,7 +132,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
     t.datetime "reviewed_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
-    t.index ["ai_dialogue_policy_revision_id"], name: "index_ai_dialogue_live_owner_proposals_on_ai_dialogue_policy_revision_id"
     t.index ["ai_dialogue_simulation_id"], name: "idx_live_owner_proposal_run", unique: true
     t.index ["ai_usage_reservation_id"], name: "idx_live_owner_proposal_reservation", unique: true
     t.index ["ai_knowledge_asset_id"], name: "idx_live_owner_proposal_asset"
