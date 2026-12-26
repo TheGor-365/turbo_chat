@@ -947,10 +947,11 @@ class Dia3ProcessDrill
       provider_class.stub(:new, adapter) do
         adapter.stub(:generate_live_dialogue_wire!, capture) do
           if overage
-            profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
-              profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
-            fake = Struct.new(:observe_current).new(profile)
-            AiWorkspace::DialogueProviderProfileStore.stub(:new, fake) { yield -> { calls }, -> { captured } }
+            profile_check = lambda do |prepared, key|
+              prepared.scope.fetch(:provider_profile_fingerprint) == wire.scope.fetch(:provider_profile_fingerprint) &&
+                key == ENV.fetch("XAI_API_KEY")
+            end
+            provider_class.stub(:current_profile?, profile_check) { yield -> { calls }, -> { captured } }
           else
             yield -> { calls }, -> { captured }
           end

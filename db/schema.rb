@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_26_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -156,7 +156,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
     t.index ["previous_event_id"], name: "idx_dialogue_paid_grant_successor", unique: true, where: "(previous_event_id IS NOT NULL)"
     t.check_constraint "activation_event_id > 0 AND (previous_event_id IS NULL OR previous_event_id > 0) AND (granted OR previous_event_id IS NOT NULL)", name: "dialogue_paid_grant_identity"
     t.check_constraint "max_request_ticks > 0 AND max_total_ticks >= max_request_ticks AND max_turns > 0 AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_paid_grant_bounds"
-    t.check_constraint "purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text AND (origin::text = ANY (ARRAY['test_rehearsal'::character varying, 'live_pilot'::character varying]::text[]))", name: "dialogue_paid_grant_origin"
+    t.check_constraint "purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text AND (origin::text = ANY (ARRAY['test_rehearsal'::character varying::text, 'live_pilot'::character varying::text]))", name: "dialogue_paid_grant_origin"
   end
 
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
@@ -215,9 +215,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
     t.check_constraint "credential_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND model_catalog_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_provider_profile_fingerprints"
     t.check_constraint "jsonb_typeof(api_key_acls) = 'array'::text AND jsonb_typeof(model_aliases) = 'array'::text AND jsonb_typeof(model_input_modalities) = 'array'::text AND jsonb_typeof(model_output_modalities) = 'array'::text AND jsonb_typeof(model_pricing) = 'object'::text", name: "dialogue_provider_profile_snapshot_shape"
     t.check_constraint "length(provider_api_key_id::text) >= 1 AND length(provider_api_key_id::text) <= 128 AND length(provider_user_id::text) >= 1 AND length(provider_user_id::text) <= 128 AND length(provider_team_id::text) >= 1 AND length(provider_team_id::text) <= 128 AND length(model_catalog_id::text) >= 1 AND length(model_catalog_id::text) <= 128 AND length(model_fingerprint::text) >= 1 AND length(model_fingerprint::text) <= 128", name: "dialogue_provider_profile_identifiers"
-    t.check_constraint "provider::text = 'xai'::text AND model::text = 'grok-4.3'::text AND (verification_origin::text = ANY (ARRAY['live_api'::character varying, 'test_fixture'::character varying]::text[]))", name: "dialogue_provider_profile_identity"
+    t.check_constraint "provider::text = 'xai'::text AND model::text = 'grok-4.3'::text AND (verification_origin::text = ANY (ARRAY['live_api'::character varying::text, 'test_fixture'::character varying::text]))", name: "dialogue_provider_profile_identity"
     t.check_constraint "verified_at < expires_at", name: "dialogue_provider_profile_expiry"
-    t.check_constraint "zdr_status::text = ANY (ARRAY['zdr'::character varying, 'no_zdr'::character varying]::text[])", name: "dialogue_provider_profile_zdr"
+    t.check_constraint "zdr_status::text = ANY (ARRAY['zdr'::character varying::text, 'no_zdr'::character varying::text])", name: "dialogue_provider_profile_zdr"
   end
 
   create_table "ai_dialogue_simulation_events", force: :cascade do |t|
@@ -383,8 +383,12 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
     t.bigint "live_response_input_tokens"
     t.bigint "live_response_output_tokens"
     t.bigint "live_response_cost_ticks"
+    t.string "live_tls_peer_sha256", limit: 64
+    t.string "live_tls_body_hmac", limit: 64
+    t.string "live_tls_exchange_hmac", limit: 64
     t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
     t.index ["live_paid_grant_event_id"], name: "idx_usage_live_paid_grant", where: "(live_paid_grant_event_id IS NOT NULL)"
+    t.index ["live_provider_response_id_hmac"], name: "idx_usage_unique_native_response", unique: true, where: "(((live_response_origin)::text = 'http_observed'::text) AND (live_provider_response_id_hmac IS NOT NULL))"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
     t.index ["request_key_hash"], name: "index_ai_usage_reservations_unique_request", unique: true
     t.index ["room_id", "month_utc"], name: "index_ai_usage_reservations_room_month"
@@ -397,6 +401,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_25_140000) do
     t.check_constraint "live_dispatch_intent_at IS NULL AND live_dispatch_request_hmac IS NULL AND live_dispatch_evidence_fingerprint IS NULL OR live_dispatch_intent_at IS NOT NULL AND live_dispatch_request_hmac IS NOT NULL AND live_dispatch_evidence_fingerprint IS NOT NULL AND live_paid_grant_event_id IS NOT NULL AND live_dispatch_request_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_dispatch_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND live_dispatch_intent_at = uncertain_at AND live_dispatch_intent_at >= created_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks", name: "usage_live_dispatch_intent"
     t.check_constraint "live_paid_grant_event_id IS NULL OR live_paid_grant_event_id > 0 AND dialogue_simulation_id IS NOT NULL AND product_evidence_fingerprint IS NULL AND product_test_dispatch_intent_at IS NULL", name: "usage_live_paid_grant_binding"
     t.check_constraint "live_response_observed_at IS NULL AND live_response_origin IS NULL AND live_response_status IS NULL AND live_response_receipt_hmac IS NULL AND live_provider_response_id_hmac IS NULL AND live_structured_response_hmac IS NULL AND live_response_input_tokens IS NULL AND live_response_output_tokens IS NULL AND live_response_cost_ticks IS NULL OR live_response_observed_at IS NOT NULL AND live_response_origin IS NOT NULL AND live_response_status IS NOT NULL AND live_response_receipt_hmac IS NOT NULL AND live_response_input_tokens IS NOT NULL AND live_response_output_tokens IS NOT NULL AND live_response_cost_ticks IS NOT NULL AND live_dispatch_intent_at IS NOT NULL AND live_response_observed_at >= live_dispatch_intent_at AND live_response_origin::text ~ '^(fixture_transport|http_observed)$'::text AND live_response_status::text ~ '^(structure_observed|reported_output_exceeds_request|reported_cost_exceeds_reservation|invalid_structured_output)$'::text AND live_response_receipt_hmac::text ~ '^[0-9a-f]{64}$'::text AND (live_provider_response_id_hmac IS NULL OR live_provider_response_id_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_structured_response_hmac IS NULL OR live_structured_response_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_response_status::text = 'structure_observed'::text AND live_structured_response_hmac IS NOT NULL OR live_response_status::text <> 'structure_observed'::text AND live_structured_response_hmac IS NULL) AND live_response_input_tokens > 0 AND live_response_output_tokens > 0 AND live_response_cost_ticks >= 0", name: "usage_live_response_observation"
+    t.check_constraint "live_tls_peer_sha256 IS NULL AND live_tls_body_hmac IS NULL AND live_tls_exchange_hmac IS NULL OR live_response_origin IS NOT NULL AND live_response_origin::text = 'http_observed'::text AND live_provider_response_id_hmac IS NOT NULL AND live_tls_peer_sha256 IS NOT NULL AND live_tls_peer_sha256::text ~ '^[0-9a-f]{64}$'::text AND live_tls_body_hmac IS NOT NULL AND live_tls_body_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_tls_exchange_hmac IS NOT NULL AND live_tls_exchange_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "usage_live_tls_evidence"
     t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND dialogue_simulation_id IS NOT NULL AND dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_product_evidence_binding"
     t.check_constraint "product_test_dispatch_intent_at IS NULL OR product_evidence_fingerprint IS NOT NULL AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND product_test_dispatch_intent_at = uncertain_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks AND product_test_dispatch_intent_at >= created_at", name: "usage_product_test_dispatch_intent"
     t.check_constraint "reserved_ticks > 0 AND allocated_ticks >= 0 AND (actual_ticks IS NULL OR actual_ticks >= 0)", name: "ai_usage_reservations_nonnegative_ticks"
