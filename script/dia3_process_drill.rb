@@ -813,7 +813,7 @@ class Dia3ProcessDrill
           expected_status = mode == :overage ? "reported_cost_exceeds_reservation" : "structure_observed"
           expected_cost = mode == :overage ? hold.reserved_ticks + 1 : 7_000_000
           check!(hold.live_response_observed_at && hold.live_response_observed_at >= hold.live_dispatch_intent_at &&
-            hold.live_response_origin == (mode == :overage ? "http_observed" : "fixture_transport") && hold.live_response_status == expected_status &&
+            hold.live_response_origin == (mode == :stop ? "fixture_transport" : "http_observed") && hold.live_response_status == expected_status &&
             hold.live_response_receipt_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
             hold.live_provider_response_id_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
             (mode == :overage ? hold.live_structured_response_hmac.nil? : hold.live_structured_response_hmac&.match?(/\A[0-9a-f]{64}\z/)) &&
@@ -829,7 +829,7 @@ class Dia3ProcessDrill
             raise ActiveRecord::Rollback
           end
           hold.reload
-          if mode == :overage
+          unless mode == :stop
             verify_live_exchange_storage!(hold)
           else
             check!(hold.live_tls_exchange_hmac.nil?, "fixture acquired TLS evidence")
@@ -868,7 +868,7 @@ class Dia3ProcessDrill
         ledger.settle!(reservation: handle, cost_ticks: 0)
         raise "generic settlement refunded live response hold"
       rescue AiWorkspace::Errors::BudgetExceeded
-        # Explicit separately trusted settlement remains unimplemented.
+        # Only the separately verified accounting method can settle.
       end
       check!(hold.reload.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks &&
         hold.actual_ticks.nil? && states(source.id).last == "generation_planned" &&
@@ -876,11 +876,59 @@ class Dia3ProcessDrill
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "dispatch rehearsal settled, sent or advanced unrelated state")
       puts "P1_LIVE_DISPATCH_DRILL EXACT_COMMITTED_WIRE_NO_REPLAY PASS"
+      verify_exact_live_settlement!(ledger, wire, hold, mode)
+      check!(states(source.id).last == "generation_planned" && states(newer.id) == %w[eligible queue_planned] &&
+        [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
+        "accounting changed product state or delivered a message")
     end
   end
 
   # The same actual adapter parses the fake HTTP envelope in every drill.
   # Capture its typed result without issuing a second request.
+  def verify_exact_live_settlement!(ledger, wire, hold, mode)
+    receipt = hold.live_response_receipt_hmac || "0" * 64
+    attempt = ->(mac) { ledger.settle_live_pilot_response!(prepared: wire, expected_receipt_hmac: mac) }
+    rejected = lambda do |mac|
+      begin
+        attempt.call(mac)
+        raise "invalid live settlement accepted"
+      rescue AiWorkspace::Errors::BudgetExceeded
+        check!(hold.reload.state == "uncertain" && hold.actual_ticks.nil? && hold.allocated_ticks == hold.reserved_ticks,
+          "rejected settlement altered the hold")
+      end
+    end
+    if %i[stop crash].include?(mode)
+      rejected.call(receipt)
+      puts "P1_LIVE_SETTLEMENT_DRILL NO_NATIVE_RECEIPT_REJECTED PASS"
+      return
+    end
+
+    rejected.call("0" * 64)
+    cost = hold.live_response_cost_ticks
+    hold.update_columns(live_response_cost_ticks: cost + 1)
+    rejected.call(receipt)
+    hold.update_columns(live_response_cost_ticks: cost)
+    begin
+      AiUsageReservation.transaction(requires_new: true) do
+        hold.update_columns(state: "settled", actual_ticks: cost - 1, allocated_ticks: cost - 1, settled_at: Time.current)
+      end
+      raise "database accepted a discounted live settlement"
+    rescue ActiveRecord::StatementInvalid => error
+      check!(error.message.include?("usage_live_dispatch_intent"), "wrong settlement constraint")
+    end
+    result = attempt.call(receipt)
+    check!(result[:status] == :settled && !result[:already_settled] && result[:actual_ticks] == cost &&
+      result[:overage] == (mode == :overage) && !result[:send_authorized] && !result[:retry_authorized] &&
+      !result[:result_access_authorized] && !result[:paid_authorized], "incorrect settlement outcome")
+    check!(hold.reload.state == "settled" && hold.actual_ticks == cost && hold.allocated_ticks == cost &&
+      hold.settled_at >= hold.live_response_observed_at, "actual spend was lost")
+    snapshot = hold.attributes
+    check!(attempt.call(receipt)[:already_settled] && hold.reload.attributes == snapshot, "settlement replay wrote twice")
+    check!(!hold.update(state: "uncertain", actual_ticks: nil, allocated_ticks: hold.reserved_ticks, settled_at: nil) &&
+      hold.reload.attributes == snapshot, "settled hold reopened")
+    puts "P1_LIVE_SETTLEMENT_DRILL #{mode.to_s.upcase} EXACT_NO_REPLAY PASS"
+  end
+
   def verify_live_exchange_storage!(hold)
     check!(hold.live_tls_peer_sha256 == "a" * 64 && hold.live_tls_body_hmac.present? &&
       hold.live_tls_exchange_hmac.present?, "missing native exchange proof")
@@ -932,8 +980,8 @@ class Dia3ProcessDrill
       Struct.new(:code, :body).new("200", response_body)
     end
     provider_class = AiWorkspace::Providers::XaiResponses
-    adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: overage ? nil : transport)
-    if overage
+    adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: stop ? transport : nil)
+    unless stop
       # Exercise native signing and persistence, with no connection or real key.
       adapter.define_singleton_method(:live_connection) { raise "network forbidden in drill" }
       adapter.define_singleton_method(:live_response_body) { |request| [transport.call(request).body, "a" * 64] }
@@ -946,7 +994,7 @@ class Dia3ProcessDrill
     AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, admission) do
       provider_class.stub(:new, adapter) do
         adapter.stub(:generate_live_dialogue_wire!, capture) do
-          if overage
+          unless stop
             profile_check = lambda do |prepared, key|
               prepared.scope.fetch(:provider_profile_fingerprint) == wire.scope.fetch(:provider_profile_fingerprint) &&
                 key == ENV.fetch("XAI_API_KEY")

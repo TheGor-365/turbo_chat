@@ -53,6 +53,21 @@ class AiUsageReservation < ApplicationRecord
   end
 
   def settlement_consistency
+    if has_attribute?(:live_dispatch_intent_at) && live_dispatch_intent_at.present?
+      if attribute_in_database(:state) == "settled" &&
+          %i[state actual_ticks allocated_ticks settled_at uncertain_at].any? { |key| will_save_change_to_attribute?(key) }
+        errors.add(:state, "cannot reopen a settled live response")
+      end
+      if state == "settled"
+        unless has_attribute?(:live_tls_exchange_hmac) && live_tls_exchange_hmac.present? &&
+            live_response_origin == "http_observed" && live_response_cost_ticks&.positive? &&
+            actual_ticks == live_response_cost_ticks && settled_at && live_response_observed_at &&
+            settled_at >= live_response_observed_at &&
+            AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(self)
+          errors.add(:actual_ticks, "requires exact verified live response evidence")
+        end
+      end
+    end
     if state == "settled"
       errors.add(:actual_ticks, "required") if actual_ticks.nil?
       errors.add(:allocated_ticks, "must equal actual cost") if
