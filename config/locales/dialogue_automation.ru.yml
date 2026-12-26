@@ -354,7 +354,7 @@ ru:
         retry: "Проверить статус обращений повторно"
         retry_short: "Проверить"
         acknowledge: "Отметить это обращение как просмотренное"
-        acknowledge_short: "Просмотрено"
+        acknowledge_short: "Отметить"
         states:
           pending: "Требует внимания"
           acknowledged: "Просмотрено"

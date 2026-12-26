@@ -354,7 +354,7 @@ es:
         retry: "Comprobar otra vez el estado de las solicitudes"
         retry_short: "Comprobar"
         acknowledge: "Marcar esta solicitud como vista"
-        acknowledge_short: "Visto"
+        acknowledge_short: "Marcar"
         states:
           pending: "Requiere atención"
           acknowledged: "Visto"

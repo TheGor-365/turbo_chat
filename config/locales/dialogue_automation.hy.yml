@@ -354,7 +354,7 @@ hy:
         retry: "Կրկին ստուգել հարցումների կարգավիճակը"
         retry_short: "Ստուգել"
         acknowledge: "Նշել այս հարցումը որպես դիտված"
-        acknowledge_short: "Դիտված"
+        acknowledge_short: "Նշել"
         states:
           pending: "Ուշադրություն է պահանջում"
           acknowledged: "Դիտված"

@@ -354,7 +354,7 @@ en:
         retry: "Check handoff status again"
         retry_short: "Check again"
         acknowledge: "Mark this handoff as seen"
-        acknowledge_short: "Seen"
+        acknowledge_short: "Mark seen"
         states:
           pending: "Needs attention"
           acknowledged: "Seen"

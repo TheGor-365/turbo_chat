@@ -11,7 +11,9 @@ module AiWorkspace
       invalid! unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
         prepared.faq_match.instance_of?(DialogueLiveFaq::Match) &&
         prepared.faq_hmac == prepared.faq_match.hmac &&
-        response_hmac.instance_of?(String) && DialoguePaidRequestBinding::SHA.match?(response_hmac)
+        response_hmac.instance_of?(String) && DialoguePaidRequestBinding::SHA.match?(response_hmac) &&
+        prepared.binding.fetch(:request_hmac).instance_of?(String) &&
+        DialoguePaidRequestBinding::SHA.match?(prepared.binding.fetch(:request_hmac))
 
       ActiveRecord::Base.uncached do
         ActiveRecord::Base.transaction(requires_new: true) do
@@ -54,6 +56,7 @@ module AiWorkspace
             room_id: current.id, user_id: actor.id, live_paid_grant_event_id: grant[:event_id])
           invalid! unless hold && hold.state == "settled" &&
             hold.live_response_origin == "http_observed" && hold.live_response_retention == "enabled" &&
+            hold.live_dispatch_request_hmac == prepared.binding.fetch(:request_hmac) &&
             hold.live_structured_response_hmac == response_hmac &&
             DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold)
 

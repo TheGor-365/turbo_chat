@@ -66,11 +66,34 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
       within root do
         assert_selector "li", count: 3
         assert_text "Approved FAQ needed"
+        [320, 360, 390, 400, 430, 600, 768, 1024, 1440, 1920].each do |width|
+          page.current_window.resize_to(width, 900)
+          assert_handoff_geometry("#{width}px")
+        end
+        page.current_window.resize_to(390, 844)
+        original_theme = page.evaluate_script("document.documentElement.getAttribute('data-theme')")
+        colors = []
+        begin
+          %w[dark light system].each do |theme|
+            page.execute_script("document.documentElement.setAttribute('data-theme', arguments[0])", theme)
+            assert_handoff_geometry("#{theme} 390px")
+            colors << page.evaluate_script("getComputedStyle(document.querySelector('#sd-dialogue-live-handoffs li')).backgroundColor")
+          end
+          refute_equal colors[0], colors[1], "handoff surfaces must follow the theme"
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia",
+            features: [{name: "prefers-reduced-motion", value: "reduce"}])
+          assert_equal "none", page.evaluate_script("getComputedStyle(document.querySelector('#sd-dialogue-live-handoffs ul')).animationName")
+        ensure
+          page.driver.browser.execute_cdp("Emulation.setEmulatedMedia", features: [])
+          page.execute_script("if (arguments[0] === null) document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', arguments[0])", original_theme)
+          page.current_window.resize_to(1400, 1000)
+        end
         assert_equal ["GET"], page.evaluate_script("window.handoffRequests.map(r => r.method)")
         assert_no_selector "[data-source-message-id]", visible: :all
         refute_includes page.evaluate_script("document.querySelector(\'#sd-dialogue-live-handoffs\').outerHTML"), "987654321"
-        first("button.sd-dialogue-live-handoffs__ack").click
+        first("button.sd-dialogue-live-handoffs__ack").send_keys(:space)
         assert_text "Marked as seen."
+        assert_equal true, page.evaluate_script("document.activeElement.matches('#sd-dialogue-live-handoffs [role=status]')")
         assert_selector "button.sd-dialogue-live-handoffs__ack", count: 2
         first("button.sd-dialogue-live-handoffs__ack").click
         assert_text "No longer current"
@@ -82,6 +105,7 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
         find("button[aria-label='Check handoff status again']").click
         assert_selector "li", count: 3
         assert_no_selector "button.sd-dialogue-live-handoffs__ack"
+        assert_equal true, page.evaluate_script("document.activeElement.matches('#sd-dialogue-live-handoffs h4')")
       end
       assert_equal %w[GET PATCH PATCH GET PATCH GET], page.evaluate_script("window.handoffRequests.map(r => r.method)")
       requests = page.evaluate_script("window.handoffRequests.filter(r => r.method === 'PATCH')")
@@ -96,5 +120,31 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
     end
   ensure
     Warden.test_reset!
+  end
+  private
+
+  def assert_handoff_geometry(description)
+    geometry = page.evaluate_script(<<~JS)
+      (() => {
+        const root = document.querySelector("#sd-dialogue-live-handoffs")
+        const rows = [...root.querySelectorAll("li")]
+        const buttons = [...root.querySelectorAll("li button")]
+        const rect = element => element.getBoundingClientRect()
+        return {root: root.clientWidth, scroll: root.scrollWidth,
+          viewport: innerWidth, document: document.documentElement.scrollWidth,
+          rows: rows.every(row => row.scrollWidth <= row.clientWidth + 1),
+          buttons: buttons.length, targets: buttons.every(button => {
+            const icon = button.querySelector(".sd-icon"), caption = button.querySelector("span")
+            return rect(button).width >= 43.5 && rect(button).height >= 43.5 &&
+              rect(icon).height > parseFloat(getComputedStyle(caption).fontSize) &&
+              (button.getAttribute("aria-label") || "").trim().length > 0
+          })}
+      })()
+    JS
+    assert_operator geometry.fetch("document"), :<=, geometry.fetch("viewport") + 1, description
+    assert_operator geometry.fetch("scroll"), :<=, geometry.fetch("root") + 1, description
+    assert geometry.fetch("rows"), "#{description}: #{geometry.inspect}"
+    assert_operator geometry.fetch("buttons"), :>, 0, description
+    assert geometry.fetch("targets"), "#{description}: #{geometry.inspect}"
   end
 end

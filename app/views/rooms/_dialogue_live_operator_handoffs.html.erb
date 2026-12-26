@@ -6,7 +6,7 @@
          data-dialogue-live-handoffs-copy-value="<%= t("ui.dialogue_automation.live_handoffs").to_json %>"
          data-dialogue-live-handoffs-locale-value="<%= I18n.locale %>"
          aria-labelledby="sd-dialogue-live-handoffs-title">
-  <h4 id="sd-dialogue-live-handoffs-title"><%= sd_icon("inbox", size: 20) %><%= t("ui.dialogue_automation.live_handoffs.title") %></h4>
+  <h4 id="sd-dialogue-live-handoffs-title" tabindex="-1"><%= sd_icon("inbox", size: 20) %><%= t("ui.dialogue_automation.live_handoffs.title") %></h4>
   <p class="sd-room-automation-summary__note" data-dialogue-live-handoffs-target="status"
      role="status" aria-live="polite" tabindex="-1"></p>
   <ul class="sd-dialogue-live-handoffs__items" data-dialogue-live-handoffs-target="items" hidden></ul>

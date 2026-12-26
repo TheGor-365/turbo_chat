@@ -819,6 +819,7 @@ class Dia3ProcessDrill
               result[:status] == :faq_planned && result[:receipt_recorded] && !result[:result_access_authorized] &&
               !wire.body.include?(@faq_answer) && !result.inspect.include?(@faq_answer),
               "FAQ match missing or answer leaked")
+            verify_owner_proposal_request_binding!(wire, hold)
             verify_owner_proposal_review!(result)
           elsif mode == :retention
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
@@ -1032,6 +1033,38 @@ class Dia3ProcessDrill
       check!(error.message.include?("idx_usage_unique_native_response"), "wrong replay constraint")
     end
     puts "P1_LIVE_RESPONSE_DRILL TLS_INTEGRITY_AND_REPLAY PASS"
+  end
+
+  # A recomputed FAQ receipt for an unrelated digest is internally consistent
+  # but is not bound to the actual settled request. Refuse before touching
+  # the candidate writer even if an exact candidate already exists.
+  def verify_owner_proposal_request_binding!(wire, hold)
+    wrong = wire.binding.fetch(:request_hmac) == ("f" * 64) ? "e" * 64 : "f" * 64
+    policy = AiDialoguePolicyRevision.find(wire.scope.fetch(:policy_id))
+    match = @room.with_lock do
+      AiWorkspace::DialogueLiveFaq.match!(room: @room, actor: @owner,
+        receipt: policy.snapshot.configuration.knowledge_receipt,
+        question: wire.faq_match.question, request_hmac: wrong)
+    end
+    check!(match && match.hmac != wire.faq_hmac && match.answer == wire.faq_match.answer,
+      "mismatched request probe did not construct a different FAQ receipt")
+    alternate = AiWorkspace::DialogueLiveRequestBinding::Prepared.new(
+      body: wire.body, scope: wire.scope, binding: wire.binding.merge(request_hmac: wrong).freeze,
+      metadata: wire.metadata.merge(request_hmac: wrong).freeze,
+      script: wire.script, source_message_id: wire.source_message_id, faq_match: match)
+    before = AiDialogueLiveOwnerProposal.count
+    writer = ->(*, **) { raise "wrong request reached FAQ proposal writer" }
+    canonical_store = AiWorkspace::DialogueLiveOwnerProposalStore.new
+    AiDialogueLiveOwnerProposal.stub(:create_or_find_by!, writer) do
+      begin
+        canonical_store.record!(actor: @owner, room: @room, prepared: alternate,
+          response_hmac: hold.reload.live_structured_response_hmac)
+        raise "mismatched request admitted"
+      rescue AiWorkspace::Errors::InvalidSelection
+        check!(AiDialogueLiveOwnerProposal.count == before, "mismatched proposal persisted")
+      end
+    end
+    puts "P1_OWNER_PROPOSAL_DRILL REQUEST_HMAC_MISMATCH_REJECTED_BEFORE_WRITE PASS"
   end
 
   def verify_owner_proposal_review!(result)

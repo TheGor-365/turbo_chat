@@ -158,3 +158,6 @@ Backend exact 83337837 CI all applicable workflows SUCCESS. Reopened relevant PN
 | UI11 | Exact implementation CI and local/deployed browser evidence pending. No visual acceptance claimed. |
 
 The execution environment has Node but no Ruby; Ruby/Rails and full Chrome checked via repository CI, not claimed as local execution. No production variable or deployment action.
+
+### Follow-up checks — 27.12.2026
+Initial UI exact 1ec8024b locale/security/image/focused Chrome SUCCESS, Baseline full browser/R1 pending. The follow-up existing fixture test measures actual computed row containment, no document overflow, icon-first 44px action geometry at 320/360/390/400/430/600/768/1024/1440/1920, dark/light/system at 390, reduced motion and keyboard acknowledgement/focus. It also checks focus on the section heading after an explicit GET-only retry when no pending item remains. Copy is action-oriented (Mark seen), with separate truthful state. These are planned automated browser assertions, not visual screenshot acceptance; exact new CI is pending. No new route, approval or Send. UI06/UI08/UI11 remain unaccepted until results are observed.

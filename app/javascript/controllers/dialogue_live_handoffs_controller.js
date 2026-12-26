@@ -113,7 +113,7 @@ export default class extends Controller {
     return response.json()
   }
 
-  async load() {
+  async load(restoreFocus = false) {
     const operation = this.start(this.copyValue.loading)
     if (!operation) return
     this.loaded = true
@@ -123,10 +123,18 @@ export default class extends Controller {
       if (this.current(operation)) this.render(items)
     } catch (_) {
       if (this.current(operation)) this.failed(this.copyValue.error)
-    } finally { this.finish(operation) }
+    } finally {
+      const stillCurrent = this.current(operation)
+      this.finish(operation)
+      if (restoreFocus && stillCurrent) {
+        const next = !this.retryRailTarget.hidden ? this.retryTarget :
+          this.itemsTarget.querySelector("button:not([disabled])") || this.element.querySelector("h4")
+        next?.focus({preventScroll: true})
+      }
+    }
   }
 
-  reload() { return this.load() }
+  reload() { return this.load(true) }
 
   failed(message) {
     this.resetRows()
