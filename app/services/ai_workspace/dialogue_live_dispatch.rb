@@ -63,8 +63,15 @@ module AiWorkspace
           response[:response_retention] == "enabled" && accounting[:status] == :settled && !accounting[:overage] && !accounting[:already_settled]
         return outcome(:quarantined, transport_entered, response_observed, receipt_recorded: receipt_recorded)
       end
-      outcome(:response_observed, transport_entered, response_observed,
-        receipt_recorded: receipt_recorded,
+      review = DialogueStructuredOutput.new.review_live!(prepared: current, response: result,
+        expected_response_hmac: response.fetch(:response_hmac))
+      if review.status == :handoff
+        return outcome(:handoff, transport_entered, response_observed,
+          receipt_recorded: receipt_recorded, reason: review.reason)
+      end
+      invalid! unless review.status == :ask_planned
+      outcome(:ask_planned, transport_entered, response_observed,
+        receipt_recorded: receipt_recorded, step_id: review.step_id, fact_id: review.fact_id,
         request_hmac: response.fetch(:request_hmac), response_hmac: response.fetch(:response_hmac),
         reported_input_tokens: response.fetch(:reported_input_tokens),
         reported_output_tokens: response.fetch(:reported_output_tokens),
@@ -93,7 +100,8 @@ module AiWorkspace
     end
 
     def same_request?(before, after)
-      after && before.metadata == after.metadata && before.scope == after.scope && before.body == after.body
+      after && before.metadata == after.metadata && before.scope == after.scope && before.body == after.body &&
+        before.source_message_id == after.source_message_id && before.script.sha256 == after.script.sha256
     end
 
     def exact_current_key!(prepared)

@@ -108,6 +108,47 @@ module AiWorkspace
       true
     end
 
+    # Decision only, never delivery authority. The dispatcher supplies the
+    # reselected operation after committing the observation and settling it.
+    # The live wire contains a customer excerpt, not approved FAQ content.
+    def review_live!(prepared:, response:, expected_response_hmac:)
+      invalid! unless expected_response_hmac.instance_of?(String) &&
+        DialoguePaidRequestBinding::SHA.match?(expected_response_hmac) &&
+        response.instance_of?(Providers::XaiResponses::Result) && response.frozen? &&
+        response.text.instance_of?(String) && response.text.frozen?
+      observed = DialoguePaidRequestBinding.observe_live_response!(prepared: prepared, result: response)
+      invalid! unless observed[:status] == :structure_observed &&
+        observed[:live_response_origin] == "http_observed" && observed[:response_retention] == "enabled" &&
+        ActiveSupport::SecurityUtils.secure_compare(observed.fetch(:response_hmac), expected_response_hmac)
+
+      script = prepared.script
+      facts = script.definition.fetch("facts")
+      # Reconstruct the exact nested source envelope; reject alternate roles,
+      # duplicate fields, moved citations and changes to the policy fact set.
+      inputs = JSON.parse(prepared.body, max_nesting: 6, object_class: UniqueObject).fetch("input")
+      source = JSON.parse(inputs.last.fetch("content"), max_nesting: 3, object_class: UniqueObject)
+      invalid! unless inputs.first.fetch("content") == DialogueLiveRequestBinding::SYSTEM &&
+        source.is_a?(Hash) && exact_keys?(source, %w[source_ref fact_ids source_text]) &&
+        source["source_ref"] == "M#{prepared.source_message_id}" && source["fact_ids"] == facts &&
+        source["source_text"].instance_of?(String) && source["source_text"].present? &&
+        source["source_text"].length <= ReplyContextBuilder::MAX_MESSAGE_CHARS
+
+      payload = parse!(response.text)
+      risk = RISK_PRIORITY.find { |flag| payload["risk_flags"].include?(flag) }
+      return result(:handoff, risk.to_sym, facts) if risk
+      return result(:handoff, :operator_requested, facts) if payload["proposed_action"] == "handoff"
+      if payload["facts"].any? { |fact| fact["state"] != "unknown" }
+        return result(:handoff, :unverified_source_claim, facts)
+      end
+      return result(:handoff, :approved_faq_required, facts) unless payload["proposed_action"] == "ask"
+
+      plan = script.evaluate(facts: {})
+      return result(:handoff, :missing_required_fact, facts) unless plan.status == :ask
+      result(:ask_planned, :missing_required_fact, facts, step_id: plan.step_id, fact_id: plan.fact_id)
+    rescue JSON::ParserError, KeyError, TypeError, ArgumentError
+      invalid!
+    end
+
     private
 
     # Shared bounded parser and conservative decision contract; the two

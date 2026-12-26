@@ -260,7 +260,58 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     assert_equal :invalid_wire, AiWorkspace::DialogueLivePriceReview.new.observe(prepared: changed)[:status]
   end
 
+  test "live review returns only a canonical clarification plan" do
+    decision = review_exchange
+    assert_equal :ask_planned, decision.status
+    assert_equal "start", decision.step_id
+    assert_equal "ready", decision.fact_id
+    refute decision.fact_verified?
+    refute decision.send_authorized?
+    refute decision.paid_authorized?
+    refute_includes decision.inspect, "Hello"
+  end
+
+  test "a matching message citation or inference cannot establish a business fact" do
+    [review_exchange(state: "source_reported", ref: "M1"), review_exchange(state: "inferred")].each do |decision|
+      assert_equal :handoff, decision.status
+      assert_equal :unverified_source_claim, decision.reason
+      assert_equal ["ready"], decision.unverified_fact_ids
+      refute decision.fact_verified?
+      refute decision.send_authorized?
+    end
+  end
+
+  test "reply and completion require approved FAQ evidence and risks take precedence" do
+    %w[reply complete].each do |action|
+      decision = review_exchange(action: action)
+      assert_equal :handoff, decision.status
+      assert_equal :approved_faq_required, decision.reason
+    end
+    assert_equal :operator_requested, review_exchange(action: "handoff").reason
+    assert_equal :human_takeover, review_exchange(flags: %w[payment_or_refund human_takeover]).reason
+  end
+
+  test "changed source operation digest retention and malformed references reject review" do
+    [{wire_ref: "M2"}, {state: "source_reported", ref: "M2"}, {digest: "0" * 64},
+      {retention: "false"}, {overage: true}].each do |options|
+      assert_raises(AiWorkspace::Errors::InvalidSelection) { review_exchange(**options) }
+    end
+  end
+
   private
+
+  def review_exchange(digest: nil, retention: "true", **options)
+    decision = nil
+    offline_exchange(**options) do |wire, connection, _|
+      connection.response.define_singleton_method(:get_fields) { |_name| [retention] }
+      response = @provider.generate_live_dialogue_wire!(wire)
+      observed = AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: response)
+      decision = AiWorkspace::DialogueStructuredOutput.new.review_live!(prepared: wire, response: response,
+        expected_response_hmac: digest || observed[:response_hmac] || "0" * 64)
+      assert_equal 1, connection.requests.size
+    end
+    decision
+  end
 
   def price_review(wire: offline_wire, changes: {}, model: Provider::MODEL, rotated: false, expired: false)
     prices = {"unit" => "usd_cents_per_100m_tokens", "prompt_text_token_price" => 12_500,
@@ -281,14 +332,14 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     end
   end
 
-  def offline_exchange(overage: false)
+  def offline_exchange(overage: false, action: "ask", flags: [], state: "unknown", ref: nil, wire_ref: "M1")
     previous = ENV["XAI_API_KEY"]
-    wire = offline_wire
+    wire = offline_wire(wire_ref: wire_ref)
     profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
       zdr_status: "zdr", profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
     store = Struct.new(:observe_current).new(profile)
-    text = JSON.generate(version: 1, proposed_action: "ask", risk_flags: [],
-      facts: [{id: "ready", state: "unknown", value: nil, source_ref: nil}])
+    text = JSON.generate(version: 1, proposed_action: action, risk_flags: flags,
+      facts: [{id: "ready", state: state, value: state == "unknown" ? nil : true, source_ref: ref}])
     raw = JSON.generate(id: "offline-response-id", status: "completed", model: Provider::MODEL,
       output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
       usage: {input_tokens: 10, output_tokens: 30, cost_in_usd_ticks: overage ? wire.binding.fetch(:reserved_ticks) + 1 : 5})
@@ -300,13 +351,13 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     ENV["XAI_API_KEY"] = previous
   end
 
-  def offline_wire(source_text: "Hello")
+  def offline_wire(source_text: "Hello", wire_ref: "M1")
     script = AiWorkspace::DialogueScript.new({"version" => 1, "entry" => "start", "facts" => ["ready"],
       "steps" => [{"id" => "start", "kind" => "ask", "fact" => "ready", "question" => "Ready?", "next" => "done"},
         {"id" => "done", "kind" => "complete", "requires" => {"ready" => true}}]})
     body = JSON.generate(model: Provider::MODEL, store: false, tools: [], max_output_tokens: 800,
       reasoning: {effort: "none"}, input: [{role: "system", content: AiWorkspace::DialogueLiveRequestBinding::SYSTEM},
-        {role: "user", content: JSON.generate(source_ref: "M1", fact_ids: ["ready"], source_text: source_text)}])
+        {role: "user", content: JSON.generate(source_ref: wire_ref, fact_ids: ["ready"], source_text: source_text)}])
     scope = {actor_id: 1, room_id: 2, policy_id: 3, policy_revision: 1, activation_event_id: 4,
       run_id: 5, sequence: 1, attempt_fingerprint: "a" * 64, evidence_fingerprint: "b" * 64,
       owner_grant_fingerprint: "c" * 64, provider_profile_fingerprint: "d" * 64}

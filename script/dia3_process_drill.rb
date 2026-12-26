@@ -814,9 +814,11 @@ class Dia3ProcessDrill
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac), "overage exposed response or lost observation")
           else
-            check!(result[:status] == :response_observed && result[:response_observed] && result[:receipt_recorded] &&
-              result[:request_hmac] == expected && result[:response_hmac]&.match?(/\A[0-9a-f]{64}\z/) &&
-              result[:reported_cost_ticks] == 7_000_000, "structured fake response was not safely recorded")
+            check!(result[:status] == :handoff && result[:response_observed] && result[:receipt_recorded] &&
+              result[:reason] == :missing_required_fact && !result.key?(:response_hmac) &&
+              !result.key?(:request_hmac) && !result[:result_access_authorized],
+              "unsupported live response escaped handoff")
+            puts "P1_LIVE_RESPONSE_DRILL SOURCE_BOUND_HANDOFF PASS"
           end
           check!(!result[:settlement_authorized] && !result[:send_authorized] && !result[:retry_authorized] &&
             !result[:provider_provenance_verified] && calls.call == 1, "observation granted authority")
