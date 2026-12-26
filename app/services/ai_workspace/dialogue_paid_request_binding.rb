@@ -161,6 +161,7 @@ module AiWorkspace
       invalid! unless transport.instance_of?(Hash)
       fields = %i[live_response_origin provider_response_id_hmac]
       if transport[:live_response_origin] == "http_observed"
+        invalid! unless result.frozen? && transport.frozen? && transport[:tls_evidence].frozen?
         fields << :tls_evidence
         invalid! unless Providers::XaiResponses.live_evidence_valid?(prepared: prepared, result: result)
       end
@@ -172,6 +173,9 @@ module AiWorkspace
       observed = observe_structured_response!(body: prepared.body,
         expected_request_hmac: prepared.metadata.fetch(:request_hmac), result: result,
         script: prepared.script, source_message_id: prepared.source_message_id, **prepared.scope)
+      if transport.key?(:tls_evidence)
+        observed = observed.merge(tls_evidence: transport.fetch(:tls_evidence))
+      end
       observed.merge(live_response_origin: transport.fetch(:live_response_origin),
         provider_response_id_hmac: transport.fetch(:provider_response_id_hmac)).freeze
     end
@@ -186,6 +190,15 @@ module AiWorkspace
         row.live_response_origin, row.live_response_status, row.live_provider_response_id_hmac,
         row.live_structured_response_hmac, row.live_response_input_tokens,
         row.live_response_output_tokens, row.live_response_cost_ticks]
+      if row.has_attribute?(:live_tls_exchange_hmac)
+        evidence = [row.live_tls_peer_sha256, row.live_tls_body_hmac, row.live_tls_exchange_hmac]
+        unless evidence.all?(&:nil?)
+          invalid! unless row.live_response_origin == "http_observed" &&
+            row.live_provider_response_id_hmac&.match?(SHA) && evidence.all? { |value| value&.match?(SHA) }
+          identity[1] = 2
+          identity.concat(evidence)
+        end
+      end
       key = Rails.application.key_generator.generate_key("ai-dialogue-live-response-observation-v1", 32)
       OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze
     end

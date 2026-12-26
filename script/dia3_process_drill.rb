@@ -813,7 +813,7 @@ class Dia3ProcessDrill
           expected_status = mode == :overage ? "reported_cost_exceeds_reservation" : "structure_observed"
           expected_cost = mode == :overage ? hold.reserved_ticks + 1 : 7_000_000
           check!(hold.live_response_observed_at && hold.live_response_observed_at >= hold.live_dispatch_intent_at &&
-            hold.live_response_origin == "fixture_transport" && hold.live_response_status == expected_status &&
+            hold.live_response_origin == (mode == :overage ? "http_observed" : "fixture_transport") && hold.live_response_status == expected_status &&
             hold.live_response_receipt_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
             hold.live_provider_response_id_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
             (mode == :overage ? hold.live_structured_response_hmac.nil? : hold.live_structured_response_hmac&.match?(/\A[0-9a-f]{64}\z/)) &&
@@ -829,6 +829,11 @@ class Dia3ProcessDrill
             raise ActiveRecord::Rollback
           end
           hold.reload
+          if mode == :overage
+            verify_live_exchange_storage!(hold)
+          else
+            check!(hold.live_tls_exchange_hmac.nil?, "fixture acquired TLS evidence")
+          end
           immutable = hold.live_response_receipt_hmac
           check!(!hold.update(live_response_receipt_hmac: "0" * 64) &&
             hold.reload.live_response_receipt_hmac == immutable, "receipt identity was mutable")
@@ -876,6 +881,35 @@ class Dia3ProcessDrill
 
   # The same actual adapter parses the fake HTTP envelope in every drill.
   # Capture its typed result without issuing a second request.
+  def verify_live_exchange_storage!(hold)
+    check!(hold.live_tls_peer_sha256 == "a" * 64 && hold.live_tls_body_hmac.present? &&
+      hold.live_tls_exchange_hmac.present?, "missing native exchange proof")
+    check!(!hold.update(live_tls_exchange_hmac: "b" * 64), "exchange proof mutable")
+    hold.reload
+    AiUsageReservation.transaction(requires_new: true) do
+      hold.update_columns(live_tls_peer_sha256: "c" * 64)
+      check!(!AiWorkspace::DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold.reload),
+        "altered TLS proof verified")
+      raise ActiveRecord::Rollback
+    end
+    hold.reload
+    begin
+      AiUsageReservation.transaction(requires_new: true) { hold.update_columns(live_tls_body_hmac: nil) }
+      raise "partial TLS proof persisted"
+    rescue ActiveRecord::StatementInvalid => error
+      check!(error.message.include?("usage_live_tls_evidence"), "unexpected partial proof error")
+    end
+    duplicate = hold.reload.attributes.except("id").merge("request_key_hash" => "e" * 64,
+      "dialogue_simulation_id" => hold.dialogue_simulation_id + 100_000)
+    begin
+      AiUsageReservation.transaction(requires_new: true) { AiUsageReservation.insert_all!([duplicate]) }
+      raise "provider response reused across reservations"
+    rescue ActiveRecord::RecordNotUnique => error
+      check!(error.message.include?("idx_usage_unique_native_response"), "wrong replay constraint")
+    end
+    puts "P1_LIVE_RESPONSE_DRILL TLS_INTEGRITY_AND_REPLAY PASS"
+  end
+
   def with_live_fixture_adapter(wire, hold, stop: false, overage: false)
     expected = wire.metadata.fetch(:request_hmac)
     facts = wire.script.definition.fetch("facts").map do |id|
@@ -898,7 +932,12 @@ class Dia3ProcessDrill
       Struct.new(:code, :body).new("200", response_body)
     end
     provider_class = AiWorkspace::Providers::XaiResponses
-    adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: transport)
+    adapter = provider_class.new(api_key: ENV.fetch("XAI_API_KEY"), transport: overage ? nil : transport)
+    if overage
+      # Exercise native signing and persistence, with no connection or real key.
+      adapter.define_singleton_method(:live_connection) { raise "network forbidden in drill" }
+      adapter.define_singleton_method(:live_response_body) { |request| [transport.call(request).body, "a" * 64] }
+    end
     captured = nil
     original = adapter.method(:generate_live_dialogue_wire!)
     capture = ->(prepared) { captured = original.call(prepared) }
@@ -907,7 +946,14 @@ class Dia3ProcessDrill
     AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, admission) do
       provider_class.stub(:new, adapter) do
         adapter.stub(:generate_live_dialogue_wire!, capture) do
-          yield -> { calls }, -> { captured }
+          if overage
+            profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
+              profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
+            fake = Struct.new(:observe_current).new(profile)
+            AiWorkspace::DialogueProviderProfileStore.stub(:new, fake) { yield -> { calls }, -> { captured } }
+          else
+            yield -> { calls }, -> { captured }
+          end
         end
       end
     end

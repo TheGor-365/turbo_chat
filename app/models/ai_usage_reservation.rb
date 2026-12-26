@@ -30,7 +30,8 @@ class AiUsageReservation < ApplicationRecord
 
   LIVE_RESPONSE_COLUMNS = %i[live_response_observed_at live_response_origin live_response_status
     live_response_receipt_hmac live_provider_response_id_hmac live_structured_response_hmac
-    live_response_input_tokens live_response_output_tokens live_response_cost_ticks].freeze
+    live_response_input_tokens live_response_output_tokens live_response_cost_ticks
+    live_tls_peer_sha256 live_tls_body_hmac live_tls_exchange_hmac].freeze
 
   private
 
@@ -46,6 +47,7 @@ class AiUsageReservation < ApplicationRecord
   def live_response_observation_immutable
     return unless has_attribute?(:live_response_observed_at) && attribute_in_database(:live_response_observed_at).present?
     LIVE_RESPONSE_COLUMNS.each do |attribute|
+      next unless has_attribute?(attribute)
       errors.add(attribute, "cannot change recorded live response observation") if will_save_change_to_attribute?(attribute)
     end
   end
