@@ -399,8 +399,12 @@ jobs:
           # A second migrate must be a no-op, without mutating historical data.
           bin/rails db:migrate
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
-          # The live owner proposal is the newest migration; roundtrip it
-          # independently before the existing retention/ledger chain checks.
+          # Roundtrip operator handoffs, then owner proposals, independently.
+          # Each rollback is isolated and historical rows remain unchanged.
+          bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_handoffs_down
+          bin/rails db:migrate VERSION=20261226190000
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_handoffs_down
           bin/rails db:rollback STEP=1
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_owner_proposals_down
           bin/rails db:migrate VERSION=20261226180000
