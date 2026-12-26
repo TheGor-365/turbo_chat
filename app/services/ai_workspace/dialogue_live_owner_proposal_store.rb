@@ -44,7 +44,7 @@ module AiWorkspace
 
           asset_match = DialogueLiveFaq.match!(room: current, actor: actor,
             receipt: policy.snapshot.configuration.knowledge_receipt,
-            question: source.body, request_hmac: prepared.binding.fetch(:request_hmac))
+            question: prepared.faq_match.question, request_hmac: prepared.binding.fetch(:request_hmac))
           invalid! unless asset_match == prepared.faq_match
           asset = AiKnowledgeAsset.lock.find_by(id: asset_match.asset_id,
             room_id: current.id, owner_id: actor.id, lock_version: asset_match.asset_revision)

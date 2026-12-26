@@ -6,11 +6,12 @@ module AiWorkspace
   class DialogueLiveFaq
     FORMAT = /\AFAQ\/1\nQ: ([^\r\n]+)\nA: ([^\r\n]+)\z/
 
-    Match = Struct.new(:hmac, :asset_id, :asset_revision, :answer, keyword_init: true) do
+    Match = Struct.new(:hmac, :asset_id, :asset_revision, :answer, :question, keyword_init: true) do
       def initialize(**attributes)
         super
         self.hmac = hmac.dup.freeze
         self.answer = answer.dup.freeze
+        self.question = question.dup.freeze
         freeze
       end
     end
@@ -32,7 +33,7 @@ module AiWorkspace
       identity = [1, room.id, actor.id, request_hmac, receipt.fetch("fingerprint"), row.id, row.revision, row.text]
       key = Rails.application.key_generator.generate_key("ai-dialogue-live-faq-v1", 32)
       Match.new(hmac: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)),
-        asset_id: row.id, asset_revision: row.revision, answer: entry[2])
+        asset_id: row.id, asset_revision: row.revision, answer: entry[2], question: entry[1])
     end
   end
 end

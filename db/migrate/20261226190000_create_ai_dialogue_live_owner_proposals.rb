@@ -11,10 +11,10 @@ class CreateAiDialogueLiveOwnerProposals < ActiveRecord::Migration[8.1]
         foreign_key: { on_delete: :cascade }
       t.references :ai_usage_reservation, null: false, index: false,
         foreign_key: { on_delete: :restrict }
-      t.references :ai_knowledge_asset, null: false, index: false,
-        foreign_key: { on_delete: :restrict }
-      t.references :source_message, null: false, index: false,
-        foreign_key: { to_table: :messages, on_delete: :cascade }
+      # Keep historical identity after an owner deletes or replaces the FAQ.
+      t.bigint :ai_knowledge_asset_id, null: false
+      # Source deletion must stale, not erase, an already recorded proposal.
+      t.bigint :source_message_id, null: false
       t.references :ai_dialogue_policy_revision, null: false, index: false,
         foreign_key: { on_delete: :cascade }
       t.integer :policy_revision, null: false
@@ -29,6 +29,8 @@ class CreateAiDialogueLiveOwnerProposals < ActiveRecord::Migration[8.1]
       t.index :ai_dialogue_simulation_id, unique: true, name: "idx_live_owner_proposal_run"
       t.index [:owner_id, :status, :created_at], name: "idx_live_owner_proposal_inbox"
       t.index :ai_usage_reservation_id, unique: true, name: "idx_live_owner_proposal_reservation"
+      t.index :ai_knowledge_asset_id, name: "idx_live_owner_proposal_asset"
+      t.index :source_message_id, name: "idx_live_owner_proposal_source"
       t.check_constraint "policy_revision > 0 AND knowledge_asset_revision >= 0",
         name: "live_owner_proposal_revisions"
       t.check_constraint "request_hmac ~ '^[0-9a-f]{64}$' AND response_hmac ~ '^[0-9a-f]{64}$' AND faq_hmac ~ '^[0-9a-f]{64}$'",
