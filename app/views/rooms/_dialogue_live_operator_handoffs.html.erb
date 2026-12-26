@@ -1,0 +1,33 @@
+<%# Live owner scope is selected by the caller using the production-only pilot scope.
+    The inbox independently authorizes every read and acknowledgement. %>
+<section id="sd-dialogue-live-handoffs" class="sd-dialogue-live-handoffs"
+         data-controller="dialogue-live-handoffs"
+         data-dialogue-live-handoffs-url-value="<%= room_ai_live_operator_handoffs_path(room) %>"
+         data-dialogue-live-handoffs-copy-value="<%= t("ui.dialogue_automation.live_handoffs").to_json %>"
+         data-dialogue-live-handoffs-locale-value="<%= I18n.locale %>"
+         aria-labelledby="sd-dialogue-live-handoffs-title">
+  <h4 id="sd-dialogue-live-handoffs-title"><%= sd_icon("inbox", size: 20) %><%= t("ui.dialogue_automation.live_handoffs.title") %></h4>
+  <p class="sd-room-automation-summary__note" data-dialogue-live-handoffs-target="status"
+     role="status" aria-live="polite" tabindex="-1"></p>
+  <ul class="sd-dialogue-live-handoffs__items" data-dialogue-live-handoffs-target="items" hidden></ul>
+  <div class="sd-dialogue-peer-review__actions" data-dialogue-live-handoffs-target="retryRail" hidden>
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-live-handoffs-target="retry" data-action="click->dialogue-live-handoffs#reload"
+            aria-label="<%= t("ui.dialogue_automation.live_handoffs.retry") %>">
+      <%= sd_icon("refresh-cw", size: 22) %><span><%= t("ui.dialogue_automation.live_handoffs.retry_short") %></span>
+    </button>
+  </div>
+  <template data-dialogue-live-handoffs-target="row">
+    <li class="sd-dialogue-live-handoffs__item">
+      <div class="sd-dialogue-live-handoffs__detail">
+        <strong data-handoff-reason></strong>
+        <small><time data-handoff-time></time> · <span data-handoff-state></span></small>
+      </div>
+      <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-live-handoffs__ack"
+              data-action="click->dialogue-live-handoffs#acknowledge"
+              aria-label="<%= t("ui.dialogue_automation.live_handoffs.acknowledge") %>">
+        <%= sd_icon("check", size: 22) %><span><%= t("ui.dialogue_automation.live_handoffs.acknowledge_short") %></span>
+      </button>
+    </li>
+  </template>
+</section>

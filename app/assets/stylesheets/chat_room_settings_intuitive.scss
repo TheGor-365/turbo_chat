@@ -735,3 +735,59 @@
 @media (prefers-reduced-motion: reduce) {
   .sd-app #ai-room-settings .sd-dialogue-product-result:not([hidden]) { animation: none !important; }
 }
+
+/* P1-B3c: bounded operator handoff rows in the existing automation disclosure. */
+.sd-app #ai-room-settings .sd-dialogue-live-handoffs {
+  display: grid;
+  gap: var(--sd-space-2);
+  min-width: 0;
+
+  h4 {
+    display: flex; align-items: center; gap: var(--sd-space-2);
+    margin: 0; font-size: 15px; font-weight: 600; color: var(--sd-text);
+    .sd-icon { flex: 0 0 20px; color: var(--sd-accent); }
+  }
+
+  [hidden], [role="status"]:empty { display: none !important; }
+
+  [role="status"]:focus-visible, button:focus-visible {
+    outline: 2px solid var(--sd-focus);
+    outline-offset: 2px;
+  }
+
+  &__items {
+    display: grid; gap: var(--sd-space-2); padding: 0; margin: 0; list-style: none;
+    min-width: 0;
+    animation: sd-room-instructions-preview-arrive var(--sd-duration-base) var(--sd-ease-standard) both;
+  }
+
+  &__item {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: var(--sd-space-2); padding: var(--sd-space-2); min-width: 0;
+    border-radius: var(--sd-radius-control); background: var(--sd-surface-2);
+  }
+
+  &__detail {
+    display: grid; min-width: 0; gap: var(--sd-space-1);
+    strong { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+    small { font-size: 12px; color: var(--sd-muted); overflow-wrap: anywhere; }
+  }
+
+  .sd-dialogue-peer-review__actions {
+    display: flex; flex-flow: row nowrap; gap: var(--sd-space-2); overflow-x: auto;
+    min-width: 0; padding: var(--sd-space-1);
+  }
+
+  button {
+    display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+    flex-direction: column; gap: var(--sd-space-1); min-width: var(--sd-hit); min-height: var(--sd-hit);
+    padding: var(--sd-space-1) var(--sd-space-2); font-size: 12px; font-weight: 500;
+    transition: background-color var(--sd-duration-fast) ease, transform var(--sd-duration-fast) ease;
+    .sd-icon { width: 22px; height: 22px; flex: 0 0 22px; }
+    &:active:not(:disabled) { transform: scale(.98); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &__items, button { animation: none; transition: none; transform: none; }
+    button:active:not(:disabled) { transform: none; }
+  }
+}

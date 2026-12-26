@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 
 class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
   include Devise::Test::IntegrationHelpers
@@ -54,5 +55,47 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
     sign_in outsider
     get @url, as: :json
     assert_response :forbidden
+  end
+  test "normal nonproduction room never mounts live owner handoffs" do
+    sign_in @owner
+    get room_path(@room)
+    assert_response :success
+    assert_select "#sd-dialogue-live-handoffs", count: 0
+  end
+
+  test "only exact room owner gets the shell and all reason translations exist" do
+    # Stub only scope discovery for presentation; do not change the actual
+    # production-only inbox/acknowledgement authorization or runtime.
+    scope = AiWorkspace::DialoguePilotScope::Scope.new(room_id: @room.id,
+      owner_id: @owner.id, customer_id: @peer.id, fingerprint: "a" * 64)
+    sign_in @owner
+    AiWorkspace::DialoguePilotScope.stub(:current, scope) do
+      %w[en ru hy es].each do |locale|
+        get room_path(@room, ui_locale: locale)
+        assert_response :success
+        assert_select "#sd-dialogue-live-handoffs", count: 1
+        assert_select "#sd-dialogue-live-handoffs ul", count: 1 do
+          assert_select "li", count: 0
+        end
+        copy = I18n.t("ui.dialogue_automation.live_handoffs", locale: locale, raise: true)
+        assert_equal AiDialogueLiveOperatorHandoff::REASONS.uniq.sort,
+          copy.fetch(:reasons).keys.map(&:to_s).sort
+        assert_equal %w[acknowledged pending stale], copy.fetch(:states).keys.map(&:to_s).sort
+      end
+      sign_out @owner
+      sign_in @peer
+      get room_path(@room)
+      assert_response :success
+      assert_select "#sd-dialogue-live-handoffs", count: 0
+    end
+    sign_out @peer
+    sign_in @owner
+    unrelated_scope = scope.dup
+    unrelated_scope.room_id = @room.id + 1
+    AiWorkspace::DialoguePilotScope.stub(:current, unrelated_scope) do
+      get room_path(@room)
+      assert_response :success
+      assert_select "#sd-dialogue-live-handoffs", count: 0
+    end
   end
 end

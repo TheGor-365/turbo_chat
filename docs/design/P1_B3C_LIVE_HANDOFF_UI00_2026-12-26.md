@@ -3,7 +3,7 @@
 Date: 2026-12-26  
 Repository: TheGor-365/turbo_chat  
 Design baseline: TURBO_CHAT_SIGNAL_DECK_DESIGN_SYSTEM_V2_2026-11-17.md and docs/design/references/v2.2/README.md  
-Status: **PRE-CODE REVIEW COMPLETE; implementation waits for B3c backend CI**
+Status: **PRE-CODE REVIEW COMPLETE; backend CI verified; UI implementation pending exact CI and visual acceptance**
 
 ## 1. Product outcome
 
@@ -141,3 +141,20 @@ UI slice then requires:
 - Editing FAQ candidates or approving them.
 - Displaying the underlying message or response.
 - Enabling production paid AI, changing Railway variables, or deploying.
+
+## 11. Implementation delta — 27.12.2026
+
+Backend exact 83337837 CI all applicable workflows SUCCESS. Reopened relevant PNGs R02/R05/R06, read the entire Signal Deck standard and inspected the actual summary, peer-review/product-status controllers, icon helper, token/import order, server inbox snapshot, routes and tests. Existing `sd-room-ai-instructions__history-button` and disclosure styles retained; one compact icon-first row action; no new page, popup, token or framework. The browser uses a strict projection that drops source ID and policy revision before rendering, retains handoff ID only in controller memory, validates false paid/send authority, and displays a locale-formatted timestamp. Each pending row has one explicit action; stale/acknowledged rows have none. Immediate security clearing on sheet close/cache/context change; current list entrance uses accepted motion and reduced-motion override; no animation can trigger a write. No-JS has no actions (JSON-only owner API, no new navigational route).
+
+| Gate | Status / evidence |
+|---|---|
+| UI00 | PASS: current standard, R02/R05/R06 opened, reuse and scope above; earlier six PNGs in pre-code record. |
+| UI01 | IMPLEMENTED; inspected scoped partial, controller index, peer actions, theme tokens and cascade. |
+| UI02/UI03/UI04 | IMPLEMENTED, visual/actual computed theme, animation, contrast, keyboard evidence NOT_RUN. Semantic tokens, registered inbox/check/refresh-cw; exit on revoked context immediate; no raw colors. |
+| UI05/UI06 | IMPLEMENTED room-first inside existing disclosure; browser draft/close regression queued. Scoped dense rows and 44px targets; full viewport/zoom matrix NOT_RUN. |
+| UI07 | Four locale YAML files parsed locally; server exact reason/state locale key test queued. Rendered language and long-label visual matrix NOT_RUN. |
+| UI08 | Explicit button aria labels, native buttons, live status, visible focus, 44px targets, reduced motion; actual screen-reader/touch/focus matrix NOT_RUN. |
+| UI09/UI10 | Node validation 3/3 PASS. Fixture browser exact PATCH/409 GET/ambiguous GET-only retry and no-side-effects assertions queued; real provider/Send intentionally OFF. |
+| UI11 | Exact implementation CI and local/deployed browser evidence pending. No visual acceptance claimed. |
+
+The execution environment has Node but no Ruby; Ruby/Rails and full Chrome checked via repository CI, not claimed as local execution. No production variable or deployment action.
