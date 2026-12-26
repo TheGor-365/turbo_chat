@@ -140,8 +140,19 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
     t.index ["owner_id", "status", "created_at"], name: "idx_live_owner_proposal_inbox"
     t.index ["room_id"], name: "index_ai_dialogue_live_owner_proposals_on_room_id"
     t.check_constraint "char_length(candidate_body) BETWEEN 1 AND 2400", name: "live_owner_proposal_candidate_size"
-    t.check_constraint "faq_hmac::text ~ '^[0-9a-f]{64}
-    t.bigint "ai_dialogue_policy_revision_id"
+    t.check_constraint "faq_hmac::text ~ '^[0-9a-f]{64}$'::text AND response_hmac::text ~ '^[0-9a-f]{64}$'::text AND request_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "live_owner_proposal_hmacs"
+    t.check_constraint "(status::text = 'pending'::text AND reviewed_at IS NULL) OR (status::text <> 'pending'::text AND reviewed_at IS NOT NULL)", name: "live_owner_proposal_review_time"
+    t.check_constraint "knowledge_asset_revision >= 0 AND policy_revision > 0", name: "live_owner_proposal_revisions"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'accepted'::character varying::text, 'rejected'::character varying::text, 'stale'::character varying::text])", name: "live_owner_proposal_status"
+    t.foreign_key "ai_dialogue_policy_revisions", on_delete: :cascade
+    t.foreign_key "ai_dialogue_simulations", on_delete: :cascade
+    t.foreign_key "ai_usage_reservations", on_delete: :restrict
+    t.foreign_key "rooms", on_delete: :cascade
+    t.foreign_key "users", column: "owner_id", on_delete: :cascade
+  end
+
+  create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
+
     t.bigint "ai_dialogue_simulation_event_id"
     t.datetime "acknowledged_at"
     t.datetime "created_at", null: false
