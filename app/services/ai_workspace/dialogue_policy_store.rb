@@ -465,7 +465,7 @@ module AiWorkspace
         expected_revision: expected_revision, claimed_run: nil)
     end
 
-    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:, intent: false, live: false)
+    private def observe_product_inbound_with_hold(actor:, room:, source_message_id:, expected_revision:, claimed_run:, intent: false, live: false, settled: false)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
@@ -517,7 +517,9 @@ module AiWorkspace
             else
               ledger = PostgresUsageLedger.new
               if live
-                if intent
+                if settled
+                  ledger.observe_live_pilot_settled_capacity(actor: actor, room: current, policy: row, run: claimed_run)
+                elsif intent
                   ledger.observe_live_pilot_intent_capacity(actor: actor, room: current, policy: row, run: claimed_run)
                 else
                   ledger.observe_live_pilot_hold_capacity(actor: actor, room: current, policy: row, run: claimed_run)
@@ -686,15 +688,21 @@ module AiWorkspace
 
     # Live attributed observation independently rederives ownership and
     # exact persisted hold; never uses test rehearsal or waives capacity.
-    def observe_pilot_claimed_inbound(**scope)
-      observe_pilot_attributed_inbound(**scope, intent: false)
+    def observe_pilot_claimed_inbound(actor:, room:, run_id:)
+      observe_pilot_attributed_inbound(actor: actor, room: room, run_id: run_id, intent: false)
     end
 
-    def observe_pilot_intended_inbound(**scope)
-      observe_pilot_attributed_inbound(**scope, intent: true)
+    def observe_pilot_intended_inbound(actor:, room:, run_id:)
+      observe_pilot_attributed_inbound(actor: actor, room: room, run_id: run_id, intent: true)
     end
 
-    private def observe_pilot_attributed_inbound(actor:, room:, run_id:, intent:)
+    # Reuse all inbound, consent, takeover and activation checks after
+    # accounting. This is not a second intake, generation or Send permit.
+    def observe_pilot_settled_inbound(actor:, room:, run_id:)
+      observe_pilot_attributed_inbound(actor: actor, room: room, run_id: run_id, intent: false, settled: true)
+    end
+
+    private def observe_pilot_attributed_inbound(actor:, room:, run_id:, intent:, settled: false)
       return product_inbound_block(:runtime_unavailable) unless Rails.env.production?
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -707,7 +715,7 @@ module AiWorkspace
             run.ai_dialogue_policy_revision.pilot_live?
           observe_armed_product_inbound_with_hold(actor: actor, room: current, source_message_id: run.source_message_id,
             expected_revision: run.ai_dialogue_policy_revision.revision,
-            expected_activation_event_id: run.activation_event_id, claimed_run: run, live: true, intent: intent)
+            expected_activation_event_id: run.activation_event_id, claimed_run: run, live: true, intent: intent, settled: settled)
         end
       end
     rescue Errors::Unauthorized, Errors::ConsentRequired, Errors::InvalidSelection
@@ -746,7 +754,7 @@ module AiWorkspace
     end
 
     private def observe_armed_product_inbound_with_hold(actor:, room:, source_message_id:,
-        expected_revision:, expected_activation_event_id:, claimed_run:, intent: false, live: false)
+        expected_revision:, expected_activation_event_id:, claimed_run:, intent: false, live: false, settled: false)
       return product_inbound_block(:runtime_unavailable) unless (live ? Rails.env.production? : product_intake_preview?)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
@@ -759,7 +767,7 @@ module AiWorkspace
           end
           observation = if claimed_run
             observe_product_inbound_with_hold(actor: actor, room: current,
-              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent, live: live)
+              source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: claimed_run, intent: intent, live: live, settled: settled)
           else
             observe_product_inbound_with_hold(actor: actor, room: current,
               source_message_id: source_message_id, expected_revision: expected_revision, claimed_run: nil, live: live)

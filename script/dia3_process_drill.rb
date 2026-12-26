@@ -908,6 +908,10 @@ class Dia3ProcessDrill
         check!(hold.state == "uncertain" && hold.allocated_ticks == hold.reserved_ticks && hold.actual_ticks.nil?,
           "unverified dispatch lost its hold")
       end
+      if %i[stop overage retention crash].include?(mode)
+        check!(AiWorkspace::DialogueSimulationJournal.new.observe_next_pilot_settled_candidate!(**args).nil?,
+          "unsettled, overage, stopped or retention-mismatched receipt reached delivery preparation")
+      end
       check!(states(source.id).last == "generation_planned" &&
         states(newer.id) == %w[eligible queue_planned] && AiUsageReservation.count == 1 &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
@@ -1078,6 +1082,12 @@ class Dia3ProcessDrill
 
     effects_before = [Message.count, Notification.count, AiUsageReservation.count,
       AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    begin
+      inbox.prepare_delivery!(actor: @owner, room: @room, proposal_id: proposal_id)
+      raise "pending proposal reached delivery preparation"
+    rescue AiWorkspace::Errors::InvalidSelection
+      # Explicit owner review is necessary, but not sufficient for Send.
+    end
     accepted = inbox.decide!(actor: @owner, room: @room, proposal_id: proposal_id,
       decision: "accept", expected_status: "pending")
     check!(accepted.fetch(:status) == "accepted" &&
@@ -1098,6 +1108,74 @@ class Dia3ProcessDrill
         AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
       "owner review created a message, notification, receipt, transport event or spend")
     puts "P1_OWNER_PROPOSAL_DRILL EXACT_OWNER_ACCEPT_NO_SEND_NO_SPEND PASS"
+    verify_owner_delivery_preparation!(inbox, proposal_id)
+  end
+
+  # Synthetic native receipt only: exercise the real canonical policy,
+  # FIFO and settlement checks. Nothing here grants authority or sends.
+  def verify_owner_delivery_preparation!(inbox, proposal_id)
+    args = {actor: @owner, room: @room, proposal_id: proposal_id}
+    proposal = AiDialogueLiveOwnerProposal.find(proposal_id)
+    hold = proposal.ai_usage_reservation
+    run = proposal.ai_dialogue_simulation
+    baseline = -> { [Message.count, Notification.count, AiUsageReservation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count,
+      AiDialogueSimulationEvent.count, hold.reload.attributes, proposal.reload.attributes] }
+    before = baseline.call
+    prepared = inbox.prepare_delivery!(**args)
+    check!(prepared[:status] == :awaiting_send_authority &&
+      prepared[:delivery_hmac]&.match?(/\A[0-9a-f]{64}\z/) &&
+      !prepared[:paid_authorized] && !prepared[:send_authorized] && !prepared[:retry_authorized] &&
+      prepared.keys.sort == %i[delivery_hmac paid_authorized retry_authorized send_authorized status] &&
+      !prepared.inspect.include?(@faq_answer) && inbox.prepare_delivery!(**args) == prepared,
+      "accepted FAQ not bound to a deterministic non-authorizing delivery identity")
+
+    denied = lambda do |**changed|
+      begin
+        inbox.prepare_delivery!(**args.merge(changed))
+        raise "invalid delivery preparation succeeded"
+      rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::Unauthorized
+        # Refused before any message, journal or notification write.
+      end
+    end
+    denied.call(proposal_id: proposal_id + 1)
+    denied.call(actor: User.find(run.ai_dialogue_policy_revision.peer_id))
+    [AiWorkspace::DialogueLiveDispatch::ENV_KEY, AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV].each do |key|
+      previous = ENV[key]
+      begin
+        ENV.delete(key)
+        denied.call
+      ensure
+        ENV[key] = previous
+      end
+    end
+
+    # Scope-bound receipt integrity and source version are independent
+    # checks; neither can be replaced by a still-accepted review row.
+    ActiveRecord::Base.transaction(requires_new: true) do
+      hold.update_columns(live_response_input_tokens: hold.live_response_input_tokens + 1)
+      denied.call
+      raise ActiveRecord::Rollback
+    end
+    ActiveRecord::Base.transaction(requires_new: true) do
+      source = Message.find(run.source_message_id)
+      source.update_columns(updated_at: source.updated_at + 1.second)
+      denied.call
+      raise ActiveRecord::Rollback
+    end
+    # Acceptance alone cannot bypass human takeover, even if an imported
+    # or out-of-band owner message missed the normal activation pause.
+    ActiveRecord::Base.transaction(requires_new: true) do
+      # Direct test-only insert avoids invoking the human intake callback.
+      now = Time.current
+      Message.insert_all!([{room_id: @room.id, user_id: @owner.id, body: "Synthetic takeover",
+        ai_assisted: false, origin: "manual", created_at: now, updated_at: now}])
+      denied.call
+      raise ActiveRecord::Rollback
+    end
+    check!(baseline.call == before && inbox.prepare_delivery!(**args) == prepared,
+      "delivery preparation changed journal, ledger, owner review or delivery state")
+    puts "P1_OWNER_DELIVERY_DRILL EXACT_SETTLED_FIFO_REVALIDATED_NO_SEND PASS"
   end
 
   def verify_live_operator_handoff!(result)

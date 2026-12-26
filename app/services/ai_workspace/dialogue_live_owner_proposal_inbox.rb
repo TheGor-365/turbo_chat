@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module AiWorkspace
   # Owner-only read model for durable FAQ candidates. Reading revalidates every
   # dependency under the canonical room lock; changed candidates become stale.
@@ -55,6 +58,58 @@ module AiWorkspace
             mark_stale!(proposal)
           end
           snapshot(proposal)
+        end
+      end
+    end
+
+    # P1-B delivery prerequisite. Re-derive every dependency under the
+    # canonical room/dependency/ledger locks, including the settled FIFO
+    # head. No candidate text, browser route, Send grant, message or
+    # notification. A later writer must rederive the fingerprint inside
+    # its own atomic transaction, not trust this snapshot as authority.
+    def prepare_delivery!(actor:, room:, proposal_id:)
+      raise Errors::Unauthorized unless Rails.env.production? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless proposal_id.instance_of?(Integer) &&
+        proposal_id.between?(1, DialoguePaidRequestBinding::MAX_ID)
+
+      ActiveRecord::Base.uncached do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current = Room.lock.find_by(id: room.id)
+          raise Errors::Unauthorized unless current&.direct_message?
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          User.lock("FOR NO KEY UPDATE").find(actor.id)
+
+          # Journal/ledger select the exact server-side FIFO head; a caller
+          # cannot choose a newer settled proposal to jump the queue.
+          candidate = DialogueSimulationJournal.new.observe_next_pilot_settled_candidate!(
+            actor: actor, room: current)
+          raise Errors::InvalidSelection unless candidate && candidate.state == :generation_planned
+
+          proposal = AiDialogueLiveOwnerProposal.where(room_id: current.id, owner_id: actor.id)
+            .lock.find_by(id: proposal_id, ai_dialogue_simulation_id: candidate.id, status: "accepted")
+          raise Errors::InvalidSelection unless proposal&.reviewed_at && current?(proposal, current, actor) &&
+            !AiDialogueLiveOperatorHandoff.exists?(ai_dialogue_simulation_id: candidate.id)
+
+          run = AiDialogueSimulation.find(proposal.ai_dialogue_simulation_id)
+          hold = AiUsageReservation.lock.find(proposal.ai_usage_reservation_id)
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          raise Errors::InvalidSelection unless DialogueLiveClaimBinding.exact_settled_hold?(hold,
+            actor: actor, room: current, run: run, grant: grant)
+
+          # Bind exact review, causal source, policy/consent/activation,
+          # scope, claim and accounting/FAQ evidence. No candidate body in
+          # the result or log. FAQ HMAC already covers the exact answer.
+          identity = ["dialogue-live-delivery-v1", scope.fingerprint, current.id, actor.id,
+            proposal.id, proposal.reviewed_at.utc.iso8601(6), run.id, candidate.sequence,
+            run.source_message_id, run.source_version, run.ai_dialogue_policy_revision_id,
+            run.consent_event_id, run.activation_event_id, run.script_sha256,
+            grant.fetch(:fingerprint), hold.id, hold.live_response_receipt_hmac,
+            proposal.request_hmac, proposal.response_hmac, proposal.faq_hmac]
+          key = Rails.application.key_generator.generate_key("ai-dialogue-live-delivery-v1", 32)
+          {status: :awaiting_send_authority, delivery_hmac: OpenSSL::HMAC.hexdigest(
+            "SHA256", key, JSON.generate(identity)).freeze,
+            paid_authorized: false, send_authorized: false, retry_authorized: false}.freeze
         end
       end
     end

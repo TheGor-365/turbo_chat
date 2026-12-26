@@ -104,15 +104,21 @@ module AiWorkspace
     # Re-admit only the exact own persisted live hold for a read/transition.
     # It already counts in grant, policy and shared budgets. No extra
     # allocation and no implicit refund on revoke, expiry or restart.
-    def observe_live_pilot_hold_capacity(**scope)
-      observe_live_pilot_allocation_capacity(**scope, intent: false)
+    def observe_live_pilot_hold_capacity(actor:, room:, policy:, run:)
+      observe_live_pilot_allocation_capacity(actor: actor, room: room, policy: policy, run: run, phase: :reserved)
     end
 
-    def observe_live_pilot_intent_capacity(**scope)
-      observe_live_pilot_allocation_capacity(**scope, intent: true)
+    def observe_live_pilot_intent_capacity(actor:, room:, policy:, run:)
+      observe_live_pilot_allocation_capacity(actor: actor, room: room, policy: policy, run: run, phase: :intended)
     end
 
-    private def observe_live_pilot_allocation_capacity(actor:, room:, policy:, run:, intent:)
+    # No new allocation or dispatch after settlement. Revalidate the same
+    # grant, limits, source and native receipt before owner delivery review.
+    def observe_live_pilot_settled_capacity(actor:, room:, policy:, run:)
+      observe_live_pilot_allocation_capacity(actor: actor, room: room, policy: policy, run: run, phase: :settled)
+    end
+
+    private def observe_live_pilot_allocation_capacity(actor:, room:, policy:, run:, phase:)
       return :usage_unavailable unless Rails.env.production? &&
         policy&.pilot_live? && policy.id == run.ai_dialogue_policy_revision_id &&
         policy.user_id == actor.id && policy.room_id == room.id
@@ -121,8 +127,11 @@ module AiWorkspace
           grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
           hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id)
           identity = {actor: actor, room: current, run: run, grant: grant}
-          exact = intent ? DialogueLiveClaimBinding.exact_intent_hold?(hold, **identity) :
-            DialogueLiveClaimBinding.exact_hold?(hold, **identity)
+          exact = case phase
+          when :reserved then DialogueLiveClaimBinding.exact_hold?(hold, **identity)
+          when :intended then DialogueLiveClaimBinding.exact_intent_hold?(hold, **identity)
+          when :settled then DialogueLiveClaimBinding.exact_settled_hold?(hold, **identity)
+          end
           next :claim_changed unless exact && DialogueLiveClaimBinding.source_after_grant?(run: run, grant: grant)
           now = Time.current.utc
           config = policy.snapshot
@@ -132,7 +141,9 @@ module AiWorkspace
           next :claim_changed unless hold.created_at >= created && hold.created_at <= now &&
             hold.created_at < grant[:expires_at] && hold.day_utc == now.to_date &&
             hold.month_utc == now.to_date.beginning_of_month
-          next :claim_changed if intent && (hold.live_dispatch_intent_at > now || hold.live_dispatch_intent_at >= grant[:expires_at])
+          next :claim_changed if phase != :reserved &&
+            (hold.live_dispatch_intent_at > now || hold.live_dispatch_intent_at >= grant[:expires_at])
+          next :claim_changed if phase == :settled && (hold.settled_at > now || hold.settled_at >= grant[:expires_at])
           next :outstanding_usage if AiUsageReservation.where(user_id: actor.id, state: %w[reserved uncertain])
             .where.not(id: hold.id).exists?
           usage = AiUsageReservation.where(user_id: actor.id, room_id: current.id, purpose: DialogueRuntimeLimits::PURPOSE)

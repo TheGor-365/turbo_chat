@@ -262,15 +262,24 @@ module AiWorkspace
     # Production dispatch preparation: exact server FIFO head only, without
     # moving the journal or treating a planned state as a provider receipt.
     # The canonical claim guard takes dependency locks before accounting.
-    def observe_next_pilot_dispatch_candidate!(**scope)
-      observe_pilot_dispatch_candidate_for!(**scope, intent: false)
+    def observe_next_pilot_dispatch_candidate!(actor:, room:)
+      observe_pilot_dispatch_candidate_for!(actor: actor, room: room, intent: false)
     end
 
-    def observe_next_pilot_intended_candidate!(**scope)
-      observe_pilot_dispatch_candidate_for!(**scope, intent: true)
+    def observe_next_pilot_intended_candidate!(actor:, room:)
+      observe_pilot_dispatch_candidate_for!(actor: actor, room: room, intent: true)
     end
 
-    private def observe_pilot_dispatch_candidate_for!(actor:, room:, intent:)
+    # Only the existing FIFO head may progress to delivery review. A
+    # settled allocation is not a dispatch intent or a simulated result.
+    def observe_next_pilot_settled_candidate!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      return nil unless ENV[DialogueLiveDispatch::ENV_KEY] == "1" &&
+        ENV[PostgresUsageLedger::LIVE_INTENT_ENV] == "1"
+      observe_pilot_dispatch_candidate_for!(actor: actor, room: room, intent: false, settled: true)
+    end
+
+    private def observe_pilot_dispatch_candidate_for!(actor:, room:, intent:, settled: false)
       raise Errors::Unauthorized unless Rails.env.production?
       ActiveRecord::Base.transaction(requires_new: true) do
         with_room(actor, room) do |current|
@@ -280,7 +289,7 @@ module AiWorkspace
           next nil unless candidate
           run, machine, row, config = candidate
           next nil unless machine.state == :generation_planned
-          next nil if pilot_claim_block(run, row, config, actor, current, claimed: true, intent: intent)
+          next nil if pilot_claim_block(run, row, config, actor, current, claimed: true, intent: intent, settled: settled)
           snapshot(run, machine)
         end
       end
@@ -726,10 +735,12 @@ module AiWorkspace
       [run, machine, row, config]
     end
 
-    def pilot_claim_block(run, row, config, actor, room, claimed: false, intent: false)
+    def pilot_claim_block(run, row, config, actor, room, claimed: false, intent: false, settled: false)
       lock_product_intake_dependencies!(actor, room, config, run.source_message_id)
       store = DialoguePolicyStore.new
-      result = if claimed && intent
+      result = if claimed && settled
+        store.observe_pilot_settled_inbound(actor: actor, room: room, run_id: run.id)
+      elsif claimed && intent
         store.observe_pilot_intended_inbound(actor: actor, room: room, run_id: run.id)
       elsif claimed
         store.observe_pilot_claimed_inbound(actor: actor, room: room, run_id: run.id)

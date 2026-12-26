@@ -34,18 +34,41 @@ module AiWorkspace
     end
 
     def self.exact_hold?(hold, **identity)
-      exact_identity?(hold, **identity) && hold.state == "reserved" && hold.uncertain_at.nil? &&
+      exact_identity?(hold, **identity) && reserved_allocation?(hold) && hold.state == "reserved" && hold.uncertain_at.nil? &&
         (!hold.has_attribute?(:live_dispatch_intent_at) || hold.live_dispatch_intent_at.nil?)
     end
 
     # Observational identity only, never permission to retry a persisted
     # intent. A separate in-process commit winner is the only dispatch path.
     def self.exact_intent_hold?(hold, **identity)
-      exact_identity?(hold, **identity) && hold.state == "uncertain" &&
-        hold.has_attribute?(:live_dispatch_intent_at) && hold.live_dispatch_intent_at.present? &&
+      exact_identity?(hold, **identity) && reserved_allocation?(hold) &&
+        hold.state == "uncertain" && exact_intent?(hold)
+    end
+
+    # Delivery observation is separate from reservation or dispatch. Only
+    # the exact native, scoped, retention-enabled, non-overage settlement
+    # can even be considered; no result of this check grants Send.
+    def self.exact_settled_hold?(hold, **identity)
+      exact_identity?(hold, **identity) && hold.state == "settled" && exact_intent?(hold) &&
+        hold.live_response_origin == "http_observed" && hold.live_response_status == "structure_observed" &&
+        hold.live_response_retention == "enabled" &&
+        hold.live_response_cost_ticks&.between?(1, hold.reserved_ticks) &&
+        hold.actual_ticks == hold.live_response_cost_ticks && hold.allocated_ticks == hold.actual_ticks &&
+        hold.settled_at.present? && hold.live_response_observed_at.present? &&
+        hold.settled_at >= hold.live_response_observed_at &&
+        hold.live_structured_response_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
+        DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold, require_scope: true)
+    end
+
+    def self.exact_intent?(hold)
+      hold.has_attribute?(:live_dispatch_intent_at) && hold.live_dispatch_intent_at.present? &&
         hold.live_dispatch_intent_at == hold.uncertain_at && hold.live_dispatch_intent_at >= hold.created_at &&
         hold.live_dispatch_request_hmac&.match?(/\A[0-9a-f]{64}\z/) &&
         hold.live_dispatch_evidence_fingerprint&.match?(/\A[0-9a-f]{64}\z/)
+    end
+
+    def self.reserved_allocation?(hold)
+      hold.allocated_ticks == hold.reserved_ticks && hold.actual_ticks.nil? && hold.settled_at.nil?
     end
 
     def self.exact_identity?(hold, actor:, room:, run:, grant:)
@@ -55,10 +78,9 @@ module AiWorkspace
         hold.operation_fingerprint == expected &&
         hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id(expected)}") &&
         hold.purpose == DialogueRuntimeLimits::PURPOSE &&
-        hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS && hold.allocated_ticks == hold.reserved_ticks &&
-        hold.actual_ticks.nil? && hold.settled_at.nil? &&
+        hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS &&
         hold.product_evidence_fingerprint.nil? && hold.product_test_dispatch_intent_at.nil?
     end
-    private_class_method :exact_identity?
+    private_class_method :exact_identity?, :exact_intent?, :reserved_allocation?
   end
 end
