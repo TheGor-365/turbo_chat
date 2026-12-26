@@ -2819,7 +2819,8 @@ elsif ARGV == ["live_dispatch_recovery_lifecycle"]
 elsif ARGV == ["live_dispatch_crash_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :crash)
 elsif ARGV.first == "live_response_hold"
-  abort "Unexpected live response hold arguments" unless ARGV.size == 3 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
+  valid_phase = ARGV.size == 3 || (ARGV.size == 4 && ARGV.last == "after_commit")
+  abort "Unexpected live response hold arguments" unless valid_phase && ARGV[1, 2].all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.live_response_hold_child(*ARGV.drop(1))
 elsif ARGV.first == "live_response_read"
   abort "Unexpected live response read arguments" unless ARGV.size == 2 && /\A[1-9][0-9]*\z/.match?(ARGV.last)
