@@ -152,7 +152,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_190000) do
   end
 
   create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
-
+    t.bigint "ai_dialogue_policy_revision_id"
     t.bigint "ai_dialogue_simulation_event_id"
     t.datetime "acknowledged_at"
     t.datetime "created_at", null: false
