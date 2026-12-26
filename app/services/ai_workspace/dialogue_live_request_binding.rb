@@ -21,16 +21,17 @@ module AiWorkspace
     # Ephemeral internal wire custody, never a dispatch credential. Avoid
     # default object inspection dumping customer text into logs/exceptions.
     class Prepared
-      attr_reader :body, :scope, :binding, :metadata, :script, :source_message_id, :faq_hmac
+      attr_reader :body, :scope, :binding, :metadata, :script, :source_message_id, :faq_hmac, :faq_match
 
-      def initialize(body:, scope:, binding:, metadata:, script:, source_message_id:, faq_hmac: nil)
+      def initialize(body:, scope:, binding:, metadata:, script:, source_message_id:, faq_hmac: nil, faq_match: nil)
         @body = body.dup.freeze
         @scope = scope.transform_values { |value| value.is_a?(String) ? value.dup.freeze : value }.freeze
         @binding = binding
         @metadata = metadata
         @script = script
         @source_message_id = source_message_id
-        @faq_hmac = faq_hmac&.dup&.freeze
+        @faq_match = faq_match
+        @faq_hmac = (faq_hmac || faq_match&.hmac)&.dup&.freeze
         freeze
       end
 
@@ -75,10 +76,10 @@ module AiWorkspace
       metadata = {run_id: run.id, reservation_id: hold.id, sequence: sequence,
         attempt_fingerprint: hold.operation_fingerprint.dup.freeze, evidence_fingerprint: evidence.fingerprint,
         request_hmac: binding.fetch(:request_hmac)}.freeze
-      faq_hmac = DialogueLiveFaq.match!(room: room, actor: actor,
+      faq_match = DialogueLiveFaq.match!(room: room, actor: actor,
         receipt: run.ai_dialogue_policy_revision.snapshot.configuration.knowledge_receipt,
         question: row.text, request_hmac: binding.fetch(:request_hmac))
-      Prepared.new(body: body, faq_hmac: faq_hmac, scope: scope, binding: binding, metadata: metadata,
+      Prepared.new(body: body, faq_match: faq_match, scope: scope, binding: binding, metadata: metadata,
         script: script, source_message_id: run.source_message_id)
     end
   end

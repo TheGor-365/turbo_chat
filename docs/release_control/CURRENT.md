@@ -1,5 +1,5 @@
 # CURRENT — Turbo Chat
-26.12.2026. One active branch: main. **Next P1-B — owner review and durable handoff**. Billing observer now reads postpaid limits, prepaid balance and current invoice preview; all authority remains OFF. Owner target: paid small-business pilot by 01.01.2027, mandatory real auto-replies. See [LAUNCH_PILOT](LAUNCH_PILOT.md). Full [COMMERCIAL_MVP](COMMERCIAL_MVP.md) remains backlog.
+26.12.2026. One active branch: main. **P1-B3 — durable exact FAQ owner proposal record**. Billing observer now reads postpaid limits, prepaid balance and current invoice preview; all authority remains OFF. Owner target: paid small-business pilot by 01.01.2027, mandatory real auto-replies. See [LAUNCH_PILOT](LAUNCH_PILOT.md). Full [COMMERCIAL_MVP](COMMERCIAL_MVP.md) remains backlog.
 
 ## CLOSED (do not repeat)
 - Remote main fast-forward b08ef33 → [e0b8d3a](https://github.com/TheGor-365/turbo_chat/commit/e0b8d3adc1d67ba1cdeae99b426c62f29197064a); 6/6 code CI (Baseline 51102141519, focused 51102141414, security 51102141275, locale 51102141485, Compose 51102141649, image 51102141700). 19 drafts closed, 0 open; refs retained. [Archive decision](https://github.com/TheGor-365/turbo_chat/pull/22#issuecomment-7957999016).
@@ -53,3 +53,7 @@ Production C2 test-only path, actual provider/Send/quote verification, payment/K
 
 ## Owner action
 None for Git/local consolidation. External: verify bank/merchant route and identify first qualified pilot business; no secrets in repository. Ask only for decisions/access/approved spend when needed. 
+
+
+## P1-B3 — durable exact FAQ owner proposal (implementation checkpoint)
+26.12.2026. The live FAQ match now carries only the exact owner-authored answer snapshot plus asset ID/revision and its request-bound HMAC inside the ephemeral prepared object. After a real response has passed the existing signed receipt, retention, current-scope checks and exact ledger settlement, the dispatcher records a durable pending owner proposal. The proposal stores the exact answer snapshot and binds it to the room, owner, source message, simulation, policy revision, settled reservation, FAQ asset revision, request HMAC, response HMAC and FAQ HMAC. It does not create a chat message, notification, approval, provider call, Send, retry or additional spend. A separate owner read/decision endpoint and stale-on-read/review handling remain the next slice. Default-off gates remain unchanged; do not enable production flags or provider access.

@@ -70,8 +70,11 @@ module AiWorkspace
           receipt_recorded: receipt_recorded, reason: review.reason)
       end
       if review.status == :faq_planned
+        proposal = DialogueLiveOwnerProposalStore.new.record!(actor: actor, room: room,
+          prepared: current, response_hmac: response.fetch(:response_hmac))
         return outcome(:faq_planned, transport_entered, response_observed,
           receipt_recorded: receipt_recorded, faq_hmac: current.faq_hmac,
+          owner_proposal_id: proposal.fetch(:id), owner_review_status: :pending,
           request_hmac: response.fetch(:request_hmac), response_hmac: response.fetch(:response_hmac))
       end
       invalid! unless review.status == :ask_planned
@@ -106,7 +109,7 @@ module AiWorkspace
 
     def same_request?(before, after)
       after && before.metadata == after.metadata && before.scope == after.scope && before.body == after.body &&
-        before.faq_hmac == after.faq_hmac && before.source_message_id == after.source_message_id && before.script.sha256 == after.script.sha256
+        before.faq_hmac == after.faq_hmac && before.faq_match == after.faq_match && before.source_message_id == after.source_message_id && before.script.sha256 == after.script.sha256
     end
 
     def exact_current_key!(prepared)
