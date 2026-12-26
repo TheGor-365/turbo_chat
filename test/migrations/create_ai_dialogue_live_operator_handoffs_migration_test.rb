@@ -9,7 +9,7 @@ class CreateAiDialogueLiveOperatorHandoffsMigrationTest < ActiveSupport::TestCas
     dropped = false
     connection = Object.new
     connection.define_singleton_method(:table_exists?) { |_| true }
-    connection.define_singleton_method(:select_value) { |_| true }
+    connection.define_singleton_method(:select_value) { |_| 1 }
     connection.define_singleton_method(:drop_table) { |_| dropped = true }
     migration.stub(:connection, connection) do
       assert_raises(ActiveRecord::IrreversibleMigration) { migration.down }
@@ -22,7 +22,7 @@ class CreateAiDialogueLiveOperatorHandoffsMigrationTest < ActiveSupport::TestCas
     dropped = false
     connection = Object.new
     connection.define_singleton_method(:table_exists?) { |_| true }
-    connection.define_singleton_method(:select_value) { |_| false }
+    connection.define_singleton_method(:select_value) { |_| 0 }
     connection.define_singleton_method(:drop_table) { |_| dropped = true }
     migration.stub(:connection, connection) { migration.down }
     assert dropped
