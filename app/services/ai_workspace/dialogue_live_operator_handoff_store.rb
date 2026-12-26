@@ -10,7 +10,8 @@ module AiWorkspace
       invalid! unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
         reason.is_a?(Symbol) && AiDialogueLiveOperatorHandoff::REASONS.include?(reason.to_s) &&
         response_hmac.instance_of?(String) && DialoguePaidRequestBinding::SHA.match?(response_hmac) &&
-        prepared.binding.fetch(:request_hmac).match?(DialoguePaidRequestBinding::SHA)
+        prepared.binding.fetch(:request_hmac).instance_of?(String) &&
+        DialoguePaidRequestBinding::SHA.match?(prepared.binding.fetch(:request_hmac))
 
       ActiveRecord::Base.uncached do
         ActiveRecord::Base.transaction(requires_new: true) do
