@@ -156,7 +156,7 @@ module AiWorkspace
           first = capture_live_request!(actor, current, run, candidate, intent: intent)
           second = capture_live_request!(actor, current, run, candidate, intent: intent)
           invalid! unless first.metadata == second.metadata && first.body == second.body &&
-            first.scope == second.scope && select_candidate.call == candidate
+            first.scope == second.scope && first.faq_hmac == second.faq_hmac && select_candidate.call == candidate
           second
         end
       end

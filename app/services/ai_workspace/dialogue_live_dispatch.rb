@@ -69,6 +69,11 @@ module AiWorkspace
         return outcome(:handoff, transport_entered, response_observed,
           receipt_recorded: receipt_recorded, reason: review.reason)
       end
+      if review.status == :faq_planned
+        return outcome(:faq_planned, transport_entered, response_observed,
+          receipt_recorded: receipt_recorded, faq_hmac: current.faq_hmac,
+          request_hmac: response.fetch(:request_hmac), response_hmac: response.fetch(:response_hmac))
+      end
       invalid! unless review.status == :ask_planned
       outcome(:ask_planned, transport_entered, response_observed,
         receipt_recorded: receipt_recorded, step_id: review.step_id, fact_id: review.fact_id,
@@ -101,7 +106,7 @@ module AiWorkspace
 
     def same_request?(before, after)
       after && before.metadata == after.metadata && before.scope == after.scope && before.body == after.body &&
-        before.source_message_id == after.source_message_id && before.script.sha256 == after.script.sha256
+        before.faq_hmac == after.faq_hmac && before.source_message_id == after.source_message_id && before.script.sha256 == after.script.sha256
     end
 
     def exact_current_key!(prepared)

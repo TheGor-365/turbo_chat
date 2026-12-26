@@ -601,6 +601,14 @@ class Dia3ProcessDrill
     check!(profile.integrity_valid?, "synthetic profile integrity mismatch")
     args = {actor: @owner, room: @room}
     grant = source = newer = nil
+    if dispatch == :faq
+      assets = AiWorkspace::KnowledgeAssets.new
+      @faq_question = "Which quantity is required?"
+      @faq_answer = "Use at least one unit in staging."
+      entry = assets.create!(actor: @owner, room: @room, text: "FAQ/1\nQ: #{@faq_question}\nA: #{@faq_answer}")
+      @faq_entry = assets.share!(actor: @owner, room: @room, id: entry.id,
+        expected_revision: entry.lock_version, confirmed: true)
+    end
     Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
       store = AiWorkspace::DialoguePolicyStore.new
       selection = {expected_revision: 0, preset: "clarify_and_handoff_v1", locale: "en",
@@ -619,7 +627,7 @@ class Dia3ProcessDrill
         max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000, max_turns: 1,
         expires_at: Time.current + 4.minutes, confirmed: true)
       settle_debounce!
-      source = source!("Staging POST /orders returns 422 for zero quantity; is this the documented validator?")
+      source = source!(@faq_question || "Staging POST /orders returns 422 for zero quantity; is this the documented validator?")
       newer = source!("Please clarify the validation rule only. No delivery estimate is approved.")
     end
     settle_debounce!
@@ -806,6 +814,11 @@ class Dia3ProcessDrill
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac), "stopped scope exposed response or lost observation")
             ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
+          elsif mode == :faq
+            check!(wire.faq_hmac.present? && result[:faq_hmac] == wire.faq_hmac &&
+              result[:status] == :faq_planned && result[:receipt_recorded] && !result[:result_access_authorized] &&
+              !wire.body.include?(@faq_answer) && !result.inspect.include?(@faq_answer),
+              "FAQ match missing or answer leaked")
           elsif mode == :retention
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac) && !result[:result_access_authorized] &&
@@ -872,7 +885,7 @@ class Dia3ProcessDrill
           persisted.fetch("full_hold") == (mode == :stop) && persisted.fetch("integrity_valid"),
           "independent process lost recorded receipt")
         label = {stop: "STOP_AFTER_RESPONSE_RETAINS_RECEIPT", overage: "OVERAGE_RETAINS_REPORTED_COST",
-          retention: "RETENTION_MISMATCH_QUARANTINED", ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
+          faq: "FAQ_EXACT_OWNER_MATCH", retention: "RETENTION_MISMATCH_QUARANTINED", ok: "COMMITTED_RECEIPT_NO_REPLAY"}.fetch(mode)
         puts "P1_LIVE_RESPONSE_DRILL #{label} PASS"
       end
       hold.reload
@@ -885,7 +898,7 @@ class Dia3ProcessDrill
         # Only the separately verified accounting method can settle.
       end
       hold.reload
-      if %i[ok overage retention].include?(mode)
+      if %i[ok overage retention faq].include?(mode)
         check!(hold.state == "settled" && hold.allocated_ticks == hold.live_response_cost_ticks &&
           hold.actual_ticks == hold.live_response_cost_ticks, "dispatch did not settle exactly")
       else
@@ -898,6 +911,7 @@ class Dia3ProcessDrill
         "dispatch rehearsal settled, sent or advanced unrelated state")
       puts "P1_LIVE_DISPATCH_DRILL EXACT_COMMITTED_WIRE_NO_REPLAY PASS"
       verify_exact_live_settlement!(ledger, wire, hold, mode)
+      verify_faq_revisions!(wire) if mode == :faq
       check!(states(source.id).last == "generation_planned" && states(newer.id) == %w[eligible queue_planned] &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "accounting changed product state or delivered a message")
@@ -924,7 +938,7 @@ class Dia3ProcessDrill
       return
     end
 
-    if %i[ok overage retention].include?(mode)
+    if %i[ok overage retention faq].include?(mode)
       snapshot = hold.attributes
       replay = attempt.call(receipt)
       check!(replay[:already_settled] && replay[:overage] == (mode == :overage) && hold.reload.attributes == snapshot,
@@ -1018,12 +1032,56 @@ class Dia3ProcessDrill
     puts "P1_LIVE_RESPONSE_DRILL TLS_INTEGRITY_AND_REPLAY PASS"
   end
 
+  def verify_faq_revisions!(wire)
+    assets = AiWorkspace::KnowledgeAssets.new
+    args = {room: @room, actor: @owner}
+    receipt = AiDialoguePolicyRevision.find(wire.scope.fetch(:policy_id)).snapshot.configuration.knowledge_receipt
+    match = lambda do |selection, question, request|
+      @room.with_lock do
+        AiWorkspace::DialogueLiveFaq.match!(**args, receipt: selection, question: question, request_hmac: request)
+      end
+    end
+    request = wire.binding.fetch(:request_hmac)
+    check!(match.call(receipt, @faq_question, request) == wire.faq_hmac, "FAQ evidence changed")
+    check!(match.call(receipt, @faq_question + " extra", request).nil?, "partial question matched")
+    check!(match.call(receipt, @faq_question, "0" * 64) != wire.faq_hmac, "FAQ moved to other request")
+    stale = lambda do |selection|
+      begin
+        match.call(selection, @faq_question, request)
+        raise "stale FAQ accepted"
+      rescue AiWorkspace::Errors::InvalidSelection
+        # Previously reviewed selection must be unusable.
+      end
+    end
+    entry = assets.edit!(**args, id: @faq_entry.id, expected_revision: @faq_entry.lock_version,
+      text: "FAQ/1\nQ: #{@faq_question}\nA: Updated staging rule.")
+    stale.call(receipt)
+    entry = assets.share!(**args, id: entry.id, expected_revision: entry.lock_version, confirmed: true)
+    stale.call(receipt)
+    updated = assets.prepare!(**args, ids: [entry.id]).receipt
+    revised = match.call(updated, @faq_question, request)
+    check!(revised.present? && revised != wire.faq_hmac, "revised FAQ reused old proof")
+    other = assets.create!(**args, text: "FAQ/1\nQ: #{@faq_question}\nA: Alternative rule.")
+    assets.share!(**args, id: other.id, expected_revision: other.lock_version, confirmed: true)
+    ambiguous = assets.prepare!(**args, ids: [entry.id, other.id]).receipt
+    check!(match.call(ambiguous, @faq_question, request).nil?, "ambiguous FAQ resolved")
+    assets.revoke!(**args, id: entry.id, expected_revision: entry.lock_version)
+    stale.call(updated)
+    peer_args = {room: @room, actor: @peer}
+    peer_entry = assets.create!(**peer_args, text: "FAQ/1\nQ: #{@faq_question}\nA: Peer assertion.")
+    assets.share!(**peer_args, id: peer_entry.id, expected_revision: peer_entry.lock_version, confirmed: true)
+    peer_receipt = assets.prepare!(**args, ids: [peer_entry.id]).receipt
+    check!(match.call(peer_receipt, @faq_question, request).nil?, "peer authored FAQ was trusted")
+    puts "P1_FAQ_DRILL EXACT_REVISION_RESHARE_REVOKE PASS"
+  end
+
   def with_live_fixture_adapter(wire, hold, stop: false, overage: false, retention: "enabled")
     expected = wire.metadata.fetch(:request_hmac)
     facts = wire.script.definition.fetch("facts").map do |id|
       {id: id, state: "unknown", value: nil, source_ref: nil}
     end
-    text = JSON.generate(version: 1, proposed_action: "handoff", risk_flags: ["missing_required_fact"], facts: facts)
+    text = JSON.generate(version: 1, proposed_action: @faq_entry ? "reply" : "handoff",
+      risk_flags: @faq_entry ? [] : ["missing_required_fact"], facts: facts)
     response_body = JSON.generate(id: "synthetic-response-id", status: "completed",
       model: AiWorkspace::Providers::XaiResponses::MODEL,
       output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
@@ -2830,6 +2888,8 @@ elsif ARGV == ["live_dispatch_stop_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :stop)
 elsif ARGV == ["live_dispatch_overage_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :overage)
+elsif ARGV == ["live_dispatch_faq_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :faq)
 elsif ARGV == ["live_dispatch_retention_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :retention)
 elsif ARGV == ["live_dispatch_recovery_lifecycle"]

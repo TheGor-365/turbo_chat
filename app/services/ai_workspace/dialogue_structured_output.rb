@@ -140,6 +140,9 @@ module AiWorkspace
       if payload["facts"].any? { |fact| fact["state"] != "unknown" }
         return result(:handoff, :unverified_source_claim, facts)
       end
+      if payload["proposed_action"] == "reply" && prepared.faq_hmac&.match?(DialoguePaidRequestBinding::SHA)
+        return result(:faq_planned, :exact_owner_entry, facts)
+      end
       return result(:handoff, :approved_faq_required, facts) unless payload["proposed_action"] == "ask"
 
       plan = script.evaluate(facts: {})
