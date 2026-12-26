@@ -46,9 +46,7 @@ module AiWorkspace
       return false unless source && source.updated_at.utc.iso8601(6) == run.source_version
 
       hold = AiUsageReservation.lock.find_by(id: proposal.ai_usage_reservation_id,
-        dialogue_simulation_id: run.id, room_id: room.id, user_id: actor.id,
-        live_paid_grant_event_id: AiUsageReservation.where(id: proposal.ai_usage_reservation_id)
-          .pick(:live_paid_grant_event_id))
+        dialogue_simulation_id: run.id, room_id: room.id, user_id: actor.id)
       return false unless hold && hold.state == "settled" &&
         hold.live_response_origin == "http_observed" &&
         hold.live_response_retention == "enabled" &&
