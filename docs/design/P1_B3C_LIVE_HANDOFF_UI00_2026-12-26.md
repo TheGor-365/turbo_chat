@@ -1,0 +1,143 @@
+# P1-B3c — Live operator handoff UI00 (pre-code design record)
+
+Date: 2026-12-26  
+Repository: TheGor-365/turbo_chat  
+Design baseline: TURBO_CHAT_SIGNAL_DECK_DESIGN_SYSTEM_V2_2026-11-17.md and docs/design/references/v2.2/README.md  
+Status: **PRE-CODE REVIEW COMPLETE; implementation waits for B3c backend CI**
+
+## 1. Product outcome
+
+Expose a small, owner-only queue of real live operator handoffs in the existing Room Settings disclosure. It lets the configured pilot owner see that a live request needs human attention and explicitly acknowledge that they have seen it.
+
+This is not a customer-facing message, notification, support ticket system, delivery action, approval to reply, or Send capability.
+
+## 2. Exact authorization boundary
+
+Mount the component only when all conditions hold:
+
+- Rails.env.production?
+- AiWorkspace::DialoguePilotScope.current exists
+- the scope room ID equals the current direct-message room ID
+- the scope owner ID equals current_user.id
+
+The endpoint independently rechecks DialoguePilotScope.authorize!(role: :owner) under the canonical room lock. Hiding the component is not an authorization control.
+
+The component calls only:
+- GET room_ai_live_operator_handoffs_path(room) when the Room Settings disclosure is open and visible.
+- PATCH acknowledge_room_ai_live_operator_handoff_path(room, id) only after an explicit owner click.
+
+No polling, background refresh, provider call, message creation, notification creation, paid request, automatic acknowledgement, or Send.
+
+## 3. Information disclosure
+
+Allowed UI fields:
+- bounded handoff reason from the server allowlist
+- created timestamp
+- state: pending, acknowledged, or stale
+
+Never render or store in DOM:
+- customer message text or provider response text
+- candidate FAQ text
+- source message ID
+- simulation/reservation IDs
+- request/response HMACs
+- internal policy revision or grant identity
+- billing/provider details
+
+The endpoint currently returns internal evidence IDs for integrity/debugging. The browser renderer must ignore them and validate only the exact expected response shape. Do not add them to labels, data-* attributes, links, or analytics.
+
+## 4. Visual structure
+
+Reuse the existing Room Settings automation disclosure and Signal Deck tokens; do not create a second navigation system or a new full-page route.
+
+Compact section:
+1. heading with existing sd_icon("inbox") and localized title
+2. one live status line (role=status, aria-live=polite)
+3. one vertical list of pending/stale handoff rows
+4. each row: localized reason + localized timestamp + one 44px “Mark as seen” action for pending only
+5. acknowledged rows may be omitted from the default view; empty state is one short line
+6. one “Check again” action only after a read/transport error; never replay an uncertain PATCH
+
+No candidate message preview, no avatar replacement, no colored status badges, no large disabled cards, no additional accordion.
+
+Use existing --sd-surface-*, --sd-text, --sd-muted, --sd-accent, --sd-control-boundary, --sd-focus, and existing radius/spacing tokens. Scope CSS under .sd-app #ai-room-settings .sd-dialogue-live-handoffs. Keep 44px touch targets, visible keyboard focus, 320px no-overflow, reduced-motion behavior. No literal color values.
+
+## 5. Interaction and race handling
+
+- Lazy-load on disclosure open; no GET while closed/hidden.
+- A single in-flight operation per controller instance.
+- credentials: same-origin, cache: no-store, redirect: error, CSRF on PATCH.
+- Abort read on close, Turbo cache, disconnect or room context replacement.
+- Validate exact response keys and bounded enumerations before rendering.
+- Render untrusted values only through textContent; no innerHTML.
+- PATCH requires exact {handoff: {confirmed: true, expected_status: "pending"}}.
+- A successful acknowledgement removes the pending action and reports “Seen”.
+- A 409 means the evidence changed or the handoff was already acknowledged: perform one safe GET refresh, never retry the PATCH.
+- A transport error after PATCH is ambiguous. Show “Could not confirm status; check again”; the next action is a GET only.
+- If the owner scope, room membership, grant, activation, source version, reservation settlement or response integrity changes, the server returns forbidden/unavailable or marks the row stale. The client must not override that state.
+
+## 6. Reuse inventory
+
+Existing code to preserve:
+- app/services/ai_workspace/dialogue_live_operator_handoff_inbox.rb — authoritative read/ack state machine.
+- app/controllers/room_ai_live_operator_handoffs_controller.rb — no-store, strict JSON, rate limits and owner ACL.
+- app/services/ai_workspace/dialogue_pilot_scope.rb — exact pilot room/owner/customer identity.
+- app/views/rooms/_dialogue_automation_summary.html.erb — existing Room Settings disclosure.
+- app/assets/stylesheets/chat_room_settings_intuitive.scss — existing disclosure and peer-review primitives.
+- app/helpers/signal_deck_helper.rb — allowlisted icons.
+- config/locales/dialogue_automation.{en,ru,hy,es}.yml — existing four-locale namespace.
+
+Keep the production live handoff component separate from DialogueProductStatusController: that controller is intentionally a test/development-only product setup preview, not production live execution UI.
+
+## 7. Reference images reviewed
+
+All six source images in docs/design/references/v2.2/ were opened and reviewed:
+- 01-context-scope.png — hierarchy and screen context.
+- 02-plan-cards.png — compact content cards and primary action.
+- 03-instruction-editor.png — field labels, density and action rail.
+- 04-message-settings.png — message/settings separation.
+- 05-room-settings.png — existing settings disclosure placement.
+- 06-plan-safety.png — restrained risk/safety explanation.
+
+These are visual references, not permission to copy unrelated components. The handoff section should be materially smaller than the setup editor shown in references.
+
+## 8. Planned implementation files
+
+New:
+- app/views/rooms/_dialogue_live_operator_handoffs.html.erb
+- app/javascript/controllers/dialogue_live_handoffs_controller.js
+- test/system/dialogue_live_handoffs_system_test.rb or the closest existing browser acceptance location, if the production-only scope can be tested without weakening production gates.
+
+Modify:
+- app/views/rooms/_dialogue_automation_summary.html.erb
+- app/javascript/controllers/index.js
+- app/assets/stylesheets/chat_room_settings_intuitive.scss
+- config/locales/dialogue_automation.{en,ru,hy,es}.yml
+- test/controllers/room_ai_live_operator_handoffs_controller_test.rb
+
+## 9. Acceptance gates
+
+Backend CI must first pass at exact SHA:
+- Baseline Rails tests and all migration drills, including independent handoff/proposal migration rollback.
+- PostgreSQL 18 P1 live response process drill with durable handoff, explicit acknowledgement, replay conflict and unchanged message/notification/reservation/receipt/transport counts.
+- Security audit and production image build (no deploy).
+
+UI slice then requires:
+- owner sees only the exact configured pilot room queue
+- peer and unrelated room/owner see no handoff data
+- no content, source IDs or HMACs in HTML/DOM
+- no PATCH on connect/open/focus/hover; PATCH only on explicit click
+- acknowledged and stale states render correctly; ambiguous PATCH is resolved by GET only
+- RU/EN/HY/ES; dark/light; keyboard-only; reduced motion
+- 320/360/390/430/600/768/1024/1440 widths with no overflow and 44px targets
+- composer draft and scroll position remain unchanged
+- no real provider request, paid request, message, notification or Send
+
+## 10. Explicitly out of scope
+
+- Live automation setup or activation UI.
+- Auto Reply / automatic sending.
+- Customer-facing handoff or notification delivery.
+- Editing FAQ candidates or approving them.
+- Displaying the underlying message or response.
+- Enabling production paid AI, changing Railway variables, or deploying.
