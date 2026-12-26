@@ -27,6 +27,8 @@ module AiWorkspace
           profile[:provider_identity_verified] && profile[:model_access_verified]
         missing << :provider_identity_or_model_access
       else
+        price = DialogueLivePriceReview.new.observe(prepared: prepared)
+        missing << price.fetch(:status) unless price[:status] == :catalog_matches
         case DialogueLiveAccountReview.retention(profile)
         when :unknown then missing << :retention_status_unknown
         when :no_zdr_reported then missing << :zero_retention_not_enabled

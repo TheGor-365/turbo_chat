@@ -216,7 +216,70 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     end
   end
 
+  test "catalog comparison includes full output and fee without granting admission" do
+    report = price_review
+    assert_equal :catalog_matches, report[:status]
+    assert_equal 38_400, report[:total_input_capacity_scenario]
+    assert_equal 800, report[:output_token_allowance]
+    assert_equal 500_000_000, report[:rejection_allowance_ticks]
+    assert_equal 520_000_000 + report[:input_token_proxy] * 12_500, report[:cost_ticks_scenario]
+    %i[tokenization_verified pricing_verified exact_quote_verified paid_authorized send_authorized].each do |field|
+      assert_equal false, report.fetch(field)
+    end
+    refute_includes report.inspect, "Hello"
+  end
+
+  test "proxy threshold includes framing and one more byte exceeds the scenario" do
+    available = 38_400 - price_review[:input_token_proxy]
+    exact = price_review(wire: offline_wire(source_text: "Hello" + "x" * available))
+    assert_equal :catalog_matches, exact[:status]
+    assert_equal 0, exact[:headroom_ticks_scenario]
+    over = price_review(wire: offline_wire(source_text: "Hello" + "x" * (available + 1)))
+    assert_equal :proxy_exceeds_capacity, over[:status]
+    assert_equal(-12_500, over[:headroom_ticks_scenario])
+    refute over[:paid_authorized]
+  end
+
+  test "rate unit threshold model and profile drift cannot pass catalog comparison" do
+    AiWorkspace::DialogueLivePriceReview::RATES.each_key do |field|
+      assert_equal :catalog_rate_mismatch, price_review(changes: {field => 1})[:status]
+    end
+    [{"unit" => "usd"}, {"long_context_threshold" => 199_999}, {"prompt_text_token_price" => 12_500.0}].each do |changes|
+      assert_equal :catalog_rate_mismatch, price_review(changes: changes)[:status]
+    end
+    assert_equal :catalog_model_mismatch, price_review(model: "other")[:status]
+    assert_equal :catalog_unavailable, price_review(rotated: true)[:status]
+    assert_equal :catalog_unavailable, price_review(expired: true)[:status]
+  end
+
+  test "changed wire fails before a catalog lookup" do
+    original = offline_wire
+    changed = AiWorkspace::DialogueLiveRequestBinding::Prepared.new(body: original.body.sub("Hello", "Other"),
+      scope: original.scope, binding: original.binding, metadata: original.metadata,
+      script: original.script, source_message_id: original.source_message_id)
+    assert_equal :invalid_wire, AiWorkspace::DialogueLivePriceReview.new.observe(prepared: changed)[:status]
+  end
+
   private
+
+  def price_review(wire: offline_wire, changes: {}, model: Provider::MODEL, rotated: false, expired: false)
+    prices = {"unit" => "usd_cents_per_100m_tokens", "prompt_text_token_price" => 12_500,
+      "completion_text_token_price" => 25_000, "prompt_text_token_price_long_context" => 25_000,
+      "completion_text_token_price_long_context" => 50_000, "long_context_threshold" => 200_000}.merge(changes)
+    row = Struct.new(:model, :model_catalog_id, :model_pricing, :expires_at).new(
+      Provider::MODEL, model, prices, expired ? 1.minute.ago : 1.minute.from_now)
+    row.define_singleton_method(:integrity_valid?) { true }
+    profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
+      profile_id: 1, profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
+    queue = [profile, rotated ? profile.merge(profile_id: 2) : profile]
+    store = Object.new
+    store.define_singleton_method(:observe_current) { queue.shift }
+    AiWorkspace::DialogueProviderProfileStore.stub(:new, store) do
+      AiDialogueProviderProfile.stub(:find_by, row) do
+        AiWorkspace::DialogueLivePriceReview.new.observe(prepared: wire)
+      end
+    end
+  end
 
   def offline_exchange(overage: false)
     previous = ENV["XAI_API_KEY"]
@@ -237,13 +300,13 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     ENV["XAI_API_KEY"] = previous
   end
 
-  def offline_wire
+  def offline_wire(source_text: "Hello")
     script = AiWorkspace::DialogueScript.new({"version" => 1, "entry" => "start", "facts" => ["ready"],
       "steps" => [{"id" => "start", "kind" => "ask", "fact" => "ready", "question" => "Ready?", "next" => "done"},
         {"id" => "done", "kind" => "complete", "requires" => {"ready" => true}}]})
     body = JSON.generate(model: Provider::MODEL, store: false, tools: [], max_output_tokens: 800,
       reasoning: {effort: "none"}, input: [{role: "system", content: AiWorkspace::DialogueLiveRequestBinding::SYSTEM},
-        {role: "user", content: JSON.generate(source_ref: "M1", fact_ids: ["ready"], source_text: "Hello")}])
+        {role: "user", content: JSON.generate(source_ref: "M1", fact_ids: ["ready"], source_text: source_text)}])
     scope = {actor_id: 1, room_id: 2, policy_id: 3, policy_revision: 1, activation_event_id: 4,
       run_id: 5, sequence: 1, attempt_fingerprint: "a" * 64, evidence_fingerprint: "b" * 64,
       owner_grant_fingerprint: "c" * 64, provider_profile_fingerprint: "d" * 64}
