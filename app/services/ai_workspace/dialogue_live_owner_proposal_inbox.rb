@@ -6,6 +6,7 @@ module AiWorkspace
   # This is not an approval, message, notification, retry or Send capability.
   class DialogueLiveOwnerProposalInbox
     class Unavailable < StandardError; end
+    class Conflict < StandardError; end
 
     LIMIT = 30
 
@@ -24,6 +25,36 @@ module AiWorkspace
             .order(created_at: :desc, id: :desc).limit(LIMIT).lock.to_a
           rows.each { |row| mark_stale!(row) if %w[pending accepted].include?(row.status) && !current?(row, current, actor) }
           rows.map { |row| snapshot(row) }.freeze
+        end
+      end
+    end
+
+    # Explicit owner review is a state transition only. Acceptance does not
+    # authorize delivery, message creation, notification or provider work.
+    def decide!(actor:, room:, proposal_id:, decision:, expected_status:)
+      raise Errors::Unauthorized unless Rails.env.production? &&
+        actor.is_a?(User) && actor.persisted? && room.is_a?(Room) && room.persisted?
+      raise Errors::InvalidSelection unless proposal_id.instance_of?(Integer) && proposal_id.positive? &&
+        %w[accept reject].include?(decision) && expected_status == "pending"
+
+      ActiveRecord::Base.uncached do
+        ActiveRecord::Base.transaction(requires_new: true) do
+          current = Room.lock.find_by(id: room.id)
+          raise Errors::Unauthorized unless current&.direct_message?
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          User.lock("FOR NO KEY UPDATE").find(actor.id)
+
+          proposal = AiDialogueLiveOwnerProposal.where(room_id: current.id, owner_id: actor.id)
+            .lock.find_by(id: proposal_id)
+          raise Errors::InvalidSelection unless proposal
+          raise Conflict unless proposal.status == expected_status
+
+          if current?(proposal, current, actor)
+            proposal.update!(status: decision == "accept" ? "accepted" : "rejected", reviewed_at: Time.current)
+          else
+            mark_stale!(proposal)
+          end
+          snapshot(proposal)
         end
       end
     end
