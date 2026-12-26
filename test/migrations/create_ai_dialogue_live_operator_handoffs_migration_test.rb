@@ -6,12 +6,12 @@ class CreateAiDialogueLiveOperatorHandoffsMigrationTest < ActiveSupport::TestCas
   test "rollback refuses to destroy durable handoffs" do
     migration = CreateAiDialogueLiveOperatorHandoffs.new
     dropped = false
-    migration.stub(:table_exists?, true) do
-      migration.stub(:select_value, true) do
-        migration.stub(:drop_table, ->(*) { dropped = true }) do
-          assert_raises(ActiveRecord::IrreversibleMigration) { migration.down }
-        end
-      end
+    connection = Object.new
+    connection.define_singleton_method(:table_exists?) { |_| true }
+    connection.define_singleton_method(:select_value) { |_| true }
+    connection.define_singleton_method(:drop_table) { |_| dropped = true }
+    migration.stub(:connection, connection) do
+      assert_raises(ActiveRecord::IrreversibleMigration) { migration.down }
     end
     assert_not dropped
   end
@@ -19,11 +19,11 @@ class CreateAiDialogueLiveOperatorHandoffsMigrationTest < ActiveSupport::TestCas
   test "empty handoff table can be rolled back in the migration rehearsal" do
     migration = CreateAiDialogueLiveOperatorHandoffs.new
     dropped = false
-    migration.stub(:table_exists?, true) do
-      migration.stub(:select_value, false) do
-        migration.stub(:drop_table, ->(*) { dropped = true }) { migration.down }
-      end
-    end
+    connection = Object.new
+    connection.define_singleton_method(:table_exists?) { |_| true }
+    connection.define_singleton_method(:select_value) { |_| false }
+    connection.define_singleton_method(:drop_table) { |_| dropped = true }
+    migration.stub(:connection, connection) { migration.down }
     assert dropped
   end
 end

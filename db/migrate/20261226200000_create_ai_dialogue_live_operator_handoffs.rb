@@ -39,11 +39,11 @@ class CreateAiDialogueLiveOperatorHandoffs < ActiveRecord::Migration[8.1]
   end
 
   def down
-    return unless table_exists?(:ai_dialogue_live_operator_handoffs)
-    if select_value("SELECT EXISTS (SELECT 1 FROM ai_dialogue_live_operator_handoffs)")
+    return unless connection.table_exists?(:ai_dialogue_live_operator_handoffs)
+    if connection.select_value("SELECT EXISTS (SELECT 1 FROM ai_dialogue_live_operator_handoffs)")
       raise ActiveRecord::IrreversibleMigration,
         "Live operator handoffs exist; preserve them before rolling back this migration."
     end
-    drop_table :ai_dialogue_live_operator_handoffs
+    connection.drop_table :ai_dialogue_live_operator_handoffs
   end
 end
