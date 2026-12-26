@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "minitest/mock"
 
 class XaiLiveTransportTest < ActiveSupport::TestCase
   Provider = AiWorkspace::Providers::XaiResponses
@@ -92,7 +93,121 @@ class XaiLiveTransportTest < ActiveSupport::TestCase
     refute Provider.live_evidence_valid?(prepared: prepared, result: result)
   end
 
+  class OfflineConnection
+    attr_reader :requests
+    attr_accessor :after_request, :peer_cert
+
+    def initialize(raw)
+      @requests = []
+      @peer_cert = Struct.new(:to_der).new("offline-certificate")
+      @response = Response.new("200", raw.bytesize, [raw.byteslice(0, 9), raw.byteslice(9..)])
+    end
+
+    def start
+      yield self
+    end
+
+    def request(request)
+      @requests << request
+      yield @response
+      after_request&.call
+    end
+  end
+
+  test "native path signs a streamed response and observes it without granting authority" do
+    offline_exchange do |wire, connection, profile|
+      result = @provider.generate_live_dialogue_wire!(wire)
+      assert_equal 1, connection.requests.size
+      request = connection.requests.first
+      assert_equal wire.body, request.body
+      assert_equal "identity", request["Accept-Encoding"]
+      assert_equal "/v1/responses", request.path
+      assert Provider.live_evidence_valid?(prepared: wire, result: result)
+      proof = result.request_metadata.fetch(:tls_evidence)
+      assert_equal OpenSSL::Digest::SHA256.hexdigest("offline-certificate"), proof.fetch(:peer_sha256)
+      refute_includes result.request_metadata.inspect, "offline-response-id"
+      observed = AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: result)
+      assert_equal :structure_observed, observed[:status]
+      assert_equal 5, observed[:reported_cost_ticks]
+      %i[settlement_authorized send_authorized retry_authorized billing_verified paid_authorized].each do |field|
+        assert_equal false, observed.fetch(field)
+      end
+      changed = result.dup
+      changed.cost_in_usd_ticks = 0
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: changed)
+      end
+      profile[:status] = :expired
+      refute Provider.live_evidence_valid?(prepared: wire, result: result)
+    end
+  end
+
+  test "verified overage remains quarantined with actual cost intact" do
+    offline_exchange(overage: true) do |wire, connection, _|
+      result = @provider.generate_live_dialogue_wire!(wire)
+      observed = AiWorkspace::DialoguePaidRequestBinding.observe_live_response!(prepared: wire, result: result)
+      assert_equal :quarantine, observed[:status]
+      assert_equal :reported_cost_exceeds_reservation, observed[:reason]
+      assert_equal wire.binding.fetch(:reserved_ticks) + 1, observed[:reported_cost_ticks]
+      refute observed.fetch(:settlement_authorized)
+      assert_equal 1, connection.requests.size
+    end
+  end
+
+  test "profile change during dispatch blocks sealing without a second request" do
+    offline_exchange do |wire, connection, profile|
+      connection.after_request = -> { profile[:profile_fingerprint] = "f" * 64 }
+      error = assert_raises(Provider::ProviderUnavailable) { @provider.generate_live_dialogue_wire!(wire) }
+      assert_equal "profile_not_current", error.reason
+      refute error.request_not_sent?
+      assert_equal 1, connection.requests.size
+    end
+  end
+
+  test "missing peer certificate prevents request" do
+    offline_exchange do |wire, connection, _|
+      connection.peer_cert = nil
+      error = assert_raises(Provider::ProviderUnavailable) { @provider.generate_live_dialogue_wire!(wire) }
+      assert_equal "missing_peer_certificate", error.reason
+      assert_empty connection.requests
+    end
+  end
+
   private
+
+  def offline_exchange(overage: false)
+    previous = ENV["XAI_API_KEY"]
+    wire = offline_wire
+    profile = {status: :verified, provider_identity_verified: true, model_access_verified: true,
+      profile_fingerprint: wire.scope.fetch(:provider_profile_fingerprint)}
+    store = Struct.new(:observe_current).new(profile)
+    text = JSON.generate(version: 1, proposed_action: "ask", risk_flags: [],
+      facts: [{id: "ready", state: "unknown", value: nil, source_ref: nil}])
+    raw = JSON.generate(id: "offline-response-id", status: "completed", model: Provider::MODEL,
+      output: [{type: "message", role: "assistant", content: [{type: "output_text", text: text}]}],
+      usage: {input_tokens: 10, output_tokens: 30, cost_in_usd_ticks: overage ? wire.binding.fetch(:reserved_ticks) + 1 : 5})
+    connection = OfflineConnection.new(raw)
+    @provider.define_singleton_method(:live_connection) { connection }
+    ENV["XAI_API_KEY"] = "xai-test-only-key"
+    AiWorkspace::DialogueProviderProfileStore.stub(:new, store) { yield wire, connection, profile }
+  ensure
+    ENV["XAI_API_KEY"] = previous
+  end
+
+  def offline_wire
+    script = AiWorkspace::DialogueScript.new({"version" => 1, "entry" => "start", "facts" => ["ready"],
+      "steps" => [{"id" => "start", "kind" => "ask", "fact" => "ready", "question" => "Ready?", "next" => "done"},
+        {"id" => "done", "kind" => "complete", "requires" => {"ready" => true}}]})
+    body = JSON.generate(model: Provider::MODEL, store: false, tools: [], max_output_tokens: 800,
+      reasoning: {effort: "none"}, input: [{role: "system", content: AiWorkspace::DialogueLiveRequestBinding::SYSTEM},
+        {role: "user", content: JSON.generate(source_ref: "M1", fact_ids: ["ready"], source_text: "Hello")}])
+    scope = {actor_id: 1, room_id: 2, policy_id: 3, policy_revision: 1, activation_event_id: 4,
+      run_id: 5, sequence: 1, attempt_fingerprint: "a" * 64, evidence_fingerprint: "b" * 64,
+      owner_grant_fingerprint: "c" * 64, provider_profile_fingerprint: "d" * 64}
+    binding = AiWorkspace::DialoguePaidRequestBinding.build!(body: body, **scope)
+    AiWorkspace::DialogueLiveRequestBinding::Prepared.new(body: body, scope: scope, binding: binding,
+      metadata: {reservation_id: 6, request_hmac: binding.fetch(:request_hmac)}, script: script, source_message_id: 1)
+  end
 
   def prepared(request: "a" * 64, reservation: 1, profile: "b" * 64)
     AiWorkspace::DialogueLiveRequestBinding::Prepared.new(body: "{}", script: nil, source_message_id: 1,
