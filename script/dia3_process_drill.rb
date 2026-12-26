@@ -832,6 +832,7 @@ class Dia3ProcessDrill
               result[:reason] == :missing_required_fact && !result.key?(:response_hmac) &&
               !result.key?(:request_hmac) && !result[:result_access_authorized],
               "unsupported live response escaped handoff")
+            verify_live_operator_handoff!(result)
             puts "P1_LIVE_RESPONSE_DRILL SOURCE_BOUND_HANDOFF PASS"
           end
           check!(!result[:settlement_authorized] && !result[:send_authorized] && !result[:retry_authorized] &&
@@ -1064,6 +1065,39 @@ class Dia3ProcessDrill
         AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
       "owner review created a message, notification, receipt, transport event or spend")
     puts "P1_OWNER_PROPOSAL_DRILL EXACT_OWNER_ACCEPT_NO_SEND_NO_SPEND PASS"
+  end
+
+  def verify_live_operator_handoff!(result)
+    handoff_id = result.fetch(:handoff_id)
+    inbox = AiWorkspace::DialogueLiveOperatorHandoffInbox.new
+    item = inbox.list!(actor: @owner, room: @room).find { |row| row.fetch(:id) == handoff_id }
+    check!(item && item.fetch(:status) == "pending" &&
+      item.fetch(:reason) == "missing_required_fact" &&
+      !item.fetch(:paid_authorized) && !item.fetch(:send_authorized) &&
+      !result.key?(:response_hmac) && !result.key?(:request_hmac),
+      "durable handoff missing, unbounded or exposed provider evidence")
+
+    effects_before = [Message.count, Notification.count, AiUsageReservation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    acknowledged = inbox.acknowledge!(actor: @owner, room: @room,
+      handoff_id: handoff_id, expected_status: "pending")
+    check!(acknowledged.fetch(:status) == "acknowledged" &&
+      !acknowledged.fetch(:paid_authorized) && !acknowledged.fetch(:send_authorized),
+      "owner acknowledgement granted authority")
+
+    begin
+      inbox.acknowledge!(actor: @owner, room: @room,
+        handoff_id: handoff_id, expected_status: "pending")
+      raise "acknowledged handoff accepted a duplicate acknowledgement"
+    rescue AiWorkspace::DialogueLiveOperatorHandoffInbox::Conflict
+      # The locked pending-state compare-and-set prevents replay.
+    end
+
+    check!(AiDialogueLiveOperatorHandoff.find(handoff_id).status == "acknowledged" &&
+      effects_before == [Message.count, Notification.count, AiUsageReservation.count,
+        AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
+      "operator acknowledgement created a message, notification, receipt, transport event or spend")
+    puts "P1_OWNER_HANDOFF_DRILL DURABLE_ACK_NO_SEND_NO_SPEND PASS"
   end
 
   def verify_faq_revisions!(wire)
