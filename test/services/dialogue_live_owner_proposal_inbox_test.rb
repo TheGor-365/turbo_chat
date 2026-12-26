@@ -58,9 +58,11 @@ class DialogueLiveOwnerProposalInboxTest < ActiveSupport::TestCase
   end
 
   test "only explicit accept or reject decisions are valid" do
-    assert_raises(AiWorkspace::Errors::InvalidSelection) do
-      @inbox.decide!(actor: @owner, room: @room, proposal_id: 71,
-        decision: "send", expected_status: "pending")
+    Rails.env.stub(:production?, true) do
+      assert_raises(AiWorkspace::Errors::InvalidSelection) do
+        @inbox.decide!(actor: @owner, room: @room, proposal_id: 71,
+          decision: "send", expected_status: "pending")
+      end
     end
   end
 
@@ -78,7 +80,7 @@ class DialogueLiveOwnerProposalInboxTest < ActiveSupport::TestCase
     proposal_relation.define_singleton_method(:lock) { self }
     proposal_relation.define_singleton_method(:find_by) { |**_kwargs| @proposal }
 
-    @proposal.stub(:update!, ->(attributes) { @proposal.assign_attributes(attributes); true }) do
+    @proposal.stub(:update!, ->(attributes = nil, **kwargs) { @proposal.assign_attributes(attributes || kwargs); true }) do
       Rails.env.stub(:production?, true) do
         Room.stub(:lock, room_relation) do
           User.stub(:lock, user_relation) do
