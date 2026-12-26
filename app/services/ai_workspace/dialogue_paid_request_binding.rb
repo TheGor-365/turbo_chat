@@ -158,8 +158,13 @@ module AiWorkspace
       invalid! unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
         result.instance_of?(Providers::XaiResponses::Result)
       transport = result.request_metadata
-      invalid! unless transport.instance_of?(Hash) &&
-        transport.keys.sort == %i[live_response_origin provider_response_id_hmac].sort &&
+      invalid! unless transport.instance_of?(Hash)
+      fields = %i[live_response_origin provider_response_id_hmac]
+      if transport[:live_response_origin] == "http_observed"
+        fields << :tls_evidence
+        invalid! unless Providers::XaiResponses.live_evidence_valid?(prepared: prepared, result: result)
+      end
+      invalid! unless transport.size == fields.size && fields.all? { |field| transport.key?(field) } &&
         %w[fixture_transport http_observed].include?(transport[:live_response_origin]) &&
         (transport[:provider_response_id_hmac].nil? ||
           (transport[:provider_response_id_hmac].instance_of?(String) &&

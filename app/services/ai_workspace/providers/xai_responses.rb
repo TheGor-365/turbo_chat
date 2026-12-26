@@ -279,17 +279,23 @@ module AiWorkspace
             DialoguePaidRequestBinding.build!(body: prepared.body, **prepared.scope) == prepared.binding
           raise ProviderUnavailable.new(reason: "invalid_dialogue_binding", request_not_sent: true)
         end
-        request = Net::HTTP::Post.new(ENDPOINT.request_uri, @transport ? {} : { "Accept-Encoding" => "identity" })
-        request["Authorization"] = "Bearer #{@api_key}"
+        transport = @transport
+        api_key = @api_key.dup.freeze
+        unless transport || XaiResponses.send(:current_profile?, prepared, api_key)
+          raise ProviderUnavailable.new(reason: "profile_not_current", request_not_sent: true)
+        end
+        request = Net::HTTP::Post.new(ENDPOINT.request_uri, transport ? {} : { "Accept-Encoding" => "identity" })
+        request["Authorization"] = "Bearer #{api_key}"
         request["Content-Type"] = "application/json"
         request["Accept"] = "application/json"
         request.body = prepared.body
-        body = if @transport
-          response = @transport.call(request)
+        body = if transport
+          response = transport.call(request)
           validate_http_response!(response)
           response.body
         else
-          live_response_body(request)
+          raw, peer = live_response_body(request)
+          raw
         end
         data = parse_live_body(body)
         # No raw provider ID or body is retained. A transport label is
@@ -299,16 +305,67 @@ module AiWorkspace
           key = Rails.application.key_generator.generate_key("ai-dialogue-provider-response-id-v1", 32)
           OpenSSL::HMAC.hexdigest("SHA256", key, provider_id).freeze
         end
-        parse_response(data, request_metadata: {
-          live_response_origin: @transport ? "fixture_transport" : "http_observed",
+        result = parse_response(data, request_metadata: {
+          live_response_origin: transport ? "fixture_transport" : "http_observed",
           provider_response_id_hmac: id_hmac
         }.freeze)
+        return result if transport
+        fail_provider!("missing_response_identity") unless id_hmac
+        fail_provider!("profile_not_current") unless XaiResponses.send(:current_profile?, prepared, api_key)
+        key = Rails.application.key_generator.generate_key("ai-dialogue-tls-body-v1", 32)
+        evidence = {peer_sha256: peer, body_hmac: OpenSSL::HMAC.hexdigest("SHA256", key, body).freeze}
+        evidence[:mac] = XaiResponses.send(:exchange_mac, prepared, result, evidence, api_key)
+        sealed = result.dup
+        sealed.text = result.text.dup.freeze
+        sealed.request_metadata = result.request_metadata.merge(tls_evidence: evidence.freeze).freeze
+        sealed.freeze
       rescue Errors::InvalidSelection
         raise ProviderUnavailable.new(reason: "invalid_dialogue_binding")
       rescue JSON::ParserError, Timeout::Error, IOError, SystemCallError, SocketError,
         OpenSSL::SSL::SSLError, Net::HTTPBadResponse, Net::ProtocolError
         raise ProviderUnavailable.new(reason: "dialogue_response_unavailable")
       end
+
+      # Server evidence only. Never confers settlement or delivery authority.
+      def self.live_evidence_valid?(prepared:, result:)
+        return false unless prepared.instance_of?(DialogueLiveRequestBinding::Prepared) &&
+          result.instance_of?(Result) && result.request_metadata.instance_of?(Hash) &&
+          result.request_metadata[:live_response_origin] == "http_observed"
+        proof = result.request_metadata[:tls_evidence]
+        return false unless proof.instance_of?(Hash) && proof.size == 3 &&
+          [proof[:peer_sha256], proof[:body_hmac], proof[:mac],
+            result.request_metadata[:provider_response_id_hmac]].all? { |v| v.instance_of?(String) && /\A[0-9a-f]{64}\z/.match?(v) }
+        api_key = ENV["XAI_API_KEY"].to_s.freeze
+        return false unless current_profile?(prepared, api_key) &&
+          DialoguePaidRequestBinding.build!(body: prepared.body, **prepared.scope) == prepared.binding &&
+          prepared.metadata[:request_hmac] == prepared.binding[:request_hmac]
+        exchange_matches?(prepared, result, proof, api_key)
+      rescue Errors::InvalidSelection, JSON::GeneratorError, KeyError, XaiAccountProfileVerifier::VerificationFailed
+        false
+      end
+
+      def self.current_profile?(prepared, api_key)
+        return false if api_key.empty? || ENV["XAI_API_KEY"] != api_key
+        profile = DialogueProviderProfileStore.new.observe_current
+        profile[:status] == :verified && profile[:provider_identity_verified] &&
+          profile[:model_access_verified] && profile[:profile_fingerprint] == prepared.scope.fetch(:provider_profile_fingerprint) &&
+          ENV["XAI_API_KEY"] == api_key
+      end
+
+      def self.exchange_matches?(prepared, result, proof, api_key)
+        ActiveSupport::SecurityUtils.secure_compare(exchange_mac(prepared, result, proof, api_key), proof[:mac])
+      end
+
+      def self.exchange_mac(prepared, result, proof, api_key)
+        identity = [1, ENDPOINT.to_s, prepared.binding.fetch(:request_hmac),
+          prepared.metadata.fetch(:reservation_id), prepared.scope.fetch(:provider_profile_fingerprint),
+          XaiAccountProfileVerifier.credential_fingerprint(api_key), proof.fetch(:peer_sha256),
+          proof.fetch(:body_hmac), result.request_metadata.fetch(:provider_response_id_hmac),
+          result.model, result.text, result.input_tokens, result.output_tokens, result.cost_in_usd_ticks]
+        key = Rails.application.key_generator.generate_key("ai-dialogue-tls-evidence-v1", 32)
+        OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze
+      end
+      private_class_method :exchange_matches?, :exchange_mac, :current_profile?
 
       private
 
@@ -395,12 +452,14 @@ module AiWorkspace
 
       def live_response_body(request)
         live_connection.start do |connection|
-          fail_provider!("missing_peer_certificate") unless connection.peer_cert
+          certificate = connection.peer_cert
+          fail_provider!("missing_peer_certificate") unless certificate
+          peer = OpenSSL::Digest::SHA256.hexdigest(certificate.to_der).freeze
           body = String.new(encoding: Encoding::BINARY)
           connection.request(request) do |response|
             read_live_body(response, body)
           end
-          body
+          [body, peer]
         end
       end
 
