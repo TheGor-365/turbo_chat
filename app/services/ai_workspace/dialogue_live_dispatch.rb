@@ -66,8 +66,11 @@ module AiWorkspace
       review = DialogueStructuredOutput.new.review_live!(prepared: current, response: result,
         expected_response_hmac: response.fetch(:response_hmac))
       if review.status == :handoff
+        handoff = DialogueLiveOperatorHandoffStore.new.record!(actor: actor, room: room,
+          prepared: current, response_hmac: response.fetch(:response_hmac), reason: review.reason)
         return outcome(:handoff, transport_entered, response_observed,
-          receipt_recorded: receipt_recorded, reason: review.reason)
+          receipt_recorded: receipt_recorded, handoff_id: handoff.fetch(:id),
+          handoff_status: :pending, reason: review.reason)
       end
       if review.status == :faq_planned
         proposal = DialogueLiveOwnerProposalStore.new.record!(actor: actor, room: room,
