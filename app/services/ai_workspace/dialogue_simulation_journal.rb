@@ -1,10 +1,13 @@
 # frozen_string_literal: true
 
+require "json"
+require "openssl"
+
 module AiWorkspace
-  # DIA2c: persisted OFFLINE journal. Serialize through the same room lock
-  # as policy publication and peer consent. Never enqueue, reserve or send.
-  # The current dependency checks are observational; later dispatch needs
-  # its own atomic authorization and synchronization against all writers.
+  # Canonical persisted dialogue journal. Serialize through the same room
+  # lock as publication and peer consent. Offline and preview entry points
+  # remain non-sending; the explicit live writer below is a distinct atomic
+  # boundary and consumes only a separately recorded owner Send decision.
   class DialogueSimulationJournal
     class Conflict < StandardError; end
     Snapshot = Struct.new(:id, :state, :sequence, :policy_revision,
@@ -291,6 +294,84 @@ module AiWorkspace
           next nil unless machine.state == :generation_planned
           next nil if pilot_claim_block(run, row, config, actor, current, claimed: true, intent: intent, settled: settled)
           snapshot(run, machine)
+        end
+      end
+    end
+
+    # P1-B4b.2 — one exact accepted, settled FIFO proposal. Do not invoke
+    # inside a caller's transaction: a savepoint is not a committed reply.
+    # All authority is re-derived before the first INSERT under the same
+    # room/dependency/ledger locks. Message, terminal event and owner receipt
+    # commit together. A repeated exact call only reads historical evidence.
+    # No worker/route, provider call, new spend or transport replay.
+    def commit_live_reply!(actor:, room:, proposal_id:, expected_decision_id:, confirmed:)
+      raise Errors::Unauthorized unless confirmed.equal?(true)
+      require_live_reply_boundary!
+      with_live_reply_room(actor, room, proposal_id, expected_decision_id) do |current, scope, proposal|
+        prior = live_reply_event(proposal)
+        next live_reply_snapshot!(proposal, prior, expected_decision_id, status: :already_committed) if prior
+
+        live_reply_enabled!
+        observation = DialogueLiveSendDecisions.new.observe!(actor: actor, room: current,
+          proposal_id: proposal.id, expected_decision_id: expected_decision_id)
+        invalid! unless observation[:status] == :current && observation[:decision_id] == expected_decision_id
+        candidate = pilot_claim_head(actor, current)
+        invalid! unless candidate
+        run, machine, row, config = candidate
+        invalid! unless run.id == proposal.ai_dialogue_simulation_id &&
+          machine.state == :generation_planned && proposal.status == "accepted" &&
+          proposal.owner_id == actor.id && proposal.room_id == current.id &&
+          proposal.source_message_id == run.source_message_id &&
+          row.pilot_live? && config.pilot_scope_fingerprint == scope.fingerprint
+
+        decision = AiDialogueLiveSendDecision.lock.find_by(id: expected_decision_id,
+          ai_dialogue_live_owner_proposal_id: proposal.id, granted: true)
+        invalid! unless decision && decision.previous_decision_id.nil?
+        source = current.messages.lock.find_by(id: run.source_message_id, user_id: scope.customer_id)
+        invalid! unless source && source.updated_at.utc.iso8601(6) == run.source_version
+        hold = AiUsageReservation.lock.find(proposal.ai_usage_reservation_id)
+        # The preparation chose and revalidated the exact owner-authored
+        # FAQ text. No provider text or caller body participates in Send.
+        live_reply_enabled!
+        message = current.messages.create!(user: actor, reply_to: source,
+          body: proposal.candidate_body, ai_assisted: true, origin: "ai_generated")
+        next_machine = machine.transition(event: DialogueStateMachine::LIVE_REPLY_EVENT,
+          expected_sequence: machine.sequence, expected_policy_revision: machine.policy_revision)
+        event = AiDialogueSimulationEvent.create!(ai_dialogue_simulation: run,
+          sequence: next_machine.sequence, state: next_machine.state.to_s,
+          event: DialogueStateMachine::LIVE_REPLY_EVENT.to_s,
+          live_send_decision_id: decision.id, live_reply_message_id: message.id,
+          live_reply_hmac: live_reply_signature(run, proposal, decision, message.id, next_machine.sequence))
+        AiDialogueOwnerReceipt.create!(ai_dialogue_simulation_event: event)
+
+        # Rechecking full inbound eligibility now would treat our own new
+        # message as takeover. The original dependency locks remain held;
+        # independently recheck switches, scope and grant/profile expiry
+        # immediately before commit without reopening or replaying a run.
+        live_reply_enabled!
+        latest_scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+        invalid! unless latest_scope.fingerprint == scope.fingerprint && grant[:status] == :current &&
+          DialogueLiveClaimBinding.exact_settled_hold?(hold, actor: actor, room: current, run: run, grant: grant)
+        result = live_reply_snapshot!(proposal, event, expected_decision_id, status: :committed)
+        live_reply_enabled!
+        result
+      end
+    end
+
+    # Explicit GET-like recovery for an unknown result, even after Send
+    # switch/paid authority expires. Current owner/DM scope remains required.
+    # Absence is never permission to retry a provider or Send operation.
+    def read_live_reply_commit!(actor:, room:, proposal_id:, expected_decision_id:)
+      require_live_reply_boundary!
+      with_live_reply_room(actor, room, proposal_id, expected_decision_id) do |_current, _scope, proposal|
+        event = live_reply_event(proposal)
+        if event
+          live_reply_snapshot!(proposal, event, expected_decision_id, status: :committed)
+        else
+          invalid! unless AiDialogueLiveSendDecision.exists?(id: expected_decision_id,
+            ai_dialogue_live_owner_proposal_id: proposal.id, granted: true)
+          {status: :not_committed, paid_authorized: false, send_authorized: false, retry_authorized: false}.freeze
         end
       end
     end
@@ -634,6 +715,91 @@ module AiWorkspace
 
     private
 
+    def require_live_reply_boundary!
+      raise Errors::Unauthorized unless Rails.env.production?
+      db = ActiveRecord::Base.connection
+      invalid! unless db.adapter_name == "PostgreSQL" && !db.transaction_open? &&
+        db.select_value("SELECT pg_is_in_recovery()") == false &&
+        %i[live_send_decision_id live_reply_message_id live_reply_hmac].all? { |column|
+          db.column_exists?(:ai_dialogue_simulation_events, column)
+        }
+    end
+
+    def with_live_reply_room(actor, room, proposal_id, decision_id)
+      invalid! unless [proposal_id, decision_id].all? { |id|
+        id.instance_of?(Integer) && id.between?(1, DialoguePaidRequestBinding::MAX_ID)
+      }
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          proposal = AiDialogueLiveOwnerProposal.where(room_id: current.id, owner_id: actor.id).lock.find_by(id: proposal_id)
+          invalid! unless proposal
+          yield current, scope, proposal
+        end
+      end
+    end
+
+    def live_reply_enabled!
+      raise Errors::Unauthorized unless ENV[DialogueLiveSendDecisions::ENV_KEY] == "1" &&
+        ENV[DialogueLiveDispatch::ENV_KEY] == "1" && ENV[PostgresUsageLedger::LIVE_INTENT_ENV] == "1"
+    end
+
+    def live_reply_event(proposal)
+      AiDialogueSimulationEvent.find_by(ai_dialogue_simulation_id: proposal.ai_dialogue_simulation_id,
+        event: DialogueStateMachine::LIVE_REPLY_EVENT.to_s)
+    end
+
+    # Bind immutable causal, decision and accounting identities and the
+    # actual INSERT ID. The candidate FAQ HMAC covers the exact answer;
+    # no message body or raw provider payload is persisted in the journal.
+    # Historical verification intentionally does not depend on current
+    # message existence, proposal status or current provider authorization.
+    def live_reply_signature(run, proposal, decision, message_id, sequence)
+      identity = ["dialogue-live-reply-v1", run.id, sequence, run.source_message_id, run.source_version,
+        run.ai_dialogue_policy_revision_id, run.consent_event_id, run.activation_event_id, run.script_sha256,
+        proposal.id, proposal.owner_id, proposal.room_id, proposal.ai_usage_reservation_id,
+        proposal.request_hmac, proposal.response_hmac, proposal.faq_hmac,
+        decision.id, decision.delivery_hmac, decision.decision_hmac,
+        decision.decided_at.utc.iso8601(6), message_id]
+      key = Rails.application.key_generator.generate_key("ai-dialogue-live-reply-v1", 32)
+      OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity))
+    end
+
+    def verify_live_reply_event!(run, event)
+      policy = run.ai_dialogue_policy_revision
+      invalid! unless policy.pilot_live? && run.activation_event_id.present? &&
+        event.ai_dialogue_simulation_id == run.id && event.event == DialogueStateMachine::LIVE_REPLY_EVENT.to_s && event.state == "live_reply_committed" &&
+        event.sequence == 6 && event.live_reply_message_id&.positive? &&
+        event.live_reply_hmac&.match?(DialoguePaidRequestBinding::SHA)
+      proposal = AiDialogueLiveOwnerProposal.find_by(ai_dialogue_simulation_id: run.id,
+        owner_id: policy.user_id, room_id: policy.room_id,
+        ai_dialogue_policy_revision_id: policy.id, source_message_id: run.source_message_id)
+      invalid! unless proposal
+      decision = AiDialogueLiveSendDecision.find_by(id: event.live_send_decision_id,
+        ai_dialogue_live_owner_proposal_id: proposal.id, granted: true)
+      invalid! unless decision && decision.previous_decision_id.nil? && decision.decided_at &&
+        ActiveSupport::SecurityUtils.secure_compare(event.live_reply_hmac,
+          live_reply_signature(run, proposal, decision, event.live_reply_message_id, event.sequence))
+      proposal
+    end
+
+    def live_reply_snapshot!(proposal, event, decision_id, status:)
+      run = proposal.ai_dialogue_simulation
+      verified = verify_live_reply_event!(run, event)
+      invalid! unless verified.id == proposal.id && event.live_send_decision_id == decision_id &&
+        replay!(run).state == :live_reply_committed
+      receipt = AiDialogueOwnerReceipt.find_by(ai_dialogue_simulation_event_id: event.id,
+        ai_dialogue_policy_revision_id: nil)
+      invalid! unless receipt
+      # "Committed" means the original database message, not that a
+      # customer saw a broadcast or that the historical body still exists.
+      present = Message.exists?(id: event.live_reply_message_id, room_id: proposal.room_id, user_id: proposal.owner_id)
+      {status: status, message_id: event.live_reply_message_id, message_present: present,
+        event_id: event.id, owner_receipt_id: receipt.id, paid_authorized: false,
+        send_authorized: false, retry_authorized: false}.freeze
+    end
+
     def with_room(actor, room)
       unless actor.is_a?(User) && actor.persisted? && User.exists?(actor.id) &&
           room.is_a?(Room) && room.persisted?
@@ -814,6 +980,10 @@ module AiWorkspace
       events.each do |row|
         # Use only existing allowlisted symbols, not arbitrary interned input.
         allowed = DialogueStateMachine::TRANSITIONS.values.flat_map(&:keys) + STOP_EVENTS
+        if row.event == DialogueStateMachine::LIVE_REPLY_EVENT.to_s
+          verify_live_reply_event!(run, row)
+          allowed += [DialogueStateMachine::LIVE_REPLY_EVENT]
+        end
         event = allowed.find { |value| value.to_s == row.event }
         invalid! unless event && row.sequence == machine.sequence + 1
         machine = machine.transition(event: event, expected_sequence: machine.sequence,

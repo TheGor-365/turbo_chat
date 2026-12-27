@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_26_200000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_160000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -114,6 +114,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_200000) do
     t.check_constraint "consent_event_id > 0", name: "dialogue_intake_activation_consent"
   end
 
+  create_table "ai_dialogue_live_operator_handoffs", force: :cascade do |t|
+    t.bigint "room_id", null: false
+    t.bigint "owner_id", null: false
+    t.bigint "ai_dialogue_simulation_id", null: false
+    t.bigint "ai_usage_reservation_id", null: false
+    t.bigint "source_message_id", null: false
+    t.bigint "ai_dialogue_policy_revision_id", null: false
+    t.integer "policy_revision", null: false
+    t.string "reason", limit: 48, null: false
+    t.string "request_hmac", limit: 64, null: false
+    t.string "response_hmac", limit: 64, null: false
+    t.string "status", limit: 16, default: "pending", null: false
+    t.datetime "acknowledged_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["ai_dialogue_simulation_id"], name: "idx_live_operator_handoff_run", unique: true
+    t.index ["ai_usage_reservation_id"], name: "idx_live_operator_handoff_reservation", unique: true
+    t.index ["owner_id", "status", "created_at"], name: "idx_live_operator_handoff_inbox"
+    t.index ["owner_id"], name: "index_ai_dialogue_live_operator_handoffs_on_owner_id"
+    t.index ["room_id"], name: "index_ai_dialogue_live_operator_handoffs_on_room_id"
+    t.index ["source_message_id"], name: "idx_live_operator_handoff_source"
+    t.check_constraint "policy_revision > 0", name: "live_operator_handoff_revision"
+    t.check_constraint "reason::text = ANY (ARRAY['human_takeover'::character varying::text, 'payment_or_refund'::character varying::text, 'unapproved_commitment'::character varying::text, 'permission_changed'::character varying::text, 'limit_exhausted'::character varying::text, 'missing_required_fact'::character varying::text, 'operator_requested'::character varying::text, 'unverified_source_claim'::character varying::text, 'approved_faq_required'::character varying::text])", name: "live_operator_handoff_reason"
+    t.check_constraint "request_hmac::text ~ '^[0-9a-f]{64}$'::text AND response_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "live_operator_handoff_hmacs"
+    t.check_constraint "status::text = 'pending'::text AND acknowledged_at IS NULL OR status::text <> 'pending'::text AND acknowledged_at IS NOT NULL", name: "live_operator_handoff_ack_time"
+    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'acknowledged'::character varying::text, 'stale'::character varying::text])", name: "live_operator_handoff_status"
+  end
+
   create_table "ai_dialogue_live_owner_proposals", force: :cascade do |t|
     t.bigint "room_id", null: false
     t.bigint "owner_id", null: false
@@ -128,50 +156,34 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_200000) do
     t.string "response_hmac", limit: 64, null: false
     t.string "faq_hmac", limit: 64, null: false
     t.text "candidate_body", null: false
-    t.string "status", default: "pending", limit: 16, null: false
+    t.string "status", limit: 16, default: "pending", null: false
     t.datetime "reviewed_at"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["ai_dialogue_simulation_id"], name: "idx_live_owner_proposal_run", unique: true
-    t.index ["ai_usage_reservation_id"], name: "idx_live_owner_proposal_reservation", unique: true
     t.index ["ai_knowledge_asset_id"], name: "idx_live_owner_proposal_asset"
-    t.index ["source_message_id"], name: "idx_live_owner_proposal_source"
-    t.index ["owner_id"], name: "index_ai_dialogue_live_owner_proposals_on_owner_id"
+    t.index ["ai_usage_reservation_id"], name: "idx_live_owner_proposal_reservation", unique: true
     t.index ["owner_id", "status", "created_at"], name: "idx_live_owner_proposal_inbox"
+    t.index ["owner_id"], name: "index_ai_dialogue_live_owner_proposals_on_owner_id"
     t.index ["room_id"], name: "index_ai_dialogue_live_owner_proposals_on_room_id"
-    t.check_constraint "char_length(candidate_body) BETWEEN 1 AND 2400", name: "live_owner_proposal_candidate_size"
+    t.index ["source_message_id"], name: "idx_live_owner_proposal_source"
+    t.check_constraint "char_length(candidate_body) >= 1 AND char_length(candidate_body) <= 2400", name: "live_owner_proposal_candidate_size"
     t.check_constraint "faq_hmac::text ~ '^[0-9a-f]{64}$'::text AND response_hmac::text ~ '^[0-9a-f]{64}$'::text AND request_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "live_owner_proposal_hmacs"
-    t.check_constraint "(status::text = 'pending'::text AND reviewed_at IS NULL) OR (status::text <> 'pending'::text AND reviewed_at IS NOT NULL)", name: "live_owner_proposal_review_time"
     t.check_constraint "knowledge_asset_revision >= 0 AND policy_revision > 0", name: "live_owner_proposal_revisions"
+    t.check_constraint "status::text = 'pending'::text AND reviewed_at IS NULL OR status::text <> 'pending'::text AND reviewed_at IS NOT NULL", name: "live_owner_proposal_review_time"
     t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'accepted'::character varying::text, 'rejected'::character varying::text, 'stale'::character varying::text])", name: "live_owner_proposal_status"
   end
 
-  create_table "ai_dialogue_live_operator_handoffs", force: :cascade do |t|
-    t.bigint "room_id", null: false
-    t.bigint "owner_id", null: false
-    t.bigint "ai_dialogue_simulation_id", null: false
-    t.bigint "ai_usage_reservation_id", null: false
-    t.bigint "source_message_id", null: false
-    t.bigint "ai_dialogue_policy_revision_id", null: false
-    t.integer "policy_revision", null: false
-    t.string "reason", limit: 48, null: false
-    t.string "request_hmac", limit: 64, null: false
-    t.string "response_hmac", limit: 64, null: false
-    t.string "status", default: "pending", limit: 16, null: false
-    t.datetime "acknowledged_at"
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["ai_dialogue_simulation_id"], name: "idx_live_operator_handoff_run", unique: true
-    t.index ["ai_usage_reservation_id"], name: "idx_live_operator_handoff_reservation", unique: true
-    t.index ["owner_id", "status", "created_at"], name: "idx_live_operator_handoff_inbox"
-    t.index ["source_message_id"], name: "idx_live_operator_handoff_source"
-    t.index ["owner_id"], name: "index_ai_dialogue_live_operator_handoffs_on_owner_id"
-    t.index ["room_id"], name: "index_ai_dialogue_live_operator_handoffs_on_room_id"
-    t.check_constraint "policy_revision > 0", name: "live_operator_handoff_revision"
-    t.check_constraint "request_hmac::text ~ '^[0-9a-f]{64}$'::text AND response_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "live_operator_handoff_hmacs"
-    t.check_constraint "reason::text = ANY (ARRAY['human_takeover'::character varying::text, 'payment_or_refund'::character varying::text, 'unapproved_commitment'::character varying::text, 'permission_changed'::character varying::text, 'limit_exhausted'::character varying::text, 'missing_required_fact'::character varying::text, 'operator_requested'::character varying::text, 'unverified_source_claim'::character varying::text, 'approved_faq_required'::character varying::text])", name: "live_operator_handoff_reason"
-    t.check_constraint "status::text = ANY (ARRAY['pending'::character varying::text, 'acknowledged'::character varying::text, 'stale'::character varying::text])", name: "live_operator_handoff_status"
-    t.check_constraint "(status::text = 'pending'::text AND acknowledged_at IS NULL) OR (status::text <> 'pending'::text AND acknowledged_at IS NOT NULL)", name: "live_operator_handoff_ack_time"
+  create_table "ai_dialogue_live_send_decisions", force: :cascade do |t|
+    t.bigint "ai_dialogue_live_owner_proposal_id", null: false
+    t.boolean "granted", null: false
+    t.bigint "previous_decision_id"
+    t.string "delivery_hmac", limit: 64, null: false
+    t.string "decision_hmac", limit: 64, null: false
+    t.datetime "decided_at", null: false
+    t.index ["ai_dialogue_live_owner_proposal_id", "granted"], name: "idx_live_send_decision_kind", unique: true
+    t.check_constraint "delivery_hmac::text ~ '^[0-9a-f]{64}$'::text AND decision_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "live_send_decision_hmacs"
+    t.check_constraint "granted AND previous_decision_id IS NULL OR NOT granted AND previous_decision_id > 0 AND previous_decision_id IS NOT NULL", name: "live_send_decision_predecessor"
   end
 
   create_table "ai_dialogue_owner_receipts", force: :cascade do |t|
@@ -462,7 +474,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_200000) do
     t.check_constraint "live_dispatch_intent_at IS NULL AND live_dispatch_request_hmac IS NULL AND live_dispatch_evidence_fingerprint IS NULL OR live_dispatch_intent_at IS NOT NULL AND live_dispatch_request_hmac IS NOT NULL AND live_dispatch_evidence_fingerprint IS NOT NULL AND live_paid_grant_event_id IS NOT NULL AND live_dispatch_request_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_dispatch_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND uncertain_at IS NOT NULL AND live_dispatch_intent_at = uncertain_at AND live_dispatch_intent_at >= created_at AND (state::text = 'uncertain'::text AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks OR state::text = 'settled'::text AND live_response_observed_at IS NOT NULL AND live_response_origin::text = 'http_observed'::text AND live_tls_exchange_hmac IS NOT NULL AND live_response_cost_ticks IS NOT NULL AND live_response_cost_ticks > 0 AND actual_ticks IS NOT NULL AND actual_ticks = live_response_cost_ticks AND allocated_ticks = actual_ticks AND settled_at IS NOT NULL AND settled_at >= live_response_observed_at)", name: "usage_live_dispatch_intent"
     t.check_constraint "live_paid_grant_event_id IS NULL OR live_paid_grant_event_id > 0 AND dialogue_simulation_id IS NOT NULL AND product_evidence_fingerprint IS NULL AND product_test_dispatch_intent_at IS NULL", name: "usage_live_paid_grant_binding"
     t.check_constraint "live_response_observed_at IS NULL AND live_response_origin IS NULL AND live_response_status IS NULL AND live_response_receipt_hmac IS NULL AND live_provider_response_id_hmac IS NULL AND live_structured_response_hmac IS NULL AND live_response_input_tokens IS NULL AND live_response_output_tokens IS NULL AND live_response_cost_ticks IS NULL OR live_response_observed_at IS NOT NULL AND live_response_origin IS NOT NULL AND live_response_status IS NOT NULL AND live_response_receipt_hmac IS NOT NULL AND live_response_input_tokens IS NOT NULL AND live_response_output_tokens IS NOT NULL AND live_response_cost_ticks IS NOT NULL AND live_dispatch_intent_at IS NOT NULL AND live_response_observed_at >= live_dispatch_intent_at AND live_response_origin::text ~ '^(fixture_transport|http_observed)$'::text AND live_response_status::text ~ '^(structure_observed|reported_output_exceeds_request|reported_cost_exceeds_reservation|invalid_structured_output)$'::text AND live_response_receipt_hmac::text ~ '^[0-9a-f]{64}$'::text AND (live_provider_response_id_hmac IS NULL OR live_provider_response_id_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_structured_response_hmac IS NULL OR live_structured_response_hmac::text ~ '^[0-9a-f]{64}$'::text) AND (live_response_status::text = 'structure_observed'::text AND live_structured_response_hmac IS NOT NULL OR live_response_status::text <> 'structure_observed'::text AND live_structured_response_hmac IS NULL) AND live_response_input_tokens > 0 AND live_response_output_tokens > 0 AND live_response_cost_ticks >= 0", name: "usage_live_response_observation"
-    t.check_constraint "live_response_retention IS NULL OR live_tls_exchange_hmac IS NOT NULL AND live_response_origin IS NOT NULL AND live_response_origin::text = 'http_observed'::text AND (live_response_retention::text = ANY (ARRAY['enabled'::character varying, 'disabled'::character varying, 'missing'::character varying, 'invalid'::character varying]::text[]))", name: "usage_live_response_retention"
+    t.check_constraint "live_response_retention IS NULL OR live_tls_exchange_hmac IS NOT NULL AND live_response_origin IS NOT NULL AND live_response_origin::text = 'http_observed'::text AND (live_response_retention::text = ANY (ARRAY['enabled'::character varying::text, 'disabled'::character varying::text, 'missing'::character varying::text, 'invalid'::character varying::text]))", name: "usage_live_response_retention"
     t.check_constraint "live_tls_peer_sha256 IS NULL AND live_tls_body_hmac IS NULL AND live_tls_exchange_hmac IS NULL OR live_response_origin IS NOT NULL AND live_response_origin::text = 'http_observed'::text AND live_provider_response_id_hmac IS NOT NULL AND live_tls_peer_sha256 IS NOT NULL AND live_tls_peer_sha256::text ~ '^[0-9a-f]{64}$'::text AND live_tls_body_hmac IS NOT NULL AND live_tls_body_hmac::text ~ '^[0-9a-f]{64}$'::text AND live_tls_exchange_hmac IS NOT NULL AND live_tls_exchange_hmac::text ~ '^[0-9a-f]{64}$'::text", name: "usage_live_tls_evidence"
     t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND dialogue_simulation_id IS NOT NULL AND dialogue_simulation_id > 0 AND purpose::text = 'reply_unattended'::text AND operation_fingerprint IS NOT NULL", name: "usage_product_evidence_binding"
     t.check_constraint "product_test_dispatch_intent_at IS NULL OR product_evidence_fingerprint IS NOT NULL AND state::text = 'uncertain'::text AND uncertain_at IS NOT NULL AND product_test_dispatch_intent_at = uncertain_at AND actual_ticks IS NULL AND settled_at IS NULL AND allocated_ticks = reserved_ticks AND product_test_dispatch_intent_at >= created_at", name: "usage_product_test_dispatch_intent"
@@ -639,16 +651,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_26_200000) do
   add_foreign_key "ai_dialogue_consent_events", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_consent_events", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_intake_activation_events", "ai_dialogue_policy_revisions", on_delete: :cascade
-  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_dialogue_policy_revisions", on_delete: :cascade
-  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_dialogue_simulations", on_delete: :cascade
-  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_usage_reservations", on_delete: :restrict
   add_foreign_key "ai_dialogue_live_operator_handoffs", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_live_operator_handoffs", "ai_dialogue_simulations", on_delete: :cascade
   add_foreign_key "ai_dialogue_live_operator_handoffs", "ai_usage_reservations", on_delete: :restrict
   add_foreign_key "ai_dialogue_live_operator_handoffs", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_live_operator_handoffs", "users", column: "owner_id", on_delete: :cascade
+  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_dialogue_simulations", on_delete: :cascade
+  add_foreign_key "ai_dialogue_live_owner_proposals", "ai_usage_reservations", on_delete: :restrict
   add_foreign_key "ai_dialogue_live_owner_proposals", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_live_owner_proposals", "users", column: "owner_id", on_delete: :cascade
+  add_foreign_key "ai_dialogue_live_send_decisions", "ai_dialogue_live_owner_proposals", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_policy_revisions", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade

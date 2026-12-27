@@ -56,7 +56,7 @@ class AiWorkspaceDialogueStateMachineTest < ActiveSupport::TestCase
       assert_raises(AiWorkspace::Errors::InvalidSelection) { step(run, :plan_suggestion) }
       planned = step(run, :plan_generation)
       assert_equal :generation_planned, planned.state
-      %i[generate send provider_called sent].each do |event|
+      %i[generate send provider_called sent commit_live_reply].each do |event|
         assert_raises(AiWorkspace::Errors::InvalidSelection) { step(planned, event) }
       end
       validated = step(step(planned, :simulate_result), :simulate_validation)

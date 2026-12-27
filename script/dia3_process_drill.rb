@@ -572,7 +572,7 @@ class Dia3ProcessDrill
 
   # P1-A2b: actual independent PostgreSQL claim transactions against the
   # guarded synthetic CI DB. Only Rails.env is simulated; no network calls.
-  def run_live_claim_lifecycle(dispatch: false)
+  def run_live_claim_lifecycle(dispatch: false, delivery: false)
     check!(Message.count.zero? && AiDialogueSimulation.count.zero? && AiUsageReservation.count.zero?,
       "not an empty live claim drill database")
     require "minitest/mock"
@@ -636,7 +636,7 @@ class Dia3ProcessDrill
     check!(states(source.id) == queued && states(newer.id) == queued, "live source not queued")
     baseline = [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
     if dispatch
-      run_live_dispatch_proof!(source, newer, baseline, mode: dispatch)
+      run_live_dispatch_proof!(source, newer, baseline, mode: dispatch, delivery: delivery)
       return
     end
 
@@ -742,7 +742,7 @@ class Dia3ProcessDrill
   # Only this independently executed disposable-DB drill stubs the missing
   # admission verifier and injects an HTTP response into the real adapter.
   # Never set these gates or use this transport on a deployed database.
-  def run_live_dispatch_proof!(source, newer, baseline, mode:)
+  def run_live_dispatch_proof!(source, newer, baseline, mode:, delivery: false)
     args = {actor: @owner, room: @room}
     ENV[AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV] = "1"
     ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
@@ -820,7 +820,7 @@ class Dia3ProcessDrill
               !wire.body.include?(@faq_answer) && !result.inspect.include?(@faq_answer),
               "FAQ match missing or answer leaked")
             verify_owner_proposal_request_binding!(wire, hold)
-            verify_owner_proposal_review!(result)
+            verify_owner_proposal_review!(result, verify_send_decision: !delivery)
           elsif mode == :retention
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac) && !result[:result_access_authorized] &&
@@ -918,10 +918,11 @@ class Dia3ProcessDrill
         "dispatch rehearsal settled, sent or advanced unrelated state")
       puts "P1_LIVE_DISPATCH_DRILL EXACT_COMMITTED_WIRE_NO_REPLAY PASS"
       verify_exact_live_settlement!(ledger, wire, hold, mode)
-      verify_faq_revisions!(wire) if mode == :faq
+      verify_faq_revisions!(wire) if mode == :faq && !delivery
       check!(states(source.id).last == "generation_planned" && states(newer.id) == %w[eligible queue_planned] &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "accounting changed product state or delivered a message")
+      verify_live_reply_commit!(source, newer, hold) if delivery
     end
   end
 
@@ -1071,7 +1072,7 @@ class Dia3ProcessDrill
     puts "P1_OWNER_PROPOSAL_DRILL REQUEST_HMAC_MISMATCH_REJECTED_BEFORE_WRITE PASS"
   end
 
-  def verify_owner_proposal_review!(result)
+  def verify_owner_proposal_review!(result, verify_send_decision: true)
     proposal_id = result.fetch(:owner_proposal_id)
     inbox = AiWorkspace::DialogueLiveOwnerProposalInbox.new
     candidate = inbox.list!(actor: @owner, room: @room).find { |item| item.fetch(:id) == proposal_id }
@@ -1109,7 +1110,7 @@ class Dia3ProcessDrill
       "owner review created a message, notification, receipt, transport event or spend")
     puts "P1_OWNER_PROPOSAL_DRILL EXACT_OWNER_ACCEPT_NO_SEND_NO_SPEND PASS"
     verify_owner_delivery_preparation!(inbox, proposal_id)
-    verify_live_send_decision!(inbox, proposal_id)
+    verify_live_send_decision!(inbox, proposal_id) if verify_send_decision
   end
 
   # Synthetic native receipt only: exercise the real canonical policy,
@@ -1252,6 +1253,7 @@ class Dia3ProcessDrill
       !revoked[:send_authorized], "decision revocation not durable")
     ENV[key] = "1"
     denied.call { decisions.observe!(**observation) }
+    denied.call { AiWorkspace::DialogueSimulationJournal.new.commit_live_reply!(**revoke_args) }
     denied.call { decisions.grant!(**grant_args) }
     denied.call { decisions.revoke!(**revoke_args) }
     check!(scope.count == 2 && before == baseline.call,
@@ -1259,6 +1261,184 @@ class Dia3ProcessDrill
     puts "P1_LIVE_SEND_DECISION_DRILL EXACT_GRANT_REVOKE_NO_SEND_NO_SPEND PASS"
   ensure
     ENV[key] = previous if key
+  end
+
+  # Independent processes against the disposable PG18 fixture. The real
+  # provider gate was denied above; this exercises only DB Send after the
+  # already settled fake native observation and a distinct owner decision.
+  def verify_live_reply_commit!(source, newer, hold)
+    actor, room = @owner, @room
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    proposal = AiDialogueLiveOwnerProposal.find_by!(ai_dialogue_simulation_id: run.id)
+    decision_store = AiWorkspace::DialogueLiveSendDecisions.new
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    key = AiWorkspace::DialogueLiveSendDecisions::ENV_KEY
+    previous = ENV[key]
+    ENV[key] = "1"
+    prepared = AiWorkspace::DialogueLiveOwnerProposalInbox.new.prepare_delivery!(
+      actor: actor, room: room, proposal_id: proposal.id)
+    grant = decision_store.grant!(actor: actor, room: room, proposal_id: proposal.id,
+      expected_delivery_hmac: prepared.fetch(:delivery_hmac), confirmed: true)
+    decision_id = grant.fetch(:decision_id)
+    observation = {actor: actor, room: room, proposal_id: proposal.id, expected_decision_id: decision_id}
+    write = observation.merge(confirmed: true)
+    counts = -> { [Message.count, Notification.count, AiDialogueOwnerReceipt.count,
+      AiDialogueOwnerTransportEvent.count, AiDialogueSimulationEvent.count, AiUsageReservation.count] }
+    before = counts.call
+    accounting = hold.reload.attributes
+    denied = lambda do |&action|
+      begin
+        action.call
+        raise "invalid live reply committed"
+      rescue AiWorkspace::Errors::Unauthorized, AiWorkspace::Errors::InvalidSelection,
+        AiWorkspace::DialogueLiveSendDecisions::Conflict
+        # No recovery handle or write authority.
+      end
+    end
+    check!(journal.read_live_reply_commit!(**observation)[:status] == :not_committed,
+      "uncommitted decision appeared delivered")
+    ENV.delete(key)
+    denied.call { journal.commit_live_reply!(**write) }
+    ENV[key] = "1"
+    denied.call { journal.commit_live_reply!(**write.merge(confirmed: false)) }
+    denied.call { journal.commit_live_reply!(**write.merge(actor: @peer)) }
+    denied.call { journal.commit_live_reply!(**write.merge(expected_decision_id: decision_id + 1)) }
+    ActiveRecord::Base.transaction { denied.call { journal.commit_live_reply!(**write) } }
+    check!(counts.call == before && hold.reload.attributes == accounting, "denied Send changed state")
+
+    # Kill a separate interpreter after the actual message, terminal event
+    # and owner receipt INSERTs, but before the outer transaction commits.
+    spawn_reply = lambda do |mode|
+      child = spawn_child(mode, room.id.to_s, actor.id.to_s, proposal.id.to_s, decision_id.to_s)
+      frame = receive(child)
+      check!(frame.fetch("phase") == "live_reply_ready" && frame.fetch("backend_pid") != backend_pid,
+        "reply process was not independent")
+      child.claim_backend_pid = frame.fetch("backend_pid")
+      child
+    end
+    crash = spawn_reply.call("live_reply_hold")
+    command(crash, "run")
+    frame = receive(crash)
+    check!(frame.fetch("phase") == "live_reply_uncommitted" && counts.call == before,
+      "uncommitted reply or owner receipt visible to another session")
+    terminate(crash)
+    check!(counts.call == before && states(source.id).last == "generation_planned" &&
+      journal.read_live_reply_commit!(**observation)[:status] == :not_committed &&
+      hold.reload.attributes == accounting, "crashed reply left partial effects")
+    puts "P1_LIVE_REPLY_DRILL CRASH_BEFORE_COMMIT_ATOMIC_ROLLBACK PASS"
+
+    contenders = Array.new(2) { spawn_reply.call("live_reply_one") }
+    pids = contenders.map(&:claim_backend_pid)
+    check!(pids.uniq.size == 2, "reply contention sessions shared a backend")
+    Room.transaction do
+      Room.lock.find(room.id)
+      contenders.each { |child| command(child, "run") }
+      wait_for_locks!(pids)
+      check!(counts.call == before, "reply escaped canonical room lock")
+    end
+    results = contenders.map do |child|
+      frame = receive(child)
+      check!(frame.fetch("phase") == "live_reply_done", "reply contender did not finish")
+      finish(child)
+      frame.fetch("result")
+    end
+    check!(results.map { |item| item.fetch("status") }.sort == %w[already_committed committed] &&
+      results.map { |item| item.fetch("message_id") }.uniq.one? &&
+      results.map { |item| item.fetch("event_id") }.uniq.one? &&
+      results.map { |item| item.fetch("owner_receipt_id") }.uniq.one?, "competing reply was duplicated")
+    result = results.first
+    message = Message.find(result.fetch("message_id"))
+    event = AiDialogueSimulationEvent.find(result.fetch("event_id"))
+    receipt = AiDialogueOwnerReceipt.find(result.fetch("owner_receipt_id"))
+    expected_counts = before.zip([1, 1, 1, 0, 1, 0]).map { |a, b| a + b }
+    check!(counts.call == expected_counts && message.room_id == room.id &&
+      message.user_id == actor.id && message.reply_to_id == source.id && message.body == @faq_answer &&
+      message.ai_assisted? && message.origin == "ai_generated" &&
+      event.ai_dialogue_simulation_id == run.id && event.event == "commit_live_reply" &&
+      event.state == "live_reply_committed" && event.sequence == 6 &&
+      event.live_send_decision_id == decision_id && event.live_reply_message_id == message.id &&
+      receipt.ai_dialogue_simulation_event_id == event.id && receipt.acknowledged_at.nil? &&
+      states(newer.id) == %w[eligible queue_planned] && hold.reload.attributes == accounting &&
+      AiDialoguePolicyRevision.find(run.ai_dialogue_policy_revision_id).ai_dialogue_consent_events.last.granted?,
+      "exact atomic AI output, receipt, attribution or no-spend contract failed")
+    check!(Notification.where(message_id: message.id, user_id: @peer.id).one?,
+      "ordinary recipient notification was not recorded once")
+    puts "P1_LIVE_REPLY_DRILL CONCURRENT_EXACT_REPLY_JOURNAL_OWNER_RECEIPT_ONCE PASS"
+
+    # A new process reads the committed outcome with Send disabled.
+    ENV.delete(key)
+    reader = spawn_reply.call("live_reply_read")
+    command(reader, "run")
+    recovered = receive(reader)
+    finish(reader)
+    check!(recovered.fetch("phase") == "live_reply_done" &&
+      recovered.fetch("result").fetch("message_id") == message.id &&
+      recovered.fetch("result").fetch("status") == "committed" &&
+      counts.call == expected_counts, "read-only restart lost committed output")
+    # A corrupted terminal signature must not permit history or another Send.
+    mac = event.live_reply_hmac
+    begin
+      invalid_mac = mac == "e" * 64 ? "f" * 64 : "e" * 64
+      AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: invalid_mac)
+      denied.call { journal.read_live_reply_commit!(**observation) }
+      denied.call { journal.commit_live_reply!(**write) }
+    ensure
+      AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: mac)
+    end
+    denied.call { journal.commit_live_reply!(**write.merge(expected_decision_id: decision_id + 1)) }
+    # A legitimate deletion must retain attribution and never regenerate.
+    message.destroy!
+    replay = journal.commit_live_reply!(**write)
+    check!(replay[:status] == :already_committed && !replay[:message_present] &&
+      replay[:message_id] == message.id && replay[:owner_receipt_id] == receipt.id &&
+      !replay[:retry_authorized] && !Message.exists?(message.id) &&
+      AiDialogueSimulationEvent.exists?(event.id) && AiDialogueOwnerReceipt.exists?(receipt.id) &&
+      hold.reload.attributes == accounting, "deleted reply was recreated or attribution lost")
+    puts "P1_LIVE_REPLY_DRILL RESTART_TAMPER_DELETION_NO_REPLAY PASS"
+  ensure
+    ENV[key] = previous if key
+  end
+
+  def live_reply_child_run(mode, room_id, owner_id, proposal_id, decision_id)
+    require "minitest/mock"
+    room = Room.find(Integer(room_id, 10))
+    owner = User.find(Integer(owner_id, 10))
+    args = {actor: owner, room: room, proposal_id: Integer(proposal_id, 10),
+      expected_decision_id: Integer(decision_id, 10)}
+    output = IO.for_fd(3, "w")
+    input = IO.for_fd(4, "r")
+    output.sync = true
+    pid = backend_pid
+    report = ->(payload) { output.puts(JSON.generate(payload)) }
+    report.call(phase: "live_reply_ready", backend_pid: pid)
+    check!(input.gets&.strip == "run", "invalid reply command")
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      if mode == "live_reply_hold"
+        # No runtime hook: in this isolated child, suspend only after the
+        # real receipt INSERT, while the actual writer transaction is open.
+        barrier = Module.new do
+          define_method(:create!) do |**attributes|
+            row = super(**attributes)
+            report.call(phase: "live_reply_uncommitted", backend_pid: pid)
+            raise "unexpected live reply release" unless input.gets&.strip == "commit"
+            row
+          end
+        end
+        AiDialogueOwnerReceipt.singleton_class.prepend(barrier)
+      end
+      service = AiWorkspace::DialogueSimulationJournal.new
+      result = if mode == "live_reply_read"
+        service.read_live_reply_commit!(**args)
+      else
+        service.commit_live_reply!(**args, confirmed: true)
+      end
+      check!(!result[:paid_authorized] && !result[:send_authorized] && !result[:retry_authorized],
+        "reply result exposed new execution authority")
+      report.call(phase: "live_reply_done", result: result)
+    end
+  ensure
+    output&.close
+    input&.close
   end
 
   def verify_live_operator_handoff!(result)
@@ -3154,6 +3334,11 @@ elsif ARGV == ["live_dispatch_overage_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :overage)
 elsif ARGV == ["live_dispatch_faq_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :faq)
+elsif ARGV == ["live_reply_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :faq, delivery: true)
+elsif %w[live_reply_hold live_reply_one live_reply_read].include?(ARGV.first)
+  abort "Unexpected live reply child arguments" unless ARGV.size == 5 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
+  drill.live_reply_child_run(*ARGV)
 elsif ARGV == ["live_dispatch_retention_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :retention)
 elsif ARGV == ["live_dispatch_recovery_lifecycle"]

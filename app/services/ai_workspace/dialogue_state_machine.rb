@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 module AiWorkspace
-  # DIA2a: immutable OFFLINE transition contract. A transition is not proof
-  # that a job ran, a provider was called, a payment happened or a message
-  # was sent. Durable storage and trusted execution evidence belong to DIA2b/3.
+  # Immutable transition contract. Pure state is never execution evidence.
+  # The distinct live terminal transition is only persisted by the exact
+  # atomic journal writer; the offline API cannot enter it.
   class DialogueStateMachine
     VERSION = 1
-    TERMINAL_STATES = %i[simulation_completed paused escalated failed].freeze
+    TERMINAL_STATES = %i[simulation_completed paused escalated failed live_reply_committed].freeze
+    LIVE_REPLY_EVENT = :commit_live_reply
     STOP_EVENTS = {pause: :paused, escalate: :escalated, fail: :failed}.freeze
     TRANSITIONS = {
       received: {eligibility_passed: :eligible},
@@ -30,7 +31,8 @@ module AiWorkspace
       end
       new(actor_id: policy.actor_id, room_id: policy.room_id,
         policy_revision: policy.revision, source_message_id: source_message_id,
-        mode: policy.mode, state: :received, sequence: 0, stop_reason: nil)
+        mode: policy.mode, state: :received, sequence: 0, stop_reason: nil,
+        live_pilot: policy.configuration.pilot_scope_fingerprint.present?)
     end
 
     def terminal?
@@ -47,6 +49,10 @@ module AiWorkspace
         unless reason.instance_of?(String) && DialogueConfiguration::REQUIRED_ESCALATIONS.include?(reason)
           raise Errors::InvalidSelection, "Explicit stop reason required."
         end
+      elsif event == LIVE_REPLY_EVENT
+        raise Errors::InvalidSelection unless @live_pilot && mode == "auto_limited" &&
+          state == :generation_planned && sequence == 5 && reason.nil?
+        target = :live_reply_committed
       else
         raise Errors::InvalidSelection unless reason.nil?
         target = TRANSITIONS.fetch(state, {})[event]
@@ -58,16 +64,17 @@ module AiWorkspace
 
       self.class.send(:new, actor_id: actor_id, room_id: room_id,
         policy_revision: policy_revision, source_message_id: source_message_id,
-        mode: mode, state: target, sequence: sequence + 1, stop_reason: reason)
+        mode: mode, state: target, sequence: sequence + 1, stop_reason: reason, live_pilot: @live_pilot)
     end
 
     private
 
     def initialize(actor_id:, room_id:, policy_revision:, source_message_id:,
-        mode:, state:, sequence:, stop_reason:)
+        mode:, state:, sequence:, stop_reason:, live_pilot:)
       @actor_id, @room_id, @policy_revision = actor_id, room_id, policy_revision
       @source_message_id, @mode, @state, @sequence = source_message_id, mode, state, sequence
       @stop_reason = stop_reason&.dup&.freeze
+      @live_pilot = live_pilot
       freeze
     end
 

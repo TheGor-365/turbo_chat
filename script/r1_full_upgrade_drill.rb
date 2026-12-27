@@ -18,7 +18,7 @@ require_relative "../config/environment"
 class R1FullUpgradeDrill
   BASE_VERSION = "20261118210000"
   NEW_VERSIONS = %w[20261124220000 20261125200000 20261125210000
-    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000 20261212190000 20261212200000 20261224120000 20261224130000 20261225130000 20261225140000 20261226120000 20261226160000 20261226180000 20261226190000 20261226200000 20261227160000].freeze
+    20261129210000 20261203140000 20261205150000 20261209200000 20261209210000 20261209220000 20261210220000 20261210230000 20261210233000 20261210234500 20261211130000 20261211150000 20261211200000 20261211210000 20261212140000 20261212170000 20261212180000 20261212190000 20261212200000 20261224120000 20261224130000 20261225130000 20261225140000 20261226120000 20261226160000 20261226180000 20261226190000 20261226200000 20261227160000 20261227170000].freeze
   LIVE_RESPONSE_VERSION = "20261225140000"
   LIVE_INTENT_VERSION = "20261225130000"
   LIVE_CLAIM_VERSION = "20261224130000"
@@ -31,6 +31,7 @@ class R1FullUpgradeDrill
   HANDOFF_TABLE = "ai_dialogue_live_operator_handoffs"
   SEND_DECISION_VERSION = "20261227160000"
   SEND_DECISION_TABLE = "ai_dialogue_live_send_decisions"
+  LIVE_REPLY_VERSION = "20261227170000"
   PAID_GRANT_VERSION = "20261212190000"
   PAID_GRANT_TABLE = "ai_dialogue_paid_grant_events"
   PRODUCT_TEST_DISPATCH_INTENT_VERSION = "20261212180000"
@@ -75,6 +76,7 @@ class R1FullUpgradeDrill
     when "verify_owner_proposals_down" then verify_up!(owner_proposals: false)
     when "verify_owner_handoffs_down" then verify_up!(owner_handoffs: false)
     when "verify_send_decisions_down" then verify_up!(send_decisions: false)
+    when "verify_live_reply_down" then verify_up!(live_reply: false)
     when "verify_retention_down" then verify_up!(retention: false)
     when "verify_live_settlement_down" then verify_up!(live_settlement: false)
     when "verify_tls_evidence_down" then verify_up!(tls_evidence: false)
@@ -179,11 +181,11 @@ class R1FullUpgradeDrill
     File.chmod(0o600, @manifest)
   end
 
-  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding, paid_grant: product_test_dispatch_intent, provider_profile: paid_grant, live_grant: provider_profile, live_claim: live_grant, live_intent: live_claim, live_response: live_intent, tls_evidence: live_response, live_settlement: tls_evidence, retention: live_settlement, owner_proposals: retention, owner_handoffs: owner_proposals, send_decisions: owner_handoffs)
+  def verify_up!(dialogue: true, configuration: true, journal: true, source_version: true, attribution: true, receipts: true, transport: true, revocation: true, publication: revocation, activation: publication, intake_binding: activation, result_binding: intake_binding, product_usage_binding: result_binding, product_test_dispatch_intent: product_usage_binding, paid_grant: product_test_dispatch_intent, provider_profile: paid_grant, live_grant: provider_profile, live_claim: live_grant, live_intent: live_claim, live_response: live_intent, tls_evidence: live_response, live_settlement: tls_evidence, retention: live_settlement, owner_proposals: retention, owner_handoffs: owner_proposals, send_decisions: owner_handoffs, live_reply: send_decisions)
     saved = JSON.parse(File.read(@manifest))
     expected_versions = NEW_VERSIONS - (configuration ? [] : [CONFIG_VERSION]) -
       (dialogue ? [] : [DIALOGUE_VERSION]) - (journal ? [] : [JOURNAL_VERSION]) -
-      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION]) - (paid_grant ? [] : [PAID_GRANT_VERSION]) - (provider_profile ? [] : [PROVIDER_PROFILE_VERSION]) - (live_grant ? [] : [LIVE_GRANT_VERSION]) - (live_claim ? [] : [LIVE_CLAIM_VERSION]) - (live_intent ? [] : [LIVE_INTENT_VERSION]) - (live_response ? [] : [LIVE_RESPONSE_VERSION]) - (tls_evidence ? [] : ["20261226120000"]) - (live_settlement ? [] : ["20261226160000"]) - (retention ? [] : ["20261226180000"]) - (owner_proposals ? [] : [OWNER_PROPOSAL_VERSION]) - (owner_handoffs ? [] : [HANDOFF_VERSION]) - (send_decisions ? [] : [SEND_DECISION_VERSION])
+      (source_version ? [] : [SOURCE_VERSION]) - (attribution ? [] : [ATTRIBUTION_VERSION]) - (receipts ? [] : [RECEIPT_VERSION]) - (transport ? [] : [TRANSPORT_VERSION]) - (revocation ? [] : [REVOCATION_VERSION]) - (publication ? [] : [PUBLICATION_VERSION]) - (activation ? [] : [ACTIVATION_VERSION]) - (intake_binding ? [] : [INTAKE_BINDING_VERSION]) - (result_binding ? [] : [RESULT_BINDING_VERSION]) - (product_usage_binding ? [] : [PRODUCT_USAGE_BINDING_VERSION]) - (product_test_dispatch_intent ? [] : [PRODUCT_TEST_DISPATCH_INTENT_VERSION]) - (paid_grant ? [] : [PAID_GRANT_VERSION]) - (provider_profile ? [] : [PROVIDER_PROFILE_VERSION]) - (live_grant ? [] : [LIVE_GRANT_VERSION]) - (live_claim ? [] : [LIVE_CLAIM_VERSION]) - (live_intent ? [] : [LIVE_INTENT_VERSION]) - (live_response ? [] : [LIVE_RESPONSE_VERSION]) - (tls_evidence ? [] : ["20261226120000"]) - (live_settlement ? [] : ["20261226160000"]) - (retention ? [] : ["20261226180000"]) - (owner_proposals ? [] : [OWNER_PROPOSAL_VERSION]) - (owner_handoffs ? [] : [HANDOFF_VERSION]) - (send_decisions ? [] : [SEND_DECISION_VERSION]) - (live_reply ? [] : [LIVE_REPLY_VERSION])
     expected_tables = NEW_TABLES - (dialogue ? [] : DIALOGUE_TABLES) - (journal ? [] : JOURNAL_TABLES) - (receipts ? [] : [RECEIPT_TABLE]) - (transport ? [] : [TRANSPORT_TABLE]) - (activation ? [] : [ACTIVATION_TABLE]) - (paid_grant ? [] : [PAID_GRANT_TABLE]) - (provider_profile ? [] : [PROVIDER_PROFILE_TABLE]) - (owner_proposals ? [] : [OWNER_PROPOSAL_TABLE]) - (owner_handoffs ? [] : [HANDOFF_TABLE]) - (send_decisions ? [] : [SEND_DECISION_TABLE])
     check!(versions == (saved.fetch("versions") + expected_versions).sort, "unexpected migration chain")
     check!(@db.table_exists?(REVOCATION_TABLE) == revocation, "unexpected logout revocation table")
@@ -299,6 +301,18 @@ class R1FullUpgradeDrill
     end
     if journal
       runs, events = JOURNAL_TABLES
+      %w[live_send_decision_id live_reply_message_id live_reply_hmac].each do |column|
+        check!(columns(events).include?(column) == live_reply, "unexpected live reply binding #{column}")
+      end
+      check!(@db.check_constraints(events).any? { |constraint| constraint.name == "dialogue_live_reply_binding" } == live_reply,
+        "unexpected live reply constraint")
+      if live_reply
+        check!(%w[idx_dialogue_live_reply_message idx_dialogue_live_reply_decision].all? do |name|
+          @db.indexes(events).any? { |index| index.name == name && index.unique && index.where.present? }
+        end, "live reply uniqueness missing")
+        check!(@db.select_value("SELECT COUNT(*) FROM ai_dialogue_simulation_events WHERE live_reply_message_id IS NOT NULL OR live_send_decision_id IS NOT NULL OR live_reply_hmac IS NOT NULL").to_i.zero?,
+          "fabricated historical live reply")
+      end
       check!(columns(events).include?("product_evidence_fingerprint") == result_binding, "unexpected product result binding")
       if result_binding
         column = @db.columns(events).find { |c| c.name == "product_evidence_fingerprint" }
