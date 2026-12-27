@@ -1109,6 +1109,7 @@ class Dia3ProcessDrill
       "owner review created a message, notification, receipt, transport event or spend")
     puts "P1_OWNER_PROPOSAL_DRILL EXACT_OWNER_ACCEPT_NO_SEND_NO_SPEND PASS"
     verify_owner_delivery_preparation!(inbox, proposal_id)
+    verify_live_send_decision!(inbox, proposal_id)
   end
 
   # Synthetic native receipt only: exercise the real canonical policy,
@@ -1176,6 +1177,88 @@ class Dia3ProcessDrill
     check!(baseline.call == before && inbox.prepare_delivery!(**args) == prepared,
       "delivery preparation changed journal, ledger, owner review or delivery state")
     puts "P1_OWNER_DELIVERY_DRILL EXACT_SETTLED_FIFO_REVALIDATED_NO_SEND PASS"
+  end
+
+  # Separate owner decision, still no actual Send or extra spend.
+  # Exercise the real canonical preparation; the provider is the existing
+  # synthetic native fixture and the new switch exists only in this drill.
+  def verify_live_send_decision!(inbox, proposal_id)
+    actor, room = @owner, @room
+    proposal = AiDialogueLiveOwnerProposal.find(proposal_id)
+    peer = User.find(proposal.ai_dialogue_policy_revision.peer_id)
+    prepared = inbox.prepare_delivery!(actor: actor, room: room, proposal_id: proposal_id)
+    decisions = AiWorkspace::DialogueLiveSendDecisions.new
+    key = AiWorkspace::DialogueLiveSendDecisions::ENV_KEY
+    previous = ENV[key]
+    grant_args = {actor: actor, room: room, proposal_id: proposal_id,
+      expected_delivery_hmac: prepared.fetch(:delivery_hmac), confirmed: true}
+    baseline = -> { [Message.count, Notification.count, AiUsageReservation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count,
+      AiDialogueSimulationEvent.count, proposal.reload.attributes, proposal.ai_usage_reservation.reload.attributes] }
+    before = baseline.call
+    scope = AiDialogueLiveSendDecision.where(ai_dialogue_live_owner_proposal_id: proposal_id)
+    denied = lambda do |&action|
+      begin
+        action.call
+        raise "invalid independent Send decision succeeded"
+      rescue AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::Unauthorized,
+        AiWorkspace::DialogueLiveSendDecisions::Conflict
+        # Refused without any message, provider or journal progress.
+      end
+    end
+
+    ENV.delete(key)
+    denied.call { decisions.grant!(**grant_args) }
+    ENV[key] = "1"
+    denied.call { decisions.grant!(**grant_args.merge(confirmed: false)) }
+    denied.call { decisions.grant!(**grant_args.merge(actor: peer)) }
+    wrong = prepared.fetch(:delivery_hmac) == "e" * 64 ? "f" * 64 : "e" * 64
+    denied.call { decisions.grant!(**grant_args.merge(expected_delivery_hmac: wrong)) }
+    check!(scope.empty?, "denied separate decision persisted")
+
+    grant = decisions.grant!(**grant_args)
+    id = grant.fetch(:decision_id)
+    check!(grant[:status] == :recorded && !grant[:send_authorized] &&
+      !grant[:paid_authorized] && !grant[:retry_authorized] && scope.count == 1,
+      "separate decision missing or exposed Send authority")
+    observation = {actor: actor, room: room, proposal_id: proposal_id, expected_decision_id: id}
+    denied.call { decisions.grant!(**grant_args) }
+    denied.call { decisions.observe!(**observation.merge(expected_decision_id: id + 1)) }
+    denied.call { decisions.observe!(**observation.merge(actor: peer)) }
+    check!(decisions.observe!(**observation) == grant.merge(status: :current), "decision is not current")
+    row = scope.find(id)
+    check!(row.readonly?, "decision is mutable through model")
+    ActiveRecord::Base.transaction(requires_new: true) do
+      tampered = row.decision_hmac == "c" * 64 ? "d" * 64 : "c" * 64
+      scope.where(id: id).update_all(decision_hmac: tampered)
+      denied.call { decisions.observe!(**observation) }
+      raise ActiveRecord::Rollback
+    end
+    ActiveRecord::Base.transaction(requires_new: true) do
+      source = Message.find(proposal.source_message_id)
+      source.update_columns(updated_at: source.updated_at + 1.second)
+      denied.call { decisions.observe!(**observation) }
+      raise ActiveRecord::Rollback
+    end
+    check!(decisions.observe!(**observation)[:status] == :current, "restored decision not current")
+
+    ENV.delete(key)
+    denied.call { decisions.observe!(**observation) }
+    revoke_args = observation.merge(confirmed: true)
+    denied.call { decisions.revoke!(**revoke_args.merge(actor: peer)) }
+    revoked = decisions.revoke!(**revoke_args)
+    check!(revoked[:status] == :revoked && scope.count == 2 &&
+      scope.find(revoked.fetch(:decision_id)).previous_decision_id == id &&
+      !revoked[:send_authorized], "decision revocation not durable")
+    ENV[key] = "1"
+    denied.call { decisions.observe!(**observation) }
+    denied.call { decisions.grant!(**grant_args) }
+    denied.call { decisions.revoke!(**revoke_args) }
+    check!(scope.count == 2 && before == baseline.call,
+      "separate decision changed journal, ledger, owner proposal or delivery state")
+    puts "P1_LIVE_SEND_DECISION_DRILL EXACT_GRANT_REVOKE_NO_SEND_NO_SPEND PASS"
+  ensure
+    ENV[key] = previous if key
   end
 
   def verify_live_operator_handoff!(result)

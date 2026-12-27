@@ -399,6 +399,11 @@ jobs:
           # A second migrate must be a no-op, without mutating historical data.
           bin/rails db:migrate
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
+          # Roundtrip the independent Send decision before handoff/proposal.
+          bin/rails db:rollback STEP=1
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_send_decisions_down
+          bin/rails db:migrate VERSION=20261226200000
+          bundle exec ruby script/r1_full_upgrade_drill.rb verify_send_decisions_down
           # Roundtrip operator handoffs, then owner proposals, independently.
           # Each rollback is isolated and historical rows remain unchanged.
           bin/rails db:rollback STEP=1
