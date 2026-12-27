@@ -1,11 +1,10 @@
 # frozen_string_literal: true
 
 module AiWorkspace
-  # DIA4a.3b.2c: bounded owner notification history / synthetic inbox
-  # preparation. No route, worker schedule, live notification or Send.
-  # Existing Message#origin values do NOT establish unattended attribution:
-  # an ai_generated message can be manually sent. No auto-send projection
-  # until an atomic, authorized committed output identity exists.
+  # DIA4a.3b.2c synthetic inbox remains test-only. The separate live
+  # projection reads the canonical signed terminal event and its atomic
+  # receipt; ordinary AI-labelled messages do not establish auto-send.
+  # Owner acknowledgement records awareness, not external delivery.
   class DialogueOwnerNotificationInbox
     MAX_PAGE = 20
     DEFAULT_PAGE = 10
@@ -19,6 +18,16 @@ module AiWorkspace
       raise Errors::InvalidSelection unless confirmed == true
       page(actor: actor, room: room, after_revision: after_revision,
         after_event_id: after_event_id, limit: limit, prepare: true)
+    end
+
+    def read_live(actor:, room:, after_event_id: 0, limit: DEFAULT_PAGE)
+      DialogueSimulationJournal.new.list_live_reply_receipts!(actor: actor, room: room,
+        after_event_id: after_event_id, limit: limit)
+    end
+
+    def acknowledge_live!(actor:, room:, event_id:, expected_status:, confirmed:)
+      DialogueSimulationJournal.new.acknowledge_live_reply_receipt!(actor: actor, room: room,
+        event_id: event_id, expected_status: expected_status, confirmed: confirmed)
     end
 
     private

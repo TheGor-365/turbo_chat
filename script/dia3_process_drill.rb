@@ -1305,6 +1305,9 @@ class Dia3ProcessDrill
     denied.call { journal.commit_live_reply!(**write.merge(expected_decision_id: decision_id + 1)) }
     ActiveRecord::Base.transaction { denied.call { journal.commit_live_reply!(**write) } }
     check!(counts.call == before && hold.reload.attributes == accounting, "denied Send changed state")
+    inbox = AiWorkspace::DialogueOwnerNotificationInbox.new
+    owner = {actor: actor, room: room}
+    check!(inbox.read_live(**owner)[:entries].empty?, "uncommitted reply appeared in owner inbox")
 
     # Kill a separate interpreter after the actual message, terminal event
     # and owner receipt INSERTs, but before the outer transaction commits.
@@ -1375,6 +1378,55 @@ class Dia3ProcessDrill
       recovered.fetch("result").fetch("message_id") == message.id &&
       recovered.fetch("result").fetch("status") == "committed" &&
       counts.call == expected_counts, "read-only restart lost committed output")
+    # The owner inbox projects only the exact committed terminal event,
+    # even with Send OFF. Explicit acknowledgement is a separate CAS;
+    # a lost PATCH response is recovered with a read, never a replay.
+    page = inbox.read_live(**owner, limit: 1)
+    entry = page.fetch(:entries).sole
+    check!(entry[:event_id] == event.id && entry[:receipt_id] == receipt.id &&
+      entry[:message_id] == message.id && entry[:message_present] &&
+      entry[:receipt_status] == :pending && entry[:external_delivery_status] == :not_attempted &&
+      page[:next_event_id] == event.id && !page[:more_events] &&
+      entry.keys.sort == %i[acknowledged_at committed_at event_id external_delivery_status message_id
+        message_present paid_authorized receipt_id receipt_status retry_authorized send_authorized].sort &&
+      !entry[:paid_authorized] && !entry[:send_authorized] && !entry[:retry_authorized] &&
+      inbox.read_live(**owner, after_event_id: event.id)[:entries].empty? &&
+      counts.call == expected_counts && receipt.reload.acknowledged_at.nil?,
+      "live owner projection was not bounded exact read-only metadata")
+    ack = owner.merge(event_id: event.id, expected_status: "pending", confirmed: true)
+    denied.call { inbox.read_live(**owner.merge(actor: @peer)) }
+    denied.call { inbox.read_live(**owner, limit: 21) }
+    denied.call { inbox.read_live(**owner, after_event_id: -1) }
+    denied.call { inbox.acknowledge_live!(**ack.merge(actor: @peer)) }
+    denied.call { inbox.acknowledge_live!(**ack.merge(event_id: event.id + 1)) }
+    denied.call { inbox.acknowledge_live!(**ack.merge(confirmed: false)) }
+    denied.call { inbox.acknowledge_live!(**ack.merge(expected_status: "acknowledged")) }
+    ActiveRecord::Base.transaction { denied.call { inbox.acknowledge_live!(**ack) } }
+    scope_key = AiWorkspace::DialoguePilotScope::ENV_KEY
+    saved_scope = ENV[scope_key]
+    begin
+      ENV.delete(scope_key)
+      denied.call { inbox.read_live(**owner) }
+      denied.call { inbox.acknowledge_live!(**ack) }
+    ensure
+      ENV[scope_key] = saved_scope
+    end
+    check!(receipt.reload.acknowledged_at.nil?, "denied acknowledgement modified receipt")
+    acknowledged = inbox.acknowledge_live!(**ack)
+    check!(acknowledged[:receipt_status] == :acknowledged && acknowledged[:acknowledged_at].present? &&
+      inbox.read_live(**owner)[:entries].sole == acknowledged &&
+      acknowledged[:acknowledged_at] == receipt.reload.acknowledged_at.utc.iso8601(6),
+      "owner acknowledgement was not durable")
+    begin
+      inbox.acknowledge_live!(**ack)
+      raise "owner acknowledgement replay accepted"
+    rescue AiWorkspace::DialogueSimulationJournal::Conflict
+      check!(inbox.read_live(**owner)[:entries].sole == acknowledged,
+        "owner acknowledgement replay changed receipt")
+    end
+    check!(counts.call == expected_counts && hold.reload.attributes == accounting,
+      "owner inbox mutated message, transport, journal or accounting")
+    puts "P1_LIVE_REPLY_DRILL OWNER_RECEIPT_SCOPED_READ_ACK_NO_SEND_NO_SPEND PASS"
     # A corrupted terminal signature must not permit history or another Send.
     mac = event.live_reply_hmac
     begin
@@ -1382,6 +1434,8 @@ class Dia3ProcessDrill
       AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: invalid_mac)
       denied.call { journal.read_live_reply_commit!(**observation) }
       denied.call { journal.commit_live_reply!(**write) }
+      denied.call { inbox.read_live(**owner) }
+      denied.call { inbox.acknowledge_live!(**ack) }
     ensure
       AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: mac)
     end
@@ -1394,6 +1448,11 @@ class Dia3ProcessDrill
       !replay[:retry_authorized] && !Message.exists?(message.id) &&
       AiDialogueSimulationEvent.exists?(event.id) && AiDialogueOwnerReceipt.exists?(receipt.id) &&
       hold.reload.attributes == accounting, "deleted reply was recreated or attribution lost")
+    deleted_entry = inbox.read_live(**owner)[:entries].sole
+    check!(deleted_entry[:message_id] == message.id && !deleted_entry[:message_present] &&
+      deleted_entry[:receipt_status] == :acknowledged &&
+      deleted_entry[:acknowledged_at] == acknowledged[:acknowledged_at],
+      "owner projection lost deleted-message attribution or acknowledgement")
     puts "P1_LIVE_REPLY_DRILL RESTART_TAMPER_DELETION_NO_REPLAY PASS"
   ensure
     ENV[key] = previous if key

@@ -376,6 +376,42 @@ module AiWorkspace
       end
     end
 
+    # The original terminal event is the only live inbox source. Ordinary
+    # ai_generated messages, offline receipts and handoffs do not qualify.
+    # Read and acknowledge only under the current exact owner/DM scope;
+    # changing Send/paid authorization does not erase committed history.
+    def list_live_reply_receipts!(actor:, room:, after_event_id:, limit:)
+      invalid! unless after_event_id.instance_of?(Integer) &&
+        after_event_id.between?(0, DialoguePaidRequestBinding::MAX_ID) &&
+        limit.instance_of?(Integer) && limit.between?(1, 20)
+      with_live_receipt_room(actor, room) do |current, scope|
+        rows = live_receipt_events(current, scope)
+          .where("ai_dialogue_simulation_events.id > ?", after_event_id)
+          .order("ai_dialogue_simulation_events.id ASC").limit(limit + 1).to_a
+        entries = rows.first(limit).map { |event| live_owner_receipt_snapshot!(event) }.freeze
+        {entries: entries, next_event_id: entries.last&.fetch(:event_id) || after_event_id,
+          more_events: rows.size > limit, origin: :live_committed,
+          paid_authorized: false, send_authorized: false, retry_authorized: false}.freeze
+      end
+    end
+
+    def acknowledge_live_reply_receipt!(actor:, room:, event_id:, expected_status:, confirmed:)
+      raise Errors::Unauthorized unless confirmed.equal?(true)
+      invalid! unless event_id.instance_of?(Integer) &&
+        event_id.between?(1, DialoguePaidRequestBinding::MAX_ID) && expected_status == "pending"
+      with_live_receipt_room(actor, room) do |current, scope|
+        event = live_receipt_events(current, scope).find_by(id: event_id)
+        invalid! unless event
+        before = live_owner_receipt_snapshot!(event)
+        receipt = AiDialogueOwnerReceipt.lock.find(before.fetch(:receipt_id))
+        raise Conflict unless receipt.acknowledged_at.nil?
+        latest = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        invalid! unless latest.fingerprint == scope.fingerprint
+        receipt.update!(acknowledged_at: Time.current)
+        live_owner_receipt_snapshot!(event)
+      end
+    end
+
     # Product suggest is not an automatic accounting attempt. Select
     # the oldest checked product run on the server, rederive its authority
     # under the same locks, and return metadata only. A stale head is
@@ -798,6 +834,34 @@ module AiWorkspace
       {status: status, message_id: event.live_reply_message_id, message_present: present,
         event_id: event.id, owner_receipt_id: receipt.id, paid_authorized: false,
         send_authorized: false, retry_authorized: false}.freeze
+    end
+
+    def with_live_receipt_room(actor, room)
+      require_live_reply_boundary!
+      with_room(actor, room) do |current|
+        scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+        yield current, scope
+      end
+    end
+
+    def live_receipt_events(room, scope)
+      AiDialogueSimulationEvent.joins(ai_dialogue_simulation: :ai_dialogue_policy_revision)
+        .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: scope.owner_id,
+          peer_id: scope.customer_id, publication_origin: "product_setup"})
+        .where(event: DialogueStateMachine::LIVE_REPLY_EVENT.to_s)
+    end
+
+    def live_owner_receipt_snapshot!(event)
+      proposal = verify_live_reply_event!(event.ai_dialogue_simulation, event)
+      outcome = live_reply_snapshot!(proposal, event, event.live_send_decision_id, status: :committed)
+      receipt = AiDialogueOwnerReceipt.find(outcome.fetch(:owner_receipt_id))
+      {event_id: event.id, receipt_id: receipt.id, message_id: outcome.fetch(:message_id),
+        message_present: outcome.fetch(:message_present), committed_at: event.created_at.utc.iso8601(6),
+        receipt_status: receipt.acknowledged_at ? :acknowledged : :pending,
+        acknowledged_at: receipt.acknowledged_at&.utc&.iso8601(6),
+        external_delivery_status: :not_attempted,
+        paid_authorized: false, send_authorized: false, retry_authorized: false}.freeze
     end
 
     def with_room(actor, room)

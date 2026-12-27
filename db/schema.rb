@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_160000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -301,11 +301,17 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_160000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "product_evidence_fingerprint", limit: 64
+    t.bigint "live_send_decision_id"
+    t.bigint "live_reply_message_id"
+    t.string "live_reply_hmac", limit: 64
     t.index ["ai_dialogue_simulation_id", "sequence"], name: "idx_dialogue_simulation_sequence", unique: true
+    t.index ["live_reply_message_id"], name: "idx_dialogue_live_reply_message", unique: true, where: "(live_reply_message_id IS NOT NULL)"
+    t.index ["live_send_decision_id"], name: "idx_dialogue_live_reply_decision", unique: true, where: "(live_send_decision_id IS NOT NULL)"
     t.check_constraint "(state::text = ANY (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NOT NULL OR (state::text <> ALL (ARRAY['paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])) AND reason IS NULL", name: "dialogue_simulation_stop_reason"
+    t.check_constraint "event::text = 'commit_live_reply'::text AND state::text = 'live_reply_committed'::text AND sequence = 6 AND live_send_decision_id IS NOT NULL AND live_send_decision_id > 0 AND live_reply_message_id IS NOT NULL AND live_reply_message_id > 0 AND live_reply_hmac IS NOT NULL AND live_reply_hmac::text ~ '^[0-9a-f]{64}$'::text OR event::text <> 'commit_live_reply'::text AND state::text <> 'live_reply_committed'::text AND live_send_decision_id IS NULL AND live_reply_message_id IS NULL AND live_reply_hmac IS NULL", name: "dialogue_live_reply_binding"
     t.check_constraint "product_evidence_fingerprint IS NULL OR product_evidence_fingerprint::text ~ '^[0-9a-f]{64}$'::text AND sequence = 5 AND (event::text = 'plan_suggestion'::text AND state::text = 'awaiting_approval'::text OR event::text = 'escalate'::text AND state::text = 'escalated'::text)", name: "dialogue_product_result_evidence"
     t.check_constraint "sequence >= 1 AND sequence <= 8", name: "dialogue_simulation_sequence"
-    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying::text, 'queue_planned'::character varying::text, 'context_planned'::character varying::text, 'policy_checked'::character varying::text, 'awaiting_approval'::character varying::text, 'generation_planned'::character varying::text, 'validation_pending'::character varying::text, 'validated'::character varying::text, 'simulation_completed'::character varying::text, 'paused'::character varying::text, 'escalated'::character varying::text, 'failed'::character varying::text])", name: "dialogue_simulation_state"
+    t.check_constraint "state::text = ANY (ARRAY['eligible'::character varying, 'queue_planned'::character varying, 'context_planned'::character varying, 'policy_checked'::character varying, 'awaiting_approval'::character varying, 'generation_planned'::character varying, 'validation_pending'::character varying, 'validated'::character varying, 'simulation_completed'::character varying, 'paused'::character varying, 'escalated'::character varying, 'failed'::character varying, 'live_reply_committed'::character varying]::text[])", name: "dialogue_simulation_state"
   end
 
   create_table "ai_dialogue_simulations", force: :cascade do |t|
