@@ -298,6 +298,33 @@ module AiWorkspace
       end
     end
 
+    # An explicit owner rejection is terminal for this exact settled FIFO head.
+    # Escalation records human takeover; it never sends, refunds, retries or
+    # changes the already-settled usage allocation. The journal event and the
+    # proposal decision share the caller's transaction.
+    def terminalize_rejected_live_proposal!(actor:, room:, proposal_id:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      raise Errors::InvalidSelection unless proposal_id.instance_of?(Integer) &&
+        proposal_id.between?(1, DialoguePaidRequestBinding::MAX_ID)
+
+      with_room(actor, room) do |current|
+        DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+        invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+        proposal = AiDialogueLiveOwnerProposal.where(room_id: current.id, owner_id: actor.id)
+          .lock.find_by(id: proposal_id)
+        invalid! unless proposal&.status == "rejected"
+
+        candidate = pilot_claim_head(actor, current)
+        invalid! unless candidate
+        run, machine, = candidate
+        invalid! unless run.id == proposal.ai_dialogue_simulation_id &&
+          machine.state == :generation_planned
+
+        terminal = append!(run, machine, :escalate, reason: "human_takeover")
+        pilot_claim_result(:escalated, run_id: run.id, sequence: terminal.sequence)
+      end
+    end
+
     # P1-B4b.2 — one exact accepted, settled FIFO proposal. Do not invoke
     # inside a caller's transaction: a savepoint is not a committed reply.
     # All authority is re-derived before the first INSERT under the same

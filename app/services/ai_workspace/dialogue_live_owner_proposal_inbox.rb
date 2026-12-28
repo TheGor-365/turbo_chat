@@ -54,6 +54,10 @@ module AiWorkspace
 
           if current?(proposal, current, actor)
             proposal.update!(status: decision == "accept" ? "accepted" : "rejected", reviewed_at: Time.current)
+            if decision == "reject"
+              DialogueSimulationJournal.new.terminalize_rejected_live_proposal!(
+                actor: actor, room: current, proposal_id: proposal.id)
+            end
           else
             mark_stale!(proposal)
           end
