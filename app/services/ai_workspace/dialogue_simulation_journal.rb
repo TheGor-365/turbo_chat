@@ -341,7 +341,7 @@ module AiWorkspace
           next pilot_claim_result(:blocked, run_id: run.id) unless terminalizable_settled_hold?(run, current, actor)
 
           grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
-          stop_reason = if %i[revoked expired stale not_recorded].include?(grant[:status])
+          stop_reason = if %i[revoked expired stale not_recorded profile_unavailable].include?(grant[:status])
             "permission_changed"
           elsif grant[:status] == :current
             reason = pilot_claim_block(run, row, config, actor, current, claimed: true, settled: true)
