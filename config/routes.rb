@@ -53,6 +53,10 @@ Rails.application.routes.draw do
     as: :room_ai_live_operator_handoffs
   patch "rooms/:room_id/ai/live-owner-handoffs/:id/acknowledge", to: "room_ai_live_operator_handoffs#acknowledge",
     as: :acknowledge_room_ai_live_operator_handoff
+  get "rooms/:room_id/ai/live-owner-receipts", to: "room_ai_live_owner_receipts#index",
+    as: :room_ai_live_owner_receipts
+  patch "rooms/:room_id/ai/live-owner-receipts/:event_id/acknowledge",
+    to: "room_ai_live_owner_receipts#acknowledge", as: :acknowledge_room_ai_live_owner_receipt
   get "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#index", as: :room_ai_knowledge_assets
   post "rooms/:room_id/ai/knowledge", to: "room_ai_knowledge_assets#create"
   get "rooms/:room_id/ai/knowledge/:id", to: "room_ai_knowledge_assets#show", as: :room_ai_knowledge_asset
