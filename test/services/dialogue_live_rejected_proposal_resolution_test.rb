@@ -18,8 +18,10 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
     users.define_singleton_method(:find_by) { |**_kwargs| owner }
 
     appended = []
-    journal.stub(:with_room, ->(_actor, _room, &block) { block.call(room) }) do
-      AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      journal.stub(:with_room, ->(_actor, _room, &block) { block.call(room) }) do
+        AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
         User.stub(:lock, users) do
           AiDialogueLiveOwnerProposal.stub(:where, relation) do
             journal.stub(:pilot_claim_head, [run, machine, Object.new, Object.new]) do
@@ -39,7 +41,8 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
       end
     end
 
-    assert_equal [[71, :generation_planned, :escalate, "human_takeover"]], appended
+      assert_equal [[71, :generation_planned, :escalate, "human_takeover"]], appended
+    end
   end
 
   test "a rejected proposal cannot terminalize a different FIFO head" do
@@ -68,6 +71,7 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
               end
             end
           end
+        end
         end
       end
     end
