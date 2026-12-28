@@ -39,6 +39,7 @@
       <% live_scope = AiWorkspace::DialoguePilotScope.current %>
       <% if live_scope && room.direct_message? && live_scope.room_id == room.id && live_scope.owner_id == current_user.id %>
         <%= render "rooms/dialogue_live_operator_handoffs", room: room %>
+        <%= render "rooms/dialogue_live_reply_receipts", room: room %>
       <% end %>
       <% if automation[:origin] == :offline_snapshot %>
         <p class="sd-room-automation-summary__snapshot"><%= t("ui.dialogue_automation.offline_snapshot") %></p>
