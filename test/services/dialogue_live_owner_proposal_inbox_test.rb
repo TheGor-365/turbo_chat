@@ -28,13 +28,21 @@ class DialogueLiveOwnerProposalInboxTest < ActiveSupport::TestCase
     end
   end
 
-  test "reject is a terminal owner decision without Send authority" do
-    with_review_context(current: true) do
-      item = @inbox.decide!(actor: @owner, room: @room, proposal_id: 71,
-        decision: "reject", expected_status: "pending")
-      assert_equal "rejected", item.fetch(:status)
-      assert_equal false, item.fetch(:send_authorized)
+  test "reject terminalizes the exact live FIFO head as human takeover without Send authority" do
+    terminalizations = []
+    journal = Object.new
+    journal.define_singleton_method(:terminalize_rejected_live_proposal!) do |**attributes|
+      terminalizations << attributes
     end
+    DialogueSimulationJournal.stub(:new, journal) do
+      with_review_context(current: true) do
+        item = @inbox.decide!(actor: @owner, room: @room, proposal_id: 71,
+          decision: "reject", expected_status: "pending")
+        assert_equal "rejected", item.fetch(:status)
+        assert_equal false, item.fetch(:send_authorized)
+      end
+    end
+    assert_equal [{actor: @owner, room: @room, proposal_id: 71}], terminalizations
   end
 
   test "changed evidence is marked stale instead of being accepted or rejected" do
