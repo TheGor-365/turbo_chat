@@ -325,6 +325,37 @@ module AiWorkspace
       end
     end
 
+    # Retire only the exact current settled FIFO head when durable native
+    # settlement evidence exists and its authority/dependencies are no longer
+    # valid. Unknown, transient or accounting-integrity failures remain blocked.
+    def terminalize_obsolete_settled_head!(actor:, room:)
+      raise Errors::Unauthorized unless Rails.env.production?
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          candidate = pilot_claim_head(actor, current)
+          next pilot_claim_result(:empty) unless candidate
+          run, machine, row, config = candidate
+          next pilot_claim_result(:blocked, run_id: run.id) unless machine.state == :generation_planned
+          next pilot_claim_result(:blocked, run_id: run.id) unless terminalizable_settled_hold?(run, current, actor)
+
+          grant = DialogueLivePaidGrant.new.observe(actor: actor, room: current)
+          stop_reason = if %i[revoked expired stale not_recorded].include?(grant[:status])
+            "permission_changed"
+          elsif grant[:status] == :current
+            reason = pilot_claim_block(run, row, config, actor, current, claimed: true, settled: true)
+            terminal_stop_reason(reason)
+          end
+          next pilot_claim_result(:blocked, run_id: run.id) unless stop_reason
+
+          terminal = append!(run, machine, :fail, reason: stop_reason)
+          stale_live_head_dependents!(run)
+          pilot_claim_result(:retired, run_id: run.id, sequence: terminal.sequence, reason: stop_reason)
+        end
+      end
+    end
+
     # P1-B4b.2 — one exact accepted, settled FIFO proposal. Do not invoke
     # inside a caller's transaction: a savepoint is not a committed reply.
     # All authority is re-derived before the first INSERT under the same
@@ -968,6 +999,54 @@ module AiWorkspace
         .where(ai_dialogue_policy_revisions: {room_id: room.id, user_id: actor.id, publication_origin: "product_setup", mode: "suggest"})
         .where.not(ai_dialogue_simulations: {activation_event_id: nil})
         .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
+    end
+
+    def terminalizable_settled_hold?(run, room, actor)
+      hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id,
+        room_id: room.id, user_id: actor.id)
+      return false unless hold && hold.state == "settled" &&
+        hold.purpose == DialogueRuntimeLimits::PURPOSE &&
+        hold.reserved_ticks == PostgresUsageLedger::REQUEST_TICKS &&
+        hold.live_paid_grant_event_id.present? &&
+        hold.live_dispatch_intent_at.present? &&
+        hold.live_dispatch_intent_at == hold.uncertain_at &&
+        hold.live_dispatch_intent_at >= hold.created_at &&
+        hold.live_dispatch_request_hmac&.match?(DialoguePaidRequestBinding::SHA) &&
+        hold.live_dispatch_evidence_fingerprint&.match?(DialoguePaidRequestBinding::SHA) &&
+        hold.live_response_origin == "http_observed" &&
+        hold.live_response_status == "structure_observed" &&
+        hold.live_response_retention == "enabled" &&
+        hold.live_response_cost_ticks&.between?(1, hold.reserved_ticks) &&
+        hold.actual_ticks == hold.live_response_cost_ticks &&
+        hold.allocated_ticks == hold.actual_ticks &&
+        hold.settled_at.present? && hold.live_response_observed_at.present? &&
+        hold.settled_at >= hold.live_response_observed_at &&
+        hold.live_structured_response_hmac&.match?(DialoguePaidRequestBinding::SHA) &&
+        hold.live_tls_exchange_hmac&.match?(DialoguePaidRequestBinding::SHA) &&
+        DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold, require_scope: true)
+
+      AiDialoguePaidGrantEvent.exists?(id: hold.live_paid_grant_event_id,
+        ai_dialogue_policy_revision_id: run.ai_dialogue_policy_revision_id,
+        activation_event_id: run.activation_event_id, origin: DialogueLivePaidGrant::ORIGIN,
+        granted: true)
+    end
+
+    def terminal_stop_reason(reason)
+      return "limit_exhausted" if %i[event_expired spend_limit_reached turn_limit_reached grant_limit_reached].include?(reason)
+      return "permission_changed" if (PRODUCT_CHECKED_PERMISSION_STOPS +
+        %i[pilot_scope_changed human_takeover source_changed]).include?(reason)
+      nil
+    end
+
+    def stale_live_head_dependents!(run)
+      proposal = AiDialogueLiveOwnerProposal.where(ai_dialogue_simulation_id: run.id).lock.first
+      if proposal && %w[pending accepted].include?(proposal.status)
+        proposal.update!(status: "stale", reviewed_at: Time.current)
+      end
+      handoff = AiDialogueLiveOperatorHandoff.where(ai_dialogue_simulation_id: run.id).lock.first
+      if handoff && %w[pending acknowledged].include?(handoff.status)
+        handoff.update!(status: "stale", acknowledged_at: Time.current)
+      end
     end
 
     def pilot_claim_result(status, **attributes)

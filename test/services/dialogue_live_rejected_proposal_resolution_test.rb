@@ -76,4 +76,74 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
       end
     end
   end
+
+  test "expired grant retires only a durably settled native FIFO head as permission changed" do
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    owner, peer = users(:one), users(:two)
+    room = Room.create_private_room([owner, peer], "private_#{[owner.id, peer.id].sort.join('_')}")
+    run = Struct.new(:id).new(91)
+    machine = Struct.new(:state, :sequence).new(:generation_planned, 5)
+    grant = Object.new
+    grant.define_singleton_method(:observe) { |**_attributes| {status: :expired}.freeze }
+    appended = []
+
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      journal.stub(:with_room, ->(_actor, _room, &block) { block.call(room) }) do
+        User.stub(:lock, Object.new.tap { |relation| relation.define_singleton_method(:find_by) { |**_kwargs| owner } }) do
+          AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
+            journal.stub(:pilot_claim_head, [run, machine, Object.new, Object.new]) do
+              journal.stub(:terminalizable_settled_hold?, true) do
+                DialogueLivePaidGrant.stub(:new, grant) do
+                  journal.stub(:append!, ->(_run, _machine, event, reason:) {
+                    appended << [event, reason]
+                    Struct.new(:sequence).new(6)
+                  }) do
+                    journal.stub(:stale_live_head_dependents!, true) do
+                      result = journal.terminalize_obsolete_settled_head!(actor: owner, room: room)
+                      assert_equal :retired, result.fetch(:status)
+                      assert_equal "permission_changed", result.fetch(:reason)
+                      assert_equal 6, result.fetch(:sequence)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+    assert_equal [[:fail, "permission_changed"]], appended
+  end
+
+  test "unknown settled-head observation remains blocked and never appends a terminal event" do
+    journal = AiWorkspace::DialogueSimulationJournal.new
+    owner, peer = users(:one), users(:two)
+    room = Room.create_private_room([owner, peer], "private_#{[owner.id, peer.id].sort.join('_')}")
+    run = Struct.new(:id).new(92)
+    machine = Struct.new(:state, :sequence).new(:generation_planned, 5)
+    grant = Object.new
+    grant.define_singleton_method(:observe) { |**_attributes| {status: :unavailable}.freeze }
+
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      journal.stub(:with_room, ->(_actor, _room, &block) { block.call(room) }) do
+        User.stub(:lock, Object.new.tap { |relation| relation.define_singleton_method(:find_by) { |**_kwargs| owner } }) do
+          AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
+            journal.stub(:pilot_claim_head, [run, machine, Object.new, Object.new]) do
+              journal.stub(:terminalizable_settled_hold?, true) do
+                DialogueLivePaidGrant.stub(:new, grant) do
+                  journal.stub(:append!, ->(*) { flunk "unknown authority state must not terminalize" }) do
+                    result = journal.terminalize_obsolete_settled_head!(actor: owner, room: room)
+                    assert_equal :blocked, result.fetch(:status)
+                    assert_equal false, result.fetch(:paid_authorized)
+                    assert_equal false, result.fetch(:send_authorized)
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
 end
