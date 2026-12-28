@@ -20,7 +20,7 @@ module DialogueLiveWorkerProcess
       end
 
       raw = env.fetch("DIALOGUE_LIVE_PILOT_WORKER_INTERVAL", "5")
-      raise InvalidConfiguration unless raw.match?(/\\A[1-9][0-9]?\\z/)
+      raise InvalidConfiguration unless raw.match?(/\A[1-9][0-9]?\z/)
       @interval = Integer(raw, 10)
       raise InvalidConfiguration unless (1..60).cover?(@interval)
       freeze
@@ -45,7 +45,7 @@ module DialogueLiveWorkerProcess
         begin
           result = @tick.call
           raise InvalidOutcome unless result.is_a?(Hash) &&
-            result[:status].to_s.match?(/\\A[a-z_]{1,48}\\z/)
+            result[:status].to_s.match?(/\A[a-z_]{1,48}\z/)
 
           @sequence += 1
           emit(status: "tick", outcome: result[:status].to_s, sequence: @sequence)
