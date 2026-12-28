@@ -3,8 +3,9 @@
 module AiWorkspace
   # P1-B2a same-process dispatch boundary. The single caller that records
   # a new intent may proceed; persisted intents are never resume handles.
-  # No worker, controller or schedule calls this. Actual admission remains
-  # closed until quote/account/privacy proof. Accounting only, no Send.
+  # The explicit bounded worker may call this; no controller or schedule
+  # does. Actual admission remains closed until quote/account/privacy
+  # proof. Accounting only, no Send.
   class DialogueLiveDispatch
     ENV_KEY = "DIALOGUE_LIVE_PILOT_DISPATCH"
 

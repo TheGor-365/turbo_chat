@@ -737,6 +737,7 @@ class Dia3ProcessDrill
     ENV.delete("XAI_API_KEY")
     ENV.delete(AiWorkspace::PostgresUsageLedger::LIVE_INTENT_ENV)
     ENV.delete(AiWorkspace::DialogueLiveDispatch::ENV_KEY)
+    ENV.delete(AiWorkspace::DialogueProductWorker::LIVE_ENV_KEY)
   end
 
   # Only this independently executed disposable-DB drill stubs the missing
@@ -748,9 +749,53 @@ class Dia3ProcessDrill
     ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
     Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
       ledger = AiWorkspace::PostgresUsageLedger.new
-      claim = ledger.claim_next_pilot_attempt!(**args)
-      check!(claim[:status] == :claimed, "dispatch drill missing claim")
-      hold = AiUsageReservation.find(claim.fetch(:reservation_id))
+      worker = AiWorkspace::DialogueProductWorker.new
+      if delivery == :worker
+        worker_key = AiWorkspace::DialogueProductWorker::LIVE_ENV_KEY
+        deny = lambda do |&action|
+          begin
+            action.call
+            raise "invalid worker invocation accepted"
+          rescue AiWorkspace::Errors::Unauthorized, AiWorkspace::Errors::InvalidSelection
+            # Entry must reject before any action.
+          end
+        end
+        ENV.delete(worker_key)
+        deny.call { worker.run_live_once!(confirmed: true) }
+        ENV[worker_key] = "1"
+        deny.call { worker.run_live_once!(confirmed: false) }
+        ActiveRecord::Base.transaction { deny.call { worker.run_live_once!(confirmed: true) } }
+        scope_key = AiWorkspace::DialoguePilotScope::ENV_KEY
+        saved_scope = ENV[scope_key]
+        begin
+          ENV[scope_key] = "malformed"
+          deny.call { worker.run_live_once!(confirmed: true) }
+        ensure
+          ENV[scope_key] = saved_scope
+        end
+        check!(worker.run_live_once!(confirmed: true)[:status] == :admission_blocked &&
+          AiUsageReservation.count.zero? && states(source.id) == %w[eligible queue_planned] &&
+          states(newer.id) == %w[eligible queue_planned], "worker allocated despite real closed admission")
+        puts "P1_LIVE_WORKER_DRILL DEFAULT_OFF_PRIMARY_SCOPE_PRECLAIM_DENIAL PASS"
+
+        # Only the disposable drill can substitute already verified account
+        # prerequisites. Keep the actual claim, locks and journal unchanged.
+        gate = AiWorkspace::DialogueLiveDispatchAdmission.new
+        claim = gate.stub(:verify_preclaim!, true) do
+          AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, gate) do
+            worker.run_live_once!(confirmed: true)
+          end
+        end
+        check!(claim[:status] == :claimed && !claim[:transport_entered] &&
+          !claim[:paid_authorized] && !claim[:send_authorized], "worker did not claim exactly one action")
+        hold = AiUsageReservation.sole
+        check!(hold.state == "reserved" && hold.live_dispatch_intent_at.nil? &&
+          states(source.id).last == "generation_planned", "claim tick entered dispatch")
+      else
+        claim = ledger.claim_next_pilot_attempt!(**args)
+        check!(claim[:status] == :claimed, "dispatch drill missing claim")
+        hold = AiUsageReservation.find(claim.fetch(:reservation_id))
+      end
       observer = AiWorkspace::DialogueEvidenceObservation.new
       wire = observer.prepare_next_live_request!(**args)
       expected = wire.metadata.fetch(:request_hmac)
@@ -762,6 +807,13 @@ class Dia3ProcessDrill
         !denied[:transport_entered] && hold.reload.state == "reserved" && hold.live_dispatch_intent_at.nil?,
         "unverified real admission was not denied before marker")
       puts "P1_LIVE_DISPATCH_DRILL REAL_GATE_FAIL_CLOSED PASS"
+      if delivery == :worker
+        retained = hold.reload.attributes
+        blocked = worker.run_live_once!(confirmed: true)
+        check!(blocked[:status] == :blocked && !blocked[:transport_entered] &&
+          hold.reload.attributes == retained && AiUsageReservation.count == 1,
+          "reserved worker bypassed exact dispatch admission")
+      end
 
       # No caller can substitute a stale or unquoted request fingerprint.
       begin
@@ -807,20 +859,47 @@ class Dia3ProcessDrill
           # The persisted intent is not a resume handle.
         end
         puts "P1_LIVE_RESPONSE_DRILL CRASH_BEFORE_RECEIPT_COMMIT PASS"
+        # A worker restart with simulated preclaim prerequisites must still
+        # never resume the older uncertain marker or claim the newer source.
+        ENV[AiWorkspace::DialogueProductWorker::LIVE_ENV_KEY] = "1"
+        retained = hold.reload.attributes
+        gate = AiWorkspace::DialogueLiveDispatchAdmission.new
+        restarted = gate.stub(:verify_preclaim!, true) do
+          AiWorkspace::DialogueLiveDispatchAdmission.stub(:new, gate) do
+            AiWorkspace::Providers::XaiResponses.stub(:new, ->(**) { raise "uncertain worker replayed transport" }) do
+              worker.run_live_once!(confirmed: true)
+            end
+          end
+        end
+        check!(restarted[:status] == :blocked && !restarted[:transport_entered] &&
+          AiUsageReservation.count == 1 && hold.reload.attributes == retained &&
+          states(newer.id) == %w[eligible queue_planned], "worker lost uncertain FIFO barrier")
+        puts "P1_LIVE_WORKER_DRILL UNCERTAIN_RESTART_NO_REPLAY_NO_NEW_CLAIM PASS"
       else
         with_live_fixture_adapter(wire, hold, stop: mode == :stop, overage: mode == :overage, retention: mode == :retention ? "disabled" : "enabled") do |calls, adapter_result|
-          result = dispatch.run!(**run_args)
+          result = delivery == :worker ? worker.run_live_once!(confirmed: true) : dispatch.run!(**run_args)
           if mode == :stop
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac), "stopped scope exposed response or lost observation")
             ENV[AiWorkspace::DialogueLiveDispatch::ENV_KEY] = "1"
           elsif mode == :faq
-            check!(wire.faq_hmac.present? && result[:faq_hmac] == wire.faq_hmac &&
-              result[:status] == :faq_planned && result[:receipt_recorded] && !result[:result_access_authorized] &&
+            if delivery == :worker
+              recorded = AiDialogueLiveOwnerProposal.find_by!(ai_usage_reservation_id: hold.id)
+              check!(recorded.faq_hmac == wire.faq_hmac && recorded.status == "pending" &&
+                !result.key?(:faq_hmac) && !result.key?(:request_hmac) && !result.key?(:response_hmac) &&
+                worker.run_live_once!(confirmed: true)[:status] == :awaiting_owner_review && calls.call == 1,
+                "worker leaked evidence or did not stop at owner review")
+              review_result = {owner_proposal_id: recorded.id}
+            else
+              check!(result[:faq_hmac] == wire.faq_hmac, "exact FAQ match missing")
+              review_result = result
+            end
+            check!(wire.faq_hmac.present? && result[:status] == :faq_planned &&
+              result[:receipt_recorded] && !result[:result_access_authorized] &&
               !wire.body.include?(@faq_answer) && !result.inspect.include?(@faq_answer),
               "FAQ match missing or answer leaked")
             verify_owner_proposal_request_binding!(wire, hold)
-            verify_owner_proposal_review!(result, verify_send_decision: !delivery)
+            verify_owner_proposal_review!(review_result, verify_send_decision: !delivery)
           elsif mode == :retention
             check!(result[:status] == :quarantined && result[:receipt_recorded] && result[:response_observed] &&
               !result.key?(:response_hmac) && !result[:result_access_authorized] &&
@@ -922,7 +1001,11 @@ class Dia3ProcessDrill
       check!(states(source.id).last == "generation_planned" && states(newer.id) == %w[eligible queue_planned] &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "accounting changed product state or delivered a message")
-      verify_live_reply_commit!(source, newer, hold) if delivery
+      if delivery == :worker
+        verify_live_worker_reply!(source, newer, hold)
+      elsif delivery
+        verify_live_reply_commit!(source, newer, hold)
+      end
     end
   end
 
@@ -1259,6 +1342,57 @@ class Dia3ProcessDrill
     check!(scope.count == 2 && before == baseline.call,
       "separate decision changed journal, ledger, owner proposal or delivery state")
     puts "P1_LIVE_SEND_DECISION_DRILL EXACT_GRANT_REVOKE_NO_SEND_NO_SPEND PASS"
+  ensure
+    ENV[key] = previous if key
+  end
+
+  # Bounded worker uses only the settled synthetic native observation and
+  # an independently recorded exact owner Send decision.
+  def verify_live_worker_reply!(source, newer, hold)
+    actor, room = @owner, @room
+    worker = AiWorkspace::DialogueProductWorker.new
+    run = AiDialogueSimulation.find_by!(source_message_id: source.id)
+    proposal = AiDialogueLiveOwnerProposal.find_by!(ai_dialogue_simulation_id: run.id)
+    key = AiWorkspace::DialogueLiveSendDecisions::ENV_KEY
+    previous = ENV[key]
+    counts = -> { [Message.count, Notification.count, AiDialogueOwnerReceipt.count,
+      AiDialogueOwnerTransportEvent.count, AiDialogueSimulationEvent.count, AiUsageReservation.count] }
+    before = counts.call
+    accounting = hold.reload.attributes
+    AiWorkspace::Providers::XaiResponses.stub(:new, ->(**) { raise "settled worker entered transport" }) do
+      ENV.delete(key)
+      check!(worker.run_live_once!(confirmed: true)[:status] == :send_disabled,
+        "worker ignored separate Send switch")
+      ENV[key] = "1"
+      check!(worker.run_live_once!(confirmed: true)[:status] == :awaiting_send_decision &&
+        AiDialogueLiveSendDecision.count.zero? && counts.call == before, "worker invented Send authority")
+      prepared = AiWorkspace::DialogueLiveOwnerProposalInbox.new.prepare_delivery!(
+        actor: actor, room: room, proposal_id: proposal.id)
+      grant = AiWorkspace::DialogueLiveSendDecisions.new.grant!(actor: actor, room: room, proposal_id: proposal.id,
+        expected_delivery_hmac: prepared.fetch(:delivery_hmac), confirmed: true)
+      result = worker.run_live_once!(confirmed: true)
+      check!(result[:status] == :committed && !result[:transport_entered] &&
+        !result[:paid_authorized] && !result[:send_authorized] && !result[:retry_authorized],
+        "worker failed exact authorized Send")
+      journal = AiWorkspace::DialogueSimulationJournal.new.read_live_reply_commit!(
+        actor: actor, room: room, proposal_id: proposal.id, expected_decision_id: grant.fetch(:decision_id))
+      message = Message.find(journal.fetch(:message_id))
+      entry = AiWorkspace::DialogueOwnerNotificationInbox.new.read_live(actor: actor, room: room)[:entries].sole
+      expected_counts = before.zip([1, 1, 1, 0, 1, 0]).map { |a, b| a + b }
+      check!(journal[:status] == :committed && entry[:message_id] == message.id &&
+        entry[:receipt_status] == :pending && message.body == @faq_answer &&
+        message.reply_to_id == source.id && message.ai_assisted? && message.origin == "ai_generated" &&
+        Notification.where(message_id: message.id, user_id: @peer.id).one? &&
+        AiDialogueLiveSendDecision.count == 1 && counts.call == expected_counts &&
+        hold.reload.attributes == accounting && states(newer.id) == %w[eligible queue_planned],
+        "worker reply, ordinary notification, owner receipt or no extra spend mismatch")
+      # No cursor or replay handle: a fresh worker selects durable state.
+      next_tick = AiWorkspace::DialogueProductWorker.new.run_live_once!(confirmed: true)
+      check!(next_tick[:status] == :admission_blocked && counts.call == expected_counts &&
+        hold.reload.attributes == accounting && states(newer.id) == %w[eligible queue_planned],
+        "next tick replayed a committed reply or allocated another hold")
+    end
+    puts "P1_LIVE_WORKER_DRILL CLAIM_DISPATCH_REVIEW_EXACT_SEND_RECEIPT_ONCE PASS"
   ensure
     ENV[key] = previous if key
   end
@@ -3395,6 +3529,8 @@ elsif ARGV == ["live_dispatch_faq_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :faq)
 elsif ARGV == ["live_reply_lifecycle"]
   drill.run_live_claim_lifecycle(dispatch: :faq, delivery: true)
+elsif ARGV == ["live_worker_lifecycle"]
+  drill.run_live_claim_lifecycle(dispatch: :faq, delivery: :worker)
 elsif %w[live_reply_hold live_reply_one live_reply_read].include?(ARGV.first)
   abort "Unexpected live reply child arguments" unless ARGV.size == 5 && ARGV.drop(1).all? { |id| /\A[1-9][0-9]*\z/.match?(id) }
   drill.live_reply_child_run(*ARGV)

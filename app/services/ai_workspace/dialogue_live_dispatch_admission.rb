@@ -17,6 +17,18 @@ module AiWorkspace
       end
     end
 
+    # Account-wide prerequisites are intentionally shared by the early
+    # worker gate and exact-wire admission. Do not allocate a new hold
+    # while these independently verified prerequisites do not exist.
+    UNVERIFIED_ACCOUNT_GATES = %i[prepaid_auto_topup_unverified processing_region_unverified
+      privacy_terms_unverified account_billing_and_cap exact_tokenization_and_framing
+      effective_pricing_and_fees privacy_retention_and_region].freeze
+
+    def verify_preclaim!
+      raise Errors::Unauthorized unless Rails.env.production?
+      raise Blocked.new(UNVERIFIED_ACCOUNT_GATES)
+    end
+
     def verify!(prepared:)
       raise Errors::InvalidSelection unless Rails.env.production? &&
         prepared.instance_of?(DialogueLiveRequestBinding::Prepared)
@@ -34,12 +46,10 @@ module AiWorkspace
         when :no_zdr_reported then missing << :zero_retention_not_enabled
         end
       end
-      missing.concat(%i[prepaid_auto_topup_unverified processing_region_unverified privacy_terms_unverified])
       # No exact Responses framing / total fee proof or verified provider
       # account cap and applicable privacy contract currently exists. Even
       # a catalog observed flag must not waive these independent gates.
-      missing.concat(%i[account_billing_and_cap exact_tokenization_and_framing
-        effective_pricing_and_fees privacy_retention_and_region])
+      missing.concat(UNVERIFIED_ACCOUNT_GATES)
       raise Blocked.new(missing)
     end
   end
