@@ -1,0 +1,36 @@
+<%# Owner-only durable projection; no reply body, evidence or delivery claim. %>
+<section id="sd-dialogue-live-receipts" class="sd-dialogue-live-receipts"
+         data-controller="dialogue-live-receipts"
+         data-dialogue-live-receipts-url-value="<%= room_ai_live_owner_receipts_path(room) %>"
+         data-dialogue-live-receipts-copy-value="<%= t("ui.dialogue_automation.live_receipts").to_json %>"
+         data-dialogue-live-receipts-locale-value="<%= I18n.locale %>"
+         aria-labelledby="sd-dialogue-live-receipts-title">
+  <h4 id="sd-dialogue-live-receipts-title" tabindex="-1"><%= sd_icon("receipt-text", size: 20) %><%= t("ui.dialogue_automation.live_receipts.title") %></h4>
+  <p class="sd-room-automation-summary__note" data-dialogue-live-receipts-target="status"
+     role="status" aria-live="polite" tabindex="-1"></p>
+  <ul class="sd-dialogue-live-receipts__items" data-dialogue-live-receipts-target="items" hidden></ul>
+  <div class="sd-dialogue-peer-review__actions" data-dialogue-live-receipts-target="actions" hidden>
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-live-receipts-target="more" data-action="click->dialogue-live-receipts#more">
+      <%= sd_icon("chevron-down", size: 22) %><span><%= t("ui.dialogue_automation.live_receipts.more") %></span>
+    </button>
+    <button type="button" class="sd-room-ai-instructions__history-button"
+            data-dialogue-live-receipts-target="retry" data-action="click->dialogue-live-receipts#reload">
+      <%= sd_icon("refresh-cw", size: 22) %><span><%= t("ui.dialogue_automation.live_receipts.retry_short") %></span>
+    </button>
+  </div>
+  <template data-dialogue-live-receipts-target="row">
+    <li class="sd-dialogue-live-receipts__item">
+      <div class="sd-dialogue-live-receipts__detail">
+        <strong data-receipt-title></strong>
+        <small><time data-receipt-time></time></small>
+        <small data-receipt-message></small>
+        <small data-receipt-delivery></small>
+      </div>
+      <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-live-receipts__ack"
+              data-action="click->dialogue-live-receipts#acknowledge">
+        <%= sd_icon("check", size: 22) %><span><%= t("ui.dialogue_automation.live_receipts.acknowledge_short") %></span>
+      </button>
+    </li>
+  </template>
+</section>
