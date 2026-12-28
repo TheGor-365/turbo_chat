@@ -201,9 +201,10 @@ export default class extends Controller {
   }
 
   updateActions() {
-    this.actionsTarget.hidden = !(this.moreAvailable || !this.loaded || this.statusTarget.textContent === this.copyValue.error)
+    const retryable = [this.copyValue.error, this.copyValue.uncertain].includes(this.statusTarget.textContent)
+    this.actionsTarget.hidden = !(this.moreAvailable || !this.loaded || retryable)
     this.moreTarget.hidden = !this.moreAvailable
-    this.retryTarget.hidden = this.moreAvailable && this.statusTarget.textContent !== this.copyValue.error
+    this.retryTarget.hidden = !retryable
   }
 
   async acknowledge(event) {
