@@ -77,6 +77,11 @@ module AiWorkspace
 
     def live_tick!(args, scope)
       journal = DialogueSimulationJournal.new
+      # Retire an invalid settled FIFO head before delivery observation. This
+      # is one durable action; the tick stops here and never skips to newer work.
+      terminal = journal.terminalize_obsolete_settled_head!(**args)
+      return live_outcome(terminal.fetch(:status)) if terminal.fetch(:status) == :retired
+
       # A settled head is a delivery/review barrier, not a new claim.
       candidate = journal.observe_next_pilot_settled_candidate!(**args)
       return deliver_live_head!(journal, args, scope, candidate) if candidate
