@@ -22,12 +22,13 @@ class DialogueLiveReceiptsSystemTest < ApplicationSystemTestCase
       page.execute_script <<~JS
         const originalFetch = window.fetch.bind(window)
         window.receiptRequests = []
-        let acknowledged = false
+        const acknowledged = new Set()
         const stamp = "2026-12-28T10:15:30.123456Z"
-        function entry() {
-          return {event_id: 51, receipt_id: 71, message_id: 91, message_present: true,
-            committed_at: stamp, receipt_status: acknowledged ? "acknowledged" : "pending",
-            acknowledged_at: acknowledged ? "2026-12-28T10:16:00.123456Z" : null,
+        function entry(id) {
+          const seen = acknowledged.has(id)
+          return {event_id: id, receipt_id: id + 20, message_id: id + 40, message_present: id === 51,
+            committed_at: stamp, receipt_status: seen ? "acknowledged" : "pending",
+            acknowledged_at: seen ? "2026-12-28T10:16:00.123456Z" : null,
             external_delivery_status: "not_attempted", paid_authorized: false,
             send_authorized: false, retry_authorized: false}
         }
@@ -43,11 +44,13 @@ class DialogueLiveReceiptsSystemTest < ApplicationSystemTestCase
           if (!String(url).includes("/ai/live-owner-receipts")) return originalFetch(url, options)
           window.receiptRequests.push({url: String(url), method: options.method, body: options.body,
             cache: options.cache, redirect: options.redirect, credentials: options.credentials})
-          if (options.method === "GET") return json({entries: [entry()], next_event_id: 51,
+          if (options.method === "GET") return json({entries: [entry(51), entry(52)], next_event_id: 52,
             more_events: false, origin: "live_committed", paid_authorized: false,
             send_authorized: false, retry_authorized: false})
-          acknowledged = true
-          return json({entry: entry()})
+          const id = Number(String(url).split("/").at(-2))
+          acknowledged.add(id)
+          if (id === 52) return Promise.reject(new Error("fixture response lost after commit"))
+          return json({entry: entry(id)})
         }
       JS
       assert_equal [], page.evaluate_script("window.receiptRequests")
@@ -60,21 +63,34 @@ class DialogueLiveReceiptsSystemTest < ApplicationSystemTestCase
         assert_text "Committed AI replies"
         assert_text "Reply committed · awaiting review"
         assert_text "The original message is present in the chat."
+        assert_text "The original message is no longer present."
         assert_text "External delivery has not been checked."
-        assert_selector "button.sd-dialogue-live-receipts__ack", count: 1
+        assert_selector "button.sd-dialogue-live-receipts__ack", count: 2
         first("button.sd-dialogue-live-receipts__ack").click
         assert_text "Receipt marked as seen."
         assert_text "Reply committed · reviewed"
-        assert_no_selector "button.sd-dialogue-live-receipts__ack"
+        assert_selector "button.sd-dialogue-live-receipts__ack", count: 1
         assert_equal true, page.evaluate_script("document.activeElement.matches('#sd-dialogue-live-receipts [role=status]')")
+        find("button.sd-dialogue-live-receipts__ack").click
+        assert_text "Could not confirm acknowledgement. Check the status again."
+        assert_no_selector "button.sd-dialogue-live-receipts__ack", visible: :all
+        assert_equal %w[GET PATCH PATCH], page.evaluate_script("window.receiptRequests.map(r => r.method)")
+        find("button[data-dialogue-live-receipts-target='retry']").click
+        assert_selector "li", count: 2
+        assert_text "Reply committed · reviewed", count: 2
+        assert_no_selector "button.sd-dialogue-live-receipts__ack"
+        assert_text "The original message is no longer present."
       end
       requests = page.evaluate_script("window.receiptRequests")
-      assert_equal %w[GET PATCH], requests.map { |request| request.fetch("method") }
+      assert_equal %w[GET PATCH PATCH GET], requests.map { |request| request.fetch("method") }
       assert_includes requests.first.fetch("url"), "after_event_id=0&limit=20"
-      assert_equal({"receipt" => {"confirmed" => true, "expected_status" => "pending"}},
-        JSON.parse(requests.last.fetch("body")))
-      assert_equal ["no-store", "error", "same-origin"],
-        requests.last.values_at("cache", "redirect", "credentials")
+      assert_includes requests.last.fetch("url"), "after_event_id=0&limit=20"
+      requests.select { |request| request.fetch("method") == "PATCH" }.each do |request|
+        assert_equal({"receipt" => {"confirmed" => true, "expected_status" => "pending"}},
+          JSON.parse(request.fetch("body")))
+        assert_equal ["no-store", "error", "same-origin"],
+          request.values_at("cache", "redirect", "credentials")
+      end
       find("#sd-room-dialogue-automation > summary").click
       assert_no_selector "#{root} li", visible: :all
       assert_equal "Keep this draft while reviewing the receipt.", find("#chat-text", visible: :all).value

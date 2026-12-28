@@ -157,3 +157,6 @@ application.register("dialogue-product-status", DialogueProductStatusController)
 
 import DialogueLiveHandoffsController from "./dialogue_live_handoffs_controller"
 application.register("dialogue-live-handoffs", DialogueLiveHandoffsController)
+
+import DialogueLiveReceiptsController from "./dialogue_live_receipts_controller"
+application.register("dialogue-live-receipts", DialogueLiveReceiptsController)

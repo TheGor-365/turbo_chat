@@ -80,15 +80,19 @@ export default class extends Controller {
     this.operation?.abort()
     this.operation = null
     this.loaded = false
+    this.resetRows()
+    this.actionsTarget.hidden = true
+    this.statusTarget.textContent = ""
+    this.element.removeAttribute("aria-busy")
+  }
+
+  resetRows() {
     this.cursor = 0
     this.moreAvailable = false
     this.items = []
     this.buttons = new WeakMap()
     this.itemsTarget.replaceChildren()
     this.itemsTarget.hidden = true
-    this.actionsTarget.hidden = true
-    this.statusTarget.textContent = ""
-    this.element.removeAttribute("aria-busy")
   }
 
   start(message) {
@@ -145,10 +149,7 @@ export default class extends Controller {
     if (!operation) return
     if (!append) {
       this.loaded = true
-      this.cursor = 0
-      this.items = []
-      this.itemsTarget.replaceChildren()
-      this.itemsTarget.hidden = true
+      this.resetRows()
     }
     try {
       const page = projectPage(await this.request(operation, "GET", null, append ? this.cursor : 0))
@@ -167,8 +168,10 @@ export default class extends Controller {
         this.moreTarget.hidden = true
       }
     } finally {
-      this.finish(operation)
-      this.updateActions()
+      if (this.operation === operation) {
+        this.finish(operation)
+        this.updateActions()
+      }
     }
   }
 
@@ -201,9 +204,15 @@ export default class extends Controller {
   }
 
   updateActions() {
+    // A late aborted request must not revive controls after the fold,
+    // sheet or document has become inactive.
+    if (!this.active()) {
+      this.actionsTarget.hidden = true
+      return
+    }
     const retryable = [this.copyValue.error, this.copyValue.uncertain].includes(this.statusTarget.textContent)
-    this.actionsTarget.hidden = !(this.moreAvailable || !this.loaded || retryable)
-    this.moreTarget.hidden = !this.moreAvailable
+    this.actionsTarget.hidden = !(this.moreAvailable || retryable)
+    this.moreTarget.hidden = !this.moreAvailable || retryable
     this.retryTarget.hidden = !retryable
   }
 
@@ -232,7 +241,18 @@ export default class extends Controller {
       }
       if (this.current(operation)) this.statusTarget.focus({preventScroll: true})
     } catch (_) {
-      if (this.current(operation)) this.statusTarget.textContent = this.copyValue.uncertain
-    } finally { this.finish(operation); this.updateActions() }
+      if (this.current(operation)) {
+        // The server may have committed before the response was lost.
+        // Remove stale actions; only a fresh GET can restore them.
+        this.resetRows()
+        this.statusTarget.textContent = this.copyValue.uncertain
+        this.statusTarget.focus({preventScroll: true})
+      }
+    } finally {
+      if (this.operation === operation) {
+        this.finish(operation)
+        this.updateActions()
+      }
+    }
   }
 }
