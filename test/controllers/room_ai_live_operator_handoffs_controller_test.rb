@@ -59,7 +59,7 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
   test "normal nonproduction room never mounts live owner handoffs" do
     sign_in @owner
     get room_path(@room)
-    assert_response :success
+    assert_response :success, response.body.first(2_000)
     assert_select "#sd-dialogue-live-handoffs", count: 0
   end
 
@@ -72,7 +72,7 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::DialoguePilotScope.stub(:current, scope) do
       %w[en ru hy es].each do |locale|
         get room_path(@room, ui_locale: locale)
-        assert_response :success
+        assert_response :success, response.body.first(2_000)
         assert_select "#sd-dialogue-live-handoffs", count: 1
         assert_select "#sd-dialogue-live-handoffs ul", count: 1 do
           assert_select "li", count: 0
@@ -85,7 +85,7 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
       sign_out @owner
       sign_in @peer
       get room_path(@room)
-      assert_response :success
+      assert_response :success, response.body.first(2_000)
       assert_select "#sd-dialogue-live-handoffs", count: 0
     end
     sign_out @peer
@@ -94,7 +94,7 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
     unrelated_scope.room_id = @room.id + 1
     AiWorkspace::DialoguePilotScope.stub(:current, unrelated_scope) do
       get room_path(@room)
-      assert_response :success
+      assert_response :success, response.body.first(2_000)
       assert_select "#sd-dialogue-live-handoffs", count: 0
     end
   end

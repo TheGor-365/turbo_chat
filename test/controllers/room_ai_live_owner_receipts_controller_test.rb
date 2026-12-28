@@ -68,7 +68,7 @@ class RoomAiLiveOwnerReceiptsControllerTest < ActionDispatch::IntegrationTest
     AiWorkspace::DialoguePilotScope.stub(:current, scope) do
       %w[en ru hy es].each do |locale|
         get room_path(@room, ui_locale: locale)
-        assert_response :success
+        assert_response :success, response.body.first(2_000)
         assert_select "#sd-dialogue-live-receipts", count: 1
         copy = I18n.t("ui.dialogue_automation.live_receipts", locale: locale, raise: true)
         assert_equal %i[acknowledge_short changed delivery_not_attempted empty error loading
@@ -78,7 +78,7 @@ class RoomAiLiveOwnerReceiptsControllerTest < ActionDispatch::IntegrationTest
       sign_out @owner
       sign_in @peer
       get room_path(@room)
-      assert_response :success
+      assert_response :success, response.body.first(2_000)
       assert_select "#sd-dialogue-live-receipts", count: 0
     end
   end
