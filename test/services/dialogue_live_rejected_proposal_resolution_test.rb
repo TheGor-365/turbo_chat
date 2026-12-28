@@ -93,7 +93,7 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
           AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
             journal.stub(:pilot_claim_head, [run, machine, Object.new, Object.new]) do
               journal.stub(:terminalizable_settled_hold?, true) do
-                DialogueLivePaidGrant.stub(:new, grant) do
+                AiWorkspace::DialogueLivePaidGrant.stub(:new, grant) do
                   journal.stub(:append!, ->(_run, _machine, event, reason:) {
                     appended << [event, reason]
                     Struct.new(:sequence).new(6)
@@ -130,7 +130,7 @@ class DialogueLiveRejectedProposalResolutionTest < ActiveSupport::TestCase
           AiWorkspace::DialoguePilotScope.stub(:authorize!, true) do
             journal.stub(:pilot_claim_head, [run, machine, Object.new, Object.new]) do
               journal.stub(:terminalizable_settled_hold?, true) do
-                DialogueLivePaidGrant.stub(:new, grant) do
+                AiWorkspace::DialogueLivePaidGrant.stub(:new, grant) do
                   journal.stub(:append!, ->(*) { flunk "unknown authority state must not terminalize" }) do
                     result = journal.terminalize_obsolete_settled_head!(actor: owner, room: room)
                     assert_equal :blocked, result.fetch(:status)

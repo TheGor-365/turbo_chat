@@ -16,7 +16,7 @@ class DialogueProductWorkerLiveTickTest < ActiveSupport::TestCase
       raise "retired head must stop this tick"
     end
 
-    DialogueSimulationJournal.stub(:new, journal) do
+    AiWorkspace::DialogueSimulationJournal.stub(:new, journal) do
       worker = AiWorkspace::DialogueProductWorker.new
       outcome = worker.send(:live_tick!, {actor: owner, room: room}, scope)
       assert_equal :retired, outcome.fetch(:status)

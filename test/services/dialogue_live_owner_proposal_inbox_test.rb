@@ -34,7 +34,7 @@ class DialogueLiveOwnerProposalInboxTest < ActiveSupport::TestCase
     journal.define_singleton_method(:terminalize_rejected_live_proposal!) do |**attributes|
       terminalizations << attributes
     end
-    DialogueSimulationJournal.stub(:new, journal) do
+    AiWorkspace::DialogueSimulationJournal.stub(:new, journal) do
       with_review_context(current: true) do
         item = @inbox.decide!(actor: @owner, room: @room, proposal_id: 71,
           decision: "reject", expected_status: "pending")
