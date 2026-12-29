@@ -41,6 +41,27 @@ class ProfileLabelsChannelTest < ActionCable::Channel::TestCase
       ProfileLabelsChannel.visible_profiles(outsider)
   end
 
+  test "profile peer snapshot excludes rooms quarantined by pilot cohort" do
+    owner, customer = users(:one), users(:two)
+    outsider = User.create!(email: "label-cohort-outsider@example.test",
+      password: "secure-password-123")
+    exact = Room.create_private_room([owner, customer],
+      "private_#{[owner.id, customer.id].sort.join('_')}")
+    legacy = Room.create!(name: "label-cohort-legacy-group", is_private: true,
+      kind: "private_group", owner: outsider)
+    legacy.participants.create!(user: outsider, group_role: "owner")
+    legacy.participants.create!(user: customer, group_role: "member")
+
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{owner.id}:#{customer.id}"
+    begin
+      assert_equal [customer.id], ProfileLabelsChannel.peer_ids_for(owner)
+      assert_equal [], ProfileLabelsChannel.peer_ids_for(outsider)
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "invalid or unrelated profile edits do not publish labels" do
     bob = users(:two)
     stream = ProfileLabelsChannel.stream_name(bob.id)
