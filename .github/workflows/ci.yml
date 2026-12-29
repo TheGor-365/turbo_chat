@@ -17,10 +17,10 @@ on:
 jobs:
 
   # P1-E: real PG18 locks and crash boundary, synthetic private bytes only.
-  # Independent job: no Rails boot, provider, shared app DB or production data.
+  # Independent job: real Rails test boot after the low-level drill; no provider or production data.
   recovery-fence-drill:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     services:
       postgres:
         image: postgres:18
@@ -56,6 +56,16 @@ jobs:
           test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/turbo_chat_recovery_fence_ci
           createdb "$RECOVERY_FENCE_DRILL_DB"
           timeout 90s bundle exec ruby script/recovery_fence_drill.rb
+      - name: Real Rails Active Storage writer and full original inventory drill
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RAILS_ENV" = test
+          test "$RECOVERY_FENCE_DRILL_DB" = turbo_chat_recovery_fence_ci
+          test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/turbo_chat_recovery_fence_ci
+          bin/rails db:migrate
+          timeout 90s bundle exec ruby script/recovery_rails_drill.rb
 
   test:
     runs-on: ubuntu-24.04
