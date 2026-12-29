@@ -49,9 +49,12 @@ class RoomPresenceChannel < ApplicationCable::Channel
   private
 
   def notify_other_participant
-    @room.participants.where.not(user_id: current_user.id).pluck(:user_id).each do |recipient_id|
+    @room.participants.includes(:user).filter_map(&:user).uniq.each do |recipient|
+      next if recipient.id == current_user.id
+      next unless @room.accessible_to?(recipient)
+
       ActionCable.server.broadcast(
-        self.class.stream_name(@room.id, recipient_id),
+        self.class.stream_name(@room.id, recipient.id),
         { type: "presence_changed" }
       )
     end
