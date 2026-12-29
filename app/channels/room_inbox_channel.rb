@@ -24,8 +24,18 @@ class RoomInboxChannel < ApplicationCable::Channel
   def self.notify_ai_context(room_id:, owner_id:, shared:)
     return unless Room.where(id: room_id, is_private: true).exists?
 
-    ids = shared ? Participant.where(room_id: room_id).distinct.pluck(:user_id) : []
-    User.where(id: (ids + [owner_id]).uniq).pluck(:id).each do |id|
+    room = Room.find_by(id: room_id)
+    return unless room&.is_private?
+
+    ids = if shared
+      room.participants.includes(:user).filter_map(&:user)
+        .select { |user| room.accessible_to?(user) }.map(&:id)
+    else
+      []
+    end
+    owner = User.find_by(id: owner_id)
+    ids << owner.id if owner&.persisted? && room.accessible_to?(owner)
+    ids.uniq.each do |id|
       ActionCable.server.broadcast(stream_name(id), { type: "ai_context_changed" })
     end
   rescue StandardError => error
