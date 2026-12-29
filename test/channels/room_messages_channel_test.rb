@@ -113,6 +113,33 @@ class RoomMessagesChannelTest < ActionCable::Channel::TestCase
     assert subscription.rejected?, "Removed member cannot replay copied group signature"
   end
 
+  test "an existing room subscription receives no message update after cohort revocation" do
+    alice, bob = users(:one), users(:two)
+    room = Room.create_private_room([alice, bob],
+      "private_#{[alice.id, bob.id].sort.join('_')}")
+    message = room.messages.create!(user: alice, body: "Before cohort boundary")
+    stream = Turbo::StreamsChannel.send(:stream_name_from, [room, alice])
+
+    stub_connection current_user: alice
+    subscribe room_id: room.id,
+      signed_stream_name: Turbo::StreamsChannel.signed_stream_name([room, alice])
+    assert subscription.confirmed?
+
+    outsider = User.create!(email: "message-cohort-outsider@example.test",
+      password: "secure-password-123")
+    exact = Room.create_private_room([alice, outsider],
+      "private_#{[alice.id, outsider.id].sort.join('_')}")
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{alice.id}:#{outsider.id}"
+    begin
+      assert_no_broadcasts stream do
+        message.update!(body: "Must not reach old room subscription")
+      end
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "invalid signed stream is rejected" do
     stub_connection current_user: users(:one)
     subscribe room_id: rooms(:one).id, signed_stream_name: "forged"
