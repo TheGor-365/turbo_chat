@@ -27,23 +27,23 @@ class RoomTypingChannel < ApplicationCable::Channel
   private
 
   def broadcast_indicator(event)
-    # Membership is rechecked on each event, not just at subscription time.
-    # A copied subscription cannot keep signaling after access is revoked.
-    return unless @room&.direct_message? && @room.accessible_to?(current_user)
+    # Re-read the room and both sides of membership for every event. An
+    # established socket must not outlive cohort or participant revocation.
+    room = Room.find_by(id: @room&.id)
+    return unless room&.direct_message? && room.accessible_to?(current_user)
 
     throttled = RequestThrottle.exceeded?(
-      scope: "dm-typing", identity: "user:#{current_user.id}:room:#{@room.id}",
+      scope: "dm-typing", identity: "user:#{current_user.id}:room:#{room.id}",
       limit: MAX_SIGNALS_PER_MINUTE, period: 60.seconds
     )
     return if throttled
 
-    # Only existing DM participants receive signals. Do not relay to a
-    # room-wide or public channel, and never broadcast the typed content.
-    recipient_ids = @room.participants.where.not(user_id: current_user.id).pluck(:user_id)
-    recipient_ids.each do |recipient_id|
+    recipients = room.participants.includes(:user).filter_map(&:user)
+      .uniq.select { |recipient| recipient.id != current_user.id && room.accessible_to?(recipient) }
+    recipients.each do |recipient|
       ActionCable.server.broadcast(
-        self.class.stream_name(@room.id, recipient_id),
-        { type: event, room_id: @room.id, user_id: current_user.id }
+        self.class.stream_name(room.id, recipient.id),
+        { type: event, room_id: room.id, user_id: current_user.id }
       )
     end
   end
