@@ -1,5 +1,5 @@
 <%# Live owner scope is selected by the caller using the production-only pilot scope.
-    The inbox independently authorizes every read and acknowledgement. %>
+    The inbox independently authorizes each read, acknowledgement and explicit Close. %>
 <section id="sd-dialogue-live-handoffs" class="sd-dialogue-live-handoffs"
          data-controller="dialogue-live-handoffs"
          data-dialogue-live-handoffs-url-value="<%= room_ai_live_operator_handoffs_path(room) %>"
@@ -22,12 +22,23 @@
       <div class="sd-dialogue-live-handoffs__detail">
         <strong data-handoff-reason></strong>
         <small><time data-handoff-time></time> · <span data-handoff-state></span></small>
+        <small data-handoff-closure hidden>
+          <%= t("ui.dialogue_automation.live_handoffs.closed_at") %> <time></time>
+          <span data-handoff-seen-before hidden> · <%= t("ui.dialogue_automation.live_handoffs.seen_before_close") %></span>
+        </small>
       </div>
-      <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-live-handoffs__ack"
-              data-action="click->dialogue-live-handoffs#acknowledge"
-              aria-label="<%= t("ui.dialogue_automation.live_handoffs.acknowledge") %>">
-        <%= sd_icon("check", size: 22) %><span><%= t("ui.dialogue_automation.live_handoffs.acknowledge_short") %></span>
-      </button>
+      <div class="sd-dialogue-peer-review__actions sd-dialogue-live-handoffs__actions" data-handoff-actions>
+        <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-live-handoffs__ack"
+                data-action="click->dialogue-live-handoffs#acknowledge"
+                aria-label="<%= t("ui.dialogue_automation.live_handoffs.acknowledge") %>">
+          <%= sd_icon("check", size: 22) %><span><%= t("ui.dialogue_automation.live_handoffs.acknowledge_short") %></span>
+        </button>
+        <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-live-handoffs__close"
+                data-action="click->dialogue-live-handoffs#confirmClose"
+                aria-label="<%= t("ui.dialogue_automation.live_handoffs.close") %>">
+          <%= sd_icon("x", size: 22) %><span><%= t("ui.dialogue_automation.live_handoffs.close_short") %></span>
+        </button>
+      </div>
     </li>
   </template>
 </section>

@@ -1,8 +1,10 @@
 import { Controller } from "@hotwired/stimulus"
-import { projectList, projectAcknowledgement } from "../lib/dialogue_live_handoff_contract.mjs"
+import { projectList, projectAcknowledgement, projectClosure } from "../lib/dialogue_live_handoff_contract.mjs"
+import { requestConfirmation } from "../lib/confirmation_dialog"
 
 // Exact live-owner handoff queue. Explicit acknowledgement is awareness only;
 // it is never an approval, generation, retry, notification or message action.
+// Close is a separate explicit restrictive decision, never implicit awareness.
 const CONFLICT = Symbol("conflict")
 
 export default class extends Controller {
@@ -48,6 +50,9 @@ export default class extends Controller {
   }
 
   clear() {
+    const confirmation = this.confirmation
+    this.confirmation = null
+    confirmation?.abort()
     this.operation?.abort()
     this.operation = null
     this.loaded = false
@@ -72,7 +77,7 @@ export default class extends Controller {
   }
 
   start(status) {
-    if (!this.active() || this.operation) return null
+    if (!this.active() || this.operation || this.confirmation) return null
     const operation = new AbortController()
     this.operation = operation
     this.retryRailTarget.hidden = true
@@ -91,7 +96,7 @@ export default class extends Controller {
     this.setBusy(false)
   }
 
-  async request(operation, method, id = null) {
+  async request(operation, method, mutation = null) {
     const headers = {Accept: "application/json"}
     let url = this.urlValue
     const parsed = new URL(url, window.location.origin)
@@ -101,11 +106,16 @@ export default class extends Controller {
       redirect: "error", signal: operation.signal}
     if (method === "PATCH") {
       const token = document.querySelector('meta[name="csrf-token"]')?.content
-      if (!token || !Number.isSafeInteger(id) || id <= 0) throw new Error("invalid action")
-      url = parsed.pathname + "/" + id + "/acknowledge"
+      const {action, item} = mutation || {}
+      if (!token || !Number.isSafeInteger(item?.id) || item.id <= 0 ||
+          !(action === "acknowledge" && item.status === "pending" ||
+            action === "close" && ["pending", "acknowledged"].includes(item.status))) {
+        throw new Error("invalid action")
+      }
+      url = parsed.pathname + "/" + item.id + "/" + action
       headers["Content-Type"] = "application/json"
       headers["X-CSRF-Token"] = token
-      options.body = JSON.stringify({handoff: {confirmed: true, expected_status: "pending"}})
+      options.body = JSON.stringify({handoff: {confirmed: true, expected_status: item.status}})
     }
     const response = await fetch(url, options)
     if (method === "PATCH" && response.status === 409) return CONFLICT
@@ -154,11 +164,25 @@ export default class extends Controller {
       time.dateTime = item.created_at
       time.textContent = formatter.format(new Date(item.created_at))
       row.querySelector("[data-handoff-state]").textContent = copy.states[item.status]
-      const button = row.querySelector("button")
+      const rail = row.querySelector("[data-handoff-actions]")
+      const acknowledge = rail.querySelector(".sd-dialogue-live-handoffs__ack")
+      const close = rail.querySelector(".sd-dialogue-live-handoffs__close")
       if (item.status === "pending") {
-        this.buttons.set(button, item.id)
-        button.disabled = !!this.operation
-      } else button.remove()
+        this.buttons.set(acknowledge, item)
+        acknowledge.disabled = !!this.operation
+      } else acknowledge.remove()
+      if (["pending", "acknowledged"].includes(item.status)) {
+        this.buttons.set(close, item)
+        close.disabled = !!this.operation
+      } else rail.remove()
+      if (item.status === "closed") {
+        const closure = row.querySelector("[data-handoff-closure]")
+        const closedTime = closure.querySelector("time")
+        closedTime.dateTime = item.closed_at
+        closedTime.textContent = formatter.format(new Date(item.closed_at))
+        closure.querySelector("[data-handoff-seen-before]").hidden = item.acknowledged_at === null
+        closure.hidden = false
+      }
       this.itemsTarget.append(row)
     }
     this.itemsTarget.hidden = items.length === 0
@@ -166,27 +190,58 @@ export default class extends Controller {
     this.retryRailTarget.hidden = true
   }
 
-  async acknowledge(event) {
-    const id = this.buttons.get(event.currentTarget)
-    if (!id || !this.items.some(item => item.id === id && item.status === "pending")) return
-    const operation = this.start(this.copyValue.saving)
+  acknowledge(event) {
+    const item = this.buttons.get(event.currentTarget)
+    if (!item || item.status !== "pending" || !this.items.includes(item)) return
+    return this.mutate("acknowledge", item)
+  }
+
+  async confirmClose(event) {
+    const item = this.buttons.get(event.currentTarget)
+    if (!this.active() || this.operation || this.confirmation || !item ||
+        !["pending", "acknowledged"].includes(item.status) || !this.items.includes(item)) return
+
+    const confirmation = new AbortController()
+    this.confirmation = confirmation
+    const copy = this.copyValue
+    const formatter = new Intl.DateTimeFormat(this.localeValue, {dateStyle: "medium", timeStyle: "short"})
+    let accepted = false
+    try {
+      accepted = await requestConfirmation({
+        title: copy.close_title,
+        message: copy.confirm_close + "\n" + copy.reasons[item.reason] + " · " +
+          formatter.format(new Date(item.created_at)),
+        action: copy.close_short, danger: true, signal: confirmation.signal
+      })
+    } finally {
+      if (this.confirmation === confirmation) this.confirmation = null
+    }
+    if (!accepted || confirmation.signal.aborted || !this.active() || !this.items.includes(item)) return
+    return this.mutate("close", item)
+  }
+
+  async mutate(action, previous) {
+    const closing = action === "close"
+    const copy = this.copyValue
+    const operation = this.start(closing ? copy.closing : copy.saving)
     if (!operation) return
     try {
-      const result = await this.request(operation, "PATCH", id)
+      const result = await this.request(operation, "PATCH", {action, item: previous})
       if (!this.current(operation)) return
       if (result === CONFLICT) {
-        // Only a fresh GET resolves concurrent/stale acknowledgement; no
-        // automatic replay, even if the refreshed row remains pending.
+        // Only a fresh GET resolves a concurrent/stale decision; never
+        // replay a PATCH, even if the refreshed row remains open.
         const items = projectList(await this.request(operation, "GET"))
         if (this.current(operation)) this.render(items, this.copyValue.changed)
       } else {
-        const item = projectAcknowledgement(result, id)
-        this.render(this.items.map(old => old.id === id ? item : old), this.copyValue.seen)
+        const item = closing ? projectClosure(result, previous) : projectAcknowledgement(result, previous.id)
+        this.render(this.items.map(old => old.id === previous.id ? item : old),
+          closing ? copy.closed : copy.seen)
       }
       if (this.current(operation)) this.statusTarget.focus({preventScroll: true})
     } catch (_) {
       if (this.current(operation)) {
-        this.failed(this.copyValue.uncertain)
+        this.failed(closing ? copy.close_uncertain : copy.uncertain)
         this.statusTarget.focus({preventScroll: true})
       }
     } finally { this.finish(operation) }

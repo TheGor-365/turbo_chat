@@ -95,7 +95,10 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
         copy = I18n.t("ui.dialogue_automation.live_handoffs", locale: locale, raise: true)
         assert_equal AiDialogueLiveOperatorHandoff::REASONS.uniq.sort,
           copy.fetch(:reasons).keys.map(&:to_s).sort
-        assert_equal %w[acknowledged pending stale], copy.fetch(:states).keys.map(&:to_s).sort
+        assert_equal %w[acknowledged closed pending stale], copy.fetch(:states).keys.map(&:to_s).sort
+        %i[close close_short close_title confirm_close closing closed close_uncertain closed_at seen_before_close].each do |key|
+          assert copy.fetch(key).present?, "missing #{locale} #{key}"
+        end
       end
       sign_out @owner
       sign_in @peer
