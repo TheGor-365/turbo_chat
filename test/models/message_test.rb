@@ -118,6 +118,25 @@ class MessageTest < ActiveSupport::TestCase
     assert_not room.joined_users.include?(alice)
   end
 
+  test "message fanout excludes cohort-quarantined historical room recipients" do
+    owner, customer = users(:one), users(:two)
+    outsider = User.create!(email: "cohort-fanout-outsider@example.test",
+      password: "secure-password-123")
+    legacy = Room.create!(name: "cohort-fanout-legacy-room")
+    [owner, customer, outsider].each { |user| legacy.joinables.create!(user: user) }
+    message = legacy.messages.create!(user: owner, body: "Historical public message")
+    exact = Room.create_private_room([owner, customer],
+      "private_#{[owner.id, customer.id].sort.join('_')}")
+
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{owner.id}:#{customer.id}"
+    begin
+      assert_equal [], message.send(:broadcast_recipients)
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "a joinable association alone cannot access private room" do
     room = Room.create!(name: "private-model-test", is_private: true)
     room.joinables.create!(user: users(:one))
