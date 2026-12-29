@@ -13,6 +13,12 @@ class Participant < ApplicationRecord
     # Also notify the departing account, whose old receipt cannot survive
     # membership deletion/rejoin. The room check skips public/deleted rooms.
     RoomInboxChannel.notify_ai_context(room_id: room_id, owner_id: user_id, shared: true)
+    if destroyed? && (account = User.find_by(id: user_id))
+      # A one-time account-only revocation signal clears stale receipts;
+      # it carries no room identity and grants no future subscription access.
+      ActionCable.server.broadcast(RoomInboxChannel.stream_name(account.id),
+        { type: "ai_context_changed" })
+    end
   end
 
   def owner_role_matches_room
