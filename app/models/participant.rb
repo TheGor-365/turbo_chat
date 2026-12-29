@@ -19,6 +19,8 @@ class Participant < ApplicationRecord
       ActionCable.server.broadcast(RoomInboxChannel.stream_name(account.id),
         { type: "ai_context_changed" })
     end
+  rescue StandardError => error
+    Rails.logger.warn("Membership invalidation delivery failed: #{error.class.name}")
   end
 
   def owner_role_matches_room
