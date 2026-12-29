@@ -65,6 +65,29 @@ class RoomTypingChannelTest < ActionCable::Channel::TestCase
     end
   end
 
+  test "old typing subscription cannot signal after cohort boundary changes" do
+    alice, bob = users(:one), users(:two)
+    room = private_room
+    outsider = User.create!(email: "typing-cohort-outsider@example.test",
+      password: "secure-password-123")
+    exact = Room.create_private_room([alice, outsider],
+      "private_#{[alice.id, outsider.id].sort.join('_')}")
+    stub_connection current_user: alice
+    subscribe room_id: room.id
+    stream = RoomTypingChannel.stream_name(room.id, bob.id)
+
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{alice.id}:#{outsider.id}"
+    begin
+      assert_broadcasts stream, 0 do
+        perform :typing
+        perform :stopped
+      end
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "throttling bounds repeated server-side typing signals" do
     room = private_room
     alice, bob = users(:one), users(:two)
