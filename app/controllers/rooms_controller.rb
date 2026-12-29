@@ -49,13 +49,8 @@ class RoomsController < ApplicationController
     current_id = switcher_id(:current_id)
     return head :bad_request if after_id == false || current_id == false
 
-    scope = if visibility == "private"
-      Room.where(is_private: true,
-        id: Participant.where(user_id: current_user.id).select(:room_id))
-    else
-      Room.where(is_private: false,
-        id: Joinable.where(user_id: current_user.id).select(:room_id))
-    end
+    scope = pilot_cohort.accessible_rooms(
+      Room.where(is_private: visibility == "private"), actor: current_user)
     # Pin the current room only after the SAME membership predicate. A
     # forged current_id or cursor cannot expose a nonmember room.
     current = scope.find_by(id: current_id) if current_id
@@ -204,6 +199,8 @@ class RoomsController < ApplicationController
 
   def leave
     @room = Room.public_rooms.find(params[:id])
+    return head :not_found if pilot_cohort.configured? && !@room.accessible_to?(current_user)
+
     current_user.joined_rooms.delete(@room)
     RoomInboxChannel.notify(current_user)
     # Existing sockets may hold a previously permitted subscription. Force
@@ -267,12 +264,10 @@ class RoomsController < ApplicationController
     # window. Filtering only the newest 50 would hide an older unread room
     # behind 50 more recently active, already-read conversations.
     @inbox_filter = params[:inbox] == "unread" ? "unread" : "all"
-    public_scope = current_user.joined_rooms.public_rooms
-    direct_scope = Room.direct_messages.joins(:participants)
-      .where(participants: { user_id: current_user.id })
-      .includes(participants: :user)
-    group_scope = Room.private_groups.joins(:participants)
-      .where(participants: { user_id: current_user.id })
+    accessible = pilot_cohort.accessible_rooms(Room.all, actor: current_user)
+    public_scope = accessible.public_rooms
+    direct_scope = accessible.direct_messages.includes(participants: :user)
+    group_scope = accessible.private_groups
 
     if @inbox_filter == "unread"
       # A membership-scoped EXISTS predicate uses the same per-user cursor as

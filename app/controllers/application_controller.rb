@@ -3,6 +3,7 @@ class ApplicationController < ActionController::Base
   include ThrottledRequests
   around_action :with_interface_locale
   before_action :turbo_frame_request_variant
+  before_action :enforce_pilot_room_boundary
 
   # Empty HTML error responses otherwise become a browser-generated error page.
   # Convert only supported user-facing formats. JSON, Turbo Stream, XHR and
@@ -20,6 +21,22 @@ class ApplicationController < ActionController::Base
 
   def pilot_cohort
     @pilot_cohort ||= PilotCohortAccess.new
+  end
+
+  # Defence in depth for all nested room routes, including paths whose
+  # existing action-level authorizers check more specific consent or ownership.
+  # Do not interpret arbitrary query/form room IDs as route authorization.
+  def enforce_pilot_room_boundary
+    room_id = request.path_parameters[:room_id]
+    return unless room_id && pilot_cohort.configured? && current_user
+
+    room = Room.find_by(id: room_id)
+    return unless room # preserve each endpoint's existing missing-room handling
+    return if room.accessible_to?(current_user)
+
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    head :forbidden
   end
 
   # A validated browser preference; message language and AI consent are independent.

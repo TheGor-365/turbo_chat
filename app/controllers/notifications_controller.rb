@@ -12,14 +12,12 @@ class NotificationsController < ApplicationController
 
     # The notification log is not the full conversation archive. Provide
     # authorized links to existing histories even if no event was recorded.
-    @history_direct_rooms = Room.direct_messages.joins(:participants)
-      .where(participants: { user_id: current_user.id })
-      .includes(participants: :user)
+    accessible = pilot_cohort.accessible_rooms(Room.all, actor: current_user)
+    @history_direct_rooms = accessible.direct_messages.includes(participants: :user)
       .order(last_message_at: :desc, id: :desc).limit(8)
-    @history_private_group_rooms = Room.private_groups.joins(:participants)
-      .where(participants: { user_id: current_user.id })
+    @history_private_group_rooms = accessible.private_groups
       .order(last_message_at: :desc, id: :desc).limit(8)
-    @history_public_rooms = current_user.joined_rooms.public_rooms
+    @history_public_rooms = accessible.public_rooms
       .order(last_message_at: :desc, id: :desc).limit(8)
 
     load_archive_search
@@ -63,13 +61,9 @@ class NotificationsController < ApplicationController
     @search_active = @search_query.present? || @search_kind != "all" ||
       @search_period != "all" || @search_room_id.present?
 
-    private_ids = Room.where(is_private: true).joins(:participants)
-      .where(participants: { user_id: current_user.id }).select(:id)
-    public_ids = Room.where(is_private: false).joins(:joinables)
-      .where(joinables: { user_id: current_user.id }).select(:id)
-
-    @archive_rooms = Room.where(id: private_ids).or(Room.where(id: public_ids))
-      .includes(participants: :user).order(last_message_at: :desc, id: :desc).limit(100)
+    accessible = pilot_cohort.accessible_rooms(Room.all, actor: current_user)
+    @archive_rooms = accessible.includes(participants: :user)
+      .order(last_message_at: :desc, id: :desc).limit(100)
 
     @search_results = []
     return unless @search_active
@@ -82,9 +76,9 @@ class NotificationsController < ApplicationController
       return
     end
 
-    # Both sides are scoped subqueries. Even an arbitrary :room_id cannot
-    # widen the result set to another person's DM/private group/public room.
-    scope = Message.where(room_id: private_ids).or(Message.where(room_id: public_ids))
+    # The room filter is intersected with the same canonical membership and
+    # cohort relation; neither a cursor nor an arbitrary room ID broadens it.
+    scope = Message.where(room_id: accessible.select(:id))
     scope = scope.where(room_id: @search_room_id.to_i) if @search_room_id.present?
 
     if @search_query.present?

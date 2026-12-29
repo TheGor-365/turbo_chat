@@ -47,6 +47,16 @@ class Room < ApplicationRecord
 
   def accessible_to?(user)
     return false unless user
+
+    cohort = PilotCohortAccess.new
+    if cohort.configured?
+      # Do not reuse a prior HTTP/session membership decision on direct reads
+      # or on write-time revalidation by the canonical AI/message services.
+      return ActiveRecord::Base.uncached do
+        cohort.accessible_rooms(Room.where(id: id), actor: user).exists?
+      end
+    end
+
     is_private? ? participants.exists?(user_id: user.id) : joinables.exists?(user_id: user.id)
   end
 

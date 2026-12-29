@@ -73,6 +73,7 @@ class PrivateGroupsController < ApplicationController
   def leave
     room = Room.private_groups.find_by(id: params[:id])
     return head :not_found unless room
+    return head :not_found if pilot_cohort.configured? && !room.accessible_to?(current_user)
 
     departing = nil
     successor = nil
@@ -133,7 +134,8 @@ class PrivateGroupsController < ApplicationController
   private
 
   def owned_group
-    Room.private_groups.find_by(id: params[:id], owner_id: current_user.id)
+    pilot_cohort.private_groups(Room.private_groups, actor: current_user)
+      .find_by(id: params[:id], owner_id: current_user.id)
   end
 
   def limit_group_changes

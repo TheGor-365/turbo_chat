@@ -28,9 +28,8 @@ class Notification < ApplicationRecord
   def self.visible_to(user)
     return none unless user
 
-    private_rooms = Room.joins(:participants).where(is_private: true, participants: { user_id: user.id }).select(:id)
-    public_rooms = Room.joins(:joinables).where(is_private: false, joinables: { user_id: user.id }).select(:id)
-    where(user_id: user.id, room_id: private_rooms).or(where(user_id: user.id, room_id: public_rooms))
+    rooms = PilotCohortAccess.new.accessible_rooms(Room.all, actor: user).select(:id)
+    where(user_id: user.id, room_id: rooms)
   end
 
   def mark_read!

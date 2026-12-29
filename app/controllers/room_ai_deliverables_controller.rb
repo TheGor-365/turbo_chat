@@ -136,7 +136,7 @@ class RoomAiDeliverablesController < ApplicationController
   def authorize_deletion!
     ActiveRecord::Base.uncached do
       raise AiWorkspace::Errors::Unauthorized unless @room.reload.is_private? &&
-        @room.participants.where(user_id: current_user.id).exists?
+        @room.accessible_to?(current_user)
     end
   end
 
