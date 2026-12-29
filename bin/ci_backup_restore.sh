@@ -94,6 +94,40 @@ source_web="relay-smoke-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-web"
 running="$(docker inspect --format '{{.State.Running}}' "$source_web")"
 [[ "$running" == "false" ]] || { echo "Refusing snapshot with a running source web process" >&2; exit 1; }
 
+# Boot Rails only against the known disposable source, with PostgreSQL in
+# read-only mode and the actual media tree mounted read-only. The empty tmpfs
+# satisfies the unmodified production entrypoint/boot guard; the guarded
+# runner resolves every persisted blob against the separate source mount.
+source_network="${source_db%-postgres}"
+source_redis="$source_network-redis"
+capture_source_inventory() {
+  local destination="$1"
+  local inventory_log="$scratch/source-inventory.log"
+  local -a receipts=()
+  [[ "$(docker inspect --format '{{.State.Running}}' "$source_web")" == "false" ]] ||
+    { echo "Refusing inventory with running source web process" >&2; exit 1; }
+  if ! docker run --rm --network "$source_network" \
+      -e RAILS_ENV=production -e PGHOST="$source_db" -e PGPORT=5432 -e PGUSER=postgres \
+      -e PGPASSWORD=relay-ci-temporary-only -e 'PGOPTIONS=-c default_transaction_read_only=on' \
+      -e REDIS_URL="redis://$source_redis:6379/0" -e SECRET_KEY_BASE \
+      -e TURBO_CHAT_STORAGE_ROOT=/data/ci-inventory-boot \
+      -e RAILWAY_VOLUME_MOUNT_PATH=/data/ci-inventory-boot \
+      -e RAILWAY_VOLUME_NAME=ci-only-inventory-boot \
+      -e RELAY_CI_READ_ONLY_INVENTORY=1 -e RELAY_CI_SOURCE_DB="$source_db" \
+      --tmpfs /data/ci-inventory-boot:rw,nosuid,nodev \
+      -v "$source_storage:/data/ci-recovery-source:ro" \
+      "$image" bin/rails runner script/ci_recovery_source_inventory.rb >"$inventory_log" 2>&1; then
+    grep -E '^Refusing (inventory|non-disposable|unexpected|source|empty)' "$inventory_log" >&2 || true
+    echo "FAIL: read-only source inventory could not be verified" >&2
+    return 1
+  fi
+  mapfile -t receipts < <(grep '^RECOVERY_INVENTORY=' "$inventory_log")
+  [[ "${#receipts[@]}" == 1 ]] || { echo "FAIL: missing or ambiguous inventory receipt" >&2; return 1; }
+  printf '%s\n' "${receipts[0]#RECOVERY_INVENTORY=}" > "$destination"
+}
+
+capture_source_inventory "$backup/inventory.json"
+echo "Read-only source PostgreSQL 18 + complete original/attachment inventory: PASS"
 echo "Creating a read-only snapshot of disposable CI PostgreSQL and private media"
 docker exec "$source_db" pg_dump -U postgres -d turbo_chat_pro \
   --format=custom --no-owner --no-acl > "$backup/database.dump"
@@ -105,9 +139,13 @@ docker run --rm --network none --user 0:0 \
   -v "$source_storage:/source:ro" --entrypoint tar "$image" \
   -czf - -C /source . > "$backup/active_storage.tar.gz"
 tar -tzf "$backup/active_storage.tar.gz" >/dev/null
+capture_source_inventory "$scratch/post-capture-inventory.json"
+cmp -s "$backup/inventory.json" "$scratch/post-capture-inventory.json" ||
+  { echo "FAIL: source original/attachment inventory changed during capture" >&2; exit 1; }
+echo "Source original/attachment inventory stable before and after capture: PASS"
 (
   cd "$backup"
-  sha256sum database.dump active_storage.tar.gz > SHA256SUMS
+  sha256sum database.dump active_storage.tar.gz inventory.json > SHA256SUMS
   sha256sum --check --status SHA256SUMS
 )
 
@@ -115,7 +153,7 @@ tar -tzf "$backup/active_storage.tar.gz" >/dev/null
 # rejects it. The original backup remains byte-identical.
 mkdir "$scratch/tampered"
 cp "$backup/database.dump" "$backup/active_storage.tar.gz" \
-  "$backup/SHA256SUMS" "$scratch/tampered/"
+  "$backup/inventory.json" "$backup/SHA256SUMS" "$scratch/tampered/"
 printf 'tamper' >> "$scratch/tampered/active_storage.tar.gz"
 if ( cd "$scratch/tampered" && sha256sum --check --status SHA256SUMS ); then
   echo "FAIL: tampered private archive was accepted" >&2
@@ -143,7 +181,7 @@ docker network create --internal "$restore_network" >/dev/null
 network_created=1
 docker run -d --rm --name "$restore_db" --network "$restore_network" \
   -e POSTGRES_DB=turbo_chat_pro -e POSTGRES_PASSWORD=ci-disposable-restore-only \
-  postgres:16-alpine >/dev/null
+  postgres:18-alpine >/dev/null
 db_created=1
 for attempt in $(seq 1 40); do
   if docker exec "$restore_db" pg_isready -U postgres -d turbo_chat_pro >/dev/null 2>&1; then break; fi
@@ -173,6 +211,8 @@ docker run -i --rm --network "$restore_network" \
   -e RAILWAY_VOLUME_MOUNT_PATH=/data/turbo-chat-private \
   -e RAILWAY_VOLUME_NAME=ci-only-restored-volume \
   -e RELAY_CI_ISOLATED_RESTORE=1 \
+  -e RELAY_CI_RECOVERY_KIND="$recovery_kind" \
+  -e RELAY_CI_EXPECTED_INVENTORY="$(cat "$snapshot/inventory.json")" \
   -e RELAY_SMOKE_PASSWORD \
   -e RELAY_CI_ROOM_ID="$room_id" \
   -e RELAY_CI_DOCUMENT_ID="$document_id" \
@@ -180,17 +220,30 @@ docker run -i --rm --network "$restore_network" \
   -v "$restored_private:/data/turbo-chat-private" \
   "$image" bin/rails runner - <<'RUBY'
 require "digest"
+require "json"
+require Rails.root.join("lib/recovery/inventory_receipt")
 require "warden/test/helpers"
 require "action_dispatch/testing/integration"
 
 abort "Refusing non-isolated recovery" unless
   ENV["RELAY_CI_ISOLATED_RESTORE"] == "1" &&
-  ENV.fetch("PGHOST", "").start_with?("relay-restore-") &&
+  ENV.fetch("PGHOST", "").match?(/\Arelay-restore-[0-9]+-[0-9]+-(?:plain|age)-postgres\z/) &&
+  %w[plain age].include?(ENV["RELAY_CI_RECOVERY_KIND"]) &&
+  ENV.fetch("PGHOST").end_with?("-#{ENV.fetch("RELAY_CI_RECOVERY_KIND")}-postgres") &&
+  ENV["RAILWAY_VOLUME_NAME"] == "ci-only-restored-volume" &&
   Rails.env.production?
 
 def check(condition, label)
   abort "FAIL: #{label}" unless condition
 end
+
+ActiveRecord::Base.connection_pool.with_connection do |adapter|
+  check(adapter.select_value("SELECT current_database()") == "turbo_chat_pro" &&
+    adapter.raw_connection.server_version / 10_000 == 18, "restored disposable PostgreSQL 18")
+end
+expected_receipt = JSON.parse(ENV.fetch("RELAY_CI_EXPECTED_INVENTORY"))
+Recovery::InventoryReceipt.verify!(expected_receipt)
+puts "PASS: restored #{ENV.fetch("RELAY_CI_RECOVERY_KIND")} complete original/attachment inventory matches source"
 
 owner = User.find_by!(email: "relay-ci-owner@example.test")
 member = User.find_by!(email: "relay-ci-member@example.test")
@@ -278,6 +331,33 @@ ensure
   Warden.test_reset!
 end
 puts "PASS: restored production Rails, original roles, H5 ACL/SHA, citations and private media"
+Recovery::InventoryReceipt.verify!(expected_receipt)
+
+# After the positive plaintext proof only, alter THIS disposable recovery
+# sandbox (not the source, archive or age recovery) into a locally coherent
+# but incomplete DB/media pair. It must be refused despite all surviving
+# originals being valid. The standalone synthetic fixture is unreferenced.
+if ENV["RELAY_CI_RECOVERY_KIND"] == "plain"
+  check(standalone.attachments.empty?, "negative fixture has no attachments")
+  fixture_id = standalone.id
+  fixture_key = standalone.key
+  fixture_size = standalone.byte_size
+  fixture_service = standalone.service
+  standalone.purge
+  check(!ActiveStorage::Blob.exists?(fixture_id) && !fixture_service.exist?(fixture_key),
+    "coherent omission in disposable plaintext recovery")
+  incomplete_receipt = Recovery::InventoryReceipt.capture
+  check(incomplete_receipt["blob_count"] == expected_receipt["blob_count"] - 1 &&
+    incomplete_receipt["total_bytes"] == expected_receipt["total_bytes"] - fixture_size &&
+    incomplete_receipt["attachment_count"] == expected_receipt["attachment_count"],
+    "surviving originals coherent but fewer than source")
+  begin
+    Recovery::InventoryReceipt.verify!(expected_receipt, actual: incomplete_receipt)
+    abort "FAIL: coherently incomplete restored pair accepted"
+  rescue Recovery::InventoryReceipt::Mismatch
+    puts "PASS: coherent but incomplete restored DB/media pair rejected by source receipt"
+  end
+end
 RUBY
   echo "Independent CI $recovery_kind PostgreSQL, media and Rails ACL recovery: PASS"
   cleanup_restore_case
@@ -302,12 +382,12 @@ mkdir -m 0700 "$identity_dir" "$encrypted" "$decrypted"
 age-keygen -o "$identity_dir/recovery.txt" >/dev/null 2>&1
 recipient="$(age-keygen -y "$identity_dir/recovery.txt")"
 [[ "$recipient" == age1* ]] || { echo "No age public recipient" >&2; exit 1; }
-for file in database.dump active_storage.tar.gz SHA256SUMS; do
+for file in database.dump active_storage.tar.gz inventory.json SHA256SUMS; do
   age -e -r "$recipient" -o "$encrypted/$file.age" "$backup/$file"
 done
 (
   cd "$encrypted"
-  sha256sum database.dump.age active_storage.tar.gz.age SHA256SUMS.age > CIPHERTEXT_SHA256SUMS
+  sha256sum database.dump.age active_storage.tar.gz.age inventory.json.age SHA256SUMS.age > CIPHERTEXT_SHA256SUMS
   sha256sum --check --status CIPHERTEXT_SHA256SUMS
 )
 test ! -e "$encrypted/recovery.txt" ||
@@ -345,10 +425,10 @@ fi
 rm -f -- "$scratch/rejected-media.tar.gz"
 echo "Synthetic age encrypt, ciphertext SHA, wrong-key and tamper rejection: PASS"
 
-# Decrypt all THREE protected artifacts into a directory distinct from the
+# Decrypt all FOUR protected artifacts into a directory distinct from the
 # original plaintext snapshot. Compare bytes and validate the inner manifest
 # before ever creating a second restored PostgreSQL instance.
-for file in database.dump active_storage.tar.gz SHA256SUMS; do
+for file in database.dump active_storage.tar.gz inventory.json SHA256SUMS; do
   age -d -i "$identity_dir/recovery.txt" \
     -o "$decrypted/$file" "$encrypted/$file.age"
   cmp -s "$backup/$file" "$decrypted/$file" ||

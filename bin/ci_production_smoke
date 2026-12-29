@@ -27,7 +27,7 @@ trap cleanup EXIT
 docker network create "$network" >/dev/null
 docker run -d --name "$postgres" --network "$network" \
   -e POSTGRES_DB=turbo_chat_pro -e POSTGRES_PASSWORD=relay-ci-temporary-only \
-  postgres:16-alpine >/dev/null
+  postgres:18-alpine >/dev/null
 docker run -d --name "$redis" --network "$network" redis:7-alpine >/dev/null
 
 for attempt in $(seq 1 40); do
