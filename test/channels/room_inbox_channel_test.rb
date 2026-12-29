@@ -70,6 +70,31 @@ class RoomInboxChannelTest < ActionCable::Channel::TestCase
     assert broadcasts(peer).all? { |event| JSON.parse(event).keys == ["type"] }
   end
 
+  test "AI context and membership invalidations exclude cohort-quarantined legacy members" do
+    owner, customer = users(:one), users(:two)
+    outsider = User.create!(email: "inbox-cohort-outsider@example.test",
+      password: "secure-password-123")
+    legacy = Room.create!(name: "inbox-cohort-legacy", kind: "private_group",
+      is_private: true, owner: outsider)
+    legacy.participants.create!(user: outsider, group_role: "owner")
+    legacy.participants.create!(user: customer, group_role: "member")
+    exact = Room.create_private_room([owner, customer],
+      "private_#{[owner.id, customer.id].sort.join('_')}")
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{owner.id}:#{customer.id}"
+    begin
+      [owner, customer, outsider].each do |user|
+        assert_no_broadcasts RoomInboxChannel.stream_name(user.id) do
+          RoomInboxChannel.notify_ai_context(room_id: legacy.id,
+            owner_id: outsider.id, shared: true)
+          RoomInboxChannel.notify_membership(legacy)
+        end
+      end
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "rolled back knowledge mutation does not emit a committed invalidation" do
     alice, bob = users(:one), users(:two)
     room = Room.create_private_room([alice, bob], "private_#{[alice.id, bob.id].sort.join('_')}")
