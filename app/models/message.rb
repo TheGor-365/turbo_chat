@@ -89,7 +89,7 @@ class Message < ApplicationRecord
     candidates = if fresh_room.is_private?
       fresh_room.participants.includes(:user).map(&:user)
     else
-      fresh_room.joined_users.includes(:user).to_a
+      fresh_room.joined_users.to_a
     end
 
     candidates.compact.uniq.select { |recipient| fresh_room.accessible_to?(recipient) }
