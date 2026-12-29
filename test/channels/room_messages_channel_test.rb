@@ -133,7 +133,11 @@ class RoomMessagesChannelTest < ActionCable::Channel::TestCase
     ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{alice.id}:#{outsider.id}"
     begin
       assert_no_broadcasts stream do
-        message.update!(body: "Must not reach old room subscription")
+        assert_raises(ActiveRecord::RecordInvalid) do
+          message.update!(body: "Must not reach old room subscription")
+        end
+        # Exercise the publisher independently of the write-time ACL.
+        message.reload.broadcast_reactions_changed
       end
     ensure
       ENV[PilotCohortAccess::ENV_KEY] = previous
