@@ -80,14 +80,19 @@ class Message < ApplicationRecord
   private
 
   def broadcast_recipients
-    users = if room.is_private?
-      room.participants.includes(:user).map(&:user)
+    # Resolve membership and cohort policy from fresh persisted state. A
+    # callback may run after another session revoked access or quarantined
+    # a historical room under the independent pilot boundary.
+    fresh_room = Room.find_by(id: room_id)
+    return [] unless fresh_room
+
+    candidates = if fresh_room.is_private?
+      fresh_room.participants.includes(:user).map(&:user)
     else
-      # A Room instance can outlive a Leave/Join request in another session.
-      # Never reuse its cached association for per-recipient broadcasts.
-      room.joined_users.reload.to_a
+      fresh_room.joined_users.includes(:user).to_a
     end
-    users.uniq
+
+    candidates.compact.uniq.select { |recipient| fresh_room.accessible_to?(recipient) }
   end
 
   def broadcast_updated_message
