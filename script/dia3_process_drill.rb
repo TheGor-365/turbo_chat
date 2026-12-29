@@ -1001,6 +1001,7 @@ class Dia3ProcessDrill
       check!(states(source.id).last == "generation_planned" && states(newer.id) == %w[eligible queue_planned] &&
         [Message.count, Notification.count, AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count] == baseline,
         "accounting changed product state or delivered a message")
+      verify_live_operator_handoff_closure!(source, newer, hold) if mode == :ok
       if delivery == :worker
         verify_live_worker_reply!(source, newer, hold)
       elsif delivery
@@ -1646,6 +1647,23 @@ class Dia3ProcessDrill
 
     effects_before = [Message.count, Notification.count, AiUsageReservation.count,
       AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    # A direct close is legal without first marking seen. Prove the journal
+    # record and the projection roll back together on an aborted transaction.
+    AiDialogueSimulationEvent.transaction(requires_new: true) do
+      closed = inbox.close!(actor: @owner, room: @room, handoff_id: handoff_id,
+        expected_status: "pending", confirmed: true)
+      check!(closed.fetch(:status) == "closed" && closed.fetch(:acknowledged_at).nil? &&
+        closed.fetch(:closed_at).present?, "direct close invented acknowledgement")
+      begin
+        inbox.acknowledge!(actor: @owner, room: @room,
+          handoff_id: handoff_id, expected_status: "pending")
+        raise "closed handoff could still be acknowledged"
+      rescue AiWorkspace::DialogueLiveOperatorHandoffInbox::Conflict
+      end
+      raise ActiveRecord::Rollback
+    end
+    check!(inbox.list!(actor: @owner, room: @room).find { |row| row.fetch(:id) == handoff_id } == item,
+      "rolled-back closure escaped the transaction")
     acknowledged = inbox.acknowledge!(actor: @owner, room: @room,
       handoff_id: handoff_id, expected_status: "pending")
     check!(acknowledged.fetch(:status) == "acknowledged" &&
@@ -1665,6 +1683,69 @@ class Dia3ProcessDrill
         AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
       "operator acknowledgement created a message, notification, receipt, transport event or spend")
     puts "P1_OWNER_HANDOFF_DRILL DURABLE_ACK_NO_SEND_NO_SPEND PASS"
+  end
+
+  def verify_live_operator_handoff_closure!(source, newer, hold)
+    handoff = AiDialogueLiveOperatorHandoff.find_by!(ai_usage_reservation_id: hold.id)
+    inbox = AiWorkspace::DialogueLiveOperatorHandoffInbox.new
+    args = {actor: @owner, room: @room, handoff_id: handoff.id, confirmed: true}
+    original = hold.reload.attributes
+    effects = [Message.count, Notification.count, AiUsageReservation.count,
+      AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count]
+    before_ack = handoff.acknowledged_at.utc.iso8601(6)
+    check!(states(source.id).last == "generation_planned", "acknowledgement advanced FIFO")
+
+    begin
+      inbox.close!(**args, expected_status: "pending")
+      raise "stale expected status closed an acknowledged handoff"
+    rescue AiWorkspace::DialogueLiveOperatorHandoffInbox::Conflict
+      # Exact CAS; owner must refresh.
+    end
+    begin
+      inbox.close!(**args, expected_status: "acknowledged", confirmed: false)
+      raise "unconfirmed closure accepted"
+    rescue AiWorkspace::Errors::Unauthorized
+    end
+
+    begin
+      inbox.close!(**args, actor: @peer, expected_status: "acknowledged")
+      raise "customer closed an owner handoff"
+    rescue AiWorkspace::Errors::Unauthorized
+    end
+
+    AiUsageReservation.transaction(requires_new: true) do
+      hold.update_columns(live_response_input_tokens: 401)
+      begin
+        inbox.close!(**args, expected_status: "acknowledged")
+        raise "corrupt settlement closed the FIFO"
+      rescue AiWorkspace::Errors::InvalidSelection
+      end
+      check!(states(source.id).last == "generation_planned", "corrupt settlement advanced FIFO")
+      raise ActiveRecord::Rollback
+    end
+
+    result = inbox.close!(**args, expected_status: "acknowledged")
+    check!(result.fetch(:status) == "closed" && result.fetch(:acknowledged_at) == before_ack &&
+      result.fetch(:closed_at).present? && !result.fetch(:paid_authorized) && !result.fetch(:send_authorized),
+      "explicit close lost acknowledgement or granted authority")
+    check!(states(source.id).last == "escalated" && states(newer.id) == %w[eligible queue_planned] &&
+      handoff.reload.status == "acknowledged", "close did not terminalize only the selected run")
+    terminal = AiDialogueSimulationEvent.find_by!(ai_dialogue_simulation_id: handoff.ai_dialogue_simulation_id,
+      sequence: 6)
+    check!(terminal.event == "escalate" && terminal.reason == "human_takeover", "wrong terminal record")
+
+    begin
+      inbox.close!(**args, expected_status: "acknowledged")
+      raise "closed handoff replayed"
+    rescue AiWorkspace::DialogueLiveOperatorHandoffInbox::Conflict
+    end
+    recovered = AiWorkspace::DialogueLiveOperatorHandoffInbox.new.list!(actor: @owner, room: @room)
+      .find { |item| item.fetch(:id) == handoff.id }
+    check!(recovered == result && hold.reload.attributes == original &&
+      effects == [Message.count, Notification.count, AiUsageReservation.count,
+        AiDialogueOwnerReceipt.count, AiDialogueOwnerTransportEvent.count],
+      "closure recovery lost history or created a message, notification, receipt, transport or spend")
+    puts "P1_OWNER_HANDOFF_DRILL EXPLICIT_CLOSE_EXACT_FIFO_NO_REPLAY_NO_SEND_NO_SPEND PASS"
   end
 
   def verify_faq_revisions!(wire)

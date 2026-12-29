@@ -17,15 +17,17 @@ module AiWorkspace
         ActiveRecord::Base.transaction(requires_new: true) do
           current = Room.lock.find_by(id: room.id)
           raise Errors::Unauthorized unless current&.direct_message?
-          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
           User.lock("FOR NO KEY UPDATE").find(actor.id)
           rows = AiDialogueLiveOperatorHandoff.where(room_id: current.id, owner_id: actor.id)
             .order(created_at: :desc, id: :desc).limit(LIMIT).lock.to_a
-          rows.each do |row|
-            mark_stale!(row) if %w[pending acknowledged].include?(row.status) &&
+          journal = DialogueSimulationJournal.new
+          rows.map do |row|
+            closed_at = journal.closed_live_operator_handoff_at(row, scope: scope)
+            mark_stale!(row) if !closed_at && %w[pending acknowledged].include?(row.status) &&
               !current?(row, current, actor)
-          end
-          rows.map { |row| snapshot(row) }.freeze
+            snapshot(row, closed_at: closed_at)
+          end.freeze
         end
       end
     end
@@ -40,12 +42,13 @@ module AiWorkspace
         ActiveRecord::Base.transaction(requires_new: true) do
           current = Room.lock.find_by(id: room.id)
           raise Errors::Unauthorized unless current&.direct_message?
-          DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
           User.lock("FOR NO KEY UPDATE").find(actor.id)
           handoff = AiDialogueLiveOperatorHandoff.where(room_id: current.id, owner_id: actor.id)
             .lock.find_by(id: handoff_id)
           raise Errors::InvalidSelection unless handoff
-          raise Conflict unless handoff.status == expected_status
+          raise Conflict unless handoff.status == expected_status &&
+            !DialogueSimulationJournal.new.closed_live_operator_handoff_at(handoff, scope: scope)
           if current?(handoff, current, actor)
             handoff.update!(status: "acknowledged", acknowledged_at: Time.current)
           else
@@ -54,6 +57,15 @@ module AiWorkspace
           snapshot(handoff)
         end
       end
+    end
+
+    def close!(actor:, room:, handoff_id:, expected_status:, confirmed:)
+      handoff, closed_at = DialogueSimulationJournal.new.close_live_operator_handoff!(
+        actor: actor, room: room, handoff_id: handoff_id, expected_status: expected_status,
+        confirmed: confirmed)
+      snapshot(handoff, closed_at: closed_at)
+    rescue DialogueSimulationJournal::Conflict
+      raise Conflict
     end
 
     private
@@ -92,12 +104,14 @@ module AiWorkspace
       handoff.update!(status: "stale", acknowledged_at: Time.current)
     end
 
-    def snapshot(handoff)
-      {id: handoff.id, status: handoff.status, reason: handoff.reason,
+    def snapshot(handoff, closed_at: nil)
+      item = {id: handoff.id, status: closed_at ? "closed" : handoff.status, reason: handoff.reason,
         source_message_id: handoff.source_message_id, policy_revision: handoff.policy_revision,
         created_at: handoff.created_at.utc.iso8601(6),
         acknowledged_at: handoff.acknowledged_at&.utc&.iso8601(6),
-        paid_authorized: false, send_authorized: false}.freeze
+        paid_authorized: false, send_authorized: false}
+      item[:closed_at] = closed_at.utc.iso8601(6) if closed_at
+      item.freeze
     end
   end
 end

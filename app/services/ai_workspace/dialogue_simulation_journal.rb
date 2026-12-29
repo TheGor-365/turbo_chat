@@ -325,6 +325,68 @@ module AiWorkspace
       end
     end
 
+    # Close is an explicit restrictive owner decision, distinct from awareness.
+    # The canonical terminal journal event is the durable closure record; do
+    # not overwrite handoff acknowledgement timestamps or add a second state
+    # machine. Only the exact settled FIFO head may be closed.
+    def close_live_operator_handoff!(actor:, room:, handoff_id:, expected_status:, confirmed:)
+      raise Errors::Unauthorized unless Rails.env.production? && confirmed.equal?(true)
+      invalid! unless handoff_id.instance_of?(Integer) &&
+        handoff_id.between?(1, DialoguePaidRequestBinding::MAX_ID) &&
+        %w[pending acknowledged].include?(expected_status)
+
+      ActiveRecord::Base.transaction(requires_new: true) do
+        with_room(actor, room) do |current|
+          scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner)
+          invalid! unless User.lock("FOR NO KEY UPDATE").find_by(id: actor.id)
+          handoff = AiDialogueLiveOperatorHandoff.where(room_id: current.id, owner_id: actor.id)
+            .lock.find_by(id: handoff_id)
+          invalid! unless handoff
+          raise Conflict if handoff.status != expected_status || closed_live_operator_handoff_at(handoff, scope: scope)
+
+          candidate = pilot_claim_head(actor, current)
+          invalid! unless candidate
+          run, machine, policy, = candidate
+          invalid! unless run.id == handoff.ai_dialogue_simulation_id &&
+            machine.state == :generation_planned && machine.sequence == 5 &&
+            run.source_message_id == handoff.source_message_id &&
+            policy.id == handoff.ai_dialogue_policy_revision_id && policy.revision == handoff.policy_revision &&
+            policy.peer_id == scope.customer_id &&
+            !AiDialogueLiveOwnerProposal.exists?(ai_dialogue_simulation_id: run.id) &&
+            terminalizable_settled_hold?(run, current, actor, handoff: handoff)
+
+          append!(run, machine, :escalate, reason: "human_takeover")
+          closed_at = closed_live_operator_handoff_at(handoff, scope: scope)
+          invalid! unless closed_at
+          [handoff, closed_at].freeze
+        end
+      end
+    end
+
+    # Internal read projection, invoked only under the canonical room/owner
+    # locks by the scoped handoff inbox or the writer above. An exact native
+    # live handoff has a unique run; sequence 6 human takeover with no FAQ
+    # proposal is its explicit close event, not an acknowledgement or a
+    # permission-change failure. Replay the history before projecting it.
+    def closed_live_operator_handoff_at(handoff, scope:)
+      event = AiDialogueSimulationEvent.find_by(ai_dialogue_simulation_id: handoff.ai_dialogue_simulation_id,
+        sequence: 6, event: "escalate", state: "escalated", reason: "human_takeover")
+      return nil unless event
+
+      run = handoff.ai_dialogue_simulation
+      policy = run.ai_dialogue_policy_revision
+      invalid! unless scope.room_id == handoff.room_id && scope.owner_id == handoff.owner_id &&
+        policy.peer_id == scope.customer_id && policy.pilot_live? && policy.room_id == handoff.room_id &&
+        policy.user_id == handoff.owner_id && policy.id == handoff.ai_dialogue_policy_revision_id &&
+        policy.revision == handoff.policy_revision && run.source_message_id == handoff.source_message_id &&
+        run.activation_event_id.present? && event.created_at >= handoff.created_at &&
+        !AiDialogueLiveOwnerProposal.exists?(ai_dialogue_simulation_id: run.id)
+      machine = replay!(run)
+      invalid! unless machine.sequence == event.sequence && machine.state == :escalated &&
+        machine.stop_reason == "human_takeover"
+      event.created_at
+    end
+
     # Retire only the exact current settled FIFO head when durable native
     # settlement evidence exists and its authority/dependencies are no longer
     # valid. Unknown, transient or accounting-integrity failures remain blocked.
@@ -1001,7 +1063,7 @@ module AiWorkspace
         .where(state: "awaiting_approval").where(DialogueOfflinePoller::LATEST_ONLY)
     end
 
-    def terminalizable_settled_hold?(run, room, actor)
+    def terminalizable_settled_hold?(run, room, actor, handoff: nil)
       hold = AiUsageReservation.lock.find_by(dialogue_simulation_id: run.id,
         room_id: room.id, user_id: actor.id)
       return false unless hold && hold.state == "settled" &&
@@ -1024,6 +1086,10 @@ module AiWorkspace
         hold.live_structured_response_hmac&.match?(DialoguePaidRequestBinding::SHA) &&
         hold.live_tls_exchange_hmac&.match?(DialoguePaidRequestBinding::SHA) &&
         DialoguePaidRequestBinding.live_response_observation_integrity_valid?(hold, require_scope: true)
+
+      return false if handoff && (hold.id != handoff.ai_usage_reservation_id ||
+        hold.live_dispatch_request_hmac != handoff.request_hmac ||
+        hold.live_structured_response_hmac != handoff.response_hmac)
 
       AiDialoguePaidGrantEvent.exists?(id: hold.live_paid_grant_event_id,
         ai_dialogue_policy_revision_id: run.ai_dialogue_policy_revision_id,

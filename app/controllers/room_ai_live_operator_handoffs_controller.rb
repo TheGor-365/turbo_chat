@@ -7,7 +7,7 @@ class RoomAiLiveOperatorHandoffsController < ApplicationController
   before_action :authenticate_user!
   before_action :load_room!
   before_action :limit_reads, only: :index
-  before_action :limit_writes, only: :acknowledge
+  before_action :limit_writes, only: [:acknowledge, :close]
 
   rescue_from AiWorkspace::Errors::Unauthorized do
     head :forbidden
@@ -16,7 +16,8 @@ class RoomAiLiveOperatorHandoffsController < ApplicationController
     head :service_unavailable
   end
   rescue_from AiWorkspace::DialogueLiveOperatorHandoffInbox::Conflict do
-    render json: {error: "handoff_already_acknowledged"}, status: :conflict
+    render json: {error: action_name == "close" ? "handoff_no_longer_open" : "handoff_already_acknowledged"},
+      status: :conflict
   end
   rescue_from AiWorkspace::Errors::InvalidSelection, ActiveRecord::RecordInvalid do
     head :unprocessable_content
@@ -27,23 +28,31 @@ class RoomAiLiveOperatorHandoffsController < ApplicationController
   end
 
   def acknowledge
-    raw = acknowledgement_payload!
+    raw = handoff_payload!(%w[pending])
     return if performed?
     item = inbox.acknowledge!(actor: current_user, room: @room,
       handoff_id: handoff_id!, expected_status: raw.fetch("expected_status"))
     render json: {item: item}, status: item.fetch(:status) == "stale" ? :conflict : :ok
   end
 
+  def close
+    raw = handoff_payload!(%w[pending acknowledged])
+    return if performed?
+    item = inbox.close!(actor: current_user, room: @room, handoff_id: handoff_id!,
+      expected_status: raw.fetch("expected_status"), confirmed: raw.fetch("confirmed"))
+    render json: {item: item}
+  end
+
   private
 
-  def acknowledgement_payload!
+  def handoff_payload!(statuses)
     return head :unsupported_media_type unless request.media_type == "application/json"
     return head :payload_too_large if request.raw_post.bytesize > 8_000
     body = request.request_parameters
     raw = body["handoff"]
     valid = body.keys == ["handoff"] && raw.is_a?(Hash) &&
       raw.keys.sort == %w[confirmed expected_status] && raw["confirmed"] == true &&
-      raw["expected_status"] == "pending"
+      statuses.include?(raw["expected_status"])
     raise AiWorkspace::Errors::InvalidSelection unless valid
     raw
   end

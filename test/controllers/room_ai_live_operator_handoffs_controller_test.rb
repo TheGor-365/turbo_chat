@@ -50,6 +50,21 @@ class RoomAiLiveOperatorHandoffsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "close is a separate exact confirmed action and is disabled outside production" do
+    sign_in @owner
+    url = close_room_ai_live_operator_handoff_path(@room, 1)
+    assert_no_difference ["Message.count", "AiUsageReservation.count", "AiDialogueSimulationEvent.count"] do
+      patch url, params: {handoff: {confirmed: false, expected_status: "pending"}}, as: :json
+      assert_response :unprocessable_content
+      patch url, params: {handoff: {confirmed: true, expected_status: "stale"}}, as: :json
+      assert_response :unprocessable_content
+      patch url, params: {handoff: {confirmed: true, expected_status: "pending", send: true}}, as: :json
+      assert_response :unprocessable_content
+      patch url, params: {handoff: {confirmed: true, expected_status: "acknowledged"}}, as: :json
+      assert_response :forbidden
+    end
+  end
+
   test "outsiders cannot inspect another owner's handoff queue" do
     outsider = User.create!(email: "live-handoff-outsider@example.test", password: "test-password-123")
     sign_in outsider

@@ -53,6 +53,8 @@ Rails.application.routes.draw do
     as: :room_ai_live_operator_handoffs
   patch "rooms/:room_id/ai/live-owner-handoffs/:id/acknowledge", to: "room_ai_live_operator_handoffs#acknowledge",
     as: :acknowledge_room_ai_live_operator_handoff
+  patch "rooms/:room_id/ai/live-owner-handoffs/:id/close", to: "room_ai_live_operator_handoffs#close",
+    as: :close_room_ai_live_operator_handoff
   get "rooms/:room_id/ai/live-owner-receipts", to: "room_ai_live_owner_receipts#index",
     as: :room_ai_live_owner_receipts
   patch "rooms/:room_id/ai/live-owner-receipts/:event_id/acknowledge",
