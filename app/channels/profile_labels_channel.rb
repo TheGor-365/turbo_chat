@@ -32,9 +32,11 @@ class ProfileLabelsChannel < ApplicationCable::Channel
   end
 
   def self.peer_ids_for(user)
-    own_private_rooms = Participant.where(user_id: user.id).select(:room_id)
-    Participant.joins(:room)
-      .where(room_id: own_private_rooms, rooms: { is_private: true })
+    own_private_rooms = Room.where(is_private: true,
+      id: Participant.where(user_id: user.id).select(:room_id))
+    visible_rooms = PilotCohortAccess.new.accessible_rooms(own_private_rooms, actor: user)
+
+    Participant.where(room_id: visible_rooms.select(:id))
       .where.not(user_id: user.id)
       .distinct.pluck(:user_id)
   end
