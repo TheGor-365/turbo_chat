@@ -89,6 +89,29 @@ class RoomPresenceChannelTest < ActionCable::Channel::TestCase
     assert_equal "online", presence_registry.status(room_id: @room.id, user_id: alice.id),
       "Revoked stream cannot mutate state; TTL will clean up stale session"
   end
+  test "presence fanout rechecks cohort access after an existing subscription" do
+    owner, outsider = @alice, User.create!(email: "presence-cohort-outsider@example.test",
+      password: "secure-password-123")
+    legacy = Room.create_private_room([owner, outsider],
+      "private_#{[owner.id, outsider.id].sort.join('_')}")
+    exact = Room.create_private_room([owner, @bob],
+      "private_#{[owner.id, @bob.id].sort.join('_')}")
+
+    stub_connection current_user: owner
+    subscribe room_id: legacy.id
+    assert subscription.confirmed?
+
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ENV[PilotCohortAccess::ENV_KEY] = "#{exact.id}:#{owner.id}:#{@bob.id}"
+    begin
+      assert_broadcasts(RoomPresenceChannel.stream_name(legacy.id, outsider.id), 0) do
+        subscription.send(:notify_other_participant)
+      end
+    ensure
+      ENV[PilotCohortAccess::ENV_KEY] = previous
+    end
+  end
+
   test "invite-only group members cannot subscribe to DM peer presence" do
     group = Room.create!(name: "presence-private-group", kind: "private_group",
       is_private: true, owner: @alice)
