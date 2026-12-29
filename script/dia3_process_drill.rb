@@ -1547,7 +1547,9 @@ class Dia3ProcessDrill
       ENV[scope_key] = saved_scope
     end
     check!(receipt.reload.acknowledged_at.nil?, "denied acknowledgement modified receipt")
-    acknowledged = inbox.acknowledge_live!(**ack)
+    # Exercise the actual cookie-authenticated Rails routes against these
+    # committed signed rows (not a controller/inbox stub or browser fixture).
+    acknowledged = verify_live_receipt_http!(room, event, receipt, page)
     check!(acknowledged[:receipt_status] == :acknowledged && acknowledged[:acknowledged_at].present? &&
       inbox.read_live(**owner)[:entries].sole == acknowledged &&
       acknowledged[:acknowledged_at] == receipt.reload.acknowledged_at.utc.iso8601(6),
@@ -1591,6 +1593,112 @@ class Dia3ProcessDrill
     puts "P1_LIVE_REPLY_DRILL RESTART_TAMPER_DELETION_NO_REPLAY PASS"
   ensure
     ENV[key] = previous if key
+  end
+
+  # Runs only inside the existing guarded PG18 CI drill under the simulated
+  # production boundary. The app is booted in test mode; real Devise password
+  # login and CookieStore middleware are used, not Warden test helpers.
+  # Test-environment CSRF settings are unchanged; this is authenticated
+  # HTTP route/journal proof, not production TLS/CSRF/provider acceptance.
+  def verify_live_receipt_http!(room, event, receipt, expected_page)
+    require "action_dispatch/testing/integration"
+    routes = Rails.application.routes.url_helpers
+    index = routes.room_ai_live_owner_receipts_path(room)
+    acknowledge = routes.acknowledge_room_ai_live_owner_receipt_path(room, event.id)
+    payload = {receipt: {confirmed: true, expected_status: "pending"}}
+    json = ->(value) { JSON.parse(value.to_json) }
+
+    session = lambda do |actor = nil|
+      client = ActionDispatch::Integration::Session.new(Rails.application)
+      client.https!
+      if actor
+        # Synthetic fixture password, established by run_live_claim_lifecycle.
+        client.post(routes.user_session_path, params: {
+          user: {email: actor.email, password: "synthetic-password-123"}
+        })
+        check!([302, 303].include?(client.response.status), "HTTP fixture login did not redirect")
+      end
+      client
+    end
+
+    request = lambda do |client, verb, url, status, params = {}, private_response = true|
+      client.public_send(verb, url, params: params, as: :json)
+      check!(client.response.status == status,
+        "live receipt HTTP #{verb} expected #{status}, got #{client.response.status}")
+      if private_response
+        check!(client.response.headers["Cache-Control"] == "private, no-store" &&
+          client.response.headers["X-Content-Type-Options"] == "nosniff",
+          "live receipt HTTP response not private/no-store")
+      end
+      client.response
+    end
+
+    anonymous = session.call
+    request.call(anonymous, :get, index, 401, {}, false)
+    request.call(anonymous, :patch, acknowledge, 401, payload, false)
+    peer = session.call(@peer)
+    check!(request.call(peer, :get, index, 403).body.empty? &&
+      request.call(peer, :patch, acknowledge, 403, payload).body.empty?,
+      "peer HTTP response exposed owner receipt")
+    owner = session.call(@owner)
+    response = request.call(owner, :get, index, 200, {limit: 1})
+    pending = expected_page.fetch(:entries).sole
+    check!(JSON.parse(response.body) == json.call(expected_page),
+      "HTTP receipt page differs from exact signed journal projection")
+    empty_page = expected_page.merge(entries: [], next_event_id: event.id, more_events: false)
+    check!(JSON.parse(request.call(owner, :get, index, 200,
+      {after_event_id: event.id, limit: 1}).body) == json.call(empty_page),
+      "HTTP receipt pagination duplicated the committed event")
+
+    request.call(owner, :get, index, 422, {limit: 21})
+    request.call(owner, :patch, acknowledge, 422, {receipt: {confirmed: false, expected_status: "pending"}})
+    request.call(owner, :patch, acknowledge, 422, {receipt: {confirmed: true, expected_status: "pending", send: true}})
+    request.call(owner, :patch,
+      routes.acknowledge_room_ai_live_owner_receipt_path(room, event.id + 1), 422, payload)
+    scope_key = AiWorkspace::DialoguePilotScope::ENV_KEY
+    saved_scope = ENV[scope_key]
+    begin
+      ENV.delete(scope_key)
+      request.call(owner, :get, index, 403)
+      request.call(owner, :patch, acknowledge, 403, payload)
+    ensure
+      ENV[scope_key] = saved_scope
+    end
+
+    # A stored, shape-valid but incorrect signature must fail closed at the
+    # route, not simply hide an entry, and must not acknowledge it.
+    signature = event.live_reply_hmac
+    begin
+      invalid_signature = signature == "e" * 64 ? "f" * 64 : "e" * 64
+      AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: invalid_signature)
+      request.call(owner, :get, index, 422)
+      request.call(owner, :patch, acknowledge, 422, payload)
+    ensure
+      AiDialogueSimulationEvent.where(id: event.id).update_all(live_reply_hmac: signature)
+    end
+    check!(receipt.reload.acknowledged_at.nil? &&
+      JSON.parse(request.call(owner, :get, index, 200, {limit: 1}).body) == json.call(expected_page),
+      "denied HTTP request changed the pending signed receipt")
+
+    # A real PATCH persists awareness once; a fresh authenticated session
+    # resolves a potentially lost response by GET only. No replay is needed
+    # to recover; the duplicate PATCH below is a deliberate conflict probe.
+    response = request.call(owner, :patch, acknowledge, 200, payload)
+    persisted_at = receipt.reload.acknowledged_at
+    check!(persisted_at.present?, "owner HTTP acknowledgement did not commit")
+    acknowledged = pending.merge(receipt_status: :acknowledged,
+      acknowledged_at: persisted_at.utc.iso8601(6))
+    check!(JSON.parse(response.body) == json.call({entry: acknowledged}),
+      "HTTP acknowledgement exposed unexpected data or changed attribution")
+    fresh_owner = session.call(@owner)
+    expected_read = expected_page.merge(entries: [acknowledged])
+    check!(JSON.parse(request.call(fresh_owner, :get, index, 200, {limit: 1}).body) ==
+      json.call(expected_read), "fresh HTTP session did not recover acknowledged receipt")
+    check!(JSON.parse(request.call(fresh_owner, :patch, acknowledge, 409, payload).body) ==
+      {"error" => "receipt_already_acknowledged"} &&
+      receipt.reload.acknowledged_at == persisted_at, "duplicate HTTP acknowledgement changed receipt")
+    puts "P1_LIVE_REPLY_DRILL AUTHENTICATED_HTTP_SIGNED_RECEIPT_SCOPE_ACK_RECOVERY PASS"
+    acknowledged
   end
 
   def live_reply_child_run(mode, room_id, owner_id, proposal_id, decision_id)
