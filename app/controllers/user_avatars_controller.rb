@@ -5,7 +5,7 @@ class UserAvatarsController < ApplicationController
   ALLOWED_AVATAR_TYPES = %w[image/jpeg image/png image/webp].freeze
 
   def show
-    user = User.find_by(id: params[:id])
+    user = pilot_cohort.people(User.all, actor: current_user).find_by(id: params[:id])
     return head :not_found unless user&.avatar&.attached?
 
     blob = user.avatar.blob

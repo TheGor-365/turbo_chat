@@ -121,8 +121,9 @@ class RoomsController < ApplicationController
 
     @room_notification_muted = ConversationNotificationPreference.muted_for?(current_user, @single_room)
     if @single_room.owned_by?(current_user)
-      @group_invite_candidates = User.where.not(id: @single_room.participants.select(:user_id))
-        .order(:id).limit(30)
+      @group_invite_candidates = pilot_cohort.group_candidates(
+        User.where.not(id: @single_room.participants.select(:user_id)),
+        actor: current_user, room: @single_room).order(:id).limit(30)
     end
 
     @conversation_title = if @single_room.direct_message?
@@ -140,6 +141,8 @@ class RoomsController < ApplicationController
   end
 
   def create
+    return head :forbidden unless pilot_cohort.other_rooms_allowed?(current_user)
+
     # Signed-in members may create public rooms. Privileged attributes are
     # fixed server-side; a forged form cannot create an invite-only room or DM.
     @room = Room.new(name: params.require(:room).fetch(:name),
@@ -174,7 +177,8 @@ class RoomsController < ApplicationController
   end
 
   def join
-    @room = Room.public_rooms.find(params[:id])
+    @room = pilot_cohort.public_rooms(Room.public_rooms, actor: current_user).find_by(id: params[:id])
+    return head :not_found unless @room
 
     # Messages posted before a user joins (or while they were away) remain
     # visible as history, but must not become new unread messages. Capture
@@ -232,7 +236,7 @@ class RoomsController < ApplicationController
     # People search is discovery, not a second copy of existing DM threads.
     # Do not list every user by default; existing chats live in Private chats.
     @users = if params.key?(:people) && @people_query.length.between?(2, 48)
-      directory = User.all_except(current_user)
+      directory = pilot_cohort.people(User.all_except(current_user), actor: current_user)
       if (fallback = /\AMember #([1-9]\d{0,17})\z/i.match(@people_query))
         # Accounts without an optional display name are shown as "Member #ID".
         # The exact visible label must also be searchable; never search emails.
@@ -254,7 +258,7 @@ class RoomsController < ApplicationController
     # The room directory is distinct from the joined inbox: public names and
     # Join buttons may be browsed without membership, but no history or unread
     # counts are exposed. Exclude joined rooms with a SQL subquery, not pluck.
-    @discoverable_rooms = Room.public_rooms
+    @discoverable_rooms = pilot_cohort.public_rooms(Room.public_rooms, actor: current_user)
       .where.not(id: current_user.joined_rooms.select(:id))
       .order(name: :asc, id: :asc)
       .limit(12)
@@ -292,7 +296,8 @@ class RoomsController < ApplicationController
     @joined_rooms = public_scope.order(last_message_at: :desc, id: :desc).limit(50)
     @direct_rooms = direct_scope.order(last_message_at: :desc, id: :desc).limit(50)
     @private_group_rooms = group_scope.order(last_message_at: :desc, id: :desc).limit(50)
-    @pending_private_invitations = PrivateGroupInvitation.pending.where(user: current_user)
+    @pending_private_invitations = pilot_cohort.invitations(
+      PrivateGroupInvitation.pending.where(user: current_user), actor: current_user)
       .includes(:room, :invited_by).order(created_at: :desc).limit(20)
 
     visible_room_ids = (@joined_rooms.map(&:id) + @direct_rooms.map(&:id) +

@@ -6,11 +6,12 @@ class PrivateGroupsController < ApplicationController
   # Only a current private-group member can request a fresh room-header/menu
   # snapshot. No emails, message bodies or AI consent records are exposed.
   def membership
-    room = Room.private_groups.find_by(id: params[:id])
+    room = pilot_cohort.private_groups(Room.private_groups, actor: current_user).find_by(id: params[:id])
     return head :not_found unless room&.accessible_to?(current_user)
 
     if room.owned_by?(current_user)
-      @group_invite_candidates = User.where.not(id: room.participants.select(:user_id))
+      @group_invite_candidates = pilot_cohort.group_candidates(
+        User.where.not(id: room.participants.select(:user_id)), actor: current_user, room: room)
         .order(:id).limit(30)
     end
 
@@ -23,6 +24,8 @@ class PrivateGroupsController < ApplicationController
   end
 
   def create
+    return head :forbidden unless pilot_cohort.other_rooms_allowed?(current_user)
+
     room_name = params.require(:private_group).fetch(:name, "").to_s
     room = nil
     Room.transaction do
@@ -43,11 +46,15 @@ class PrivateGroupsController < ApplicationController
     recipient_id = params[:user_id].to_s
     return head :bad_request unless recipient_id.match?(/\A[1-9]\d{0,17}\z/)
 
-    recipient = User.find_by(id: recipient_id.to_i)
+    recipient = pilot_cohort.group_candidates(User.all, actor: current_user, room: room)
+      .find_by(id: recipient_id.to_i)
     return head :not_found unless recipient
     return head :unprocessable_entity if recipient == current_user || room.accessible_to?(recipient)
 
     room.with_lock do
+      return head :not_found unless pilot_cohort.group_candidates(User.all, actor: current_user, room: room)
+        .exists?(recipient.id)
+
       invitation = room.private_group_invitations.find_or_initialize_by(user: recipient)
       invitation.invited_by = current_user
       invitation.status = "pending"

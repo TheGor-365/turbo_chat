@@ -18,6 +18,10 @@ class ApplicationController < ActionController::Base
 
   private
 
+  def pilot_cohort
+    @pilot_cohort ||= PilotCohortAccess.new
+  end
+
   # A validated browser preference; message language and AI consent are independent.
   def with_interface_locale(&action)
     supported = I18n.available_locales.map(&:to_s)
