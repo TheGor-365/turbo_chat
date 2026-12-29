@@ -15,6 +15,48 @@ on:
       - 'docs/release_control/LAUNCH_PILOT.md'
 
 jobs:
+
+  # P1-E: real PG18 locks and crash boundary, synthetic private bytes only.
+  # Independent job: no Rails boot, provider, shared app DB or production data.
+  recovery-fence-drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAILS_ENV: test
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      RECOVERY_FENCE_DRILL_DB: turbo_chat_recovery_fence_ci
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/turbo_chat_recovery_fence_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+      - name: PostgreSQL 18 cooperative writer fence and crash refusal
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          test "$GITHUB_ACTIONS" = true
+          test "$RAILS_ENV" = test
+          test "$RECOVERY_FENCE_DRILL_DB" = turbo_chat_recovery_fence_ci
+          test "$DATABASE_URL" = postgresql://postgres:postgres@127.0.0.1:5432/turbo_chat_recovery_fence_ci
+          createdb "$RECOVERY_FENCE_DRILL_DB"
+          timeout 90s bundle exec ruby script/recovery_fence_drill.rb
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
