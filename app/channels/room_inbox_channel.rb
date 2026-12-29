@@ -50,7 +50,7 @@ class RoomInboxChannel < ApplicationCable::Channel
   def self.notify_membership(room)
     room.participants.includes(:user).each do |participant|
       user = participant.user
-      next unless user&.persisted?
+      next unless user&.persisted? && room.accessible_to?(user)
 
       ActionCable.server.broadcast(stream_name(user.id),
         { type: "membership_changed" })
