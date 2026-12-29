@@ -115,7 +115,7 @@ class MessageTest < ActiveSupport::TestCase
     after_leave = room.messages.create!(user: bob, body: "Recipient no longer joined")
     assert_nil Notification.find_by(user: alice, message: after_leave),
       "Former members must never be notified from a cached association"
-    assert_not room.joined_users.include?(alice)
+    assert_not Room.find(room.id).joined_users.include?(alice)
   end
 
   test "message fanout excludes cohort-quarantined historical room recipients" do
