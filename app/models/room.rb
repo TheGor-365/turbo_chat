@@ -29,8 +29,6 @@ class Room < ApplicationRecord
   def owned_by?(user)
     private_group? && user && owner_id == user.id
   end
-  after_update_commit { broadcast_if_public }
-
   has_many :messages
   has_many :ai_evidence_review_events, dependent: :delete_all
   has_many :conversation_read_states, dependent: :destroy
@@ -68,12 +66,6 @@ class Room < ApplicationRecord
 
   def history_pager_stream_target
     "#pager[data-room-id='#{id}']"
-  end
-
-  def broadcast_if_public
-    return if is_private?
-
-    broadcast_latest_message
   end
 
   def self.create_private_room(users, room_name)
@@ -154,18 +146,4 @@ class Room < ApplicationRecord
     messages.includes(:user).order(created_at: :desc).first
   end
 
-  def broadcast_latest_message
-    last_message = latest_message
-
-    return unless last_message
-
-    target = "room_#{id} last_message"
-
-    broadcast_replace_to(
-      'rooms',
-      target: target,
-      partial: 'rooms/last_message',
-      locals: { room: self, user: last_message.user, last_message: last_message }
-    )
-  end
 end
