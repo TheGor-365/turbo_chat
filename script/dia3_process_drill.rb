@@ -1622,7 +1622,16 @@ class Dia3ProcessDrill
     end
 
     request = lambda do |client, verb, url, status, params = {}, private_response = true|
-      client.public_send(verb, url, params: params, as: :json)
+      if verb == :get
+        # Match the browser: GET parameters are URL query strings, never a
+        # JSON request body with numeric values (which the strict API rejects).
+        target = params.empty? ? url : "#{url}?#{params.to_query}"
+        client.get(target, headers: {"Accept" => "application/json"})
+        check!(client.request.query_parameters == params.stringify_keys.transform_values(&:to_s),
+          "HTTP receipt GET did not use exact query parameters")
+      else
+        client.public_send(verb, url, params: params, as: :json)
+      end
       check!(client.response.status == status,
         "live receipt HTTP #{verb} expected #{status}, got #{client.response.status}")
       if private_response
