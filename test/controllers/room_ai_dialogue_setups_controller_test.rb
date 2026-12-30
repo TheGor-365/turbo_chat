@@ -24,6 +24,64 @@ class RoomAiDialogueSetupsControllerTest < ActionDispatch::IntegrationTest
       use_instruction: false}
   end
 
+  test "closed pilot HTTP binds owner review, customer consent and withdrawal after scope shutdown" do
+    old_scope = ENV[AiWorkspace::DialoguePilotScope::ENV_KEY]
+    old_cohort = ENV[PilotCohortAccess::ENV_KEY]
+    pair = [@room.id, @owner.id, @peer.id].join(":")
+    ENV[PilotCohortAccess::ENV_KEY] = pair
+    ENV[AiWorkspace::DialoguePilotScope::ENV_KEY] = "#{pair}:#{'a' * 32}"
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Answer opening hours only. The workshop is open Monday to Friday 10:00 to 18:00. Hand off pricing.")
+    terms = selection.merge(goal_source: "room_instructions", use_instruction: true, max_turns: 1, locale: "en")
+    sign_in @owner
+    Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+      post @review_url, params: {automation: terms}, as: :json
+      assert_response :not_found
+      DemoAccessPolicy.stub(:pilot_setup_available?, true) do
+        assert_no_difference ["AiUsageReservation.count", "Message.count", "AiDialogueIntakeActivationEvent.count"] do
+          get room_ai_dialogue_setup_result_path(@room), as: :json
+          assert_response :not_found
+          post @review_url, params: {automation: terms}, as: :json
+          assert_response :success
+          proof = response.parsed_body.fetch("review_token")
+          request_terms = terms.merge(confirmed: true, review_token: proof)
+          patch @url, params: {automation: request_terms.merge(max_duration_seconds: 240)}, as: :json
+          assert_response :conflict
+          patch @url, params: {automation: request_terms}, as: :json
+          assert_response :success
+          revision = response.parsed_body.fetch("applied_revision")
+          assert AiDialoguePolicyRevision.find_by!(room: @room, revision: revision).pilot_live?
+          sign_out @owner
+          sign_in @peer
+          post @review_url, params: {automation: terms}, as: :json
+          assert_response :forbidden
+          get @peer_url, as: :json
+          assert_response :success
+          assert_equal true, response.parsed_body.fetch("grant_available")
+          assert_equal false, response.parsed_body.fetch("send_authorized")
+          refute_includes response.body, "workshop"
+          decision = {expected_revision: revision, expected_event_id: nil, confirmed: true, granted: true}
+          patch @peer_url, params: {consent: decision.merge(owner_id: @owner.id)}, as: :json
+          assert_response :unprocessable_entity
+          patch @peer_url, params: {consent: decision}, as: :json
+          assert_response :success
+          event_id = response.parsed_body.fetch("expected_event_id")
+          assert_equal "granted", response.parsed_body.fetch("peer_decision")
+          patch @peer_url, params: {consent: decision}, as: :json
+          assert_response :conflict
+          ENV.delete(AiWorkspace::DialoguePilotScope::ENV_KEY)
+          patch @peer_url, params: {consent: decision.merge(expected_event_id: event_id, granted: false)}, as: :json
+          assert_response :success
+          assert_equal "revoked", response.parsed_body.fetch("peer_decision")
+          assert_equal false, response.parsed_body.fetch("grant_available")
+        end
+      end
+    end
+  ensure
+    ENV[AiWorkspace::DialoguePilotScope::ENV_KEY] = old_scope
+    ENV[PilotCohortAccess::ENV_KEY] = old_cohort
+  end
+
   test "authenticated owner reviews applies reloads and stops an exact preset without runtime effects" do
     get @url, as: :json
     assert_response :unauthorized

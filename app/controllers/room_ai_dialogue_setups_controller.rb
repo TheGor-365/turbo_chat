@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 
-# Product configuration preview, not execution. Separate from the test-only
-# synthetic editor. Production remains explicitly dark pending release proof.
+# Configuration only. The reviewed pilot path cannot run a simulation,
+# activate intake, spend or send. Production remains closed pending release.
 class RoomAiDialogueSetupsController < ApplicationController
   wrap_parameters false
   PRESET_FIELDS = %w[expected_revision preset locale max_spend_ticks max_turns
     max_duration_seconds schedule use_instruction].freeze
   before_action :private_response
-  before_action :preview_only
+  before_action :require_setup_access
   before_action :authenticate_user!
   before_action :load_room!
   before_action :limit_reads, only: %i[show peer result]
@@ -47,13 +47,22 @@ class RoomAiDialogueSetupsController < ApplicationController
   def review
     raw = json_payload("automation")
     return if performed?
-    render json: store.review_product_preset!(**actor_room, **selection!(raw, PRESET_FIELDS))
+    selection = selection!(raw, PRESET_FIELDS)
+    review = if pilot_request?
+      store.review_pilot_preset!(**actor_room, **selection)
+    else
+      store.review_product_preset!(**actor_room, **selection)
+    end
+    render json: review
   end
 
   def update
     raw = json_payload("automation")
     return if performed?
-    if raw["mode"] == "off"
+    if pilot_request?
+      selection = selection!(raw, PRESET_FIELDS + %w[confirmed review_token])
+      applied = store.apply_pilot_preset!(**actor_room, **selection)
+    elsif raw["mode"] == "off"
       raise AiWorkspace::Errors::InvalidSelection unless raw.keys.sort == %w[confirmed expected_revision mode] &&
         raw["confirmed"] == true && raw["expected_revision"].instance_of?(Integer) &&
         raw["expected_revision"].between?(1, 2_147_483_646)
@@ -91,7 +100,7 @@ class RoomAiDialogueSetupsController < ApplicationController
   end
 
   def peer
-    render json: store.review_product_peer(**actor_room)
+    render json: (pilot_request? ? store.review_pilot_peer(**actor_room) : store.review_product_peer(**actor_room))
   end
 
   def decide
@@ -102,13 +111,26 @@ class RoomAiDialogueSetupsController < ApplicationController
       raw["expected_revision"].instance_of?(Integer) && raw["expected_revision"].between?(1, 2_147_483_647) &&
       (raw["expected_event_id"].nil? || (raw["expected_event_id"].instance_of?(Integer) &&
         raw["expected_event_id"].between?(1, 9_007_199_254_740_991)))
-    render json: store.decide_product_peer!(**actor_room, **raw.symbolize_keys)
+    decision = if pilot_request?
+      store.decide_pilot_peer!(**actor_room, **raw.symbolize_keys)
+    else
+      store.decide_product_peer!(**actor_room, **raw.symbolize_keys)
+    end
+    render json: decision
   end
 
   private
 
-  def preview_only
-    head :not_found unless Rails.env.test? || Rails.env.development?
+  def pilot_request?
+    Rails.env.production?
+  end
+
+  def require_setup_access
+    return if Rails.env.test? || Rails.env.development?
+    return if pilot_request? && DemoAccessPolicy.pilot_setup_available? &&
+      %w[show review update peer decide].include?(action_name)
+
+    head :not_found
   end
 
   def private_response
@@ -119,7 +141,15 @@ class RoomAiDialogueSetupsController < ApplicationController
   def load_room!
     @room = Room.find_by(id: params[:room_id])
     return head :not_found unless @room
-    head :forbidden unless @room.direct_message? && @room.accessible_to?(current_user)
+    return head :forbidden unless @room.direct_message? && @room.accessible_to?(current_user)
+    return unless pilot_request?
+
+    return head :forbidden unless pilot_cohort.restricted?(current_user) && pilot_cohort.valid?
+    # Withdrawal still uses the stored membership and event after AI is off.
+    return if %w[peer decide].include?(action_name)
+
+    scope = AiWorkspace::DialoguePilotScope.current
+    head :forbidden unless scope && scope.room_id == @room.id && scope.owner_id == current_user.id
   end
 
   def actor_room

@@ -231,7 +231,18 @@ module AiWorkspace
 
     # The product endpoint derives the owner from the locked DM membership.
     # Review/decision races are rejected by the canonical exact event check.
-    def decide_product_peer!(actor:, room:, expected_revision:, expected_event_id:, granted:, confirmed:)
+    def decide_product_peer!(**attributes)
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      decide_peer_for!(**attributes, live: false)
+    end
+
+    def decide_pilot_peer!(**attributes)
+      raise Errors::Unauthorized unless Rails.env.production?
+      raise Errors::InvalidSelection if attributes.key?(:live)
+      decide_peer_for!(**attributes, live: true)
+    end
+
+    private def decide_peer_for!(live:, actor:, room:, expected_revision:, expected_event_id:, granted:, confirmed:)
       ActiveRecord::Base.uncached do
         authorized_room!(actor, room).with_lock do
           current = authorized_room!(actor, room)
@@ -239,14 +250,14 @@ module AiWorkspace
           owner = members.find { |member| member.user_id != actor.id }
           raise Errors::Unauthorized unless members.size == 2 && owner &&
             members.any? { |member| member.user_id == actor.id }
-          review = review_product_peer(actor: actor, room: current)
+          review = review_product_peer_for!(actor: actor, room: current, live: live)
           raise Conflict unless review[:revision] == expected_revision && review[:expected_event_id] == expected_event_id
           available = granted == true ? review[:grant_available] : review[:withdraw_available]
           raise Errors::ConsentRequired unless available
-          record_product_peer_consent!(actor: actor, room: current, owner_id: owner.user_id,
+          record_peer_consent_for!(product: true, live: live, actor: actor, room: current, owner_id: owner.user_id,
             expected_revision: expected_revision, expected_event_id: expected_event_id,
             granted: granted, confirmed: confirmed)
-          review_product_peer(actor: actor, room: current)
+          review_product_peer_for!(actor: actor, room: current, live: live)
         end
       end
     end

@@ -8,6 +8,11 @@
 # reviewed code change and actual delivery/account-recovery acceptance.
 # Development and test continue to use ordinary Devise flows.
 class DemoAccessPolicy
+  # No environment toggle. Review the pilot release before exposing setup.
+  def self.pilot_setup_available?
+    false
+  end
+
   def self.signup_available?(environment: Rails.env)
     environment.to_s != "production"
   end
