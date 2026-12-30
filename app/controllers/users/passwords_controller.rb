@@ -5,41 +5,38 @@ class Users::PasswordsController < Devise::PasswordsController
   # end-to-end email delivery have been verified separately.
   prepend_before_action :deny_unverified_recovery!, only: %i[new create edit update]
 
+  around_action :verify_pilot_link, only: %i[edit update]
+
   private
 
   def deny_unverified_recovery!
-    head :not_found unless DemoAccessPolicy.password_recovery_available?
+    return head :not_found unless DemoAccessPolicy.password_recovery_available?
+
+    # In a configured pilot only the operator can initiate delivery.
+    head :not_found if %w[new create].include?(action_name) && pilot_cohort.configured?
   end
 
-  public
-  # GET /resource/password/new
-  # def new
-  #   super
-  # end
+  def verify_pilot_link
+    return yield unless pilot_cohort.configured?
 
-  # POST /resource/password
-  # def create
-  #   super
-  # end
+    source = action_name == "edit" ? params : params[:user]
+    return head :not_found unless source.is_a?(ActionController::Parameters)
 
-  # GET /resource/password/edit?reset_password_token=abcdef
-  # def edit
-  #   super
-  # end
+    raw = source[:reset_password_token]
+    return head :not_found unless raw.is_a?(String) && raw.present?
 
-  # PUT /resource/password
-  # def update
-  #   super
-  # end
-
-  # protected
-
-  # def after_resetting_password_path_for(resource)
-  #   super(resource)
-  # end
-
-  # The path used after sending reset password instructions
-  # def after_sending_reset_password_instructions_path_for(resource_name)
-  #   super(resource_name)
-  # end
+    # Serialize consumption. Devise still performs the password update and
+    # invalidates the token. Never accept a pre-lock token after a concurrent reset.
+    User.transaction do
+      digest = Devise.token_generator.digest(User, :reset_password_token, raw)
+      account = User.lock.find_by(reset_password_token: digest)
+      if account&.reset_password_period_valid? && PilotAccessLink.eligible?(account)
+        response.set_header("Cache-Control", "no-store")
+        response.set_header("Referrer-Policy", "no-referrer")
+        yield
+      else
+        head :not_found
+      end
+    end
+  end
 end

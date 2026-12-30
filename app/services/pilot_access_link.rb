@@ -1,0 +1,45 @@
+# frozen_string_literal: true
+
+# Trusted operator only, after independent verification of the recipient.
+# Both initial password setup and later recovery use Devise's single token.
+class PilotAccessLink
+  class Refused < StandardError; end
+
+  def self.eligible?(account)
+    cohort = PilotCohortAccess.new
+    account&.user? && cohort.configured? && cohort.restricted?(account) && cohort.valid?
+  end
+
+  def self.issue!(user_id:, verified_email:)
+    raise Refused unless DemoAccessPolicy.password_recovery_available?
+    raise Refused unless user_id.is_a?(Integer) && user_id.positive?
+    raise Refused unless verified_email.is_a?(String) && verified_email.present?
+
+    raise Refused unless transport_ready?
+    options = Devise.mailer.default_url_options || {}
+    raise Refused unless options[:protocol] == "https" && options[:host].present?
+
+    account = User.find_by(id: user_id)
+    raise Refused unless eligible?(account) && account.email == verified_email
+    raise Refused if RequestThrottle.exceeded?(scope: "pilot_access_link",
+      identity: "user:#{user_id}", limit: 1, period: 5.minutes)
+
+    account.send_reset_password_instructions
+    nil # Never return the raw Devise token to the caller.
+  end
+
+  def self.transport_ready?
+    mailer = Devise.mailer
+    return false unless mailer.perform_deliveries && mailer.raise_delivery_errors
+    return true if Rails.env.test? && mailer.delivery_method == :test
+    return false unless Rails.env.production? && mailer.delivery_method == :smtp
+
+    settings = mailer.smtp_settings
+    sender = Devise.mailer_sender
+    sender.is_a?(String) && sender.match?(/\A[^\s@<>,]+@[^\s@<>,]+\.[a-zA-Z]{2,}\z/) &&
+      !sender.downcase.end_with?("@example.com") &&
+      settings.values_at(:address, :user_name, :password).all?(&:present?) &&
+      settings[:enable_starttls] == true && settings[:openssl_verify_mode] == "peer"
+  end
+  private_class_method :transport_ready?
+end
