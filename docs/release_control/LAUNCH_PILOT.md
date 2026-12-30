@@ -4,7 +4,8 @@
 ## Продуктовый срез (рекомендованный)
 Один бизнес-владелец/оператор, старт с 1–3 компаний только после доказанной изоляции, сначала одна компания и один тип обращений (FAQ/первичная квалификация сервиса). Клиент получает контролируемый доступ к приватному DM в Turbo Chat; не обещаем widget, WhatsApp, Telegram или CRM до отдельной интеграции. Оператор вводит подтверждённые часы/политику/FAQ, задаёт цель и границы ответа, клиент получает явное AI/обработку данных disclosure и действующее согласие. Входящее сообщение → durable claim → разрешённый контекст → один real provider call → проверка supported facts/границ → один AI-labeled Send или handoff → уведомление владельцу. OFF по умолчанию, включение владельцем, пауза/отзыв согласия/kill switch, отсутствие автообещаний цены/срока/договора/оплаты. Full autonomous, несколько каналов/пресетов, полный Finalizer, self-service и большой context refactor не на критическом пути этого пилота. Сохранять ручные чат/Answer/Beautify и текущие guards, не рекламировать непроверенное. Синтетический тест ≠ коммерческая приёмка.
 
-## Доказанные пробелы
+## Доказанные пробелы (исходная диагностика 22.12; исторические факты, не текущий статус)
+Актуальный NEXT — [CURRENT](CURRENT.md); наблюдение готовности и evidence — [MVP_PROGRESS](MVP_PROGRESS.md). Датированные пробелы ниже объясняют решения P1, не переоткрывают закрытые этапы.
 - C0: R0 exact e0b8d3a 6/6 CI; Railway 5dde5923 SUCCESS; local main e999a846 clean 0/0. До реальных данных свежий DB+media backup/restore и auth/WSS prod smoke.
 - C1: real Answer/Beautify adapter и подписанный review/ledger есть; B02 earlier semantic FAIL, selected context max 16 / 2400 chars; 240 candidate batch уже пагинация. Для P1 — короткий FAQ/контекст с раскрытием неполноты и handoff вместо глобального rewrite. Проверить реальные ответы на независимых vectors.
 - C2: DialogueProductWorker/Runner/SetupsController и transactional producer блокируют prod; policy store product_setup только suggest, activation/paid/send false, grant origin test_rehearsal, manual MessageOrigin no auto. Production worker/service отсутствует; не включать preview flags вместо реальной работы. Extend existing state/journal/claim/ledger/dispatcher canonical path, explicit production origin/mode + trusted receipt, avoid parallel engine or fake simulation state. 
@@ -13,7 +14,7 @@
 - C5: DemoAccessPolicy blocks prod signup and recovery; Devise sender placeholder; no billing/subscription models/routes. Current ledger hard caps $0.10/request, $0.30 user/day, $1 user/month, $1 room/month, $2 global/month; NOT a subscription. Define plan cap using real settled usage, explicit operator authorization, do not just lift caps.
 - C6/C7: no external widget/adapters/versioned public API/payment checkout verified. Need direct controlled access, lawful billing route, pricing, support, truthful capabilities and metrics. Payout eligibility/settlement not verified; don't store private financial info.
 
-## Ordered implementation queue — no idle waiting, no new branches
+## Approved P1 scope and dependencies (baseline calendar, not a second active queue)
 | ID | Deadline target | Deliverable + acceptance |
 |---|---|---|
 | P1-A | 23–24 Dec | Canonical production intake/claim path: one supported private DM, explicit revisioned auto-limited activation + customer consent, exact source/version, trusted live grants (not test grants), room/cohort allowlist, persisted idempotency + stale/stop checks. Keep default OFF; test negative and process recovery. No live calls. |

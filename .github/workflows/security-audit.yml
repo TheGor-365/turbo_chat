@@ -15,6 +15,7 @@ on:
       - 'docs/release_control/EXECUTION.md'
       - 'docs/release_control/COMMERCIAL_MVP.md'
       - 'docs/release_control/LAUNCH_PILOT.md'
+      - 'docs/release_control/MVP_PROGRESS.md'
 
 permissions:
   contents: read
