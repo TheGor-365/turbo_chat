@@ -19,6 +19,11 @@ module AiWorkspace
       return unless match
       room_id, owner_id, customer_id = match.captures.first(3).map(&:to_i)
       return unless [room_id, owner_id, customer_id].all? { |id| id <= MAX_ID } && owner_id != customer_id
+      # Membership alone cannot distinguish a swapped owner and customer.
+      # A configured admission boundary can only narrow the live AI scope.
+      cohort = ENV[PilotCohortAccess::ENV_KEY]
+      return if cohort && cohort != [room_id, owner_id, customer_id].join(":")
+
       Scope.new(room_id: room_id, owner_id: owner_id, customer_id: customer_id,
         fingerprint: Digest::SHA256.hexdigest("turbo-chat/dialogue-live-pilot/v1:" + raw).freeze).freeze
     end

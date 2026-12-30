@@ -90,6 +90,31 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       expected_source_version: message.updated_at.utc.iso8601(6))
   end
 
+  test "configured chat admission binds the ordered roles without granting AI access" do
+    previous = ENV.delete(PilotCohortAccess::ENV_KEY)
+    expected = [@room.id, @owner.id, @customer.id].join(":")
+    production do
+      ENV[PilotCohortAccess::ENV_KEY] = expected
+      assert_nil Scope.current
+      scope
+      assert_equal @owner.id, Scope.authorize!(actor: @owner, room: @room, role: :owner).owner_id
+      assert_equal @customer.id, Scope.authorize!(actor: @customer, room: @room, role: :customer).customer_id
+
+      ENV[PilotCohortAccess::ENV_KEY] = [@room.id, @customer.id, @owner.id].join(":")
+      assert @room.accessible_to?(@owner)
+      assert @room.accessible_to?(@customer)
+      assert_nil Scope.current
+      assert_raises(Errors::Unauthorized) { @store.review_pilot_preset!(**selection) }
+
+      ["", "malformed", "0#{expected}", "9#{expected}"].each do |mismatch|
+        ENV[PilotCohortAccess::ENV_KEY] = mismatch
+        assert_nil Scope.current
+      end
+    end
+  ensure
+    ENV[PilotCohortAccess::ENV_KEY] = previous
+  end
+
   test "default off, exact one DM and roles, distinct signed review and hard bound" do
     preview = @store.review_product_preset!(**selection)
     assert_raises(Errors::Unauthorized) { @store.review_pilot_preset!(**selection) }
