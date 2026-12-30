@@ -93,7 +93,7 @@ module AiWorkspace
           reservation = reserve_accounting!(actor: actor, room: current,
             request_id: DialogueLiveClaimBinding.request_id(fingerprint),
             purpose: DialogueRuntimeLimits::PURPOSE, operation_fingerprint: fingerprint,
-            dialogue_simulation_id: run.id, live_paid_grant_event_id: grant[:event_id])
+            dialogue_simulation_id: run.id, live_paid_grant_event_id: grant[:event_id], paid_period_id: grant[:paid_period_id])
           result = journal.complete_next_pilot_claim!(actor: actor, room: current, run_id: run.id)
           deny! unless result[:status] == :claimed
           result.merge(reservation_id: reservation.id).freeze
@@ -163,8 +163,13 @@ module AiWorkspace
     private def live_grant_exhausted?(grant, additional_turns:, additional_ticks:)
       return true unless grant[:status] == :current && grant[:max_request_ticks] == REQUEST_TICKS
       usage = AiUsageReservation.where(live_paid_grant_event_id: grant[:event_id])
+      period = AiDialoguePaidPeriod.find_by(id: grant[:paid_period_id])
+      return true unless period&.current_at?(Time.current.utc)
+      period_usage = AiUsageReservation.where(paid_period_id: period.id)
       usage.count + additional_turns > grant[:max_turns] ||
-        usage.sum(:allocated_ticks) + additional_ticks > grant[:max_total_ticks]
+        usage.sum(:allocated_ticks) + additional_ticks > grant[:max_total_ticks] ||
+        period_usage.count + additional_turns > period.max_turns ||
+        period_usage.sum(:allocated_ticks) + additional_ticks > period.max_total_ticks
     end
 
     # Exact own hold already counts in all accounting sums, no extra turn.
@@ -479,7 +484,7 @@ module AiWorkspace
     end
 
     private def reserve_accounting!(actor:, room:, request_id:, purpose:, operation_fingerprint: nil,
-        dialogue_simulation_id: nil, product_evidence_fingerprint: nil, live_paid_grant_event_id: nil)
+        dialogue_simulation_id: nil, product_evidence_fingerprint: nil, live_paid_grant_event_id: nil, paid_period_id: nil)
       deny! unless operation_fingerprint.nil? || (operation_fingerprint.is_a?(String) && operation_fingerprint.match?(/\A[0-9a-f]{64}\z/))
       validate_request!(actor: actor, room: room, request_id: request_id, purpose: purpose)
       at = live_paid_grant_event_id ? Time.current.utc : @clock.call.utc
@@ -508,14 +513,18 @@ module AiWorkspace
           operation_fingerprint: operation_fingerprint, created_at: at}
         if dialogue_simulation_id
           live = Rails.env.production? && live_paid_grant_event_id.instance_of?(Integer) &&
-            live_paid_grant_event_id.positive? && product_evidence_fingerprint.nil?
-          test = Rails.env.test? && live_paid_grant_event_id.nil?
+            live_paid_grant_event_id.positive? && paid_period_id.instance_of?(Integer) &&
+            paid_period_id.positive? && product_evidence_fingerprint.nil?
+          test = Rails.env.test? && live_paid_grant_event_id.nil? && paid_period_id.nil?
           deny! unless (live || test) && purpose == DialogueRuntimeLimits::PURPOSE &&
             !AiUsageReservation.exists?(dialogue_simulation_id: dialogue_simulation_id) &&
             !AiUsageReservation.exists?(user_id: actor.id, operation_fingerprint: operation_fingerprint)
           attributes[:dialogue_simulation_id] = dialogue_simulation_id
-          attributes[:live_paid_grant_event_id] = live_paid_grant_event_id if live
-        elsif live_paid_grant_event_id
+          if live
+            attributes[:live_paid_grant_event_id] = live_paid_grant_event_id
+            attributes[:paid_period_id] = paid_period_id
+          end
+        elsif live_paid_grant_event_id || paid_period_id
           deny!
         end
         if product_evidence_fingerprint

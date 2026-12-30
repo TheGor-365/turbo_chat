@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_30_190000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -223,12 +223,39 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
     t.datetime "expires_at", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.bigint "paid_period_id"
     t.index ["ai_dialogue_policy_revision_id", "id"], name: "idx_dialogue_paid_grant_history"
+    t.index ["paid_period_id"], name: "idx_live_grant_paid_period"
+    t.check_constraint "paid_period_id IS NULL OR origin::text = 'live_pilot'::text", name: "live_grant_paid_period"
     t.index ["ai_dialogue_policy_revision_id"], name: "idx_dialogue_paid_grant_root", unique: true, where: "(previous_event_id IS NULL)"
     t.index ["previous_event_id"], name: "idx_dialogue_paid_grant_successor", unique: true, where: "(previous_event_id IS NOT NULL)"
     t.check_constraint "activation_event_id > 0 AND (previous_event_id IS NULL OR previous_event_id > 0) AND (granted OR previous_event_id IS NOT NULL)", name: "dialogue_paid_grant_identity"
     t.check_constraint "max_request_ticks > 0 AND max_total_ticks >= max_request_ticks AND max_turns > 0 AND profile_fingerprint::text ~ '^[0-9a-f]{64}$'::text", name: "dialogue_paid_grant_bounds"
     t.check_constraint "purpose::text = 'reply_unattended'::text AND provider_model::text = 'grok-4.3'::text AND (origin::text = ANY (ARRAY['test_rehearsal'::character varying::text, 'live_pilot'::character varying::text]))", name: "dialogue_paid_grant_origin"
+  end
+
+  create_table "ai_dialogue_paid_periods", force: :cascade do |t|
+    t.bigint "owner_id", null: false
+    t.bigint "room_id", null: false
+    t.bigint "customer_id", null: false
+    t.string "payment_reference_sha256", limit: 64, null: false
+    t.string "evidence_sha256", limit: 64, null: false
+    t.bigint "amount_minor", null: false
+    t.string "currency", limit: 3, null: false
+    t.datetime "paid_at", null: false
+    t.datetime "starts_at", null: false
+    t.datetime "expires_at", null: false
+    t.datetime "cancelled_at"
+    t.bigint "max_total_ticks", null: false
+    t.integer "max_turns", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["evidence_sha256"], name: "idx_paid_period_evidence_once", unique: true
+    t.index ["owner_id"], name: "idx_paid_period_owner_once", unique: true
+    t.index ["payment_reference_sha256"], name: "idx_paid_period_reference_once", unique: true
+    t.check_constraint "owner_id > 0 AND room_id > 0 AND customer_id > 0 AND owner_id <> customer_id AND amount_minor > 0 AND currency ~ '^[A-Z]{3}$' AND payment_reference_sha256 ~ '^[0-9a-f]{64}$' AND evidence_sha256 ~ '^[0-9a-f]{64}$'", name: "paid_period_evidence"
+    t.check_constraint "paid_at <= starts_at AND starts_at < expires_at AND expires_at <= starts_at + interval '31 days' AND (cancelled_at IS NULL OR cancelled_at >= starts_at)", name: "paid_period_time"
+    t.check_constraint "max_total_ticks BETWEEN 1000000000 AND 10000000000 AND max_turns > 0 AND max_turns <= max_total_ticks / 1000000000", name: "paid_period_bounds"
   end
 
   create_table "ai_dialogue_policy_revisions", force: :cascade do |t|
@@ -466,6 +493,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
     t.string "live_tls_exchange_hmac", limit: 64
     t.string "live_response_retention", limit: 8
     t.index ["dialogue_simulation_id"], name: "idx_usage_dialogue_simulation", unique: true, where: "(dialogue_simulation_id IS NOT NULL)"
+    t.bigint "paid_period_id"
+    t.index ["paid_period_id"], name: "idx_usage_paid_period"
+    t.check_constraint "paid_period_id IS NULL OR (live_paid_grant_event_id IS NOT NULL AND purpose::text = 'reply_unattended'::text)", name: "usage_paid_period"
     t.index ["live_paid_grant_event_id"], name: "idx_usage_live_paid_grant", where: "(live_paid_grant_event_id IS NOT NULL)"
     t.index ["live_provider_response_id_hmac"], name: "idx_usage_unique_native_response", unique: true, where: "(((live_response_origin)::text = 'http_observed'::text) AND (live_provider_response_id_hmac IS NOT NULL))"
     t.index ["month_utc"], name: "index_ai_usage_reservations_global_month"
@@ -672,6 +702,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
   add_foreign_key "ai_dialogue_owner_receipts", "ai_dialogue_simulation_events", on_delete: :cascade
   add_foreign_key "ai_dialogue_owner_transport_events", "ai_dialogue_owner_receipts", on_delete: :cascade
   add_foreign_key "ai_dialogue_paid_grant_events", "ai_dialogue_policy_revisions", on_delete: :cascade
+  add_foreign_key "ai_dialogue_paid_grant_events", "ai_dialogue_paid_periods", column: "paid_period_id"
   add_foreign_key "ai_dialogue_policy_revisions", "rooms", on_delete: :cascade
   add_foreign_key "ai_dialogue_policy_revisions", "users", on_delete: :cascade
   add_foreign_key "ai_dialogue_simulation_events", "ai_dialogue_simulations", on_delete: :cascade
@@ -691,6 +722,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_27_170000) do
   add_foreign_key "ai_room_shared_writing_preferences", "users", column: "editor_id", on_delete: :nullify
   add_foreign_key "ai_room_writing_preferences", "rooms"
   add_foreign_key "ai_room_writing_preferences", "users"
+  add_foreign_key "ai_usage_reservations", "ai_dialogue_paid_periods", column: "paid_period_id"
   add_foreign_key "ai_usage_reservations", "rooms"
   add_foreign_key "ai_usage_reservations", "users"
   add_foreign_key "conversation_notification_preferences", "rooms", on_delete: :cascade

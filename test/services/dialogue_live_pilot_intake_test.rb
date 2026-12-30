@@ -274,7 +274,21 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
       profile_fingerprint: verifier.profile_fingerprint_for(**identity))
   end
 
-  def live_grant_args(policy, armed, profile)
+  # Synthetic attestation; no external payment, actual provider or Send.
+  def activate_paid_period(**overrides)
+    AiWorkspace::DialoguePaidPeriod.new.activate!(**{
+      actor: @owner, room: @room, payment_reference_sha256: "a" * 64,
+      evidence_sha256: "b" * 64, amount_minor: 100, currency: "USD",
+      paid_at: Time.current - 1.minute, expires_at: Time.current + 1.day,
+      max_total_ticks: 1_000_000_000, max_turns: 1,
+      confirmation: AiWorkspace::DialoguePaidPeriod::CONFIRMATION
+    }.merge(overrides))
+  end
+
+  def live_grant_args(policy, armed, profile, with_period: true)
+    if with_period && Rails.env.production? && Scope.current && !AiDialoguePaidPeriod.exists?(owner_id: @owner.id)
+      activate_paid_period
+    end
     {actor: @owner, room: @room, expected_revision: policy.revision,
       expected_activation_event_id: armed, expected_event_id: nil,
       expected_profile_fingerprint: profile.profile_fingerprint,
@@ -622,6 +636,100 @@ class DialogueLivePilotIntakeTest < ActiveSupport::TestCase
         assert_equal :blocked, live_claim[:status]
       end
       assert_equal 1_000_000_000, hold.reload.allocated_ticks
+    end
+  end
+
+  test "paid period requires independently confirmed payment, exact owner and one unreplayable finite entitlement" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      args = live_grant_args(live, armed, profile, with_period: false)
+      assert_no_difference ["AiDialoguePaidPeriod.count", "AiDialoguePaidGrantEvent.count", "AiUsageReservation.count"] do
+        assert_raises(Errors::ConsentRequired) { AiWorkspace::DialogueLivePaidGrant.new.grant!(**args) }
+        assert_raises(Errors::InvalidSelection) { activate_paid_period(confirmation: "pending") }
+        assert_raises(Errors::InvalidSelection) { activate_paid_period(evidence_sha256: "not-evidence") }
+        assert_raises(Errors::InvalidSelection) { activate_paid_period(paid_at: Time.current + 1.minute) }
+        assert_raises(Errors::InvalidSelection) { activate_paid_period(expires_at: Time.current + 32.days) }
+        assert_raises(Errors::InvalidSelection) { activate_paid_period(max_turns: 2) }
+        assert_raises(Errors::Unauthorized) { activate_paid_period(actor: @customer) }
+      end
+      receipt = activate_paid_period
+      refute receipt[:paid_authorized]
+      refute receipt[:send_authorized]
+      assert_raises(Store::Conflict) { activate_paid_period }
+      # The same external reference cannot activate a second owner, even
+      # if an internal writer bypasses the service. Neither raw document nor
+      # payment identity is duplicated.
+      recorded = AiDialoguePaidPeriod.find(receipt[:period_id])
+      assert_raises(ActiveRecord::RecordNotUnique) do
+        AiDialoguePaidPeriod.transaction(requires_new: true) do
+          AiDialoguePaidPeriod.insert_all!([recorded.attributes.except("id").merge(
+            "owner_id" => @customer.id, "customer_id" => @owner.id, "evidence_sha256" => "c" * 64)])
+        end
+      end
+      grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**args)
+      assert_equal receipt[:period_id], grant[:paid_period_id]
+      travel 2.seconds
+      source = inbound
+      travel 3.seconds
+      assert_equal :claimed, live_claim[:status]
+      hold = AiUsageReservation.find_by!(dialogue_simulation_id: AiDialogueSimulation.find_by!(source_message_id: source.id).id)
+      assert_equal receipt[:period_id], hold.paid_period_id
+      cancel = AiWorkspace::DialoguePaidPeriod.new
+      assert_raises(Errors::Unauthorized) do
+        cancel.cancel!(actor: @customer, room: @room, expected_period_id: receipt[:period_id], confirmed: true)
+      end
+      ENV.delete(Scope::ENV_KEY)
+      assert_equal :cancelled, cancel.cancel!(actor: @owner, room: @room,
+        expected_period_id: receipt[:period_id], confirmed: true)[:status]
+      scope
+      assert_equal :period_unavailable, AiWorkspace::DialogueLivePaidGrant.new.observe(actor: @owner, room: @room)[:status]
+      assert_equal :blocked, live_claim[:status]
+      assert_equal 1_000_000_000, hold.reload.allocated_ticks
+      assert_equal "reserved", hold.state
+      assert_raises(Store::Conflict) { activate_paid_period(payment_reference_sha256: "c" * 64, evidence_sha256: "d" * 64) }
+      assert_raises(ActiveRecord::RecordInvalid) { AiDialoguePaidPeriod.find(receipt[:period_id]).update!(cancelled_at: nil) }
+    end
+  end
+
+  test "paid period quota survives revision and zero-cost attempt" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    production do
+      hold, _source, grant, live, _peer, _armed = prepared_live_hold
+      # Historical synthetic zero-cost accounting row; no provider receipt.
+      # Count, not actual cost alone, must prevent a new revision resetting quota.
+      hold.update!(state: "settled", actual_ticks: 0, allocated_ticks: 0, settled_at: Time.current)
+      replacement = publish_live(revision: live.revision)
+      peer = consent(replacement.revision)
+      armed = activation(replacement.revision, peer)
+      next_grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**live_grant_args(replacement, armed, pilot_profile))
+      assert_equal grant[:paid_period_id], next_grant[:paid_period_id]
+      assert AiWorkspace::PostgresUsageLedger.new.send(:live_grant_exhausted?, next_grant,
+        additional_turns: 1, additional_ticks: 1_000_000_000)
+    end
+  end
+
+  test "period expiry cannot be exceeded by a grant and never reactivates" do
+    scope
+    travel_to Time.utc(2026, 12, 24, 12)
+    profile = pilot_profile
+    production do
+      live = publish_live
+      peer = consent(live.revision)
+      armed = activation(live.revision, peer)
+      args = live_grant_args(live, armed, profile, with_period: false)
+      activate_paid_period(expires_at: Time.current + 30.seconds)
+      assert_raises(Errors::ConsentRequired) { AiWorkspace::DialogueLivePaidGrant.new.grant!(**args) }
+      grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**args.merge(expires_at: Time.current + 30.seconds))
+      assert_equal :current, AiWorkspace::DialogueLivePaidGrant.new.observe(actor: @owner, room: @room)[:status]
+      travel 30.seconds
+      assert_equal :expired, AiWorkspace::DialogueLivePaidGrant.new.observe(actor: @owner, room: @room)[:status]
+      assert_raises(Store::Conflict) { activate_paid_period }
     end
   end
 

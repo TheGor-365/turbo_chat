@@ -622,6 +622,11 @@ class Dia3ProcessDrill
         expected_revision: live.revision, expected_event_id: nil, granted: true, confirmed: true)
       armed = store.set_pilot_intake_activation!(**args, expected_revision: live.revision,
         expected_consent_event_id: peer, expected_activation_event_id: nil, enabled: true, confirmed: true)
+      # Test-only attestation in the guarded disposable database.
+      AiWorkspace::DialoguePaidPeriod.new.activate!(**args, payment_reference_sha256: "a" * 64,
+        evidence_sha256: "b" * 64, amount_minor: 100, currency: "USD", paid_at: Time.current - 1.minute,
+        expires_at: Time.current + 1.day, max_total_ticks: 1_000_000_000, max_turns: 1,
+        confirmation: AiWorkspace::DialoguePaidPeriod::CONFIRMATION)
       grant = AiWorkspace::DialogueLivePaidGrant.new.grant!(**args, expected_revision: live.revision,
         expected_activation_event_id: armed, expected_event_id: nil, expected_profile_fingerprint: profile.profile_fingerprint,
         max_total_ticks: 1_000_000_000, max_request_ticks: 1_000_000_000, max_turns: 1,

@@ -8,7 +8,8 @@ module AiWorkspace
   # The caller must rederive the current grant and source under writer locks.
   class DialogueLiveClaimBinding
     def self.fingerprint(run:, grant:)
-      return unless grant[:status] == :current && grant[:fingerprint]&.match?(/\A[0-9a-f]{64}\z/) &&
+      return unless grant[:status] == :current && grant[:paid_period_id].is_a?(Integer) && grant[:paid_period_id].positive? &&
+        grant[:fingerprint]&.match?(/\A[0-9a-f]{64}\z/) &&
         grant[:policy_revision] == run.ai_dialogue_policy_revision.revision &&
         grant[:activation_event_id] == run.activation_event_id &&
         run.ai_dialogue_policy_revision.pilot_live?
@@ -16,7 +17,7 @@ module AiWorkspace
       Digest::SHA256.hexdigest(JSON.generate(["dialogue-live-claim-v1", run.id,
         run.ai_dialogue_policy_revision_id, run.source_message_id, run.source_version,
         run.consent_event_id, run.activation_event_id, run.script_sha256, run.machine_version,
-        grant[:event_id], grant[:fingerprint], DialogueRuntimeLimits::PURPOSE]))
+        grant[:event_id], grant[:fingerprint], grant[:paid_period_id], DialogueRuntimeLimits::PURPOSE]))
     end
 
     def self.request_id(fingerprint)
@@ -75,6 +76,7 @@ module AiWorkspace
       expected = fingerprint(run: run, grant: grant)
       expected && hold && hold.user_id == actor.id && hold.room_id == room.id &&
         hold.dialogue_simulation_id == run.id && hold.live_paid_grant_event_id == grant[:event_id] &&
+        hold.paid_period_id.present? && hold.paid_period_id == grant[:paid_period_id] &&
         hold.operation_fingerprint == expected &&
         hold.request_key_hash == Digest::SHA256.hexdigest("#{actor.id}:#{request_id(expected)}") &&
         hold.purpose == DialogueRuntimeLimits::PURPOSE &&

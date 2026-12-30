@@ -36,15 +36,19 @@ module AiWorkspace
           expires_at.is_a?(Time) && expires_at > now && expires_at <= now + policy.max_duration_seconds &&
           expires_at <= profile.expires_at
 
+        period = DialoguePaidPeriod.current(actor: actor, room: current, scope: scope, now: now)
+        raise Errors::ConsentRequired unless period && expires_at <= period.expires_at &&
+          max_total_ticks <= period.max_total_ticks && max_turns <= period.max_turns
+
         event = AiDialoguePaidGrantEvent.create!(ai_dialogue_policy_revision: policy,
-          activation_event_id: expected_activation_event_id, origin: ORIGIN, granted: true,
+          activation_event_id: expected_activation_event_id, origin: ORIGIN, granted: true, paid_period_id: period.id,
           provider_model: Providers::XaiResponses::MODEL, purpose: DialogueRuntimeLimits::PURPOSE,
           profile_fingerprint: profile.profile_fingerprint, max_total_ticks: max_total_ticks,
           max_request_ticks: max_request_ticks, max_turns: max_turns, expires_at: expires_at)
         raise Conflict unless armed?(actor, current, policy, expected_activation_event_id) &&
           live_policy?(policy, DialoguePilotScope.current) &&
           current_profile&.profile_fingerprint == event.profile_fingerprint &&
-          event.expires_at > Time.current
+          event.expires_at > Time.current && period.current_at?(Time.current.utc)
         snapshot(:recorded, event.reload)
       end
     end
@@ -62,7 +66,7 @@ module AiWorkspace
           previous.granted? && latest_event(policy)&.id == previous.id
         attributes = previous.attributes.slice("ai_dialogue_policy_revision_id", "activation_event_id",
           "origin", "provider_model", "purpose", "profile_fingerprint",
-          "max_total_ticks", "max_request_ticks", "max_turns", "expires_at")
+          "max_total_ticks", "max_request_ticks", "max_turns", "expires_at", "paid_period_id")
         event = AiDialoguePaidGrantEvent.create!(attributes.merge(previous_event_id: previous.id, granted: false))
         snapshot(:revoked, event.reload)
       end
@@ -82,6 +86,10 @@ module AiWorkspace
           event.purpose == DialogueRuntimeLimits::PURPOSE &&
           valid_bounds?(policy, event.max_total_ticks, event.max_request_ticks, event.max_turns) &&
           armed?(actor, current, policy, event.activation_event_id)
+        period = DialoguePaidPeriod.current(actor: actor, room: current, scope: scope)
+        next snapshot(:period_unavailable, event) unless period && event.paid_period_id == period.id &&
+          event.created_at >= period.starts_at && event.expires_at <= period.expires_at &&
+          event.max_total_ticks <= period.max_total_ticks && event.max_turns <= period.max_turns
         profile = current_profile
         next snapshot(:profile_unavailable, event) unless profile&.profile_fingerprint == event.profile_fingerprint &&
           event.expires_at <= profile.expires_at
@@ -150,9 +158,9 @@ module AiWorkspace
         identity = [ORIGIN, event.id, row.user_id, row.room_id, row.id, row.revision,
           event.activation_event_id, event.previous_event_id, event.granted, event.provider_model,
           event.purpose, event.profile_fingerprint, event.max_total_ticks, event.max_request_ticks,
-          event.max_turns, event.expires_at.utc.iso8601(6)]
+          event.max_turns, event.expires_at.utc.iso8601(6), event.paid_period_id]
         key = Rails.application.key_generator.generate_key("ai-dialogue-live-paid-grant-v1", 32)
-        result.merge!(event_id: event.id, fingerprint: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze,
+        result.merge!(event_id: event.id, paid_period_id: event.paid_period_id, fingerprint: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)).freeze,
           policy_revision: row.revision, activation_event_id: event.activation_event_id,
           profile_fingerprint: event.profile_fingerprint, max_total_ticks: event.max_total_ticks,
           max_request_ticks: event.max_request_ticks, max_turns: event.max_turns, expires_at: event.expires_at)
