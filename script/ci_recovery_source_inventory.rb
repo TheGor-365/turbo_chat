@@ -15,11 +15,16 @@ abort "Refusing inventory outside isolated CI source" unless Rails.env.productio
   ENV["RAILWAY_VOLUME_MOUNT_PATH"] == "/data/ci-inventory-boot" &&
   ENV["RAILWAY_VOLUME_NAME"] == "ci-only-inventory-boot"
 
+# The inventory connection itself is the sole permitted source DB backend.
+# Use a separate fresh statement before and after capture, not cached stats.
+def assert_source_quiescence!(adapter)
+  probe = Rails.root.join("script/ci_recovery_quiescence.sql").read
+  counts = adapter.raw_connection.exec(probe).values.map { |row| row.map(&:to_s) }
+  abort "Refusing source inventory: PostgreSQL quiescence not proven" unless counts == [%w[1 0 0]]
+end
+
 ActiveRecord::Base.connection_pool.with_connection do |adapter|
-  abort "Refusing non-disposable or writable inventory database" unless
-    adapter.select_value("SELECT current_database()") == "turbo_chat_pro" &&
-    adapter.select_value("SHOW transaction_read_only") == "on" &&
-    adapter.raw_connection.server_version / 10_000 == 18
+  assert_source_quiescence!(adapter)
 end
 
 root = "/data/ci-recovery-source"
@@ -39,11 +44,15 @@ abort "Refusing unexpected blob service" if
   ActiveStorage::Blob.where.not(service_name: "private_persistent_disk").exists?
 
 begin
-  receipt = Recovery::InventoryReceipt.capture
-  abort "Refusing empty synthetic source inventory" unless
-    receipt["blob_count"] >= 4 && receipt["attachment_count"] >= 3 &&
-    receipt["total_bytes"].positive?
-  puts "RECOVERY_INVENTORY=#{JSON.generate(receipt)}"
+  ActiveRecord::Base.connection_pool.with_connection do |adapter|
+    assert_source_quiescence!(adapter)
+    receipt = Recovery::InventoryReceipt.capture
+    assert_source_quiescence!(adapter)
+    abort "Refusing empty synthetic source inventory" unless
+      receipt["blob_count"] >= 4 && receipt["attachment_count"] >= 3 &&
+      receipt["total_bytes"].positive?
+    puts "RECOVERY_INVENTORY=#{JSON.generate(receipt)}"
+  end
 rescue Recovery::BlobInventory::InvalidPair => error
   abort "Refusing source inventory: #{error.message}"
 end

@@ -29,22 +29,67 @@ for id in "$room_id" "$document_id" "$attachment_id"; do
 done
 docker inspect "$source_db" >/dev/null
 
-# Fail closed when a synthetic upload is between PostgreSQL commit and
-# media attachment. The private mount is owned by uid 1000 and may be mode 0700,
-# so the runner cannot glob it directly. Inspect via a read-only, networkless
-# Docker helper. This gate is CI-only, not live application-wide coordination.
-if docker run --rm --network none --user 0:0 \
-    -v "$source_storage:/source:ro" --entrypoint bash "$image" \
-    -c 'compgen -G "/source/.ci-writer-active-*" >/dev/null'; then
-  echo "Refusing snapshot: synthetic CI writer still active" >&2
-  exit 2
-fi
-if docker run --rm --network none --user 0:0 \
-    -v "$source_storage:/source:ro" --entrypoint test "$image" \
-    -e /source/.ci-writer-release; then
-  echo "Refusing snapshot: synthetic writer release not cleaned up" >&2
-  exit 2
-fi
+# The dedicated CI runner must have exactly the two allowed source services
+# running, no published DB/cache ports, no incomplete synthetic media marker,
+# and no other PostgreSQL connection or unresolved prepared transaction.
+# This observes capture boundaries; it is NOT a production write fence.
+source_network="${source_db%-postgres}"
+source_web="$source_network-web"
+source_redis="$source_network-redis"
+assert_source_quiescent() {
+  local marker_state running containers expected ports counts clients prepared service
+  if ! marker_state="$(docker run --rm --network none --user 0:0 \
+      -v "$source_storage:/source:ro" --entrypoint bash "$image" \
+      -c 'set -e; test -d /source && test -r /source && test -x /source || exit 2
+          if compgen -G "/source/.ci-writer-active-*" >/dev/null; then echo active
+          elif test -e /source/.ci-writer-release; then echo release
+          else echo clear; fi')"; then
+    echo "Refusing snapshot: could not inspect synthetic writer markers" >&2
+    exit 2
+  fi
+  case "$marker_state" in
+    active) echo "Refusing snapshot: synthetic CI writer still active" >&2; exit 2 ;;
+    release) echo "Refusing snapshot: synthetic writer release not cleaned up" >&2; exit 2 ;;
+    clear) ;;
+    *) echo "Refusing snapshot: ambiguous synthetic marker state" >&2; exit 2 ;;
+  esac
+  if ! running="$(docker inspect --format '{{.State.Running}}' "$source_web")" ||
+      [[ "$running" != false ]]; then
+    echo "Refusing snapshot: source web not proven stopped" >&2
+    exit 2
+  fi
+  expected="$(printf '%s\n' "$source_db" "$source_redis" | LC_ALL=C sort)"
+  if ! containers="$(docker ps --format '{{.Names}}' | LC_ALL=C sort)" ||
+      [[ "$containers" != "$expected" ]]; then
+    echo "Refusing snapshot: unexpected running container or missing source service" >&2
+    exit 2
+  fi
+  for service in "$source_db" "$source_redis"; do
+    if ! ports="$(docker port "$service")" || [[ -n "$ports" ]]; then
+      echo "Refusing snapshot: source service port exposure not excluded" >&2
+      exit 2
+    fi
+  done
+  if ! counts="$(docker exec -i \
+      -e 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000' \
+      "$source_db" psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -U postgres \
+      -d turbo_chat_pro -f - < script/ci_recovery_quiescence.sql)" ||
+      [[ ! "$counts" =~ ^1\|([0-9]+)\|([0-9]+)$ ]]; then
+    echo "Refusing snapshot: PostgreSQL quiescence probe failed" >&2
+    exit 2
+  fi
+  clients="${BASH_REMATCH[1]}"
+  prepared="${BASH_REMATCH[2]}"
+  if [[ "$clients" != 0 ]]; then
+    echo "Refusing snapshot: other PostgreSQL backend active or idle" >&2
+    exit 2
+  fi
+  if [[ "$prepared" != 0 ]]; then
+    echo "Refusing snapshot: unresolved PostgreSQL prepared transaction" >&2
+    exit 2
+  fi
+}
+assert_source_quiescent
 
 scratch="$(mktemp -d "$RUNNER_TEMP/relay-restore.XXXXXXXX")"
 backup="$scratch/backup"
@@ -88,24 +133,15 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$backup"
 
-# The caller has already completed all fixture writes. It stops the source web
-# process before this script runs. Refuse an inconsistent DB+media pair otherwise.
-source_web="relay-smoke-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-web"
-running="$(docker inspect --format '{{.State.Running}}' "$source_web")"
-[[ "$running" == "false" ]] || { echo "Refusing snapshot with a running source web process" >&2; exit 1; }
-
 # Boot Rails only against the known disposable source, with PostgreSQL in
 # read-only mode and the actual media tree mounted read-only. The empty tmpfs
 # satisfies the unmodified production entrypoint/boot guard; the guarded
 # runner resolves every persisted blob against the separate source mount.
-source_network="${source_db%-postgres}"
-source_redis="$source_network-redis"
 capture_source_inventory() {
   local destination="$1"
   local inventory_log="$scratch/source-inventory.log"
   local -a receipts=()
-  [[ "$(docker inspect --format '{{.State.Running}}' "$source_web")" == "false" ]] ||
-    { echo "Refusing inventory with running source web process" >&2; exit 1; }
+  assert_source_quiescent
   if ! docker run --rm --network "$source_network" \
       -e RAILS_ENV=production -e PGHOST="$source_db" -e PGPORT=5432 -e PGUSER=postgres \
       -e PGPASSWORD=relay-ci-temporary-only -e 'PGOPTIONS=-c default_transaction_read_only=on' \
@@ -124,14 +160,16 @@ capture_source_inventory() {
   mapfile -t receipts < <(grep '^RECOVERY_INVENTORY=' "$inventory_log")
   [[ "${#receipts[@]}" == 1 ]] || { echo "FAIL: missing or ambiguous inventory receipt" >&2; return 1; }
   printf '%s\n' "${receipts[0]#RECOVERY_INVENTORY=}" > "$destination"
+  assert_source_quiescent
 }
 
 capture_source_inventory "$backup/inventory.json"
 echo "Read-only source PostgreSQL 18 + complete original/attachment inventory: PASS"
 echo "Creating a read-only snapshot of disposable CI PostgreSQL and private media"
-docker exec "$source_db" pg_dump -U postgres -d turbo_chat_pro \
+docker exec -e 'PGOPTIONS=-c default_transaction_read_only=on' "$source_db" pg_dump -U postgres -d turbo_chat_pro \
   --format=custom --no-owner --no-acl > "$backup/database.dump"
 docker exec -i "$source_db" pg_restore --list < "$backup/database.dump" >/dev/null
+assert_source_quiescent
 
 # Read the complete private mount as root in an unprivileged CI helper process;
 # never chmod, chown or delete the source files. No network is provided.
@@ -139,10 +177,12 @@ docker run --rm --network none --user 0:0 \
   -v "$source_storage:/source:ro" --entrypoint tar "$image" \
   -czf - -C /source . > "$backup/active_storage.tar.gz"
 tar -tzf "$backup/active_storage.tar.gz" >/dev/null
+assert_source_quiescent
 capture_source_inventory "$scratch/post-capture-inventory.json"
 cmp -s "$backup/inventory.json" "$scratch/post-capture-inventory.json" ||
   { echo "FAIL: source original/attachment inventory changed during capture" >&2; exit 1; }
 echo "Source original/attachment inventory stable before and after capture: PASS"
+echo "CI source process and PostgreSQL quiescence checks at capture boundaries: PASS"
 (
   cd "$backup"
   sha256sum database.dump active_storage.tar.gz inventory.json > SHA256SUMS

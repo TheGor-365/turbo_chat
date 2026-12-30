@@ -14,12 +14,14 @@ redis="$network-redis"
 web="$network-web"
 writer1="$network-writer-1"
 writer2="$network-writer-2"
+unknown_media="$network-unknown-media"
+unknown_peer="$network-unknown-peer"
 scratch="$(mktemp -d "$RUNNER_TEMP/relay-production-smoke.XXXXXX")"
 private="$scratch/private"
 mkdir -p "$private"
 
 cleanup() {
-  docker rm -f "$web" "$writer1" "$writer2" "$postgres" "$redis" >/dev/null 2>&1 || true
+  docker rm -f "$web" "$writer1" "$writer2" "$unknown_media" "$unknown_peer" "$postgres" "$redis" >/dev/null 2>&1 || true
   docker network rm "$network" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -27,7 +29,7 @@ trap cleanup EXIT
 docker network create "$network" >/dev/null
 docker run -d --name "$postgres" --network "$network" \
   -e POSTGRES_DB=turbo_chat_pro -e POSTGRES_PASSWORD=relay-ci-temporary-only \
-  postgres:18-alpine >/dev/null
+  postgres:18-alpine -c max_prepared_transactions=4 >/dev/null
 docker run -d --name "$redis" --network "$network" redis:7-alpine >/dev/null
 
 for attempt in $(seq 1 40); do
@@ -412,6 +414,25 @@ docker run --rm --network "$network" "${runtime_env[@]}" "${mount_args[@]}" \
 '
 echo "Production boot, guest access boundaries and media persistence: PASS"
 
+# Accept only the intended fail-closed decision, not an unrelated crash.
+expect_snapshot_refusal() {
+  local label="$1" reason="$2" result=0
+  if bash bin/ci_backup_restore.sh "$postgres" "$private" "$image" \
+      "$room_id" "$document_id" "$attachment_id" \
+      >"$scratch/blocked-snapshot.log" 2>&1; then
+    echo "FAIL: $label unexpectedly accepted" >&2
+    exit 1
+  else
+    result=$?
+  fi
+  [[ "$result" == 2 ]] && grep -Fxq "$reason" "$scratch/blocked-snapshot.log" ||
+    { echo "FAIL: $label did not reach its expected refusal" >&2; exit 1; }
+  echo "$label: PASS"
+}
+expect_snapshot_refusal "Running source web rejected" \
+  "Refusing snapshot: source web not proven stopped"
+
+
 # Two real, independent production-mode Rails processes commit message records
 # before pausing just ahead of their private media attachment writes. The
 # database is intentionally ahead of the media tree at this point.
@@ -457,16 +478,8 @@ docker run --rm --network "$network" \
 # The app web server is stopped, but independent writer processes are still
 # active. Even in this state backup MUST refuse the incoherent snapshot.
 docker stop -t 10 "$web" >/dev/null
-if bash bin/ci_backup_restore.sh "$postgres" "$private" "$image" \
-    "$room_id" "$document_id" "$attachment_id" \
-    >"$scratch/blocked-snapshot.log" 2>&1; then
-  echo "FAIL: snapshot was accepted with active synthetic media writers" >&2
-  exit 1
-fi
-grep -Fq "Refusing snapshot: synthetic CI writer still active" \
-  "$scratch/blocked-snapshot.log" ||
-  { echo "FAIL: snapshot refusal reason did not identify active writers" >&2; exit 1; }
-echo "Fail-closed synthetic snapshot during DB/media race: PASS"
+expect_snapshot_refusal "Fail-closed synthetic snapshot during DB/media race" \
+  "Refusing snapshot: synthetic CI writer still active"
 
 # Release BOTH real writer processes. Verify successful, fully completed
 # PostgreSQL+Active Storage writes and no in-flight markers before snapshot.
@@ -490,6 +503,84 @@ docker run --rm --network none --user 0:0 \
    test ! -e /target/.ci-writer-active-2 &&
    rm -- /target/.ci-writer-release'
 echo "Two concurrent synthetic writers drained successfully: PASS"
+
+# A networkless process can still write through the source media mount.
+docker run -d --name "$unknown_media" --network none --user 0:0 \
+  -v "$private:/unexpected-root" --entrypoint sleep "$image" 120 >/dev/null
+[[ "$(docker inspect --format '{{.State.Running}}' "$unknown_media")" == true ]]
+expect_snapshot_refusal "Unknown networkless media writer rejected" \
+  "Refusing snapshot: unexpected running container or missing source service"
+docker rm -f "$unknown_media" >/dev/null
+
+# A peer with network access need not have any synthetic writer marker.
+docker run -d --name "$unknown_peer" --network "$network" \
+  --entrypoint sleep "$image" 120 >/dev/null
+[[ "$(docker inspect --format '{{.State.Running}}' "$unknown_peer")" == true ]]
+expect_snapshot_refusal "Unknown source-network peer rejected" \
+  "Refusing snapshot: unexpected running container or missing source service"
+docker rm -f "$unknown_peer" >/dev/null
+
+# Independent local SQL clients inside the allowed source PostgreSQL container
+# bypass the container-name gate. Use only the disposable known room fixture.
+[[ "$room_id" =~ ^[1-9][0-9]*$ ]]
+sql_cli() {
+  docker exec "$postgres" psql -X -qAt -v ON_ERROR_STOP=1 \
+    -U postgres -d turbo_chat_pro -c "$1"
+}
+before_updated="$(sql_cli "SELECT updated_at::text FROM rooms WHERE id=$room_id")"
+[[ -n "$before_updated" ]]
+
+# Verify a real open write transaction, not just a synthetic marker or sleep.
+docker exec -d -e PGAPPNAME=relay-ci-unknown-client "$postgres" \
+  psql -X -q -v ON_ERROR_STOP=1 -U postgres -d turbo_chat_pro \
+  -c "BEGIN; UPDATE rooms SET updated_at = updated_at + interval '1 minute' WHERE id=$room_id; SELECT pg_sleep(90); ROLLBACK;"
+client_probe="SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-unknown-client' AND backend_xid IS NOT NULL"
+for attempt in $(seq 1 40); do
+  [[ "$(sql_cli "$client_probe")" == 1 ]] && break
+  sleep 0.25
+done
+[[ "$(sql_cli "$client_probe")" == 1 ]]
+expect_snapshot_refusal "Independent PostgreSQL write transaction rejected" \
+  "Refusing snapshot: other PostgreSQL backend active or idle"
+# Terminate only the one known synthetic backend, never arbitrary clients.
+[[ "$(sql_cli "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-unknown-client' AND pid<>pg_backend_pid()")" == t ]]
+for attempt in $(seq 1 40); do
+  [[ "$(sql_cli "$client_probe")" == 0 ]] && break
+  sleep 0.25
+done
+[[ "$(sql_cli "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-unknown-client'")" == 0 ]]
+[[ "$(sql_cli "SELECT updated_at::text FROM rooms WHERE id=$room_id")" == "$before_updated" ]]
+
+# Idle connection (no writer marker and no transaction) also blocks capture.
+docker exec -d -e PGAPPNAME=relay-ci-idle-client "$postgres" \
+  psql -X -q -v ON_ERROR_STOP=1 -U postgres -d turbo_chat_pro \
+  -c "SELECT 1" -c '\! sleep 90'
+idle_probe="SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-idle-client' AND state='idle'"
+for attempt in $(seq 1 40); do
+  [[ "$(sql_cli "$idle_probe")" == 1 ]] && break
+  sleep 0.25
+done
+[[ "$(sql_cli "$idle_probe")" == 1 ]]
+expect_snapshot_refusal "Independent idle PostgreSQL client rejected" \
+  "Refusing snapshot: other PostgreSQL backend active or idle"
+[[ "$(sql_cli "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-idle-client' AND pid<>pg_backend_pid()")" == t ]]
+for attempt in $(seq 1 40); do
+  [[ "$(sql_cli "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-idle-client'")" == 0 ]] && break
+  sleep 0.25
+done
+[[ "$(sql_cli "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name='relay-ci-idle-client'")" == 0 ]]
+
+# A prepared transaction can survive the original SQL connection.
+sql_cli "BEGIN; UPDATE rooms SET updated_at = updated_at + interval '1 minute' WHERE id=$room_id; PREPARE TRANSACTION 'relay-ci-quiescence-prepared';" >/dev/null
+prepared_probe="SELECT count(*) FROM pg_prepared_xacts WHERE database=current_database() AND gid='relay-ci-quiescence-prepared'"
+[[ "$(sql_cli "$prepared_probe")" == 1 ]]
+expect_snapshot_refusal "Disconnected PostgreSQL prepared transaction rejected" \
+  "Refusing snapshot: unresolved PostgreSQL prepared transaction"
+sql_cli "ROLLBACK PREPARED 'relay-ci-quiescence-prepared';" >/dev/null
+[[ "$(sql_cli "$prepared_probe")" == 0 ]]
+[[ "$(sql_cli "SELECT updated_at::text FROM rooms WHERE id=$room_id")" == "$before_updated" ]]
+echo "Independent SQL fixtures rolled back without source fixture change: PASS"
+
 
 # Source app and all known synthetic write processes are stopped. This is a
 # controlled CI-only quiescence protocol, not live Railway-write coordination.
