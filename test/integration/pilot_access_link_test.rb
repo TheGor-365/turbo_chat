@@ -3,6 +3,7 @@
 require "test_helper"
 require "minitest/mock"
 require "nokogiri"
+require Rails.root.join("lib/pilot_smtp")
 
 class PilotAccessLinkTest < ActionDispatch::IntegrationTest
   setup do
@@ -68,6 +69,32 @@ class PilotAccessLinkTest < ActionDispatch::IntegrationTest
     assert_nil @customer.reload.reset_password_token
     assert_nil outsider.reload.reset_password_token
     assert_empty ActionMailer::Base.deliveries
+  end
+
+  test "pilot mail binds HTTPS links to a bare host and requires authenticated STARTTLS" do
+    transport = Struct.new(:perform_deliveries, :default_url_options, :delivery_method,
+      :smtp_settings, :raise_delivery_errors).new
+    devise = Struct.new(:mailer, :mailer_sender).new(transport)
+    settings = {
+      "HTTPS_HOST" => "chat.pilot.test", "SMTP_ADDRESS" => "smtp.pilot.test",
+      "SMTP_USERNAME" => "pilot", "SMTP_PASSWORD" => "fixture-only", "SMTP_FROM" => "access@pilot.test"
+    }.transform_keys { |name| PilotSmtp::PREFIX + name }
+
+    assert PilotSmtp.configure(devise, settings)
+    assert_equal({ host: "chat.pilot.test", protocol: "https" }, transport.default_url_options)
+    assert_equal "access@pilot.test", devise.mailer_sender
+    assert_equal :smtp, transport.delivery_method
+    assert_equal [587, true, false, "peer"], transport.smtp_settings.values_at(
+      :port, :enable_starttls, :enable_starttls_auto, :openssl_verify_mode)
+    assert transport.perform_deliveries && transport.raise_delivery_errors
+    refute DemoAccessPolicy.password_recovery_available?(environment: "production")
+
+    { "HTTPS_HOST" => "chat.pilot.test@other.test/path", "SMTP_PASSWORD" => "",
+      "SMTP_ADDRESS" => "smtp://other.test", "SMTP_FROM" => "hello@pilot.test\r\nBcc: extra@pilot.test" }.each do |key, value|
+      transport.perform_deliveries = true
+      refute PilotSmtp.configure(devise, settings.merge(PilotSmtp::PREFIX + key => value))
+      refute transport.perform_deliveries
+    end
   end
 
   private
