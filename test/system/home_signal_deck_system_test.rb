@@ -21,21 +21,31 @@ class HomeSignalDeckSystemTest < ApplicationSystemTestCase
     find("main .sd-privacy-link").send_keys(:enter)
     assert_current_path privacy_policy_path
     assert_selector "article h1", text: "Политика конфиденциальности"
+    # The guest theme switch is hidden at compact widths. Select on
+    # desktop and verify the stored preference on a fresh mobile visit.
+    page.current_window.resize_to(1280, 900)
+    assert_selector "nav button[data-theme-current]"
     original = find("html")["data-theme"]
-    [[390, "hy"], [1280, "es"]].each do |width, locale|
-      page.current_window.resize_to(width, 844)
-      visit privacy_policy_path(ui_locale: locale)
-      assert_selector "nav button[data-theme-current='#{original}']"
-      3.times do
-        assert_selector "article h1", text: I18n.t!("ui.privacy.title", locale: locale)
-        assert_selector "article a[href^='mailto:']"
-        assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
-        theme = find("html")["data-theme"]
-        find("nav [data-theme-target='toggle']").click
-        assert_no_selector "html[data-theme='#{theme}']"
-      end
-      assert_selector "html[data-theme='#{original}']"
+    3.times do
+      visit privacy_policy_path(ui_locale: :es)
+      assert_selector "nav button[data-theme-current]"
+      theme = find("html")["data-theme"]
+      assert_selector "article h1", text: I18n.t!("ui.privacy.title", locale: :es)
+      assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+      find("nav [data-theme-target='toggle']").click
+      assert_no_selector "html[data-theme='#{theme}']", visible: :all
+      selected = find("html")["data-theme"]
+
+      page.current_window.resize_to(390, 844)
+      visit privacy_policy_path(ui_locale: :hy)
+      assert_selector "nav button[data-theme-current='#{selected}']", visible: :all
+      assert_selector "html[data-theme='#{selected}']", visible: :all
+      assert_selector "article h1", text: I18n.t!("ui.privacy.title", locale: :hy)
+      assert_selector "article a[href^='mailto:']"
+      assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+      page.current_window.resize_to(1280, 900)
     end
+    assert_selector "html[data-theme='#{original}']", visible: :all
   ensure
     page.driver.browser.manage.delete_all_cookies
     page.current_window.resize_to(1400, 1000)
