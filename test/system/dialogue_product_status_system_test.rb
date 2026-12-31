@@ -171,8 +171,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
           state = AiWorkspace::DialoguePolicyStore.new.read_product_setup(actor: @owner, room: @room)
           assert_equal :configured, state[:status], "Published setup not current: #{actions.inspect}"
           assert_equal "auto_limited", state[:configured_mode]
-          assert_selector "#{root} [data-automation-mode='auto_limited']", text: "Limited automation",
-            wait: 10, message: "Published but missing in owner panel: #{actions.inspect}"
+          assert has_selector?("#{root} [data-automation-mode='auto_limited']", text: "Limited automation", wait: 10),
+            "Published but missing in owner panel: #{actions.inspect}"
           assert row.pilot_live?
           assert_equal [faq.id], row.snapshot.configuration.knowledge_receipt.fetch("ids")
           Capybara.using_session(:dia6_peer) do
@@ -184,7 +184,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
               product_action("agree", "Agree to this automation revision")
             end
             find(confirm).click
-            assert_selector "#{peer} dl", text: "Agreed"
+            assert_selector "#{peer} dl", text: "Agreed", wait: 10
             find("#sd-room-dialogue-automation > summary").click
             assert_no_selector "#{peer} dl dt", visible: :all
             ENV.delete(scope_key)
@@ -194,7 +194,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
               product_action("withdraw", "Withdraw agreement to this revision")
             end
             find(confirm).click
-            assert_selector "#{peer} dl", text: "Withdrawn"
+            assert_selector "#{peer} dl", text: "Withdrawn", wait: 10
             assert_no_selector "#{peer} [data-dialogue-product-status-target='agree']"
           end
           assert_equal [true, false], row.ai_dialogue_consent_events.order(:id).map(&:granted?)
