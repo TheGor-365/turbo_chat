@@ -1,0 +1,23 @@
+es:
+  ui:
+    privacy:
+      title: "Política de privacidad"
+      intro: "Piloto cerrado de Turbo Chat · Revisión del 1 de enero de 2027. Gor Khachatryan, persona física, es responsable del tratamiento de los datos personales."
+      access:
+        heading: "Invitaciones e inicio de sesión"
+        body: "Facilitas tu correo al operador para recibir invitaciones y recuperar el acceso. El inicio de sesión usa tu correo, el hash de la contraseña y los datos de sesión. El navegador guarda cookies de sesión e idioma y tu preferencia de tema."
+      chat:
+        heading: "Conversaciones privadas"
+        body: "El servicio guarda miembros de las salas, mensajes, archivos adjuntos, horas de envío y confirmaciones de lectura para mostrar el historial a los miembros. Estos pueden guardar copias. El acceso privado no garantiza el cifrado de extremo a extremo."
+      providers:
+        heading: "Quién trata tus datos"
+        body: "Railway aloja la aplicación y los datos. Tenemos previsto usar Mailjet para los enlaces de un solo uso. Al enviar un mensaje, Mailjet recibirá la dirección y el correo con el enlace. El piloto no incluye campañas de marketing. Los proveedores pueden tratar datos en otros países."
+      automation:
+        heading: "Inteligencia artificial"
+        body: "La invitación no autoriza a compartir mensajes con un modelo externo. Para ello se requiere un consentimiento aparte que puedes retirar para futuras solicitudes."
+      retention:
+        heading: "Conservación y seguridad"
+        body: "Los datos de la cuenta y el historial se conservan mientras sean necesarios para el chat. Los registros de seguridad pueden incluir la dirección IP, el navegador y la hora de la solicitud. Tras la eliminación, pueden quedar copias hasta la rotación de registros y copias de seguridad."
+      contact:
+        heading: "Contacto"
+        body: "Para solicitar acceso, rectificación o eliminación de datos o retirar tu consentimiento, escribe a Gor Khachatryan por Gmail (Google). Puede ser necesario verificar tu identidad. No envíes contraseñas, enlaces de un solo uso ni conversaciones."

@@ -7,6 +7,24 @@ class LocalizedHomeTest < ActionDispatch::IntegrationTest
 
   LOCALES = %w[en ru hy es].freeze
 
+  test "guests can read the pilot privacy notice before signing in" do
+    LOCALES.each do |locale|
+      title = I18n.t!("ui.privacy.title", locale: locale)
+      get root_path, params: { ui_locale: locale }
+      assert_select "main a[href=?]", privacy_policy_path, text: title
+      get new_user_session_path
+      assert_select "main a[href=?]", privacy_policy_path, text: title
+      get privacy_policy_path
+      assert_response :success
+      assert_select "html[lang=?]", locale
+      assert_select "title", text: "#{title} · Turbo Chat"
+      assert_select "article h1", text: title
+      assert_select "article section h2", count: 6
+      assert_select "article a[href^='mailto:']", count: 1
+      assert_select "article form, article .translation_missing", count: 0
+    end
+  end
+
   test "all guest home content translates and the selected locale is retained" do
     LOCALES.each do |locale|
       get root_path, params: { ui_locale: locale }

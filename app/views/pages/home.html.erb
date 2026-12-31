@@ -169,6 +169,10 @@
       </div>
     </section>
 
+    <%= link_to privacy_policy_path, class: "sd-privacy-link" do %>
+      <%= sd_icon("shield-check", size: 18) %><span><%= t("ui.privacy.title") %></span>
+    <% end %>
+
     <details class="sd-home-release-details">
       <summary>
         <%= sd_icon("info", size: 17) %>

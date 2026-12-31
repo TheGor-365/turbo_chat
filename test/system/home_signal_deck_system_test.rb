@@ -13,6 +13,34 @@ class HomeSignalDeckSystemTest < ApplicationSystemTestCase
     assert_current_path root_path, ignore_query: true, wait: 10
   end
 
+  test "pilot privacy notice opens by keyboard and fits mobile and desktop themes" do
+    Capybara.current_session.reset!
+    visit root_path
+    page.driver.browser.manage.delete_all_cookies
+    visit root_path(ui_locale: :ru)
+    find("main .sd-privacy-link").send_keys(:enter)
+    assert_current_path privacy_policy_path
+    assert_selector "article h1", text: "Политика конфиденциальности"
+    original = find("html")["data-theme"]
+    [[390, "hy"], [1280, "es"]].each do |width, locale|
+      page.current_window.resize_to(width, 844)
+      visit privacy_policy_path(ui_locale: locale)
+      assert_selector "nav button[data-theme-current='#{original}']"
+      3.times do
+        assert_selector "article h1", text: I18n.t!("ui.privacy.title", locale: locale)
+        assert_selector "article a[href^='mailto:']"
+        assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+        theme = find("html")["data-theme"]
+        find("nav [data-theme-target='toggle']").click
+        assert_no_selector "html[data-theme='#{theme}']"
+      end
+      assert_selector "html[data-theme='#{original}']"
+    end
+  ensure
+    page.driver.browser.manage.delete_all_cookies
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "guest home provides truthful entry and working signup and login routes at mobile width" do
     page.current_window.resize_to(390, 844)
     Capybara.current_session.reset!

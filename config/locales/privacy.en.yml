@@ -1,0 +1,23 @@
+en:
+  ui:
+    privacy:
+      title: "Privacy policy"
+      intro: "Turbo Chat closed pilot · Revised 1 January 2027. Gor Khachatryan operates this service as an individual and is responsible for processing personal data."
+      access:
+        heading: "Invitations and sign-in"
+        body: "You give the operator your email address for invitations and account recovery. Sign-in uses your email, password hash and session data. Your browser stores sign-in and language cookies and your theme preference."
+      chat:
+        heading: "Private conversations"
+        body: "The service stores room membership, messages, attachments, timestamps and read receipts to show history to members. Members can keep copies. Private access does not guarantee end-to-end encryption."
+      providers:
+        heading: "Who processes your data"
+        body: "Railway hosts the application and storage. We plan to use Mailjet for one-time links. When an email is sent, Mailjet receives the address and the email including the link. The pilot has no marketing campaigns. Providers may process data in other countries."
+      automation:
+        heading: "Artificial intelligence"
+        body: "An invitation does not grant permission to share messages with an external model. Sharing requires separate consent. You can withdraw it for future requests."
+      retention:
+        heading: "Retention and security"
+        body: "Account data and history are kept while needed to provide the chat. Security logs may include IP addresses, browser details and request times. After deletion, copies may remain until logs and backups rotate."
+      contact:
+        heading: "Contact the operator"
+        body: "To request access, correction or deletion, or to withdraw consent, contact Gor Khachatryan via Gmail (Google). We may need to verify your identity. Please omit passwords, one-time links and chat content."

@@ -1,0 +1,22 @@
+<% content_for :page_title, "#{t("ui.privacy.title")} · " %>
+<article class="sd-home-page sd-privacy" aria-labelledby="privacy-title">
+  <header>
+    <div class="sd-home-section__title">
+      <span class="sd-home-section__icon"><%= sd_icon("shield-check", size: 19) %></span>
+      <h1 id="privacy-title"><%= t("ui.privacy.title") %></h1>
+    </div>
+    <p><%= t("ui.privacy.intro") %></p>
+  </header>
+  <% %w[access chat providers automation retention contact].each do |topic| %>
+    <section class="sd-home-section">
+      <h2><%= t("ui.privacy.#{topic}.heading") %></h2>
+      <p><%= t("ui.privacy.#{topic}.body") %></p>
+    </section>
+  <% end %>
+  <%= mail_to "7495500@gmail.com", nil, class: "sd-privacy-link" %>
+  <footer>
+    <%= link_to root_path, class: "sd-home-button sd-home-button--quiet" do %>
+      <%= sd_icon("messages", size: 18) %><span><%= t("ui.nav.home") %></span>
+    <% end %>
+  </footer>
+</article>

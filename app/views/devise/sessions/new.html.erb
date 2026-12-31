@@ -33,4 +33,7 @@
       <%= render "devise/shared/links" %>
     </div>
   <% end %>
+  <%= link_to privacy_policy_path, class: "sd-privacy-link" do %>
+    <%= sd_icon("shield-check", size: 18) %><span><%= t("ui.privacy.title") %></span>
+  <% end %>
 </div>

@@ -1,4 +1,7 @@
 class PagesController < ApplicationController
+  def privacy
+  end
+
   # Home is a read-only entry point. Only current memberships may contribute
   # metadata; never change presence, mark messages read or render chat bodies.
   def home

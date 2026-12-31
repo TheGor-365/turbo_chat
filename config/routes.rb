@@ -1,5 +1,6 @@
 Rails.application.routes.draw do
   root 'pages#home'
+  get "privacy-policy", to: "pages#privacy", as: :privacy_policy
   # Railway internal HTTP health probe only. User-facing routes remain HTTPS.
   get "/up", to: "rails/health#show", as: :rails_health_check
   get 'user-avatars/:id', to: 'user_avatars#show', as: 'user_avatar'
