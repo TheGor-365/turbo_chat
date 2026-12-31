@@ -85,6 +85,90 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     ENV[PilotCohortAccess::ENV_KEY] = previous
   end
 
+  test "pilot signed FAQ crosses real owner and customer HTTP sessions and permits withdrawal after shutdown" do
+    cohort_key = PilotCohortAccess::ENV_KEY
+    scope_key = AiWorkspace::DialoguePilotScope::ENV_KEY
+    previous = [cohort_key, scope_key].to_h { |key| [key, ENV[key]] }
+    ENV[cohort_key] = [@room.id, @owner.id, @peer.id].join(":")
+    ENV[scope_key] = "#{ENV[cohort_key]}:#{'b' * 32}"
+    goal = "Answer questions about workshop opening hours only. Hand off quotes and booking requests."
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
+    knowledge = AiWorkspace::KnowledgeAssets.new
+    faq = knowledge.create!(room: @room, actor: @owner, text: "The workshop opens on Fridays from 10:00 to 18:00 UTC.")
+    knowledge.share!(room: @room, actor: @owner, id: faq.id, expected_revision: faq.lock_version, confirmed: true)
+    root = "#sd-dialogue-product-status"
+    peer = "#sd-dialogue-product-peer-terms"
+    confirm = "#sd-confirm-dialog[open] [data-confirm-accept]"
+    open_settings = lambda do
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      find("#sd-room-dialogue-automation > summary").click
+    end
+
+    # Only the release gate and environment are simulated. No fetch interception,
+    # no provider credentials, no activation or worker. Use the actual Rails store.
+    DemoAccessPolicy.stub(:pilot_setup_available?, true) do
+      visit room_path(@room, ui_locale: :en)
+      assert_selector "#{root}[data-dialogue-product-status-role-value='owner']", visible: :all
+      Capybara.using_session(:dia6_peer) do
+        login_as @peer, scope: :user
+        visit room_path(@room, ui_locale: :en)
+        assert_selector "#{root}[data-dialogue-product-status-role-value='customer']", visible: :all
+      end
+      Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) do
+        assert_no_difference ["AiUsageReservation.count", "AiDialogueIntakeActivationEvent.count",
+          "AiDialogueSimulation.count", "Message.count"] do
+          open_settings.call
+          within(root) do
+            product_action("configure", "Configure or edit automation")
+            find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
+            find("#sd-product-answer-language-options [role='option']", text: /English/).click
+            {"budget" => "0.10", "turns" => "1", "duration" => "300", "timezone" => "Etc/UTC"}.each do |target, value|
+              find("[data-dialogue-product-status-target='#{target}']").set(value)
+            end
+            find("[data-window-day]").set("5")
+            find("[data-window-from]").set("10:00")
+            find("[data-window-until]").set("18:00")
+            product_action("review", "Review exact settings")
+            assert_text goal
+            assert_text "Limited automation"
+            product_action("apply", "Save reviewed setup")
+          end
+          find(confirm).click
+          assert_selector "#{root} [data-automation-mode='auto_limited']", text: "Limited automation"
+          row = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
+          assert row.pilot_live?
+          assert_equal [faq.id], row.snapshot.configuration.knowledge_receipt.fetch("ids")
+          Capybara.using_session(:dia6_peer) do
+            open_settings.call
+            within(peer) do
+              assert_text "Fri 10:00–18:00"
+              assert_text "0.1 USD"
+              assert_no_text goal
+              product_action("agree", "Agree to this automation revision")
+            end
+            find(confirm).click
+            assert_selector "#{peer} dl", text: "Agreed"
+            find("#sd-room-dialogue-automation > summary").click
+            assert_no_selector "#{peer} dl dt", visible: :all
+            ENV.delete(scope_key)
+            find("#sd-room-dialogue-automation > summary").click
+            within(peer) do
+              assert_text "The terms are no longer current"
+              product_action("withdraw", "Withdraw agreement to this revision")
+            end
+            find(confirm).click
+            assert_selector "#{peer} dl", text: "Withdrawn"
+            assert_no_selector "#{peer} [data-dialogue-product-status-target='agree']"
+          end
+          assert_equal [true, false], row.ai_dialogue_consent_events.order(:id).map(&:granted?)
+        end
+      end
+    end
+  ensure
+    previous&.each { |key, value| ENV[key] = value }
+  end
+
   def product_action(target, label)
     button = find("button[data-dialogue-product-status-target='#{target}']:not([disabled])")
     assert_equal label, button["aria-label"]
