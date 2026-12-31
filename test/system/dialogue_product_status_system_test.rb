@@ -111,7 +111,16 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       visit room_path(@room, ui_locale: :en)
       assert_selector "#{root}[data-dialogue-product-status-role-value='owner']", visible: :all
       Capybara.using_session(:dia6_peer) do
-        login_as @peer, scope: :user
+        # Warden.login_as targets the next request across sessions. Background
+        # requests from the owner must never consume the customer login.
+        Capybara.current_session.reset!
+        visit root_path
+        page.driver.browser.manage.delete_all_cookies
+        visit new_user_session_path
+        fill_in "Email", with: @peer.email
+        fill_in "Password", with: "test-password-123"
+        click_button "Log in"
+        assert_current_path root_path, ignore_query: true, wait: 10
         visit room_path(@room, ui_locale: :en)
         assert_selector "#{root}[data-dialogue-product-status-role-value='customer']", visible: :all
       end
