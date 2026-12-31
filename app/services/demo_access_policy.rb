@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # R1 restricted-demo account lifecycle policy. There is no validated production
-# SMTP or email identity proof, so neither public signup nor email-based account
+# delivery or email identity proof, so neither public signup nor email-based account
 # recovery may be presented as operational in RAILS_ENV=production.
 #
 # Deliberately no ENV flag override: enabling either action requires a future

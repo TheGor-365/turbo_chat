@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require Rails.root.join("lib/pilot_mailjet")
+
 # Trusted operator only, after independent verification of the recipient.
 # Both initial password setup and later recovery use Devise's single token.
 class PilotAccessLink
@@ -24,7 +26,11 @@ class PilotAccessLink
     raise Refused if RequestThrottle.exceeded?(scope: "pilot_access_link",
       identity: "user:#{user_id}", limit: 1, period: 5.minutes)
 
-    account.send_reset_password_instructions
+    if Devise.mailer.delivery_method == PilotMailjet
+      PilotMailjet.for_recipient(verified_email) { account.send_reset_password_instructions }
+    else
+      account.send_reset_password_instructions
+    end
     nil # Never return the raw Devise token to the caller.
   end
 
@@ -32,7 +38,11 @@ class PilotAccessLink
     mailer = Devise.mailer
     return false unless mailer.perform_deliveries && mailer.raise_delivery_errors
     return true if Rails.env.test? && mailer.delivery_method == :test
-    return false unless Rails.env.production? && mailer.delivery_method == :smtp
+    return false unless Rails.env.production?
+    if mailer.delivery_method == PilotMailjet
+      return PilotMailjet.valid?((mailer.default_url_options || {})[:host], Devise.mailer_sender, ENV)
+    end
+    return false unless mailer.delivery_method == :smtp
 
     settings = mailer.smtp_settings
     sender = Devise.mailer_sender

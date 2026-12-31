@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Users::PasswordsController < Devise::PasswordsController
-  # No production reset links or tokens until SMTP sender, HTTPS URLs and
+  # No production reset links or tokens until verified sender, HTTPS URLs and
   # end-to-end email delivery have been verified separately.
   prepend_before_action :deny_unverified_recovery!, only: %i[new create edit update]
 

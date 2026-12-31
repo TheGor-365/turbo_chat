@@ -7,6 +7,15 @@ module PilotSmtp
   HOST = /\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z/i
   SENDER = /\A[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*\z/i
 
+  def self.valid_identity?(host, sender)
+    return false unless host.is_a?(String) && sender.is_a?(String)
+    local, domain = sender.split("@", 2)
+    return false unless [host, domain].all? { |value| value && value.bytesize <= 253 && HOST.match?(value) }
+    return false unless SENDER.match?(local) && local.bytesize <= 64 && sender.bytesize <= 254
+
+    !domain.casecmp?("example.com")
+  end
+
   def self.configure(devise, env)
     mailer = devise.mailer
     mailer.perform_deliveries = false
@@ -15,10 +24,7 @@ module PilotSmtp
     end
     return false unless [host, address, user, password, sender].all? { |value| value.present? && !value.match?(/[[:cntrl:]]/) }
 
-    local, domain = sender.split("@", 2)
-    return false unless [host, address, domain].all? { |value| value && value.bytesize <= 253 && HOST.match?(value) }
-    return false unless SENDER.match?(local) && local.bytesize <= 64 && sender.bytesize <= 254
-    return false if domain.casecmp?("example.com")
+    return false unless valid_identity?(host, sender) && address.bytesize <= 253 && HOST.match?(address)
 
     mailer.default_url_options = { host: host, protocol: "https" }
     mailer.delivery_method = :smtp

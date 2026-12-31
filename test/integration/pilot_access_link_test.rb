@@ -3,7 +3,7 @@
 require "test_helper"
 require "minitest/mock"
 require "nokogiri"
-require Rails.root.join("lib/pilot_smtp")
+require Rails.root.join("lib/pilot_mailjet")
 
 class PilotAccessLinkTest < ActionDispatch::IntegrationTest
   setup do
@@ -97,7 +97,96 @@ class PilotAccessLinkTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "operator invitation uses a single HTTPS recipient and untracked Devise link" do
+    http = PilotMailjet.connection
+    assert_equal ["api.mailjet.com", 443, true, OpenSSL::SSL::VERIFY_PEER, 0],
+      [http.address, http.port, http.use_ssl?, http.verify_mode, http.max_retries]
+    requests = []
+    result = { Status: "success", To: [{ Email: @customer.email, MessageUUID: "fixture" }] }
+    http.define_singleton_method(:request) do |request|
+      requests << request
+      Struct.new(:code, :body).new("200", JSON.generate(Messages: [result]))
+    end
+
+    with_pilot_mailjet(http) do
+      assert_raises(PilotAccessLink::Refused) { issue(@customer, @owner.email) }
+      assert_nil issue
+      assert_nil Thread.current[PilotMailjet::RECIPIENT]
+    end
+    assert_equal 1, requests.size
+    request = requests.first
+    assert_equal "/v3.1/send", request.path
+    assert request["Authorization"].start_with?("Basic ")
+    messages = JSON.parse(request.body).fetch("Messages")
+    assert_equal 1, messages.size
+    message = messages.first
+    assert_equal [{ "Email" => @customer.email }], message["To"]
+    assert_equal "access@pilot.test", message.dig("From", "Email")
+    assert_equal %w[disabled disabled], message.values_at("TrackClicks", "TrackOpens")
+    link = Nokogiri::HTML(message.fetch("HTMLPart")).at_css("a[href*='reset_password_token']")
+    uri = URI.parse(link["href"])
+    assert_equal ["https", "chat.pilot.test"], [uri.scheme, uri.host]
+    assert_not_nil @customer.reload.reset_password_token
+  end
+
+  test "uncertain Mailjet outcome does not retry, fall back or disclose provider data" do
+    http = PilotMailjet.connection
+    attempts = 0
+    http.define_singleton_method(:request) do |_request|
+      attempts += 1
+      raise Net::ReadTimeout, "sensitive fixture"
+    end
+    with_pilot_mailjet(http) do
+      error = assert_raises(PilotMailjet::Unconfirmed) { issue }
+      assert_nil error.cause
+      assert_equal "Pilot delivery unconfirmed", error.message
+      assert_nil Thread.current[PilotMailjet::RECIPIENT]
+      assert_raises(PilotAccessLink::Refused) { issue }
+      assert_equal 1, attempts
+      assert_equal PilotMailjet, Devise.mailer.delivery_method
+    end
+  end
+
+  test "unverified recipient and mismatched Mailjet receipt cannot confirm delivery" do
+    http = PilotMailjet.connection
+    attempts = 0
+    http.define_singleton_method(:request) do |_request|
+      attempts += 1
+      body = { Messages: [{ Status: "success", To: [{ Email: "other@pilot.test", MessageUUID: "fixture" }] }] }
+      Struct.new(:code, :body).new("200", JSON.generate(body))
+    end
+    with_pilot_mailjet(http) do
+      mail = Devise.mailer.reset_password_instructions(@customer, "fixture-token").message
+      assert_raises(PilotMailjet::Unconfirmed) { mail.deliver! }
+      assert_equal 0, attempts
+      assert_raises(PilotMailjet::Unconfirmed) { issue }
+      assert_equal 1, attempts
+    end
+  end
+
   private
+
+  def with_pilot_mailjet(http)
+    mailer = Devise.mailer
+    sender = Devise.mailer_sender
+    original = %i[delivery_method perform_deliveries raise_delivery_errors].to_h { |key| [key, mailer.public_send(key)] }
+    settings = { "HTTPS_HOST" => "chat.pilot.test", "MAIL_FROM" => "access@pilot.test",
+      "MAILJET_API_KEY" => "a" * 32, "MAILJET_SECRET_KEY" => "b" * 32 }.transform_keys { |key| PilotMailjet::PREFIX + key }
+    previous = settings.keys.to_h { |key| [key, ENV[key]] }
+    ENV.update(settings)
+    refute PilotMailjet.configure(Devise, settings.except("TURBO_CHAT_PILOT_MAILJET_SECRET_KEY"))
+    refute mailer.perform_deliveries
+    assert PilotMailjet.configure(Devise, settings)
+    PilotMailjet.stub(:connection, http) do
+      DemoAccessPolicy.stub(:password_recovery_available?, true) do
+        Rails.stub(:env, ActiveSupport::StringInquirer.new("production")) { yield }
+      end
+    end
+  ensure
+    previous.each { |key, value| ENV[key] = value }
+    original.each { |key, value| mailer.public_send("#{key}=", value) }
+    Devise.mailer_sender = sender
+  end
 
   def issue(user = @customer, email = user.email)
     PilotAccessLink.issue!(user_id: user.id, verified_email: email)
