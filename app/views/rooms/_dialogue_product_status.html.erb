@@ -1,6 +1,7 @@
 <%# Product setup preview; no saved terms or review proof embedded in HTML. %>
 <div id="sd-dialogue-product-status" class="sd-dialogue-product-status"
      data-controller="dialogue-product-status"
+     data-dialogue-product-status-role-value="<%= local_assigns[:pilot_role] || :preview %>"
      data-dialogue-product-status-url-value="<%= room_ai_dialogue_setup_path(room) %>"
      data-dialogue-product-status-review-url-value="<%= review_room_ai_dialogue_setup_path(room) %>"
      data-dialogue-product-status-peer-url-value="<%= peer_room_ai_dialogue_setup_path(room) %>"

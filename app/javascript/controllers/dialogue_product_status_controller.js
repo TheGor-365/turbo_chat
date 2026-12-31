@@ -35,7 +35,7 @@ export default class extends Controller {
     "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply",
     "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
     "resultPanel", "resultNote", "resultQuestion", "discard"]
-  static values = { url: String, reviewUrl: String, peerUrl: String, resultUrl: String, copy: Object, modes: Object }
+  static values = { role: { type: String, default: "preview" }, url: String, reviewUrl: String, peerUrl: String, resultUrl: String, copy: Object, modes: Object }
 
   connect() {
     this.fold = this.element.closest("details")
@@ -216,6 +216,29 @@ export default class extends Controller {
     this.element.setAttribute("aria-busy", "true")
     this.statusTarget.textContent = this.copyValue.loading
     try {
+      if (this.roleValue === "customer") {
+        const terms = await this.request(this.peerUrlValue, operation)
+        if (!this.current(operation)) return
+        if (!validPeerTerms(terms) || (terms.status === "configured" &&
+            terms.configured_mode !== "auto_limited")) throw new Error("unavailable")
+        this.loaded = true
+        this.statusTarget.textContent = terms.status === "not_configured" ? this.copyValue.states.not_configured : ""
+        if (terms.status === "configured") {
+          this.modeTarget.dataset.automationMode = terms.configured_mode
+          this.modeTarget.textContent = this.modesValue[terms.configured_mode]
+        }
+        this.renderPeer(terms)
+        return
+      }
+      if (this.roleValue === "owner") {
+        const owner = await this.request(this.urlValue, operation)
+        if (!this.current(operation)) return
+        if (owner?.setup?.status === "configured" && owner.setup.configured_mode !== "auto_limited")
+          throw new Error("unavailable")
+        this.render(owner, null)
+        return
+      }
+      if (this.roleValue !== "preview") throw new Error("permission")
       const [owner, peer] = await Promise.all([this.request(this.urlValue, operation), this.request(this.peerUrlValue, operation)])
       if (!this.current(operation)) return
       // An owner with no historical setup cannot have a pending product
@@ -251,7 +274,7 @@ export default class extends Controller {
 
   configure() {
     if (!this.active() || this.operation || !this.setup || this.sharedGoal?.status !== "configured") return
-    const saved = validTerms(this.setup) ? this.setup : null
+    const saved = validTerms(this.setup, this.roleValue === "owner") ? this.setup : null
     const draft = this.draft || (saved ? {locale: saved.locale, budget: usd(saved.max_spend_ticks),
       turns: String(saved.max_turns), duration: String(saved.max_duration_seconds),
       timezone: saved.schedule.timezone, windows: saved.schedule.windows.map(w => [String(w[0]), clock(w[1]), clock(w[2])])}
@@ -318,7 +341,7 @@ export default class extends Controller {
   restoreActions() {
     this.actions(false, this.sharedGoal?.status === "required" && !!this.sheet.querySelector(".sd-room-ai-instructions__fold"),
       this.sharedGoal?.status === "configured",
-      !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
+      this.roleValue === "preview" && !!this.setup && this.setup.revision > 0 && ["configured", "review_required"].includes(this.setup.status))
     this.refreshPeerControls()
     this.refreshResultControls()
   }
@@ -420,7 +443,8 @@ export default class extends Controller {
         [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.peerFactsTarget,label,value)
     }
     this.peerFactsTarget.hidden = false
-    this.peerNoteTarget.textContent = peer.status === "review_required" ? c.peer_stale : c.peer_notice
+    this.peerNoteTarget.textContent = peer.status === "review_required" ? c.peer_stale :
+      (this.roleValue === "customer" ? c.pilot_notice : c.peer_notice)
     this.refreshPeerControls()
   }
 
@@ -539,7 +563,7 @@ export default class extends Controller {
       const result = await this.request(this.reviewUrlValue, operation, "POST", {automation: selection})
       if (!this.current(operation)) return
       if (!locked(result) || result.status !== "review" || result.revision !== selection.expected_revision ||
-          !sameTerms(result, selection) || result.goal_source !== "room_instructions" ||
+          !sameTerms(result, selection, this.roleValue === "owner") || result.goal_source !== "room_instructions" ||
           result.goal_revision !== this.sharedGoal.revision || result.instruction_selected !== true ||
           typeof result.goal?.purpose !== "string" || !result.goal.purpose.trim() ||
           typeof result.question !== "string" || !result.question.trim() ||
@@ -547,6 +571,7 @@ export default class extends Controller {
           !result.review_token.length || result.review_token.length > 4096) throw new Error("stale")
       const c = this.copyValue
       this.reviewFactsTarget.replaceChildren()
+      if (this.roleValue === "owner") this.pair(this.reviewFactsTarget, c.mode_label, this.modesValue[result.configured_mode])
       for (const [label, value] of [[c.preset,c.preset_clarify],[c.goal_revision,result.goal_revision],
         [c.answer_language,c.languages[result.locale]],[c.spend_usd,usd(result.max_spend_ticks)+" USD"],
         [c.turns,result.max_turns],[c.duration,result.max_duration_seconds],
@@ -631,7 +656,7 @@ export default class extends Controller {
     const goal = owner?.goal_prerequisite
     const ready = owner?.readiness
     const copy = this.copyValue
-    if (!snapshot(setup) || !validPeerTerms(peer) || !locked(ready) ||
+    if (!snapshot(setup) || (this.roleValue !== "owner" && !validPeerTerms(peer)) || !locked(ready) ||
         !Object.hasOwn(copy.blockers, ready.blocker) ||
         goal?.source !== "room_instructions" ||
         !(goal.status === "configured" && revision(goal.revision) && goal.revision > 0 ||
@@ -657,7 +682,7 @@ export default class extends Controller {
       pair(copy.owner_decision, copy.decisions[setup.peer_decision])
     }
     pair(copy.readiness, copy.blockers[ready.blocker])
-    if (peer.status !== "not_configured") {
+    if (peer && peer.status !== "not_configured") {
       pair(copy.peer_setup, copy.states[peer.status])
       if (DECISIONS.includes(peer.peer_decision)) pair(copy.peer_decision, copy.decisions[peer.peer_decision])
     }
@@ -666,7 +691,7 @@ export default class extends Controller {
     this.loaded = true
     this.setup = setup
     this.sharedGoal = goal
-    this.renderPeer(peer)
+    if (peer) this.renderPeer(peer)
     this.restoreActions()
   }
 }

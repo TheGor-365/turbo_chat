@@ -2,6 +2,7 @@
 
 require "application_system_test_case"
 require "warden/test/helpers"
+require "minitest/mock"
 
 class DialogueProductStatusSystemTest < ApplicationSystemTestCase
   include Warden::Test::Helpers
@@ -22,6 +23,66 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
   teardown do
     ENV[@key] = @prior
     Warden.test_reset!
+  end
+
+  test "pilot owner reloads without preview or peer request" do
+    with_pilot_panel(:owner) do
+      assert_selector "[data-dialogue-product-status-target='configure']:enabled"
+      assert_no_selector "[data-dialogue-product-status-target='stop']"
+      assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
+    end
+  end
+
+  test "pilot customer reviews and declines confirmation without owner data or draft loss" do
+    with_pilot_panel(:customer) do
+      button = "[data-dialogue-product-status-target='agree']"
+      assert_selector "#{button}:enabled"
+      assert_text I18n.t("ui.dialogue_automation.product.pilot_notice", locale: :en)
+      assert_no_selector "[data-dialogue-product-status-target='configure']"
+      find(button).click
+      find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_equal ["GET peer"], page.evaluate_script("window.pilotReads")
+    end
+  end
+
+  def with_pilot_panel(role)
+    previous = ENV[PilotCohortAccess::ENV_KEY]
+    ids = role == :owner ? [@owner.id, @peer.id] : [@peer.id, @owner.id]
+    ENV[PilotCohortAccess::ENV_KEY] = [@room.id, *ids].join(":")
+    DemoAccessPolicy.stub(:pilot_setup_available?, true) do
+      visit room_path(@room, ui_locale: :en)
+      assert_selector "[data-dialogue-product-status-role-value='#{role}']", visible: :all
+      draft = "Is your workshop open on Friday after 17:00?"
+      fill_in "chat-text", with: draft
+      page.execute_script <<~JS
+        const original = window.fetch.bind(window)
+        window.pilotReads = []
+        const locked = {runtime_status:"unavailable",activation_available:false,paid_authorized:false,send_authorized:false}
+        const terms = {...locked,status:"configured",revision:1,configured_mode:"auto_limited",
+          channel:"chat",max_spend_ticks:1000000000,max_turns:1,max_duration_seconds:300,
+          schedule:{timezone:"Etc/UTC",windows:[[5,600,1080]]},
+          mandatory_escalations:#{AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.to_json},
+          peer_decision:"pending",expected_event_id:null,grant_available:true,withdraw_available:false}
+        window.fetch = (url, opts = {}) => {
+          if (!String(url).includes("/ai/dialogue-setup")) return original(url,opts)
+          const path = new URL(url,location.href).pathname.split("/").pop()
+          window.pilotReads.push((opts.method || "GET")+" "+(path === "dialogue-setup" ? "setup" : path))
+          const owner = {setup:{...terms,goal_source:"room_instructions",goal_revision:1},
+            goal_prerequisite:{status:"configured",revision:1,source:"room_instructions"},
+            readiness:{...locked,revision:1,blocker:"runtime_unavailable"}}
+          return Promise.resolve(new Response(JSON.stringify(path === "peer" ? terms : owner),
+            {headers:{"Content-Type":"application/json"}}))
+        }
+      JS
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      find("#sd-room-dialogue-automation > summary").click
+      yield
+      assert_equal draft, find("#chat-text", visible: :all).value
+    end
+  ensure
+    ENV[PilotCohortAccess::ENV_KEY] = previous
   end
 
   def product_action(target, label)

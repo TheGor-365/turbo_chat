@@ -21,8 +21,18 @@ class PilotCohortAccess
     return unless [room_id, owner_id, customer_id].all? { |id| id <= MAX_ID } &&
       owner_id != customer_id
 
+    @owner_id = owner_id
     @room_id = room_id
     @user_ids = [owner_id, customer_id].sort.freeze
+  end
+
+  # Role for presentation only. Never grant from the DOM or the AI switch.
+  # Keep the customer withdrawal path visible when the AI scope is off.
+  def setup_role(actor:, room:)
+    return unless DemoAccessPolicy.pilot_setup_available? && restricted?(actor) &&
+      actor.persisted? && room.id == @room_id && valid?
+
+    actor.id == @owner_id ? :owner : :customer
   end
 
   def configured?

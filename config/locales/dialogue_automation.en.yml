@@ -257,6 +257,7 @@ en:
         confirm_discard_result: "Discard this pending preview? No message will be sent and no new request will be charged."
         discarding_result: "Discarding preview…"
         peer_terms: "Peer automation terms"
+        pilot_notice: "If you agree, AI may process your messages in this chat to answer common questions within these limits after separate activation. You can withdraw at any time. Agreeing does not start paid requests or send messages."
         peer_notice: "Agreement applies only to these terms. No paid request or automatic sending is enabled."
         peer_stale: "The terms are no longer current. You can withdraw an existing agreement."
         agree: "Agree to this automation revision"

@@ -16,8 +16,9 @@
       <%= sd_icon("chevron-down", size: 17) %>
     </summary>
     <div class="sd-room-automation-summary">
-      <% if product_preview %>
-        <%= render "rooms/dialogue_product_status", room: room %>
+      <% pilot_role = PilotCohortAccess.new.setup_role(actor: current_user, room: room) %>
+      <% if product_preview || pilot_role %>
+        <%= render "rooms/dialogue_product_status", room: room, pilot_role: pilot_role %>
       <% else %>
       <dl class="sd-room-automation-summary__facts">
         <dt><%= t("ui.dialogue_automation.configured_mode") %></dt>

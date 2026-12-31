@@ -27,11 +27,11 @@ export const validSchedule = s => s && typeof s.timezone === "string" && s.timez
   s.windows.every((w, i, a) => Array.isArray(w) && w.length === 3 && w.every(Number.isInteger) &&
     w[0] >= 1 && w[0] <= 7 && w[1] >= 0 && w[2] <= 1440 && w[1] < w[2] &&
     (!i || a[i - 1][0] < w[0] || a[i - 1][0] === w[0] && a[i - 1][2] <= w[1]))
-export const validTerms = s => s && s.preset === PRESET && LOCALES.includes(s.locale) &&
-  s.configured_mode === "suggest" && safePositive(s.max_spend_ticks) && bounded(s.max_turns) &&
+export const validTerms = (s, pilot = false) => s && s.preset === PRESET && LOCALES.includes(s.locale) &&
+  s.configured_mode === (pilot === true ? "auto_limited" : "suggest") && safePositive(s.max_spend_ticks) && bounded(s.max_turns) &&
   bounded(s.max_duration_seconds) && validSchedule(s.schedule) &&
   JSON.stringify(s.mandatory_escalations) === JSON.stringify(ESCALATIONS)
-export const sameTerms = (s, request) => validTerms(s) &&
+export const sameTerms = (s, request, pilot = false) => validTerms(s, pilot) &&
   ["preset", "locale", "max_spend_ticks", "max_turns", "max_duration_seconds"].every(k => s[k] === request[k]) &&
   s.schedule.timezone === request.schedule.timezone &&
   JSON.stringify(s.schedule.windows) === JSON.stringify(request.schedule.windows)
