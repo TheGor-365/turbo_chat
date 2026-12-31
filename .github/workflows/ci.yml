@@ -166,6 +166,7 @@ jobs:
         run: timeout 45s bin/rails test test/services/redis_cable_process_test.rb --verbose
       - name: Two-browser realtime system acceptance (real Redis adapter)
         env:
+          PILOT_REVIEW_FRAMES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '0' }}
           SYSTEM_TEST_REALTIME: '1'
           REDIS_CABLE_INTEGRATION: '1'
           REDIS_URL: redis://localhost:6379/4
@@ -178,6 +179,14 @@ jobs:
           # bb09137 also exhausted 480s with completed scenarios still passing.
           # Bound the full 290-case suite at 600s within the 18-minute job.
           timeout 600s bin/rails test:system --verbose
+      - name: Russian pilot review (synthetic role screens only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-review-ru
+          path: tmp/pilot-review/*.png
+          retention-days: 7
+          if-no-files-found: error
 
   # P3.1c runs independently of the full Rails/Chrome suite, against a
   # newly created CI-only database. It never accesses owner/production data.

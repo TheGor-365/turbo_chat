@@ -46,12 +46,56 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     end
   end
 
-  def with_pilot_panel(role)
+  # Synthetic room only. Never capture a real account, login form or live API.
+  test "Russian pilot owner can inspect the saved FAQ limits without writing" do
+    with_pilot_panel(:owner, locale: :ru) do
+      pilot_frame("owner", "configure")
+      find("[data-dialogue-product-status-target='configure']:enabled").click
+      assert_selector "[data-dialogue-product-status-target='budget']", visible: true
+      assert_equal "300", find("[data-dialogue-product-status-target='duration']").value
+      pilot_frame("limits", "budget")
+      pilot_frame("schedule", "review")
+      assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
+    end
+  end
+
+  test "Russian pilot customer sees the notice and can cancel on a narrow screen" do
+    page.current_window.resize_to(390, 844)
+    with_pilot_panel(:customer, locale: :ru) do
+      assert_text I18n.t("ui.dialogue_automation.product.pilot_notice", locale: :ru)
+      assert_no_selector "[data-dialogue-product-status-target='configure']"
+      pilot_frame("terms", "peerFacts")
+      pilot_frame("notice", "agree")
+      find("[data-dialogue-product-status-target='agree']:enabled").click
+      cancel = find("#sd-confirm-dialog[open] [data-confirm-cancel]")
+      pilot_frame("confirmation", nil)
+      cancel.click
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_equal ["GET peer"], page.evaluate_script("window.pilotReads")
+    end
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
+  def pilot_frame(name, target)
+    return unless ENV["PILOT_REVIEW_FRAMES"] == "1" && Rails.env.test?
+
+    if target
+      node = find("[data-dialogue-product-status-target='#{target}']")
+      page.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", node)
+    end
+    page.evaluate_async_script("const done = arguments[0]; requestAnimationFrame(() => requestAnimationFrame(() => done(true)))")
+    directory = Rails.root.join("tmp", "pilot-review")
+    FileUtils.mkdir_p(directory)
+    page.driver.browser.save_screenshot(directory.join("#{name}.png").to_s)
+  end
+
+  def with_pilot_panel(role, locale: :en)
     previous = ENV[PilotCohortAccess::ENV_KEY]
     ids = role == :owner ? [@owner.id, @peer.id] : [@peer.id, @owner.id]
     ENV[PilotCohortAccess::ENV_KEY] = [@room.id, *ids].join(":")
     DemoAccessPolicy.stub(:pilot_setup_available?, true) do
-      visit room_path(@room, ui_locale: :en)
+      visit room_path(@room, ui_locale: locale)
       assert_selector "[data-dialogue-product-status-role-value='#{role}']", visible: :all
       draft = "Is your workshop open on Friday after 17:00?"
       fill_in "chat-text", with: draft
@@ -68,7 +112,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
           if (!String(url).includes("/ai/dialogue-setup")) return original(url,opts)
           const path = new URL(url,location.href).pathname.split("/").pop()
           window.pilotReads.push((opts.method || "GET")+" "+(path === "dialogue-setup" ? "setup" : path))
-          const owner = {setup:{...terms,goal_source:"room_instructions",goal_revision:1},
+          const owner = {setup:{...terms,...#{(locale == :ru ? {preset: "clarify_and_handoff_v1", locale: "ru"} : {}).to_json},goal_source:"room_instructions",goal_revision:1},
             goal_prerequisite:{status:"configured",revision:1,source:"room_instructions"},
             readiness:{...locked,revision:1,blocker:"runtime_unavailable"}}
           return Promise.resolve(new Response(JSON.stringify(path === "peer" ? terms : owner),
