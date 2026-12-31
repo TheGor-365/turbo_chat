@@ -143,9 +143,36 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
             assert_text "Limited automation"
             product_action("apply", "Save reviewed setup")
           end
-          find(confirm).click
-          assert_selector "#{root} [data-automation-mode='auto_limited']", text: "Limited automation"
-          row = AiDialoguePolicyRevision.find_by!(room: @room, user: @owner, revision: 1)
+          # Do not retry a potentially committed PATCH. Separate publication,
+          # authoritative reload and browser rendering in failure evidence.
+          actions = []
+          recorder = lambda do |*args|
+            data = args.last
+            if data[:controller] == "RoomAiDialogueSetupsController"
+              actions << [data[:action], data[:status], data[:exception]&.first]
+            end
+          end
+          ActiveSupport::Notifications.subscribed(recorder, "process_action.action_controller") do
+            find(confirm).click
+            assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+            assert_no_selector "#{root}[aria-busy='true']", visible: :all, wait: 10
+          end
+          visible_state = page.evaluate_script(<<~JS)
+            (() => {
+              const panel = document.querySelector("#sd-dialogue-product-status")
+              const labels = JSON.parse(panel.dataset.dialogueProductStatusCopyValue)
+              const text = panel.querySelector("[data-dialogue-product-status-target='status']").textContent
+              return Object.keys(labels).find(k => labels[k] === text) || "no_status"
+            })()
+          JS
+          actions << visible_state
+          row = AiDialoguePolicyRevision.find_by(room: @room, user: @owner, revision: 1)
+          assert row, "No signed revision after confirmation: #{actions.inspect}"
+          state = AiWorkspace::DialoguePolicyStore.new.read_product_setup(actor: @owner, room: @room)
+          assert_equal :configured, state[:status], "Published setup not current: #{actions.inspect}"
+          assert_equal "auto_limited", state[:configured_mode]
+          assert_selector "#{root} [data-automation-mode='auto_limited']", text: "Limited automation",
+            wait: 10, message: "Published but missing in owner panel: #{actions.inspect}"
           assert row.pilot_live?
           assert_equal [faq.id], row.snapshot.configuration.knowledge_receipt.fetch("ids")
           Capybara.using_session(:dia6_peer) do
