@@ -645,6 +645,27 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  # The editor reads setup and peer terms, then the pending result. Wait for
+  # the committed UI state, not just the first visible parent during loading.
+  def await_pending_result
+    selector = "#sd-dialogue-product-status:not([aria-busy='true']) " \
+      "#sd-dialogue-product-result:not([hidden]):not([inert]) [data-dialogue-product-status-target='discard']:enabled"
+    return if has_selector?(selector, wait: 10)
+
+    state = page.evaluate_script(<<~JS)
+      (() => {
+        const root = document.querySelector("#sd-dialogue-product-status")
+        if (!root) return "panel missing"
+        const labels = JSON.parse(root.dataset.dialogueProductStatusCopyValue)
+        const status = root.querySelector("[data-dialogue-product-status-target='status']").textContent
+        return {open: root.closest("details").open, busy: root.getAttribute("aria-busy"),
+          status: Object.keys(labels).find(k => labels[k] === status) || "other",
+          hidden: root.querySelector("#sd-dialogue-product-result")?.hidden}
+      })()
+    JS
+    flunk "Pending preview did not become actionable: #{state.inspect}"
+  end
+
   def seed_pending_product_preview!
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
       content: "Clarify the redacted staging POST /orders HTTP 422 reproduction; no price or production change is approved.")
@@ -690,6 +711,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     find(".sd-g1-workspace-launch").click
     find("#sd-mobile-workspace [data-workspace-tab='room']").click
     find("#{fold} > summary").click
+    await_pending_result
     within(result) do
       assert_text question
       assert_text I18n.t("#{ns}.result_pending", locale: :en)
@@ -709,6 +731,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_equal "", find("#{result} [data-dialogue-product-status-target='resultQuestion']", visible: :all).text(:all)
     source.update_columns(body: "Correction: staging reproduction is withdrawn. No price or implementation is approved.")
     find("#{fold} > summary").click
+    await_pending_result
     within(result) do
       assert_text I18n.t("#{ns}.result_unavailable", locale: :en)
       assert_no_text question
@@ -750,6 +773,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find(".sd-g1-workspace-launch").click
       find("#sd-mobile-workspace [data-workspace-tab='room']").click
       find("#{fold} > summary").click
+      await_pending_result
       within(result) do
         assert_text I18n.t("#{ns}.result_title", locale: locale)
         assert_text I18n.t("#{ns}.result_pending", locale: locale)
@@ -810,6 +834,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
           assert_text I18n.t("#{ns}.stale", locale: locale)
           product_action("retry", I18n.t("#{ns}.retry", locale: locale))
         end
+        await_pending_result
         within(result) do
           assert_text I18n.t("#{ns}.result_unavailable", locale: locale)
           assert_no_text question
