@@ -169,18 +169,22 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
     selector = "#sd-room-dialogue-automation"
     assert_selector "#{selector}[data-runtime-status='unavailable']"
     assert_no_selector "#{selector}[open]"
-    find("#{selector} summary").send_keys(:space)
+    find("#{selector} > summary").send_keys(:space)
     assert_selector "#{selector}[open] .sd-room-automation-summary", text: "Automatic sending"
     assert_selector "#{selector} dd[data-automation-mode='unavailable']", text: "Not available"
     assert_selector "#{selector} [data-dialogue-product-status-target='facts']", text: "Required"
     assert_selector "#{selector} button[data-dialogue-product-status-target='goal']:not([disabled])"
+    find("#{selector} .sd-business-goal > summary").send_keys(:space)
+    assert_selector "#{selector}[open] .sd-business-goal[open] [data-compose-goal]:disabled"
+    find("#{selector} .sd-business-goal > summary").send_keys(:space)
+    assert_selector "#{selector}[open] .sd-business-goal:not([open])"
     assert_no_selector "#{selector} form, #{selector} #sd-dialogue-owner-editor, #{selector} #sd-dialogue-peer-review", visible: :all
     assert_no_selector "#{selector} [data-dialogue-product-status-target='configure']:not([hidden]), #{selector} [data-dialogue-product-status-target='stop']:not([hidden])", visible: :all
     assert_selector "#{selector} [data-dialogue-product-status-target='editor'][hidden][inert]", visible: :all
     metrics = page.evaluate_script(<<~JS)
       (() => {
         const section = document.querySelector("#sd-room-dialogue-automation")
-        const summary = section.querySelector("summary")
+        const summary = section.querySelector(":scope > summary")
         const root = document.documentElement
         const original = root.getAttribute("data-theme")
         try {
@@ -203,7 +207,7 @@ class ComposerSettingsHubSystemTest < ApplicationSystemTestCase
       assert row.fetch("contained"), row.inspect
     end
     refute_equal metrics[0].fetch("surface"), metrics[1].fetch("surface")
-    find("#{selector} summary").send_keys(:space)
+    find("#{selector} > summary").send_keys(:space)
     assert_no_selector "#{selector}[open]"
     click_button "Close writing settings"
     assert_no_selector "#ai-room-settings[open]", wait: 10
