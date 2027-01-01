@@ -575,6 +575,7 @@
 .sd-app #ai-room-settings .sd-dialogue-owner-editor label {
   display: grid; min-width: 0; gap: 4px; font-size: 14px; color: var(--sd-text);
 }
+.sd-app #ai-room-settings .sd-business-goal__body input,
 .sd-app #ai-room-settings .sd-dialogue-owner-editor :is(input,textarea) {
   width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box;
   padding: 8px; font-size: 16px; background: var(--sd-field); color: var(--sd-text);
@@ -971,7 +972,8 @@
 .sd-app #ai-room-settings #sd-dialogue-product-status .sd-business-goal__body {
   display: grid; gap: 8px; padding: 4px 10px 10px; min-width: 0;
   font-size: 13px; line-height: 1.4; color: var(--sd-text);
-  input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
+  p:has(.sd-icon) { display: flex; align-items: flex-start; gap: 6px; }
+  p .sd-icon { flex: none; }
   p { margin: 0; color: var(--sd-muted); font-size: 12px; }
   [data-task-preview] { color: var(--sd-text); font-size: 13px; }
   [data-goal-warning] { color: var(--sd-warning); }
