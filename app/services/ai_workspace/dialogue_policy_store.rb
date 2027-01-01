@@ -131,8 +131,15 @@ module AiWorkspace
           scope = DialoguePilotScope.authorize!(actor: actor, room: current, role: :owner) if live
           prepared = prepare_product_preset!(actor, current, **selection, pilot_scope: scope)
           signer = live ? pilot_review_signer : product_review_signer
+          # Owner review only. The existing signed fingerprint binds the receipt.
+          preview = if prepared.fetch(:terms).fetch(:goal_source) == DialogueConfiguration::SHARED_GOAL
+            {faq_preview: DialogueLiveFaq.preview(room: current, actor: actor,
+              receipt: prepared.fetch(:attributes).fetch(:knowledge_receipt))}
+          else
+            {}
+          end
           product_snapshot(:review, prepared.fetch(:attributes).fetch(:expected_revision),
-            **prepared.fetch(:terms),
+            **prepared.fetch(:terms), **preview,
             review_token: signer.generate(prepared.fetch(:fingerprint),
               expires_in: PRODUCT_REVIEW_TTL, purpose: PRODUCT_PRESET))
         end

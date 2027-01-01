@@ -721,6 +721,13 @@
 .sd-app #ai-room-settings .sd-dialogue-control .sd-dialogue-dependency-choice { padding: 8px; }
 
 /* Product review uses the existing owner field/peer rail primitives. */
+.sd-app #ai-room-settings .sd-dialogue-faq {
+  display: grid; min-width: 0; gap: var(--sd-space-2);
+  [data-faq-list]:empty { display: none; }
+  [data-faq-list] summary span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+  [data-faq-list] p { overflow-wrap: anywhere; }
+  [data-faq-result] { color: var(--sd-text); }
+}
 .sd-app #ai-room-settings .sd-dialogue-product-editor__goal {
   white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-width: 72ch; font-size: 14px;
 }

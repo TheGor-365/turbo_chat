@@ -33,7 +33,7 @@ const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-m
 export default class extends Controller {
   static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
     "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
-    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "cancelEdit", "review", "apply",
+    "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "faq", "cancelEdit", "review", "apply",
     "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
     "resultPanel", "resultNote", "resultQuestion", "discard"]
   static values = { role: { type: String, default: "preview" }, url: String, reviewUrl: String, peerUrl: String, resultUrl: String, copy: Object, modes: Object }
@@ -124,6 +124,13 @@ export default class extends Controller {
 
   clearReview() {
     this.proof = null
+    clearTimeout(this.reviewExpiry)
+    this.faqEntries = null
+    this.faqTarget.hidden = true
+    this.faqTarget.querySelector("[data-faq-list]").replaceChildren()
+    this.faqTarget.querySelector("[data-faq-trial]").value = ""
+    this.faqTarget.querySelector("[data-faq-result]").textContent = ""
+    this.faqTarget.querySelector("[data-faq-result]").hidden = true
     this.reviewPanelTarget.hidden = true
     this.reviewFactsTarget.replaceChildren()
     this.reviewGoalTarget.textContent = ""
@@ -318,7 +325,8 @@ export default class extends Controller {
       ["day", "from", "until"].map(name => row.querySelector("[data-window-" + name + "]").value))
   }
 
-  edited() {
+  edited(event) {
+    if (event?.target?.matches("[data-faq-trial]")) return
     if (this.editorTarget.hidden || this.operation) return
     this.capture()
     this.clearReview()
@@ -544,6 +552,46 @@ export default class extends Controller {
     this.statusTarget.scrollIntoView({block: "center", inline: "nearest", behavior: "instant"})
   }
 
+  renderFaq({faq_preview: rows, knowledge_count: count}) {
+    if (!Array.isArray(rows) || rows.length > 16) throw new Error("stale")
+    const entries = new Map()
+    const refs = new Set()
+    const c = this.copyValue
+    const list = this.faqTarget.querySelector("[data-faq-list]")
+    const template = this.faqTarget.querySelector("template[data-faq-item]")
+    const valid = value => typeof value === "string" && value.trim() && !/[\r\n]/.test(value)
+    for (const row of rows) {
+      if (!valid(row?.question) || entries.has(row.question) || !Array.isArray(row.sources) ||
+          !row.sources.length || (row.sources.length === 1 ? !valid(row.answer) : row.answer !== null)) throw new Error("stale")
+      const sources = row.sources.map(source => {
+        if (!/^K[1-9]\d*$/.test(source?.ref) || refs.has(source.ref) || !revision(source.revision)) throw new Error("stale")
+        refs.add(source.ref)
+        return source.ref + " · " + c.revision_label + " " + source.revision
+      })
+      if (refs.size > count) throw new Error("stale")
+      const reply = (row.answer ?? c.faq_duplicate) + "\n" + sources.join(", ")
+      entries.set(row.question, reply)
+      const item = template.content.cloneNode(true)
+      item.querySelector("summary span").textContent = row.question
+      item.querySelector("p").textContent = reply
+      list.append(item)
+    }
+    this.faqEntries = entries
+    const note = rows.some(row => row.answer !== null) ? c.faq_exact : c.faq_empty
+    this.faqTarget.querySelector("[data-faq-note]").textContent =
+      rows.some(row => row.answer === null) ? note + " " + c.faq_duplicate : note
+    this.faqTarget.querySelector("label").hidden = !rows.length
+    this.faqTarget.hidden = false
+  }
+
+  tryFaq(event) {
+    if (!this.proof || this.operation || !this.faqEntries || !this.active()) return
+    const question = event.target.value
+    const output = this.faqTarget.querySelector("[data-faq-result]")
+    output.textContent = question ? this.faqEntries.get(question) ?? this.copyValue.faq_miss : ""
+    output.hidden = !question
+  }
+
   async review() {
     if (!this.active() || this.operation || this.editorTarget.hidden || !this.setup) return
     const selection = this.selection()
@@ -578,8 +626,14 @@ export default class extends Controller {
         [c.schedule,result.schedule.timezone+"\n"+result.schedule.windows.map(w => c.days[String(w[0])]+" "+clock(w[1])+"–"+clock(w[2])).join("\n")],
         [c.sources,result.knowledge_count],[c.question,result.question],
         [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.reviewFactsTarget,label,value)
+      this.renderFaq(result)
       this.reviewGoalTarget.textContent = result.goal.purpose
       this.proof = {selection, token: result.review_token, expires: Date.now() + 9 * 60 * 1000}
+      this.reviewExpiry = setTimeout(() => {
+        if (!this.proof) return
+        this.clearReview()
+        this.statusTarget.textContent = this.copyValue.stale
+      }, 9 * 60 * 1000)
       this.reviewPanelTarget.hidden = false
       this.reviewTarget.hidden = true
       this.applyTarget.hidden = false
@@ -591,7 +645,11 @@ export default class extends Controller {
       }
     }
     finally { this.end(operation) }
-    if (this.active() && this.proof) this.applyTarget.focus()
+    if (this.active() && this.proof) {
+      const first = this.faqTarget.querySelector("summary")
+      if (first) first.focus()
+      else this.applyTarget.focus()
+    }
   }
 
   async apply() {

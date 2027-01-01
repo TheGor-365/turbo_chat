@@ -178,7 +178,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     goal = "Answer questions about workshop opening hours only. Hand off quotes and booking requests."
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
     knowledge = AiWorkspace::KnowledgeAssets.new
-    faq = knowledge.create!(room: @room, actor: @owner, text: "The workshop opens on Fridays from 10:00 to 18:00 UTC.")
+    faq = knowledge.create!(room: @room, actor: @owner, text: "FAQ/1\nQ: Friday hours?\nA: The workshop opens on Fridays from 10:00 to 18:00 UTC.")
     knowledge.share!(room: @room, actor: @owner, id: faq.id, expected_revision: faq.lock_version, confirmed: true)
     root = "#sd-dialogue-product-status"
     peer = "#sd-dialogue-product-peer-terms"
@@ -225,6 +225,10 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
             product_action("review", "Review exact settings")
             assert_text goal
             assert_text "Limited automation"
+            assert_selector "[data-faq-list] summary", text: "Friday hours?"
+            find("[data-faq-list] summary").click
+            assert_selector "[data-faq-list] p", text: "The workshop opens on Fridays from 10:00 to 18:00 UTC."
+            assert_selector "[data-faq-list] p", text: "K#{faq.id}"
             product_action("apply", "Save reviewed setup")
           end
           # Do not retry a potentially committed PATCH. Separate publication,
@@ -299,6 +303,10 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
 
   test "owner reviews explicit settings cancels saves reloads and stops without runtime effects" do
     goal = "Collect staging quantity validation evidence. No production fix, price or deadline is approved."
+    assets = AiWorkspace::KnowledgeAssets.new
+    faq = assets.create!(room: @room, actor: @owner,
+      text: "FAQ/1\nQ: What evidence do you need?\nA: A redacted staging request with the quantity.")
+    assets.share!(room: @room, actor: @owner, id: faq.id, expected_revision: faq.lock_version, confirmed: true)
     RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
     visit room_path(@room, ui_locale: :en)
     draft = "Please share a redacted staging POST /orders request for the zero quantity case. No price or deadline is approved."
@@ -350,6 +358,17 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       product_action("review", "Review exact settings")
       assert_text goal
       assert_text "0.1 USD"
+      begin
+        page.current_window.resize_to(390, 844)
+        find("[data-faq-trial]").set("Can you promise a price?")
+        assert_selector "[data-faq-result]", text: "No exact answer. Hand off to an operator."
+        find("[data-faq-trial]").set("What evidence do you need?")
+        assert_selector "[data-faq-result]", text: "A redacted staging request with the quantity."
+        assert_selector "[data-faq-result]", text: "K#{faq.id}"
+        pilot_frame("faq-preview-en", "faq")
+      ensure
+        page.current_window.resize_to(1400, 1000)
+      end
       product_action("apply", "Save reviewed setup")
     end
     assert_selector "#sd-confirm-dialog[open]"
@@ -360,6 +379,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_equal revisions, AiDialoguePolicyRevision.count
     within(root) do
       find("[data-dialogue-product-status-target='turns']").set("3")
+      assert_empty find("[data-faq-trial]", visible: :all).value
+      assert_no_selector "[data-faq-list] summary", visible: :all
       assert_no_selector "[data-dialogue-product-status-target='apply']"
       product_action("review", "Review exact settings")
       assert_text goal

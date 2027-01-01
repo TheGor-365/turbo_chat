@@ -16,20 +16,34 @@ module AiWorkspace
       end
     end
 
-    def self.match!(room:, actor:, receipt:, question:, request_hmac:)
-      return unless receipt
+    # Both callers hold the room lock. Never expose a peer's examples or
+    # choose arbitrarily between duplicate questions, even for identical answers.
+    def self.grouped_entries(room:, actor:, receipt:)
+      return {} unless receipt
       snapshot = KnowledgeAssets.new.revalidate!(room: room, actor: actor, receipt: receipt)
       owned = AiKnowledgeAsset.where(room_id: room.id, owner_id: actor.id,
         id: receipt.fetch("ids")).pluck(:id, :lock_version).to_h
-      matches = snapshot.rows.select do |row|
-        next false unless owned[row.id] == row.revision
+      snapshot.rows.filter_map do |row|
+        next unless owned[row.id] == row.revision
         entry = FORMAT.match(row.text)
-        entry && entry[1] == question && entry[1].strip == entry[1] &&
+        next unless entry && entry[1].strip == entry[1] &&
           entry[2].present? && entry[2].strip == entry[2] && !row.text.match?(/[\p{Cf}\u0000-\u0009\u000b-\u001f\u007f]/)
+        [row, entry]
+      end.group_by { |_, entry| entry[1] }
+    end
+    private_class_method :grouped_entries
+
+    def self.preview(room:, actor:, receipt:)
+      grouped_entries(room: room, actor: actor, receipt: receipt).map do |question, entries|
+        {question: question, answer: entries.one? ? entries.first.last[2] : nil,
+          sources: entries.map { |row, _| {ref: row.ref, revision: row.revision} }}
       end
-      return unless matches.one?
-      row = matches.first
-      entry = FORMAT.match(row.text)
+    end
+
+    def self.match!(room:, actor:, receipt:, question:, request_hmac:)
+      matches = grouped_entries(room: room, actor: actor, receipt: receipt)[question]
+      return unless matches&.one?
+      row, entry = matches.first
       identity = [1, room.id, actor.id, request_hmac, receipt.fetch("fingerprint"), row.id, row.revision, row.text]
       key = Rails.application.key_generator.generate_key("ai-dialogue-live-faq-v1", 32)
       Match.new(hmac: OpenSSL::HMAC.hexdigest("SHA256", key, JSON.generate(identity)),

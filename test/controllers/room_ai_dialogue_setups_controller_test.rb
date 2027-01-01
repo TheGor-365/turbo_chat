@@ -155,6 +155,42 @@ class RoomAiDialogueSetupsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "FAQ preview uses only current unique owner answers and invalidates a revoked review" do
+    sign_in @owner
+    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1,
+      content: "Answer opening hours only. Hand off all other requests.")
+    terms = selection.merge(goal_source: "room_instructions", use_instruction: true)
+    assets = AiWorkspace::KnowledgeAssets.new
+    share = lambda do |actor, question, answer|
+      item = assets.create!(room: @room, actor: actor, text: "FAQ/1\nQ: #{question}\nA: #{answer}")
+      assets.share!(room: @room, actor: actor, id: item.id, expected_revision: item.lock_version, confirmed: true)
+      item.reload
+    end
+    friday = share.call(@owner, "Friday?", "Open until 18:00 UTC.")
+    share.call(@peer, "Friday?", "Peer answer")
+    share.call(@owner, "Saturday?", "First conflicting answer")
+    share.call(@owner, "Saturday?", "Second conflicting answer")
+    assets.create!(room: @room, actor: @owner, text: "FAQ/1\nQ: Sunday?\nA: Private answer")
+    assert_no_difference ["AiUsageReservation.count", "Message.count", "AiDialoguePolicyRevision.count"] do
+      post @review_url, params: {automation: terms}, as: :json
+      assert_response :success
+      preview = response.parsed_body.fetch("faq_preview")
+      assert_equal ["Friday?", "Saturday?"], preview.pluck("question")
+      assert_equal "Open until 18:00 UTC.", preview.first.fetch("answer")
+      assert_equal [{"ref" => "K#{friday.id}", "revision" => friday.lock_version}], preview.first.fetch("sources")
+      assert_nil preview.last.fetch("answer")
+      assert_equal 2, preview.last.fetch("sources").size
+      refute_match(/conflicting answer|Peer answer|Private answer/, response.body)
+      token = response.parsed_body.fetch("review_token")
+      assets.revoke!(room: @room, actor: @owner, id: friday.id, expected_revision: friday.lock_version)
+      patch @url, params: {automation: terms.merge(confirmed: true, review_token: token)}, as: :json
+      assert_response :conflict
+      post @review_url, params: {automation: terms}, as: :json
+      assert_response :success
+      assert_equal ["Saturday?"], response.parsed_body.fetch("faq_preview").pluck("question")
+    end
+  end
+
   test "product review returns a specific capacity blocker without dropping approved sources" do
     assets = AiWorkspace::KnowledgeAssets.new
     ["a" * 2400, "Staging validation still requires a redacted reproduction payload."].each do |body|

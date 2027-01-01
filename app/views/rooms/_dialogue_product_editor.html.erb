@@ -47,6 +47,20 @@
   </div>
   <div class="sd-dialogue-owner-editor__detail" data-dialogue-product-status-target="reviewPanel" hidden>
     <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="reviewFacts"></dl>
+    <div class="sd-dialogue-faq" data-dialogue-product-status-target="faq" hidden>
+      <p class="sd-room-automation-summary__note"><%= sd_icon("messages", size: 16) %><strong><%= t("#{ns}.faq_title") %></strong></p>
+      <p class="sd-dialogue-product-editor__goal" data-faq-note></p>
+      <template data-faq-item>
+        <%= render "rooms/dialogue_help", caption: "", body: "" %>
+      </template>
+      <div data-faq-list></div>
+      <label>
+        <span class="sd-ai-select-caption"><%= sd_icon("search", size: 16) %><%= t("#{ns}.faq_try") %></span>
+        <input type="text" autocomplete="off" maxlength="2400" spellcheck="false" data-faq-trial
+               data-action="input->dialogue-product-status#tryFaq:stop change->dialogue-product-status#tryFaq:stop">
+      </label>
+      <p class="sd-dialogue-product-editor__goal" role="status" aria-live="polite" data-faq-result hidden></p>
+    </div>
     <p data-dialogue-product-status-target="reviewGoal" class="sd-dialogue-product-editor__goal"></p>
     <p class="sd-room-automation-summary__note"><%= sd_icon("lock", size: 16) %><span><%= t("#{ns}.review_notice") %></span></p>
   </div>
