@@ -380,8 +380,13 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("[data-check='budget']").click
       assert page.evaluate_script("document.activeElement.matches('[data-dialogue-product-status-target=budget]')")
       find(".sd-setup-progress summary").send_keys(:space)
+      # The native field stays empty during the whole collapse. Wait for the
+      # checklist to leave the layout before clicking the moving language picker.
+      assert_no_selector ".sd-setup-progress [data-check='budget']", visible: true
       assert_field "sd-product-answer-language", with: "", visible: :all
-      find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
+      picker = "#sd-product-answer-language + .sd-ui-select [role='combobox']"
+      find(picker).click
+      assert_selector "#{picker}[aria-expanded='true']"
       find("#sd-product-answer-language-options [role='option']", text: /English/).click
       assert_field "sd-product-answer-language", with: "en", visible: :all
       find("[data-dialogue-product-status-target='budget']").set("0.10")
