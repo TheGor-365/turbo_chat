@@ -24,6 +24,8 @@
       <div class="sd-ai-context-saved__actions sd-ai-knowledge__toolbar">
         <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="add"
                 aria-label="<%= t("ui.ai_knowledge.add") %>" data-action="click->ai-knowledge-manager#newAsset"><%= sd_icon("plus", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.add") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.add") %></span></button>
+        <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="faq"
+                aria-label="<%= t("ui.ai_knowledge.addFaq") %>" data-action="click->ai-knowledge-manager#newFaq"><%= sd_icon("messages", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.addFaq") %></span><span class="sd-mobile-action-caption" aria-hidden="true">FAQ</span></button>
         <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="refresh"
                 aria-label="<%= t("ui.ai_knowledge.refresh") %>" data-action="click->ai-knowledge-manager#refresh"><%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.refresh") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.refresh") %></span></button>
       </div>
@@ -38,11 +40,17 @@
         </div>
       </div>
       <div class="sd-ai-knowledge__editor" data-ai-knowledge-manager-target="editor" hidden>
+          <div data-ai-knowledge-manager-target="questionGroup" hidden>
+            <label for="sd-ai-knowledge-question"><%= t("ui.ai_knowledge.question") %></label>
+            <textarea id="sd-ai-knowledge-question" class="sd-textarea" rows="1" aria-describedby="sd-ai-knowledge-editor-hint"
+                      data-ai-knowledge-manager-target="question"
+                      data-action="input->ai-knowledge-manager#remember input->ai-knowledge-manager#resizeEditor"></textarea>
+          </div>
         <label for="sd-ai-knowledge-text" data-ai-knowledge-manager-target="editorLabel"><%= t("ui.ai_knowledge.text") %></label>
         <textarea id="sd-ai-knowledge-text" class="sd-textarea" rows="1" maxlength="2400" aria-describedby="sd-ai-knowledge-editor-hint"
                   data-ai-knowledge-manager-target="text"
                   data-action="input->ai-knowledge-manager#remember input->ai-knowledge-manager#resizeEditor"></textarea>
-        <p id="sd-ai-knowledge-editor-hint" class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
+        <p id="sd-ai-knowledge-editor-hint" data-ai-knowledge-manager-target="hint" class="sd-ai-context-studio__hint"><%= t("ui.ai_knowledge.editorHint") %></p>
         <div class="sd-ai-context-saved__actions">
           <button type="button" class="sd-ai-knowledge__save" data-ai-knowledge-manager-target="save"
                   aria-label="<%= t("ui.ai_knowledge.save") %>" data-action="click->ai-knowledge-manager#save"><%= sd_icon("check", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.save") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.save") %></span></button>

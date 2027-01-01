@@ -1,6 +1,11 @@
 en:
   ui:
     ai_knowledge:
+      addFaq: "Add FAQ"
+      question: "Question"
+      answer: "Answer"
+      faqHint: "Exact match. One line per field. Editing revokes access."
+      faqInvalid: "Remove line breaks and invisible controls."
       title: "Knowledge"
       description: "Manage room reference texts. Nothing is added to AI automatically."
       add: "New knowledge"

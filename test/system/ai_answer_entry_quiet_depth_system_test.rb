@@ -2262,6 +2262,49 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         assert_no_selector "[data-knowledge-id='#{own.id}']", wait: 10
         assert_selector "[data-knowledge-id='#{peer.id}']", wait: 10
         assert_not AiKnowledgeAsset.exists?(own.id)
+
+        draft_before_faq = page.evaluate_script("document.getElementById('chat-text').value")
+        # A malformed entry looks saved but cannot answer a real inbound.
+        page.current_window.resize_to(390, 844)
+        find("[data-ai-knowledge-manager-target=faq]:enabled").click
+        question = "When are you open on Friday?"
+        answer = "On Fridays we open at 10:00 UTC."
+        fill_in "sd-ai-knowledge-question", with: question
+        assert_selector "[data-ai-knowledge-manager-target=save]:disabled"
+        fill_in "sd-ai-knowledge-text", with: "Friday\nA: another answer"
+        assert_selector "[data-ai-knowledge-manager-target=save]:disabled"
+        fill_in "sd-ai-knowledge-text", with: answer
+        save = "[data-ai-knowledge-manager-target=save]:enabled"
+        assert_selector save
+        if ENV["PILOT_REVIEW_FRAMES"] == "1" && Rails.env.test?
+          directory = Rails.root.join("tmp", "pilot-review")
+          FileUtils.mkdir_p(directory)
+          page.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", find(".sd-ai-knowledge__editor"))
+          page.driver.browser.save_screenshot(directory.join("faq-editor-en.png").to_s)
+        end
+        find(save).click
+        await_write_event.call
+        faq = AiKnowledgeAsset.find_by!(room: @room, owner: @alice, body: "FAQ/1\nQ: #{question}\nA: #{answer}")
+        row = "[data-knowledge-id='#{faq.id}']"
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", wait: 10
+        assert_selector row, text: question
+        assert_no_text "FAQ/1"
+        find("#{row} button[aria-label='Share knowledge']:enabled").click
+        page.document.find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+        await_write_event.call
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=shared]", wait: 10
+        find("#{row} button[data-edit]:enabled").click
+        assert_field "sd-ai-knowledge-question", with: question
+        assert_field "sd-ai-knowledge-text", with: answer
+        fill_in "sd-ai-knowledge-text", with: "On Fridays we open at 11:00 UTC."
+        find(save).click
+        await_write_event.call
+        assert_selector "#{row} .sd-ai-knowledge__state[data-state=private]", wait: 10
+        assert_equal [question, "On Fridays we open at 11:00 UTC."],
+          AiWorkspace::DialogueLiveFaq::FORMAT.match(faq.reload.body).captures
+        assert_nil faq.shared_membership_id
+        assert_equal draft_before_faq, page.evaluate_script("document.getElementById('chat-text').value")
+        page.current_window.resize_to(1400, 1000)
       end
       # Keep CRUD and explicit close independent of the asynchronous consent
       # revocation scenario below. Never inject a second fake Cable event.

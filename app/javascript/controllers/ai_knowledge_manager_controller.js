@@ -6,7 +6,7 @@ import { requestConfirmation } from "../lib/confirmation_dialog"
 // can validate selected IDs/versions; never generate or Send from here.
 export default class extends Controller {
   static targets = ["toggle", "panel", "status", "add", "refresh", "editor",
-    "editorLabel", "text", "save", "cancel", "list", "more", "selectionStatus", "apply", "clear"]
+    "faq", "questionGroup", "question", "hint", "editorLabel", "text", "save", "cancel", "list", "more", "selectionStatus", "apply", "clear"]
   static values = { url: String, copy: Object }
 
   connect() {
@@ -91,6 +91,8 @@ export default class extends Controller {
     this.listTarget.replaceChildren()
     this.listTarget.style.removeProperty("min-height")
     this.statusTarget.textContent = ""
+    this.questionTarget.value = ""
+    this.questionTarget.style.removeProperty("height")
     this.textTarget.value = ""
     this.textTarget.style.removeProperty("height")
     this.editorTarget.hidden = true
@@ -111,7 +113,10 @@ export default class extends Controller {
   }
 
   remember() {
-    if (this.pending && !this.editorTarget.hidden) this.pending.text = this.textTarget.value
+    if (this.pending && !this.editorTarget.hidden) {
+      this.pending.text = this.textTarget.value
+      if (this.pending.faq) this.pending.question = this.questionTarget.value
+    }
     this.syncControls()
   }
 
@@ -121,25 +126,51 @@ export default class extends Controller {
     this.showEditor(true)
   }
 
+  newFaq() {
+    if (this.busy || this.pending) return
+    this.pending = { faq: true, question: "", text: "" }
+    this.showEditor(true)
+  }
+
+  // Same single-entry wire format as DialogueLiveFaq. No new sharing rights.
+  parseFaq(text) {
+    const match = /^FAQ\/1\nQ: ([^\r\n]+)\nA: ([^\r\n]+)$/u.exec(text)
+    if (!match || match[0] !== text || match.slice(1).some(s => !s.trim() || s !== s.trim() || /[\p{Cf}\p{Cc}]/u.test(s))) return
+    return { faq: true, question: match[1], text: match[2] }
+  }
+
+  faqBody() {
+    const { question, text } = this.pending
+    return `FAQ/1\nQ: ${question.trim()}\nA: ${text.trim()}`.normalize("NFC")
+  }
+
   edit(row) {
     if (this.busy || this.pending || !row.own) return
-    this.pending = { id: row.id, revision: row.revision, text: row.text }
+    this.pending = { id: row.id, revision: row.revision, text: row.text, ...this.parseFaq(row.text) }
     this.showEditor(true)
   }
 
   showEditor(focus = false) {
     this.editorTarget.hidden = !this.pending
     this.textTarget.value = this.pending?.text || ""
-    this.editorLabelTarget.textContent = this.pending?.id ?
+    const faq = Boolean(this.pending?.faq)
+    this.questionGroupTarget.hidden = !faq
+    this.questionTarget.value = this.pending?.question || ""
+    this.hintTarget.textContent = this.copyValue.editorHint
+    this.editorLabelTarget.textContent = faq ? this.copyValue.answer : this.pending?.id ?
       this.copyValue.editText : this.copyValue.text
     this.syncControls()
     this.resizeEditor()
-    if (focus) this.textTarget.focus()
+    if (focus) (faq ? this.questionTarget : this.textTarget).focus()
   }
 
   // Reuse the working-copy scrollHeight technique; no mirrored private text.
   resizeEditor() {
-    const node = this.textTarget
+    if (this.pending?.faq) this.resizeField(this.questionTarget)
+    this.resizeField(this.textTarget)
+  }
+
+  resizeField(node) {
     if (this.editorTarget.hidden || !this.opened || !node.getClientRects().length) return
     const start = node.getBoundingClientRect().height
     if (!start) return
@@ -176,11 +207,12 @@ export default class extends Controller {
   async cancel() {
     if (this.busy) return
     const pending = this.pending
-    if (pending?.text.trim() && !await this.confirmAction(this.copyValue.cancel, this.copyValue.confirmDiscard)) return
+    if ((pending?.text.trim() || pending?.question?.trim()) && !await this.confirmAction(this.copyValue.cancel, this.copyValue.confirmDiscard)) return
     if (this.pending !== pending || !this.opened) return
     this.pending = null
     this.showEditor()
-    this.addTarget.focus()
+    const trigger = pending?.faq ? this.faqTarget : this.addTarget
+    trigger.focus()
   }
 
   answer() {
@@ -258,10 +290,19 @@ export default class extends Controller {
     this.element.dataset.hasSelection = String(this.selected.size > 0)
     this.listTarget.setAttribute("aria-busy", String(this.busy))
     this.addTarget.disabled = this.busy || Boolean(this.pending)
+    this.faqTarget.disabled = this.addTarget.disabled
+    this.questionTarget.disabled = this.busy
     this.refreshTarget.disabled = this.busy
     this.textTarget.disabled = this.busy
     this.cancelTarget.disabled = this.busy
     this.saveTarget.disabled = this.busy || !this.pending?.text.trim()
+    if (this.pending?.faq) {
+      const body = this.faqBody()
+      const size = Array.from(body).length
+      const invalid = [this.pending.question, this.pending.text].some(s => /[\p{Cf}\p{Cc}\u2028\u2029]/u.test(s.trim()))
+      this.saveTarget.disabled = this.busy || invalid || size > 2400 || !this.parseFaq(body)
+      this.hintTarget.textContent = (invalid ? this.copyValue.faqInvalid : this.copyValue.faqHint) + " · " + size + "/2400"
+    }
     this.moreTarget.disabled = this.busy
     const controller = this.selectionController()
     const canChoose = Boolean(controller?.canSelectKnowledge())
@@ -367,11 +408,13 @@ export default class extends Controller {
       const entry = document.createElement("article")
       entry.className = "sd-ai-knowledge__entry"
       entry.dataset.knowledgeId = String(row.id)
-      const compact = this.items.length > 1 && (Array.from(row.text).length > 160 || row.text.includes("\n"))
+      const faq = this.parseFaq(row.text)
+      const compact = faq ? this.items.length > 1 || row.text.length > 160 :
+        this.items.length > 1 && (Array.from(row.text).length > 160 || row.text.includes("\n"))
       const header = document.createElement(compact ? "button" : "header")
       header.className = "sd-ai-knowledge__heading"
       const title = document.createElement("strong")
-      title.textContent = row.ref + " · " + (row.own ? this.copyValue.own : this.copyValue.peer)
+      title.textContent = row.ref + (faq ? " · FAQ · " : " · ") + (row.own ? this.copyValue.own : this.copyValue.peer)
       const state = document.createElement("small")
       state.className = "sd-ai-knowledge__state"
       state.dataset.state = row.shared ? "shared" : row.share_configured ? "withheld" : "private"
@@ -386,7 +429,11 @@ export default class extends Controller {
         state.prepend(ack)
       }
       const content = document.createElement("p")
-      content.textContent = row.text
+      if (faq) {
+        const question = document.createElement("strong")
+        question.textContent = faq.question
+        content.append(question, document.createElement("br"), faq.text)
+      } else content.textContent = row.text
       header.append(title, state)
       const surface = document.createElement("div")
       surface.className = "sd-ai-knowledge__surface"
@@ -399,7 +446,7 @@ export default class extends Controller {
         if (chevron) header.append(chevron)
         const preview = document.createElement("p")
         preview.className = "sd-ai-knowledge__excerpt"
-        const snippet = Array.from(row.text.replace(/\s+/g, " ").trim())
+        const snippet = Array.from((faq?.question || row.text).replace(/\s+/g, " ").trim())
         preview.textContent = snippet.slice(0, 100).join("") + (snippet.length > 100 ? "…" : "")
         const reveal = document.createElement("div")
         reveal.className = "sd-ai-context-studio__reveal"
@@ -493,8 +540,9 @@ export default class extends Controller {
 
   save() {
     this.remember()
-    if (this.busy || !this.pending?.text.trim()) return
-    const {id, revision, text} = this.pending
+    if (!this.pending || this.saveTarget.disabled) return
+    const {id, revision} = this.pending
+    const text = this.pending.faq ? this.faqBody() : this.pending.text
     void this.mutate(id ? "PATCH" : "POST", id ? String(id) : "",
       id ? { expected_revision: revision, text } : { text }, true)
   }

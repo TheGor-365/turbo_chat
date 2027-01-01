@@ -1,6 +1,11 @@
 es:
   ui:
     ai_knowledge:
+      addFaq: "Añadir FAQ"
+      question: "Pregunta"
+      answer: "Respuesta"
+      faqHint: "Coincidencia exacta. Una línea por campo. Editar revoca el acceso."
+      faqInvalid: "Elimina los saltos de línea y los caracteres invisibles."
       title: "Conocimiento"
       description: "Gestiona textos de referencia de la sala. Nada se añade a la IA automáticamente."
       add: "Nuevo conocimiento"
