@@ -866,7 +866,7 @@ export default class extends Controller {
   // Transfer the native modal top layer without calling finishClose():
   // finishClose intentionally discards an editing session, which is unsafe
   // when the user only wants to inspect room context.
-  openContextStudio(event) {
+  openContextStudio(event, {knowledge = false} = {}) {
     event?.preventDefault()
     const active = this.activeSheet
     if (active?.open) active.close()
@@ -877,7 +877,7 @@ export default class extends Controller {
     document.body.classList.remove("sd-ai-sheet-open")
     const studio = this.application.getControllerForElementAndIdentifier(
       this.element, "ai-context-studio")
-    studio?.open(undefined, {scope: event?.currentTarget?.dataset.contextScope})
+    studio?.open(undefined, {scope: event?.currentTarget?.dataset.contextScope, knowledge})
   }
 
   // Navigate between the canonical modal workspace and the read-only Plan

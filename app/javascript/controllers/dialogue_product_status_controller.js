@@ -32,7 +32,7 @@ const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-m
 
 export default class extends Controller {
   static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop", "starter",
-    "editor", "fields", "progress", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
+    "editor", "fields", "progress", "choices", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
     "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "faq", "cancelEdit", "review", "apply",
     "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
     "resultPanel", "resultNote", "resultQuestion", "discard"]
@@ -158,6 +158,7 @@ export default class extends Controller {
     // that canonical popup before hiding the editor or entering Turbo cache.
     this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
     this.progressTarget.querySelector("details").open = false
+    this.toggleChoice()
     this.editorTarget.hidden = true
     this.editorTarget.inert = true
     this.windowsTarget.replaceChildren()
@@ -349,6 +350,47 @@ export default class extends Controller {
     this.capture()
     this.updateProgress()
     this.progressTarget.querySelector("summary").focus()
+  }
+
+  toggleChoice(event) {
+    for (const button of this.choicesTarget.querySelectorAll("[data-option]")) {
+      const expand = button === event?.currentTarget && button.getAttribute("aria-expanded") !== "true"
+      button.setAttribute("aria-expanded", String(expand))
+      this.choicesTarget.querySelector("#" + button.getAttribute("aria-controls")).inert = !expand
+    }
+  }
+
+  blankSchedule() {
+    return this.draft.windows.length === 1 && this.draft.windows[0].every(value => !value)
+  }
+
+  fillWeekdays() {
+    if (!this.active() || this.operation || this.editorTarget.hidden || this.proof) return
+    this.capture()
+    if (!this.blankSchedule()) return
+    if (!this.localeTarget.value) {
+      this.localeTarget.value = this.choicesTarget.dataset.language
+      this.localeTarget.dispatchEvent(new Event("ui-select:sync"))
+    }
+    if (!this.turnsTarget.value) this.turnsTarget.value = "1"
+    if (!this.durationTarget.value) this.durationTarget.value = this.choicesTarget.dataset.seconds
+    if (!this.timezoneTarget.value) this.timezoneTarget.value = Intl.DateTimeFormat().resolvedOptions().timeZone || ""
+    this.windowsTarget.replaceChildren()
+    for (let day = 1; day <= 5; day++) this.appendWindow([String(day), "09:00", "18:00"])
+    this.edited()
+    this.toggleChoice()
+    this.budgetTarget.focus()
+  }
+
+  // Draft validation mirrors the pilot ceiling. Only the server can authorize a revision.
+  pilotBounds(terms) {
+    if (this.roleValue !== "owner") return null
+    const {request, ceiling, seconds} = this.choicesTarget.dataset
+    const spend = terms.max_spend_ticks
+    const budget = spend >= Number(request) && spend <= Number(ceiling)
+    const count = budget ? Math.floor(spend / Number(request)) : 0
+    return {budget, count, turns: !!terms.max_turns && terms.max_turns <= count,
+      duration: !!terms.max_duration_seconds && terms.max_duration_seconds <= Number(seconds)}
   }
 
   appendWindow(values = ["", "", ""]) {
@@ -548,22 +590,39 @@ export default class extends Controller {
   updateProgress(rows) {
     const terms = this.draftTerms()
     const c = this.copyValue
+    const offerPreset = this.blankSchedule() && !this.proof
+    this.choicesTarget.querySelector("[data-weekdays]").hidden = !offerPreset
+    this.choicesTarget.querySelector("[data-fill-hint]").hidden = !offerPreset
+    this.choicesTarget.querySelector('[data-check="schedule"]').hidden = offerPreset
+    const bounds = this.pilotBounds(terms)
+    if (bounds) {
+      const {request, ceiling, seconds} = this.choicesTarget.dataset
+      this.fieldsTarget.querySelector("[data-limit-hint]").textContent = c.setup_limit_hint
+        .replaceAll("{min}", usd(Number(request))).replace("{max}", usd(Number(ceiling))).replace("{seconds}", seconds)
+      const error = this.fieldsTarget.querySelector("[data-limit-error]")
+      error.hidden = !(this.draft.budget && (!bounds.budget || (this.draft.turns && !bounds.turns)) ||
+        this.draft.duration && !bounds.duration)
+      error.textContent = error.hidden ? "" : c.setup_limit_error.replace("{count}", bounds.count)
+    }
     const settings = {locale: LOCALES.includes(terms.locale), budget: !!terms.max_spend_ticks,
       turns: !!terms.max_turns, duration: !!terms.max_duration_seconds, schedule: validSchedule(terms.schedule),
       review: !!this.proof}
+    if (bounds) Object.assign(settings, {budget: bounds.budget, turns: bounds.turns, duration: bounds.duration})
     const context = {goal: this.sharedGoal?.status === "configured",
       faq: !!rows?.length && rows.every(row => row.answer !== null)}
     for (const [group, checks] of Object.entries({settings, context})) {
       const meter = this.progressTarget.querySelector('[data-meter="' + group + '"]')
       const values = Object.values(checks)
       const percent = Math.round(100 * values.filter(Boolean).length / values.length)
-      const blocked = group === "settings" ? !settings.budget : !context.goal || (!!rows && !context.faq)
+      const blocked = group === "settings" ? !settings.budget ||
+        (bounds && (this.draft.turns && !bounds.turns || this.draft.duration && !bounds.duration)) :
+        !context.goal || (!!rows && !context.faq)
       meter.dataset.state = blocked ? "blocked" : percent === 100 ? "complete" : "pending"
       meter.querySelector("strong").textContent = percent + "%"
       meter.querySelector("circle:last-child").setAttribute("stroke-dasharray", percent + " 100")
       for (const [key, ok] of Object.entries(checks)) {
         const item = this.progressTarget.querySelector('[data-check="' + key + '"]')
-        item.dataset.state = ok ? "complete" : blocked && ["budget", "faq", "goal"].includes(key) ? "blocked" : "pending"
+        item.dataset.state = ok ? "complete" : blocked && ["budget", "faq", "goal", "turns", "duration"].includes(key) ? "blocked" : "pending"
         item.querySelector("small").textContent = ok ? c.progress_complete :
           item.dataset.state === "blocked" ? c.progress_fix : c.progress_pending
       }
@@ -577,16 +636,11 @@ export default class extends Controller {
       const root = this.element.closest('[data-controller~="ai-draft"]')
       const draft = root && this.application.getControllerForElementAndIdentifier(root, "ai-draft")
       if (key === "goal") return draft?.openInstructions(event)
-      draft?.openContextStudio(event)
-      requestAnimationFrame(() => {
-        const toggle = document.querySelector('dialog[open] [aria-controls="sd-ai-knowledge-panel"]')
-        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click()
-        toggle?.focus()
-      })
-      return
+      return draft?.openContextStudio(event, {knowledge: true})
     }
     let target
     if (key === "schedule") {
+      this.toggleChoice()
       this.timezoneTarget.closest("details").open = true
       target = this.timezoneTarget
     } else if (key === "locale") {
@@ -615,7 +669,10 @@ export default class extends Controller {
   }
 
   selection() {
-    const {locale, max_spend_ticks, max_turns, max_duration_seconds, schedule} = this.draftTerms()
+    const terms = this.draftTerms()
+    const bounds = this.pilotBounds(terms)
+    if (bounds && !(bounds.budget && bounds.turns && bounds.duration)) return null
+    const {locale, max_spend_ticks, max_turns, max_duration_seconds, schedule} = terms
     if (!LOCALES.includes(locale) || !max_spend_ticks || !max_turns || !max_duration_seconds || !validSchedule(schedule)) return null
     return {expected_revision: this.setup.revision, preset: PRESET, locale, max_spend_ticks,
       max_turns, max_duration_seconds, schedule, goal_source: "room_instructions", use_instruction: true}
@@ -715,7 +772,7 @@ export default class extends Controller {
     const selection = this.selection()
     this.clearReview()
     if (!selection) {
-      this.statusTarget.textContent = this.copyValue.invalid
+      this.statusTarget.textContent = this.fieldsTarget.querySelector("[data-limit-error]")?.textContent || this.copyValue.invalid
       this.revealReviewStatus()
       return
     }
@@ -745,6 +802,7 @@ export default class extends Controller {
         [c.sources,result.knowledge_count],[c.question,result.question],
         [c.handoff,ESCALATIONS.map(e => c.escalations[e]).join("\n")]]) this.pair(this.reviewFactsTarget,label,value)
       this.renderFaq(result)
+      this.pair(this.reviewFactsTarget, c.setup_verified_faq, result.faq_preview.filter(row => row.answer !== null).length)
       this.reviewGoalTarget.textContent = result.goal.purpose
       this.proof = {selection, token: result.review_token, expires: Date.now() + 9 * 60 * 1000}
       this.updateProgress(result.faq_preview)

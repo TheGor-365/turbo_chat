@@ -215,7 +215,7 @@ export default class extends Controller {
     return this.overrides[this.activeScope]
   }
 
-  async open(event, {scope} = {}) {
+  async open(event, {scope, knowledge = false} = {}) {
     event?.preventDefault()
     if (!this.hasDialogTarget || this.dialogTarget.open) return
     // Finalizer uses the existing independent device-draft scope, not a
@@ -247,6 +247,12 @@ export default class extends Controller {
     this.positionPanel()
     this.dialogTarget.show()
     this.render()
+    if (knowledge) {
+      const toggle = this.dialogTarget.querySelector('[aria-controls="sd-ai-knowledge-panel"]')
+      if (toggle?.getAttribute("aria-expanded") === "false") toggle.click()
+      toggle?.focus()
+      toggle?.scrollIntoView({block: "center"})
+    }
     await this.loadPage(1)
   }
 

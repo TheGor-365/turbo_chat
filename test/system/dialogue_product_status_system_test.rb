@@ -79,6 +79,16 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       pilot_frame("mobile-limits", "budget")
       pilot_frame("progress-ru", "progress")
       pilot_frame("mobile-schedule", "review")
+      find("[data-option='operator']").click
+      assert_selector "#sd-option-operator:not([inert]) li", text: "Платёж или возврат"
+      pilot_frame("handoff-settings-ru", "choices")
+      find("[data-dialogue-product-status-target='turns']").set("2")
+      assert_selector "[data-limit-error]", text: "при этом бюджете — 1"
+      assert_selector "[data-meter='settings'][data-state='blocked']"
+      find("[data-dialogue-product-status-target='review']").click
+      assert_selector "[data-dialogue-product-status-target='status']", text: "при этом бюджете — 1"
+      find("[data-dialogue-product-status-target='turns']").set("1")
+      assert_no_selector "[data-limit-error]"
       assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
     end
   ensure
@@ -226,6 +236,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
             product_action("review", "Review exact settings")
             assert_text goal
             assert_text "Limited automation"
+            assert_selector "[data-dialogue-product-status-target='reviewFacts'] dt", text: "Unique FAQ entries"
             assert_selector "[data-faq-list] summary", text: "Friday hours?"
             find("[data-faq-list] summary").click
             assert_selector "[data-faq-list] p", text: "The workshop opens on Fridays from 10:00 to 18:00 UTC."
@@ -995,6 +1006,26 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     find("#sd-room-dialogue-automation > summary").click
     assert_selector "[data-dialogue-product-status-target='configure']:enabled"
     assert_no_selector ".sd-business-goal"
+    product_action("configure", "Configure or edit automation")
+    find("[data-dialogue-product-status-target='turns']").set("2")
+    find("[data-option='limits']").click
+    assert_selector "#sd-option-limits:not([inert]) [data-weekdays]"
+    pilot_frame("setup-choices-en", "choices")
+    find("[data-weekdays]").click
+    assert_field "Spending ceiling (USD)", with: ""
+    assert_field "Maximum turns", with: "2"
+    assert_field "sd-product-answer-language", with: "en", visible: :all
+    assert_equal "300", find("[data-dialogue-product-status-target='duration']").value
+    assert_equal %w[1 2 3 4 5], all("[data-window-day]", count: 5).map(&:value)
+    assert_equal ["09:00"], all("[data-window-from]", count: 5).map(&:value).uniq
+    assert_equal ["18:00"], all("[data-window-until]", count: 5).map(&:value).uniq
+    find("[data-option='operator']").send_keys(:space)
+    assert_selector "#sd-option-operator:not([inert]) li", count: AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.size
+    find("[data-option='faq_link']").click
+    assert_selector "#sd-option-operator[inert]", visible: :all
+    find("#sd-option-faq_link [data-check='faq']").click
+    assert_selector "dialog[open] [aria-controls='sd-ai-knowledge-panel'][aria-expanded='true']"
+    assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialoguePolicyRevision.count, @room.messages.count]
   ensure
     page.current_window.resize_to(1400, 1000)
   end

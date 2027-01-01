@@ -38,10 +38,47 @@
       </details>
       <p><%= t("#{ns}.progress_scope") %></p>
     </div>
-    <dl class="sd-room-automation-summary__facts">
-      <dt><%= sd_icon("sliders-horizontal", size: 16) %><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
-      <dt><%= sd_icon("file-text", size: 16) %><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>
-    </dl>
+    <div class="sd-setup-choices" data-dialogue-product-status-target="choices"
+         data-language="<%= I18n.locale %>"
+         data-seconds="<%= AiWorkspace::DialoguePolicyStore::PILOT_MAX_SECONDS %>"
+         <% if local_assigns[:pilot_role].to_s == "owner" %>
+           data-request="<%= AiWorkspace::PostgresUsageLedger::REQUEST_TICKS %>"
+           data-ceiling="<%= AiWorkspace::PostgresUsageLedger::USER_MONTHLY_TICKS %>"
+         <% end %>>
+      <% {faq_link: "messages", operator: "shield-check", limits: "wallet"}.each do |key, icon| %>
+        <button type="button" data-option="<%= key %>" aria-controls="sd-option-<%= key %>" aria-expanded="false"
+                data-action="click->dialogue-product-status#toggleChoice">
+          <%= sd_icon(icon, size: 18) %><span><%= t("#{ns}.setup_#{key}") %></span>
+        </button>
+      <% end %>
+      <% %i[faq_link operator limits].each do |key| %>
+        <div id="sd-option-<%= key %>" class="sd-setup-choices__panel" inert>
+          <div class="sd-setup-choices__body">
+            <% if key == :faq_link %>
+              <p><%= t("#{ns}.setup_sources_explained") %></p>
+              <button type="button" class="sd-room-ai-instructions__history-button" data-check="faq" data-action="click->dialogue-product-status#jump">
+                <%= sd_icon("file-text", size: 18) %><%= t("#{ns}.setup_open_sources") %>
+              </button>
+            <% elsif key == :operator %>
+              <strong><%= t("#{ns}.preset_clarify") %> · <%= t("#{ns}.handoff") %></strong>
+              <ul>
+                <% AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.each do |reason| %>
+                  <li><%= t("ui.dialogue_automation.peer.escalation_#{reason}") %></li>
+                <% end %>
+              </ul>
+            <% else %>
+              <p data-fill-hint><%= t("#{ns}.setup_fill_blank") %></p>
+              <button type="button" class="sd-room-ai-instructions__history-button" data-check="schedule" data-action="click->dialogue-product-status#jump" hidden>
+                <%= sd_icon("clock", size: 18) %><%= t("#{owner}.schedule") %>
+              </button>
+              <button type="button" class="sd-room-ai-instructions__history-button" data-weekdays data-action="click->dialogue-product-status#fillWeekdays">
+                <%= sd_icon("clock", size: 18) %><%= t("#{ns}.setup_preset_weekdays") %>
+              </button>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </div>
     <label>
       <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("#{ns}.answer_language") %></span>
       <select id="sd-product-answer-language" data-controller="ui-select" data-language-select data-dialogue-product-status-target="locale">
@@ -62,6 +99,12 @@
         <span><%= sd_icon("clock", size: 16) %><%= local_assigns[:pilot_role] ? t("#{ns}.seconds_short") : t("#{owner}.duration") %></span>
         <input aria-label="<%= t("#{owner}.duration") %>" class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="duration"></label>
     </div>
+    <% if local_assigns[:pilot_role].to_s == "owner" %>
+      <div class="sd-setup-bounds">
+        <p data-limit-hint></p>
+        <p role="status" data-limit-error hidden></p>
+      </div>
+    <% end %>
     <details class="sd-room-ai-instructions__current" open>
       <summary class="sd-room-ai-instructions__summary"><%= sd_icon("clock", size: 20) %><strong><%= t("#{owner}.schedule") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
       <div class="sd-dialogue-owner-editor__detail">

@@ -95,6 +95,7 @@ module AiWorkspace
     # The caller reviews explicit limits and the complete eligible knowledge
     # set. Tokens are short-lived opaque proofs, not spend or Send grants.
     PRODUCT_PRESET = DialogueConfiguration::PRODUCT_PRESET
+    PILOT_MAX_SECONDS = 300
     PRODUCT_REVIEW_TTL = 10.minutes
     PRODUCT_QUESTIONS = {
       "en" => "What outcome do you need, and which constraints must be respected before any commitment?",
@@ -926,7 +927,7 @@ module AiWorkspace
     def valid_pilot_limits?(spend, turns, duration)
       spend.instance_of?(Integer) && spend.between?(PostgresUsageLedger::REQUEST_TICKS, PostgresUsageLedger::USER_MONTHLY_TICKS) &&
         turns.instance_of?(Integer) && turns.between?(1, spend / PostgresUsageLedger::REQUEST_TICKS) &&
-        duration.instance_of?(Integer) && duration.between?(1, 300)
+        duration.instance_of?(Integer) && duration.between?(1, PILOT_MAX_SECONDS)
     end
 
     def live_policy_scope?(record, scope)
