@@ -266,6 +266,13 @@
               <div class="sd-conversation-meta">
                 <% if @single_room.direct_message? && peer %>
                   <%= render "rooms/ai_member_indicator", user_id: peer.id %>
+                  <span class="sd-peer-ai-compact" aria-hidden="true"
+                        title="<%= t("ui.personal_ai_enablement.description") %>">
+                    AI
+                    <span class="sd-peer-ai-on"><%= sd_icon("check", size: 14) %></span>
+                    <span class="sd-peer-ai-off"><%= sd_icon("x", size: 14) %></span>
+                    <span class="sd-peer-ai-unknown"><%= sd_icon("more", size: 14) %></span>
+                  </span>
                 <% end %>
                 <span class="sd-conversation-privacy" role="img"
                       aria-label="<%= t(@single_room.is_private? ? "ui.conversation.private_conversation" : "ui.room_list.public_room") %>"

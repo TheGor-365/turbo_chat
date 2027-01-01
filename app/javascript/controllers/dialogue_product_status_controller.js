@@ -428,9 +428,13 @@ export default class extends Controller {
     this.clearPeer()
     if (peer.status === "not_configured") return
     const c = this.copyValue
-    // Store only the decision authority, not the reviewed goal/source
-    // information or any opaque server payload. Terms are text-only.
-    this.peerReview = Object.freeze({revision: peer.revision, expected_event_id: peer.expected_event_id,
+    // Keep the confirmation bound to the validated revision even when
+    // the narrow sheet has scrolled the limits out of view.
+    const limits = this.roleValue === "customer" && peer.status === "configured" && peer.grant_available
+      ? [c.turns + ": " + peer.max_turns, c.duration + ": " + peer.max_duration_seconds,
+        c.spend_usd + ": " + usd(peer.max_spend_ticks) + " USD"].join(" · ")
+      : ""
+    this.peerReview = Object.freeze({limits, revision: peer.revision, expected_event_id: peer.expected_event_id,
       peer_decision: peer.peer_decision, grant_available: peer.grant_available,
       withdraw_available: peer.withdraw_available})
     this.pair(this.peerFactsTarget, c.revision_label, peer.revision)
@@ -461,7 +465,8 @@ export default class extends Controller {
     const focus = granted ? this.agreeTarget : this.withdrawTarget
     try {
       const accepted = await requestConfirmation({title: c.peer_terms,
-        message: (granted ? c.confirm_agree : c.confirm_withdraw)+" "+c.revision_label+" "+viewed.revision+".",
+        message: (granted ? c.confirm_agree : c.confirm_withdraw)+" "+c.revision_label+" "+viewed.revision+"." +
+          (granted && viewed.limits ? " " + viewed.limits : ""),
         action: granted ? c.agree_short : c.withdraw_short, danger: !granted, signal: operation.signal})
       if (!accepted || !this.current(operation) || this.peerReview !== viewed) return
       this.statusTarget.textContent = c.saving

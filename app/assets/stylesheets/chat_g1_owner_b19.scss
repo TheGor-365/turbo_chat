@@ -629,13 +629,24 @@
   display:flex;align-items:center;gap:4px;flex:none;
 }
 .sd-app #single_room .sd-conversation-identity .sd-conversation-privacy {flex:none;}
+.sd-app .sd-peer-ai-compact {display:none;}
 @media(max-width:480px) {
   .sd-app #single_room .sd-conversation-identity .sd-conversation-meta {
     flex-direction:column;justify-content:center;gap:0;max-width:40px;
   }
+  /* Keep the full localized preference accessible. Only compact the DM
+     header, never group members or the separate automation consent. */
   .sd-app #single_room .sd-conversation-meta .sd-room-ai-member-indicator {
-    white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.15;
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
   }
+  .sd-app #single_room .sd-conversation-meta .sd-peer-ai-compact {
+    display:inline-flex;align-items:center;gap:3px;white-space:nowrap;
+    font-size:12px;line-height:1.25;color:var(--sd-muted);
+  }
+  .sd-peer-ai-compact > span {display:none;}
+  [data-ai-member-state="unknown"] + .sd-peer-ai-compact .sd-peer-ai-unknown {display:flex;}
+  [data-ai-member-state="on"] + .sd-peer-ai-compact .sd-peer-ai-on {display:flex;color:var(--sd-success);}
+  [data-ai-member-state="off"] + .sd-peer-ai-compact .sd-peer-ai-off {display:flex;color:var(--sd-danger);}
 }
 /* The search shell must not be the containing block. Header width is
    bounded by the chat pane, even when the trigger is near the right edge. */

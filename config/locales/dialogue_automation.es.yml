@@ -257,6 +257,7 @@ es:
         confirm_discard_result: "¿Descartar esta vista previa? No se enviará ningún mensaje ni se cobrará una nueva solicitud."
         discarding_result: "Descartando la vista previa…"
         peer_terms: "Condiciones de automatización del interlocutor"
+        pilot_faq_guide: "Define el objetivo en las instrucciones de la sala. Comparte las respuestas frecuentes como fuentes. Revisa el objetivo y la cantidad de fuentes antes de guardar."
         pilot_notice: "Tras una activación independiente, la IA podrá procesar tus mensajes de este chat para responder preguntas frecuentes dentro de estos límites. Puedes retirar tu consentimiento en cualquier momento. Aceptar no inicia consultas de pago ni envía mensajes."
         peer_notice: "El consentimiento solo se aplica a estas condiciones. No habilita solicitudes de pago ni envíos automáticos."
         peer_stale: "Las condiciones ya no están vigentes. Puedes retirar un consentimiento existente."

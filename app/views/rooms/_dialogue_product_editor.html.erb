@@ -6,6 +6,9 @@
      data-dialogue-product-status-target="editor" hidden inert
      data-action="input->dialogue-product-status#edited change->dialogue-product-status#edited keydown->dialogue-product-status#guardEnter">
   <div data-dialogue-product-status-target="fields" class="sd-dialogue-owner-editor__active">
+    <% if local_assigns[:pilot_role].to_s == "owner" %>
+      <p class="sd-room-automation-summary__note"><%= t("#{ns}.pilot_faq_guide") %></p>
+    <% end %>
     <dl class="sd-room-automation-summary__facts">
       <dt><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
       <dt><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>

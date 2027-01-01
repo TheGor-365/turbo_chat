@@ -53,6 +53,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("[data-dialogue-product-status-target='configure']:enabled").click
       assert_selector "[data-dialogue-product-status-target='budget']", visible: true
       assert_equal "300", find("[data-dialogue-product-status-target='duration']").value
+      assert_text I18n.t("ui.dialogue_automation.product.pilot_faq_guide", locale: :ru)
       pilot_frame("limits", "budget")
       pilot_frame("schedule", "review")
       assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
@@ -64,10 +65,18 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     with_pilot_panel(:customer, locale: :ru) do
       assert_text I18n.t("ui.dialogue_automation.product.pilot_notice", locale: :ru)
       assert_no_selector "[data-dialogue-product-status-target='configure']"
+      assert_no_text I18n.t("ui.dialogue_automation.product.pilot_faq_guide", locale: :ru)
+      compact = find(".sd-conversation-meta .sd-peer-ai-compact")
+      assert_operator page.evaluate_script("arguments[0].getBoundingClientRect().height", compact), :<=, 20
       pilot_frame("terms", "peerFacts")
       pilot_frame("notice", "agree")
       find("[data-dialogue-product-status-target='agree']:enabled").click
       cancel = find("#sd-confirm-dialog[open] [data-confirm-cancel]")
+      within "#sd-confirm-message" do
+        assert_text "0.1 USD"
+        assert_text "300"
+        assert_text "#{I18n.t("ui.dialogue_automation.owner.turns", locale: :ru)}: 1"
+      end
       pilot_frame("confirmation", nil)
       cancel.click
       assert_no_selector "#sd-confirm-dialog[open]", visible: :all
@@ -227,6 +236,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
               assert_no_text goal
               product_action("agree", "Agree to this automation revision")
             end
+            assert_selector "#sd-confirm-message", text: "0.1 USD"
+            assert_no_selector "#sd-confirm-message", text: goal
             find(confirm).click
             assert_selector "#{peer} dl", text: "Agreed", wait: 10
             find("#sd-room-dialogue-automation > summary").click
