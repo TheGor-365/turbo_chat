@@ -31,7 +31,7 @@ const validResult = data => resultLocked(data) &&
 const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-membership:changed", "dialogue-policy:updated"]
 
 export default class extends Controller {
-  static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
+  static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop", "starter",
     "editor", "fields", "progress", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
     "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "faq", "cancelEdit", "review", "apply",
     "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
@@ -98,6 +98,17 @@ export default class extends Controller {
   }
 
   actions(retry = false, goal = false, configure = false, stop = false) {
+    if (this.hasStarterTarget) {
+      const starter = this.starterTarget
+      starter.hidden = !goal || this.instructions()?.revisionValue !== 0
+      starter.inert = !!this.operation
+      if (starter.hidden) {
+        starter.open = false
+        starter.querySelector("input").value = ""
+        this.setTask("faq")
+        this.businessChanged()
+      }
+    }
     this.actionsTarget.hidden = !(retry || goal || configure || stop)
     for (const [button, visible] of [[this.retryTarget, retry], [this.goalTarget, goal],
       [this.configureTarget, configure], [this.stopTarget, stop]]) {
@@ -274,6 +285,46 @@ export default class extends Controller {
 
   guardEnter(event) {
     if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault()
+  }
+
+  instructions() {
+    const panel = this.sheet?.querySelector('[data-controller~="room-ai-instructions"]')
+    return panel && this.application.getControllerForElementAndIdentifier(panel, "room-ai-instructions")
+  }
+
+  businessChanged() {
+    const panel = this.starterTarget
+    panel.querySelector("[data-compose-goal]").disabled = !panel.querySelector("input").value.trim()
+    panel.querySelector("[data-goal-warning]").textContent = ""
+  }
+
+  chooseTask(event) {
+    this.setTask(event.currentTarget.dataset.task)
+  }
+
+  setTask(task) {
+    const panel = this.starterTarget
+    for (const option of panel.querySelectorAll("[data-task]")) {
+      option.setAttribute("aria-pressed", String(option.dataset.task === task))
+    }
+    panel.querySelector("[data-task-preview]").textContent = this.copyValue["start_" + task + "_text"]
+  }
+
+  composeGoal() {
+    if (!this.active() || this.operation || this.goalTarget.disabled || this.starterTarget.hidden) return
+    const panel = this.starterTarget
+    const business = panel.querySelector("input").value.trim()
+    if (!business) return
+    const text = (business + "\n" + panel.querySelector("[data-task-preview]").textContent).normalize("NFC")
+    const instructions = this.instructions()
+    if (!instructions?.startGoal(text)) {
+      panel.querySelector("[data-goal-warning]").textContent = this.copyValue.start_occupied
+      return
+    }
+    this.goalTarget.click()
+    instructions.editorTarget.focus()
+    instructions.editorTarget.scrollIntoView({block: "center"})
+    instructions.resizeEditor()
   }
 
   configure() {

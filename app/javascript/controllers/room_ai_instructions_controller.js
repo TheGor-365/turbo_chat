@@ -398,6 +398,15 @@ export default class extends Controller {
       this.revisionValue > baseRevision
   }
 
+  // Initial setup only. Leave manual drafts and existing revisions untouched.
+  startGoal(text) {
+    if (!this.canEditValue || this.pending || this.serverConflict || this.revisionValue !== 0 ||
+        !this.composingFresh || this.editorTarget.value || !text.trim() || text.length > this.editorTarget.maxLength) return false
+    this.editorTarget.value = text
+    this.changed()
+    return true
+  }
+
   changed() {
     this.resizeEditor()
     this.serverConflict = null

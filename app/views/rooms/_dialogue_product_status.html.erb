@@ -26,6 +26,35 @@
   <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="facts" hidden></dl>
   <p class="sd-room-automation-summary__note" role="status" aria-live="polite" tabindex="-1"
      data-dialogue-product-status-target="status"></p>
+  <% if local_assigns[:pilot_role].to_s != "customer" && RoomAiInstructionRevision.can_edit?(room: room, user: current_user) %>
+    <% ns = "ui.dialogue_automation.product" %>
+    <details class="sd-room-ai-instructions__current sd-dialogue-help sd-business-goal"
+             data-dialogue-product-status-target="starter" hidden>
+      <summary class="sd-room-ai-instructions__summary">
+        <%= sd_icon("briefcase", size: 18) %><span><%= t("#{ns}.start_starter") %></span><%= sd_icon("chevron-down", size: 16) %>
+      </summary>
+      <div class="sd-business-goal__body">
+        <label for="sd-business-description"><%= t("#{ns}.start_business") %></label>
+        <input class="sd-field" id="sd-business-description" type="text" maxlength="240" autocomplete="off"
+               placeholder="<%= t("#{ns}.start_sample") %>" data-action="keydown->dialogue-product-status#guardEnter input->dialogue-product-status#businessChanged">
+        <div role="group" aria-label="<%= t("#{ns}.start_task") %>">
+          <% { faq: "messages", services: "briefcase", hours: "clock" }.each do |task, icon| %>
+            <button type="button" aria-pressed="<%= task == :faq %>" data-task="<%= task %>"
+                    data-action="click->dialogue-product-status#chooseTask">
+              <%= sd_icon(icon, size: 18) %><span><%= t("#{ns}.start_#{task}") %></span>
+            </button>
+          <% end %>
+        </div>
+        <p data-task-preview aria-live="polite"><%= t("#{ns}.start_faq_text") %></p>
+        <p><%= sd_icon("info", size: 16) %> <%= t("#{ns}.start_visibility") %></p>
+        <button type="button" class="sd-room-ai-instructions__history-button" disabled
+                data-action="click->dialogue-product-status#composeGoal" data-compose-goal>
+          <%= sd_icon("file-pen-line", size: 18) %><%= t("#{ns}.start_draft") %>
+        </button>
+        <span role="status" data-goal-warning></span>
+      </div>
+    </details>
+  <% end %>
   <div class="sd-room-ai-instructions__actions sd-dialogue-peer-review__actions" data-dialogue-product-status-target="actions" hidden>
     <button type="button" class="sd-room-ai-instructions__history-button"
             data-dialogue-product-status-target="retry" data-action="click->dialogue-product-status#retry"

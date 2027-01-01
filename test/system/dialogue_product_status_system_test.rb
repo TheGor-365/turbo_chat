@@ -960,6 +960,45 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     page.current_window.resize_to(1400, 1000)
   end
 
+  test "first business goal is an editable room draft until explicit save" do
+    page.current_window.resize_to(390, 844)
+    visit room_path(@room, ui_locale: :en)
+    draft = "Can I book an evening English class?"
+    fill_in "chat-text", with: draft
+    before = [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialoguePolicyRevision.count, @room.messages.count]
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation > summary").click
+    find(".sd-business-goal:not([inert]) summary").click
+    assert_selector "[data-compose-goal]:disabled"
+    assert_selector "[data-task='faq'][aria-pressed='true']"
+    find("#sd-business-description").set("Online language school")
+    find("[data-task='hours']").click
+    assert_selector "[data-task-preview]", text: "Give opening hours"
+    pilot_frame("business-goal-en", "starter")
+    find("[data-compose-goal]").click
+    editor = find("[data-room-ai-instructions-target='editor']")
+    assert_equal "Online language school\nGive opening hours from approved FAQ. Refer exceptions to a person.", editor.value
+    assert_equal 0, @room.ai_instruction_revisions.count
+    editor.set(editor.value + " Never confirm bookings.")
+    click_button "Save version"
+    assert_selector ".sd-room-ai-instructions__status", text: "Version saved for room members", wait: 10
+    assert_equal 1, @room.ai_instruction_revisions.count
+    goal = AiWorkspace::RoomInstructionGoal.load!(room: @room, actor: @owner)
+    assert_includes goal.purpose, "Never confirm bookings."
+    click_button "Close writing settings"
+    assert_field "chat-text", with: draft
+    assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialoguePolicyRevision.count, @room.messages.count]
+    visit room_path(@room, ui_locale: :en)
+    find(".sd-g1-workspace-launch").click
+    find("#sd-mobile-workspace [data-workspace-tab='room']").click
+    find("#sd-room-dialogue-automation > summary").click
+    assert_selector "[data-dialogue-product-status-target='configure']:enabled"
+    assert_no_selector ".sd-business-goal"
+  ensure
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "normal fold reads shared goal and reloads applied setup without test controls or effects" do
     visit room_path(@room, ui_locale: :en)
     draft = "Please confirm whether staging POST /orders rejects zero quantity. No price or production change is approved."
