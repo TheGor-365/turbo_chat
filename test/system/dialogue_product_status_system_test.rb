@@ -53,11 +53,22 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("[data-dialogue-product-status-target='configure']:enabled").click
       assert_selector "[data-dialogue-product-status-target='budget']", visible: true
       assert_equal "300", find("[data-dialogue-product-status-target='duration']").value
-      assert_text I18n.t("ui.dialogue_automation.product.pilot_faq_guide", locale: :ru)
+      guide = I18n.t("ui.dialogue_automation.product.pilot_faq_guide", locale: :ru)
+      help = ".sd-dialogue-owner-editor__active > .sd-dialogue-help"
+      assert_no_selector "#{help}[open]"
+      find("#{help} summary").send_keys(:space)
+      assert_text guide
+      find("#{help} summary").send_keys(:space)
+      assert_no_text guide
       pilot_frame("limits", "budget")
       pilot_frame("schedule", "review")
+      page.current_window.resize_to(390, 844)
+      pilot_frame("mobile-limits", "budget")
+      pilot_frame("mobile-schedule", "review")
       assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
     end
+  ensure
+    page.current_window.resize_to(1400, 1000)
   end
 
   test "Russian pilot customer sees the notice and can cancel on a narrow screen" do
@@ -69,6 +80,13 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       compact = find(".sd-conversation-meta .sd-peer-ai-compact")
       assert_operator page.evaluate_script("arguments[0].getBoundingClientRect().height", compact), :<=, 20
       pilot_frame("terms", "peerFacts")
+      handoff = ".sd-dialogue-handoff summary"
+      payment = I18n.t("ui.dialogue_automation.peer.escalation_payment_or_refund", locale: :ru)
+      assert_no_text payment
+      find(handoff).click
+      assert_text payment
+      find(handoff).click
+      assert_no_text payment
       pilot_frame("notice", "agree")
       find("[data-dialogue-product-status-target='agree']:enabled").click
       cancel = find("#sd-confirm-dialog[open] [data-confirm-cancel]")
@@ -448,6 +466,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
         const visible = el => el.getClientRects().length > 0 &&
           !el.closest("[hidden],[inert]") && getComputedStyle(el).visibility !== "hidden"
         const rect = el => el.getBoundingClientRect()
+        const tabs = [...sheet.querySelectorAll(".sd-workspace-tabs > :is(a,button)")].filter(visible)
         const rails = [...root.querySelectorAll(".sd-dialogue-peer-review__actions")].filter(visible)
           .map(rail => {
             const style = getComputedStyle(rail)
@@ -467,6 +486,10 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
         return {viewport: innerWidth, document: document.documentElement.scrollWidth,
           root: root.clientWidth, rootScroll: root.scrollWidth,
           sheet: sheet.clientWidth, rails,
+          uniformTabs: tabs.length > 1 && tabs.every(tab =>
+            Math.abs(rect(tab).width - rect(tabs[0]).width) < 1 &&
+            Math.abs(rect(tab).top - rect(tabs[0]).top) < 1 &&
+            rect(tab).width >= 44 && rect(tab).height >= 44),
           hiddenActive: [...root.querySelectorAll("button:not([disabled]),input:not([disabled]),select:not([disabled])")]
             .filter(el => el.closest("[hidden],[inert]")).filter(el => {
               const previous = document.activeElement
@@ -480,6 +503,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_operator geometry.fetch("document"), :<=, geometry.fetch("viewport") + 1, "#{description}: #{geometry.inspect}"
     assert_operator geometry.fetch("rootScroll"), :<=, geometry.fetch("root") + 1, "#{description}: #{geometry.inspect}"
     assert_operator geometry.fetch("root"), :<=, geometry.fetch("sheet") + 1, "#{description}: #{geometry.inspect}"
+    assert geometry.fetch("uniformTabs"), description if geometry.fetch("viewport") <= 620
     assert_equal 0, geometry.fetch("hiddenActive"), description
     assert geometry.fetch("rails").any?, description
     geometry.fetch("rails").each do |rail|

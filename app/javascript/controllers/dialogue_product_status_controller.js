@@ -652,7 +652,15 @@ export default class extends Controller {
     const dt = document.createElement("dt")
     const dd = document.createElement("dd")
     dt.textContent = label
-    dd.textContent = String(value)
+    const help = label === this.copyValue.handoff && this.element.querySelector("template[data-handoff-help]")
+    if (help) {
+      dt.hidden = true
+      dd.className = "sd-dialogue-handoff"
+      dd.append(help.content.cloneNode(true))
+      dd.querySelector("p").textContent = String(value)
+    } else {
+      dd.textContent = String(value)
+    }
     facts.append(dt, dd)
   }
 

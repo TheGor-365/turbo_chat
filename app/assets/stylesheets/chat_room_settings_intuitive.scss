@@ -848,3 +848,77 @@
     &__items, button { animation: none !important; transition: none !important; }
   }
 }
+
+/* Reuse the room disclosure motion and keyboard semantics for contextual help. */
+.sd-app #ai-room-settings #sd-dialogue-product-status .sd-dialogue-help {
+  min-width: 0; padding: 0; border-radius: var(--sd-radius-control);
+  background: var(--sd-surface-2); white-space: normal;
+}
+.sd-app #ai-room-settings .sd-dialogue-help > summary {
+  min-height: 44px; padding-inline: 10px; gap: 8px; color: var(--sd-accent);
+  font-size: 13px; font-weight: 500; overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-help > summary:focus-visible {
+  outline: 2px solid var(--sd-focus); outline-offset: -2px; border-radius: inherit;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status .sd-room-ai-instructions__current[open] > summary > .sd-icon:last-child {
+  transform: rotate(180deg);
+}
+.sd-app #ai-room-settings .sd-dialogue-help .sd-room-automation-summary__note {
+  display: block; padding: 0 12px 12px; white-space: pre-line; font-weight: 400;
+}
+@supports (transition-behavior: allow-discrete) {
+  .sd-app #ai-room-settings .sd-dialogue-help::details-content {
+    transition-property: block-size, opacity, content-visibility;
+    transition-duration: var(--sd-duration-panel,260ms);
+    transition-behavior: allow-discrete;
+  }
+}
+
+.sd-app #ai-room-settings .sd-dialogue-product-status .sd-room-automation-summary__facts {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px 10px; font-size: 13px; line-height: 1.35; font-variant-numeric: tabular-nums;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status dt,
+.sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__grid span {
+  display: flex; align-items: flex-start; gap: 6px; font-size: 12px;
+  color: var(--sd-muted); overflow-wrap: anywhere;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status dt .sd-icon,
+.sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__grid .sd-icon {
+  color: var(--sd-accent); flex: 0 0 16px;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status dd {
+  font-weight: 500; text-align: end;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status dd.sd-dialogue-handoff {
+  grid-column: 1 / -1; text-align: start;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-status > dl:first-child {
+  border-bottom: 1px solid var(--sd-border); padding-bottom: 10px;
+}
+.sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end;
+}
+@media (max-width:620px) {
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__grid span {
+    flex-direction: column; align-items: center; gap: 4px; text-align: center;
+  }
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__grid input {
+    padding-inline: 4px; text-align: center;
+  }
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__window {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 44px; gap: 4px;
+  }
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__window label {
+    font-size: 12px; overflow-wrap: anywhere;
+  }
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__window input {
+    padding-inline: 2px; text-align: center;
+  }
+}
+@media (max-width:380px) {
+  .sd-app #ai-room-settings .sd-dialogue-product-editor .sd-dialogue-owner-editor__window {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+  }
+}

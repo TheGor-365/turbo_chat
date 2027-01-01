@@ -412,7 +412,7 @@
     margin-block:var(--sd-space-2);padding-block:2px;
   }
   .sd-app :is(#sd-ai-effective-plan .sd-ai-plan-one-shot__actions,#ai-draft-panel .sd-ai-manual-one-shot__actions,#ai-draft-panel .sd-ai-translation-action-rail,#ai-draft-panel .sd-ai-ui-section--finish .sd-ai-draft-action-row) > button:not([hidden]) {
-    display:inline-flex!important;flex:1 0 auto;flex-basis:0;
+    display:inline-flex!important;flex:1 0 var(--sd-rail-cell,88px);box-sizing:border-box;
     flex-direction:column!important;align-items:center;justify-content:center;
     gap:var(--sd-space-1);width:auto!important;max-width:none!important;
     min-width:var(--sd-hit,44px);min-height:var(--sd-hit,44px);
@@ -724,7 +724,7 @@
     align-items:stretch;
   }
   .sd-app #ai-room-settings :is(.sd-room-ai-instructions__actions,.sd-room-ai-instructions__history-entry .sd-room-ai-instructions__history-rail) > button:not([hidden]) {
-    flex:1 0 88px;min-width:88px;max-width:none;width:auto;
+    flex:1 0 var(--sd-rail-cell,88px);min-width:var(--sd-rail-cell,88px);max-width:none;width:auto;
     box-sizing:border-box;padding:var(--sd-space-2);border-width:1px;
     border-style:solid;align-self:stretch;
   }

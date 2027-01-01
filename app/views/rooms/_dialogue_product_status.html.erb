@@ -18,9 +18,9 @@
        escalations: AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.to_h { |code| [code, t("ui.dialogue_automation.peer.escalation_#{code}")] }).to_json %>"
      data-dialogue-product-status-modes-value="<%= t("ui.dialogue_automation.modes").to_json %>">
   <dl class="sd-room-automation-summary__facts">
-    <dt><%= t("ui.dialogue_automation.configured_mode") %></dt>
+    <dt><%= sd_icon("zap", size: 16) %><%= t("ui.dialogue_automation.configured_mode") %></dt>
     <dd data-automation-mode="unavailable" data-dialogue-product-status-target="mode"><%= t("ui.dialogue_automation.modes.unavailable") %></dd>
-    <dt><%= t("ui.dialogue_automation.automatic_send") %></dt>
+    <dt><%= sd_icon("lock", size: 16) %><%= t("ui.dialogue_automation.automatic_send") %></dt>
     <dd><%= t("ui.dialogue_automation.disabled") %></dd>
   </dl>
   <dl class="sd-room-automation-summary__facts" data-dialogue-product-status-target="facts" hidden></dl>
@@ -64,6 +64,11 @@
       </button>
     </div>
   </section>
+  <% if local_assigns[:pilot_role] %>
+    <template data-handoff-help>
+      <%= render "rooms/dialogue_help", caption: t("ui.dialogue_automation.product.handoff"), body: "" %>
+    </template>
+  <% end %>
   <%= render "rooms/dialogue_product_editor", pilot_role: local_assigns[:pilot_role] %>
   <%= render "rooms/dialogue_product_peer_terms" %>
 </div>

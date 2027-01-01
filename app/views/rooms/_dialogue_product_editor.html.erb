@@ -7,11 +7,11 @@
      data-action="input->dialogue-product-status#edited change->dialogue-product-status#edited keydown->dialogue-product-status#guardEnter">
   <div data-dialogue-product-status-target="fields" class="sd-dialogue-owner-editor__active">
     <% if local_assigns[:pilot_role].to_s == "owner" %>
-      <p class="sd-room-automation-summary__note"><%= t("#{ns}.pilot_faq_guide") %></p>
+      <%= render "rooms/dialogue_help", caption: t("#{ns}.faq_help"), body: t("#{ns}.pilot_faq_guide") %>
     <% end %>
     <dl class="sd-room-automation-summary__facts">
-      <dt><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
-      <dt><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>
+      <dt><%= sd_icon("sliders-horizontal", size: 16) %><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
+      <dt><%= sd_icon("file-text", size: 16) %><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>
     </dl>
     <label>
       <span class="sd-ai-select-caption"><%= sd_icon("globe", size: 16) %><%= t("#{ns}.answer_language") %></span>
@@ -23,15 +23,21 @@
       </select>
     </label>
     <div class="sd-dialogue-owner-editor__grid">
-      <label><span><%= t("#{ns}.spend_usd") %></span><input class="sd-field" type="text" inputmode="decimal" maxlength="18" autocomplete="off" data-dialogue-product-status-target="budget"></label>
-      <label><span><%= t("#{owner}.turns") %></span><input class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="turns"></label>
-      <label><span><%= t("#{owner}.duration") %></span><input class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="duration"></label>
+      <label>
+        <span><%= sd_icon("wallet", size: 16) %><%= local_assigns[:pilot_role] ? "USD" : t("#{ns}.spend_usd") %></span>
+        <input aria-label="<%= t("#{ns}.spend_usd") %>" class="sd-field" type="text" inputmode="decimal" maxlength="18" autocomplete="off" data-dialogue-product-status-target="budget"></label>
+      <label>
+        <span><%= sd_icon("messages", size: 16) %><%= local_assigns[:pilot_role] ? t("#{ns}.turns_short") : t("#{owner}.turns") %></span>
+        <input aria-label="<%= t("#{owner}.turns") %>" class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="turns"></label>
+      <label>
+        <span><%= sd_icon("clock", size: 16) %><%= local_assigns[:pilot_role] ? t("#{ns}.seconds_short") : t("#{owner}.duration") %></span>
+        <input aria-label="<%= t("#{owner}.duration") %>" class="sd-field" type="number" inputmode="numeric" min="1" max="2147483647" step="1" autocomplete="off" data-dialogue-product-status-target="duration"></label>
     </div>
     <details class="sd-room-ai-instructions__current" open>
       <summary class="sd-room-ai-instructions__summary"><%= sd_icon("clock", size: 20) %><strong><%= t("#{owner}.schedule") %></strong><%= sd_icon("chevron-down", size: 16) %></summary>
       <div class="sd-dialogue-owner-editor__detail">
         <label><span><%= t("#{owner}.timezone") %></span><input class="sd-field" type="text" maxlength="100" autocomplete="off" placeholder="Etc/UTC" data-dialogue-product-status-target="timezone"></label>
-        <p class="sd-room-automation-summary__snapshot"><%= t("#{owner}.window_help") %></p>
+        <%= render "rooms/dialogue_help", caption: t("#{ns}.time_help"), body: t("#{owner}.window_help") %>
         <div class="sd-dialogue-owner-editor__windows" data-dialogue-product-status-target="windows"></div>
         <button type="button" class="sd-room-ai-instructions__history-button sd-dialogue-owner-editor__add" data-dialogue-product-status-target="addWindow" data-action="click->dialogue-product-status#addWindow">
           <%= sd_icon("plus", size: 22) %><span><%= t("#{owner}.add_window") %></span>
