@@ -187,10 +187,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     ENV[cohort_key] = [@room.id, @owner.id, @peer.id].join(":")
     ENV[scope_key] = "#{ENV[cohort_key]}:#{'b' * 32}"
     goal = "Answer questions about workshop opening hours only. Hand off quotes and booking requests."
-    RoomAiInstructionRevision.create!(room: @room, editor: @owner, revision_number: 1, content: goal)
-    knowledge = AiWorkspace::KnowledgeAssets.new
-    faq = knowledge.create!(room: @room, actor: @owner, text: "FAQ/1\nQ: Friday hours?\nA: The workshop opens on Fridays from 10:00 to 18:00 UTC.")
-    knowledge.share!(room: @room, actor: @owner, id: faq.id, expected_revision: faq.lock_version, confirmed: true)
+    question = "Friday hours?"
+    answer = "The workshop opens on Fridays from 10:00 to 18:00 UTC."
     root = "#sd-dialogue-product-status"
     peer = "#sd-dialogue-product-peer-terms"
     confirm = "#sd-confirm-dialog[open] [data-confirm-accept]"
@@ -203,8 +201,43 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     # Only the release gate and environment are simulated. No fetch interception,
     # no provider credentials, no activation or worker. Use the actual Rails store.
     DemoAccessPolicy.stub(:pilot_setup_available?, true) do
+      page.current_window.resize_to(390, 844)
       visit room_path(@room, ui_locale: :en)
       assert_selector "#{root}[data-dialogue-product-status-role-value='owner']", visible: :all
+      faq_id = nil
+      assert_no_difference ["AiUsageReservation.count", "AiDialogueIntakeActivationEvent.count",
+        "AiDialoguePolicyRevision.count", "AiDialogueConsentEvent.count", "Message.count"] do
+        open_settings.call
+        find(".sd-business-goal:not([inert]) summary").click
+        find("#sd-business-description").set("Repair workshop")
+        find("[data-task='hours']").click
+        find("[data-compose-goal]").click
+        editor = find("[data-room-ai-instructions-target='editor']")
+        assert_includes editor.value, "Repair workshop"
+        editor.set(goal)
+        click_button "Save version"
+        assert_selector ".sd-room-ai-instructions__status", text: "Version saved for room members", wait: 10
+
+        visit room_path(@room, ui_locale: :en)
+        open_settings.call
+        product_action("configure", "Configure or edit automation")
+        find("[data-option='faq_link']").click
+        find("#sd-option-faq_link [data-check='faq']").click
+        within("dialog[open] #sd-ai-knowledge-panel") do
+          find("[data-ai-knowledge-manager-target='faq']:enabled").click
+          find("[data-ai-knowledge-manager-target='question']").set(question)
+          find("[data-ai-knowledge-manager-target='text']").set(answer)
+          find("[data-ai-knowledge-manager-target='save']:enabled").click
+          entry = find("[data-knowledge-id]", text: question)
+          faq_id = Integer(entry["data-knowledge-id"])
+          assert_selector "[data-knowledge-id='#{faq_id}'] [data-state='private']"
+          find("[data-knowledge-id='#{faq_id}'] button[aria-label='Share knowledge']:enabled").click
+        end
+        find(confirm).click
+        assert_selector "[data-knowledge-id='#{faq_id}'] [data-state='shared']", wait: 10
+        visit room_path(@room, ui_locale: :en)
+        assert_selector "#{root}[data-dialogue-product-status-role-value='owner']", visible: :all
+      end
       Capybara.using_session(:dia6_peer) do
         # Warden.login_as targets the next request across sessions. Background
         # requests from the owner must never consume the customer login.
@@ -225,6 +258,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
           open_settings.call
           within(root) do
             product_action("configure", "Configure or edit automation")
+            find("[data-option='operator']").click
+            assert_selector "#sd-option-operator:not([inert]) li", count: AiWorkspace::DialogueConfiguration::REQUIRED_ESCALATIONS.size
             find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
             find("#sd-product-answer-language-options [role='option']", text: /English/).click
             {"budget" => "0.10", "turns" => "1", "duration" => "300", "timezone" => "Etc/UTC"}.each do |target, value|
@@ -240,7 +275,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
             assert_selector "[data-faq-list] summary", text: "Friday hours?"
             find("[data-faq-list] summary").click
             assert_selector "[data-faq-list] p", text: "The workshop opens on Fridays from 10:00 to 18:00 UTC."
-            assert_selector "[data-faq-list] p", text: "K#{faq.id}"
+            assert_selector "[data-faq-list] p", text: "K#{faq_id}"
             product_action("apply", "Save reviewed setup")
           end
           # Do not retry a potentially committed PATCH. Separate publication,
@@ -274,7 +309,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
           assert has_selector?("#{root} [data-automation-mode='auto_limited']", text: "Limited automation", wait: 10),
             "Published but missing in owner panel: #{actions.inspect}"
           assert row.pilot_live?
-          assert_equal [faq.id], row.snapshot.configuration.knowledge_receipt.fetch("ids")
+          assert_equal [faq_id], row.snapshot.configuration.knowledge_receipt.fetch("ids")
           Capybara.using_session(:dia6_peer) do
             open_settings.call
             within(peer) do
@@ -285,7 +320,14 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
             end
             assert_selector "#sd-confirm-message", text: "0.1 USD"
             assert_no_selector "#sd-confirm-message", text: goal
+            find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
+            assert_no_selector "#sd-confirm-dialog[open]"
+            assert_empty row.ai_dialogue_consent_events.reload
+            within(peer) { product_action("agree", "Agree to this automation revision") }
             find(confirm).click
+            assert_selector "#{peer} dl", text: "Agreed", wait: 10
+            visit room_path(@room, ui_locale: :en)
+            open_settings.call
             assert_selector "#{peer} dl", text: "Agreed", wait: 10
             find("#sd-room-dialogue-automation > summary").click
             assert_no_selector "#{peer} dl dt", visible: :all
@@ -305,6 +347,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     end
   ensure
     previous&.each { |key, value| ENV[key] = value }
+    page.current_window.resize_to(1400, 1000)
   end
 
   def product_action(target, label)
