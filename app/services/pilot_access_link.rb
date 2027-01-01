@@ -23,8 +23,12 @@ class PilotAccessLink
 
     account = User.find_by(id: user_id)
     raise Refused unless eligible?(account) && account.email == verified_email
-    raise Refused if RequestThrottle.exceeded?(scope: "pilot_access_link",
-      identity: "user:#{user_id}", limit: 1, period: 5.minutes)
+
+    # Reserve the full interval from issuance, even across clock boundaries
+    # or when the transport cannot confirm delivery.
+    digest = Digest::SHA256.hexdigest("user:#{user_id}")
+    key = "throttle:v1:pilot_access_link:cooldown:#{digest}"
+    raise Refused unless Rails.cache.write(key, 1, expires_in: 5.minutes, unless_exist: true)
 
     if Devise.mailer.delivery_method == PilotMailjet
       PilotMailjet.for_recipient(verified_email) { account.send_reset_password_instructions }

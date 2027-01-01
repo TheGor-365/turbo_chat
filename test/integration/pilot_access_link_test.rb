@@ -23,8 +23,13 @@ class PilotAccessLinkTest < ActionDispatch::IntegrationTest
   end
 
   test "operator link reaches only the intended account and is single use" do
+    boundary = Time.zone.local(2027, 1, 2, 12, 0, 0)
+    travel_to(boundary - 1.second)
     token = issue_token
-    assert_raises(PilotAccessLink::Refused) { issue }
+    travel_to(boundary)
+    assert_no_difference("ActionMailer::Base.deliveries.size") do
+      assert_raises(PilotAccessLink::Refused) { issue }
+    end
     get edit_user_password_path, params: { reset_password_token: token }
     assert_response :success
     assert_equal "no-referrer", response.headers["Referrer-Policy"]
