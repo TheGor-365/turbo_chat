@@ -465,8 +465,11 @@ class AiManualSuggestionResultSystemTest < ApplicationSystemTestCase
       end
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
       assert_equal before, [active.reload.attributes, custom.reload.attributes]
-      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__trigger").click
-      find("#ai-draft-target-locale + .sd-ui-select .sd-ui-select__option", text: "Español").click
+      target = "#ai-draft-target-locale + .sd-ui-select"
+      find("#{target} .sd-ui-select__trigger").click
+      assert_selector "#{target} .sd-ui-select__menu.is-open:not([inert])"
+      find("#{target} .sd-ui-select__option", text: "Español").click
+      assert_selector "#{target} .sd-ui-select__menu[inert]", visible: :all
       assert_equal "es", page.evaluate_script("document.querySelector('#ai-draft-target-locale').value")
       assert_equal 0, page.evaluate_script("window.__manualCalls.length")
       click_button "Translate with AI"

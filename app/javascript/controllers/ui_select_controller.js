@@ -188,6 +188,7 @@ export default class extends Controller {
     clearTimeout(this.closeTimer)
     this.opened = true
     this.activeIndex = Math.max(0, this.native.selectedIndex)
+    this.menu.inert = false
     this.menu.hidden = false
     if (this.supportsPopover) {
       try { if (!this.menu.matches(":popover-open")) this.menu.showPopover() }
@@ -204,6 +205,8 @@ export default class extends Controller {
     this.opened = false
     this.trigger.setAttribute("aria-expanded", "false")
     this.trigger.removeAttribute("aria-activedescendant")
+    // A fading popover is still in the top layer. Retire its hit targets now.
+    this.menu.inert = true
     this.menu.classList.remove("is-open")
     clearTimeout(this.closeTimer)
     const finish = () => {
@@ -247,6 +250,7 @@ export default class extends Controller {
   }
 
   choose(index) {
+    if (!this.opened) return
     const option = this.native.options[index]
     if (!option || option.disabled || option.hidden) return
     const changed = this.native.value !== option.value

@@ -30,11 +30,13 @@
   padding:6px;border:1px solid var(--sd-border);border-radius:13px;
   background:var(--sd-surface);color:var(--sd-text);
   box-shadow:var(--sd-shadow-floating);
-  opacity:0;transform:translateY(-7px) scale(.985);transform-origin:top;
-  transition:opacity .15s ease,transform .18s cubic-bezier(.2,.8,.2,1);
+  /* Keep option hit boxes stationary from pointerdown through click. */
+  opacity:0;
+  transition:opacity var(--sd-duration-fast) ease;
 }
 .sd-app .sd-ui-select__menu[hidden] {display:none!important;}
-.sd-app .sd-ui-select__menu.is-open {opacity:1;transform:translateY(0) scale(1);}
+.sd-app .sd-ui-select__menu.is-open {opacity:1;}
+.sd-app .sd-ui-select__menu[inert] {pointer-events:none;}
 .sd-app .sd-ui-select__option {
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   min-height:41px;padding:9px 11px;border-radius:9px;
