@@ -2279,7 +2279,15 @@ class AiAnswerEntryQuietDepthSystemTest < ApplicationSystemTestCase
         if ENV["PILOT_REVIEW_FRAMES"] == "1" && Rails.env.test?
           directory = Rails.root.join("tmp", "pilot-review")
           FileUtils.mkdir_p(directory)
-          page.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", find(".sd-ai-knowledge__editor"))
+          assert_selector ".sd-ai-knowledge__editor" do
+            page.evaluate_script(<<~JS)
+              ((node) => {
+                const body = node.closest(".sd-ai-context-studio__body").getBoundingClientRect()
+                const box = node.getBoundingClientRect()
+                return box.top >= body.top && box.bottom <= body.bottom
+              })(document.querySelector(".sd-ai-knowledge__editor"))
+            JS
+          end
           page.driver.browser.save_screenshot(directory.join("faq-editor-en.png").to_s)
         end
         find(save).click

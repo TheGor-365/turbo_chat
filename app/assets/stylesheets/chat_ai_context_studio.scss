@@ -942,6 +942,13 @@
   }
 }
 @media(max-width:620px) {
+  /* Keep the live notice, but avoid a competing Apply below the FAQ Save. */
+  .sd-app #sd-ai-context-studio:has(.sd-ai-knowledge[data-open="true"][data-faq-editing="true"]) .sd-ai-context-studio__footer {
+    min-height:0;
+    padding:0 var(--sd-space-3);
+    gap:0;
+    .sd-ai-context-studio__footer-actions {display:none;}
+  }
   .sd-app #sd-ai-context-studio .sd-ai-context-studio__footer-actions {
     display:grid;grid-template-columns:repeat(2,minmax(var(--sd-hit,44px),1fr));align-items:stretch;
   }

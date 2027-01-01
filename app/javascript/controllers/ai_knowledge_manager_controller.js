@@ -161,7 +161,13 @@ export default class extends Controller {
       this.copyValue.editText : this.copyValue.text
     this.syncControls()
     this.resizeEditor()
-    if (focus) (faq ? this.questionTarget : this.textTarget).focus()
+    if (focus) {
+      const field = faq ? this.questionTarget : this.textTarget
+      field.focus()
+      if (faq && this.editorTarget.offsetHeight <= this.editorTarget.closest(".sd-ai-context-studio__body")?.clientHeight) {
+        this.editorTarget.scrollIntoView({ block: "center", behavior: "instant" })
+      }
+    }
   }
 
   // Reuse the working-copy scrollHeight technique; no mirrored private text.
@@ -287,6 +293,7 @@ export default class extends Controller {
 
   syncControls() {
     this.element.dataset.editing = String(Boolean(this.pending))
+    this.element.dataset.faqEditing = String(Boolean(this.pending?.faq))
     this.element.dataset.hasSelection = String(this.selected.size > 0)
     this.listTarget.setAttribute("aria-busy", String(this.busy))
     this.addTarget.disabled = this.busy || Boolean(this.pending)
