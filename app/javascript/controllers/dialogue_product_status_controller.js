@@ -32,7 +32,7 @@ const EVENTS = ["ai-room-context:updated", "room-ai-instructions:saved", "room-m
 
 export default class extends Controller {
   static targets = ["mode", "facts", "status", "actions", "retry", "goal", "configure", "stop",
-    "editor", "fields", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
+    "editor", "fields", "progress", "locale", "budget", "turns", "duration", "timezone", "windows", "windowTemplate",
     "addWindow", "reviewPanel", "reviewFacts", "reviewGoal", "faq", "cancelEdit", "review", "apply",
     "peerPanel", "peerFacts", "peerNote", "peerActions", "agree", "withdraw",
     "resultPanel", "resultNote", "resultQuestion", "discard"]
@@ -137,6 +137,7 @@ export default class extends Controller {
     this.applyTarget.hidden = true
     this.applyTarget.disabled = true
     this.reviewTarget.hidden = false
+    if (!this.editorTarget.hidden && this.setup) this.updateProgress()
     this.refreshEditorControls()
   }
 
@@ -145,6 +146,7 @@ export default class extends Controller {
     // The language picker can occupy a separate browser top layer. Close
     // that canonical popup before hiding the editor or entering Turbo cache.
     this.application.getControllerForElementAndIdentifier(this.localeTarget, "ui-select")?.close(false, true)
+    this.progressTarget.querySelector("details").open = false
     this.editorTarget.hidden = true
     this.editorTarget.inert = true
     this.windowsTarget.replaceChildren()
@@ -294,7 +296,8 @@ export default class extends Controller {
     this.refreshPeerControls()
     this.refreshResultControls()
     this.capture()
-    this.budgetTarget.focus()
+    this.updateProgress()
+    this.progressTarget.querySelector("summary").focus()
   }
 
   appendWindow(values = ["", "", ""]) {
@@ -490,7 +493,66 @@ export default class extends Controller {
     }
   }
 
-  selection() {
+  // Completion of this draft only. Never used to authorize saving or sending.
+  updateProgress(rows) {
+    const terms = this.draftTerms()
+    const c = this.copyValue
+    const settings = {locale: LOCALES.includes(terms.locale), budget: !!terms.max_spend_ticks,
+      turns: !!terms.max_turns, duration: !!terms.max_duration_seconds, schedule: validSchedule(terms.schedule),
+      review: !!this.proof}
+    const context = {goal: this.sharedGoal?.status === "configured",
+      faq: !!rows?.length && rows.every(row => row.answer !== null)}
+    for (const [group, checks] of Object.entries({settings, context})) {
+      const meter = this.progressTarget.querySelector('[data-meter="' + group + '"]')
+      const values = Object.values(checks)
+      const percent = Math.round(100 * values.filter(Boolean).length / values.length)
+      const blocked = group === "settings" ? !settings.budget : !context.goal || (!!rows && !context.faq)
+      meter.dataset.state = blocked ? "blocked" : percent === 100 ? "complete" : "pending"
+      meter.querySelector("strong").textContent = percent + "%"
+      meter.querySelector("circle:last-child").setAttribute("stroke-dasharray", percent + " 100")
+      for (const [key, ok] of Object.entries(checks)) {
+        const item = this.progressTarget.querySelector('[data-check="' + key + '"]')
+        item.dataset.state = ok ? "complete" : blocked && ["budget", "faq", "goal"].includes(key) ? "blocked" : "pending"
+        item.querySelector("small").textContent = ok ? c.progress_complete :
+          item.dataset.state === "blocked" ? c.progress_fix : c.progress_pending
+      }
+    }
+  }
+
+  jump(event) {
+    if (this.operation || this.editorTarget.hidden || !this.active()) return
+    const key = event.currentTarget.dataset.check
+    if (key === "goal" || key === "faq") {
+      const root = this.element.closest('[data-controller~="ai-draft"]')
+      const draft = root && this.application.getControllerForElementAndIdentifier(root, "ai-draft")
+      if (key === "goal") return draft?.openInstructions(event)
+      draft?.openContextStudio(event)
+      requestAnimationFrame(() => {
+        const toggle = document.querySelector('dialog[open] [aria-controls="sd-ai-knowledge-panel"]')
+        if (toggle?.getAttribute("aria-expanded") === "false") toggle.click()
+        toggle?.focus()
+      })
+      return
+    }
+    let target
+    if (key === "schedule") {
+      this.timezoneTarget.closest("details").open = true
+      target = this.timezoneTarget
+    } else if (key === "locale") {
+      target = this.localeTarget.parentElement.querySelector('[role="combobox"]') || this.localeTarget
+    } else if (key === "review") {
+      if (this.proof) {
+        this.reviewFactsTarget.tabIndex = -1
+        target = this.reviewFactsTarget
+      } else target = this.reviewTarget
+    } else if (["budget", "turns", "duration"].includes(key)) {
+      target = this[key + "Target"]
+    }
+    target?.focus()
+    target?.scrollIntoView({block: "center"})
+  }
+
+  draftTerms() {
     this.capture()
     const d = this.draft
     const integer = text => /^\d+$/.test(text) && bounded(Number(text)) ? Number(text) : null
@@ -498,8 +560,13 @@ export default class extends Controller {
     const windows = d.windows.map(w => [integer(w[0]), minutes(w[1]), minutes(w[2], true)])
       .sort((a,b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
     const schedule = {timezone: d.timezone.trim(), windows}
-    if (!LOCALES.includes(d.locale) || !max_spend_ticks || !max_turns || !max_duration_seconds || !validSchedule(schedule)) return null
-    return {expected_revision: this.setup.revision, preset: PRESET, locale: d.locale, max_spend_ticks,
+    return {locale: d.locale, max_spend_ticks, max_turns, max_duration_seconds, schedule}
+  }
+
+  selection() {
+    const {locale, max_spend_ticks, max_turns, max_duration_seconds, schedule} = this.draftTerms()
+    if (!LOCALES.includes(locale) || !max_spend_ticks || !max_turns || !max_duration_seconds || !validSchedule(schedule)) return null
+    return {expected_revision: this.setup.revision, preset: PRESET, locale, max_spend_ticks,
       max_turns, max_duration_seconds, schedule, goal_source: "room_instructions", use_instruction: true}
   }
 
@@ -629,6 +696,7 @@ export default class extends Controller {
       this.renderFaq(result)
       this.reviewGoalTarget.textContent = result.goal.purpose
       this.proof = {selection, token: result.review_token, expires: Date.now() + 9 * 60 * 1000}
+      this.updateProgress(result.faq_preview)
       this.reviewExpiry = setTimeout(() => {
         if (!this.proof) return
         this.clearReview()

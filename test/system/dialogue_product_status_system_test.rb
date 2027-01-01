@@ -77,6 +77,7 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       pilot_frame("schedule", "review")
       page.current_window.resize_to(390, 844)
       pilot_frame("mobile-limits", "budget")
+      pilot_frame("progress-ru", "progress")
       pilot_frame("mobile-schedule", "review")
       assert_equal ["GET setup"], page.evaluate_script("window.pilotReads")
     end
@@ -319,6 +320,12 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     root = "#sd-dialogue-product-status"
     within(root) do
       product_action("configure", "Configure or edit automation")
+      assert_selector "[data-meter='settings'][data-state='blocked'] strong", text: "0%"
+      assert_selector "[data-meter='context'] strong", text: "50%"
+      find(".sd-setup-progress summary").send_keys(:space)
+      find("[data-check='budget']").click
+      assert page.evaluate_script("document.activeElement.matches('[data-dialogue-product-status-target=budget]')")
+      find(".sd-setup-progress summary").send_keys(:space)
       assert_field "sd-product-answer-language", with: "", visible: :all
       find("#sd-product-answer-language + .sd-ui-select [role='combobox']").click
       find("#sd-product-answer-language-options [role='option']", text: /English/).click
@@ -366,6 +373,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
         assert_selector "[data-faq-result]", text: "A redacted staging request with the quantity."
         assert_selector "[data-faq-result]", text: "K#{faq.id}"
         pilot_frame("faq-preview-en", "faq")
+        assert_selector "[data-meter][data-state='complete'] strong", text: "100%", count: 2
+        pilot_frame("progress-en", "progress")
       ensure
         page.current_window.resize_to(1400, 1000)
       end
@@ -379,6 +388,8 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_equal revisions, AiDialoguePolicyRevision.count
     within(root) do
       find("[data-dialogue-product-status-target='turns']").set("3")
+      assert_selector "[data-meter='settings'][data-state='pending'] strong", text: "83%"
+      assert_selector "[data-meter='context'][data-state='pending'] strong", text: "50%"
       assert_empty find("[data-faq-trial]", visible: :all).value
       assert_no_selector "[data-faq-list] summary", visible: :all
       assert_no_selector "[data-dialogue-product-status-target='apply']"

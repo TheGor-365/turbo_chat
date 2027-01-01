@@ -9,6 +9,35 @@
     <% if local_assigns[:pilot_role].to_s == "owner" %>
       <%= render "rooms/dialogue_help", caption: t("#{ns}.faq_help"), body: t("#{ns}.pilot_faq_guide") %>
     <% end %>
+    <div class="sd-setup-progress" data-dialogue-product-status-target="progress">
+      <details class="sd-room-ai-instructions__current sd-dialogue-help">
+        <summary class="sd-room-ai-instructions__summary">
+          <% %w[settings context].each do |group| %>
+            <span data-meter="<%= group %>">
+              <span class="sd-setup-ring">
+                <svg viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" />
+                  <circle cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100" />
+                </svg>
+                <strong></strong>
+              </span>
+              <span><%= t("#{ns}.progress_#{group}") %></span>
+            </span>
+          <% end %>
+          <%= sd_icon("chevron-down", size: 16) %>
+        </summary>
+        <% { locale: "answer_language", budget: "spend_usd", turns: "turns_short", duration: "seconds_short",
+             schedule: nil, review: "review_short", goal: "room_instructions", faq: "progress_faq" }.each do |key, label| %>
+          <button type="button" data-check="<%= key %>" data-action="click->dialogue-product-status#jump"
+                  data-instructions-label="<%= t("ui.composer_hub.instructions") %>">
+            <%= sd_icon("chevron-down", size: 16) %>
+            <span><%= label ? t("#{ns}.#{label}") : t("#{owner}.schedule") %></span>
+            <small></small>
+          </button>
+        <% end %>
+      </details>
+      <p><%= t("#{ns}.progress_scope") %></p>
+    </div>
     <dl class="sd-room-automation-summary__facts">
       <dt><%= sd_icon("sliders-horizontal", size: 16) %><%= t("#{ns}.preset") %></dt><dd><%= t("#{ns}.preset_clarify") %></dd>
       <dt><%= sd_icon("file-text", size: 16) %><%= t("#{ns}.goal") %></dt><dd><%= t("#{ns}.room_instructions") %></dd>
