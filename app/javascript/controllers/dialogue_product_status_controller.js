@@ -1,3 +1,4 @@
+import { observeDialoguePanel } from "../lib/dialogue_panel_observer"
 import { Controller } from "@hotwired/stimulus"
 import { requestConfirmation } from "../lib/confirmation_dialog"
 import { PRESET, LOCALES, ESCALATIONS, ticks, usd, minutes, clock, bounded, validSchedule, validTerms, sameTerms, validPeerTerms } from "../lib/dialogue_product_terms"
@@ -50,7 +51,6 @@ export default class extends Controller {
       this.clear()
       this.sync()
     }
-    this.close = () => this.clear()
     // Message changes can invalidate canonical evidence. An interrupted
     // read-only snapshot may restart once; pending previews, review/write
     // operations and further invalidations require explicit retry. Never
@@ -73,21 +73,16 @@ export default class extends Controller {
       this.actions(true)
     }
     this.cache = () => { this.cached = true; this.draft = null; this.clear() }
-    this.fold?.addEventListener("toggle", this.sync)
-    this.sheet?.addEventListener("close", this.close)
     document.addEventListener("visibilitychange", this.sync)
     document.addEventListener("turbo:before-cache", this.cache)
     document.addEventListener("turbo:before-stream-render", this.streamChanged)
     EVENTS.forEach(event => document.addEventListener(event, this.changed))
-    this.observer = new MutationObserver(this.sync)
-    if (this.sheet) this.observer.observe(this.sheet, { attributes: true, attributeFilter: ["open", "data-view"] })
+    this.observer = observeDialoguePanel(this)
     this.clear()
     this.sync()
   }
 
   disconnect() {
-    this.fold?.removeEventListener("toggle", this.sync)
-    this.sheet?.removeEventListener("close", this.close)
     document.removeEventListener("visibilitychange", this.sync)
     document.removeEventListener("turbo:before-cache", this.cache)
     document.removeEventListener("turbo:before-stream-render", this.streamChanged)
@@ -99,7 +94,7 @@ export default class extends Controller {
 
   active() {
     return !this.cached && this.element.isConnected && this.fold?.open &&
-      this.sheet?.open && this.sheet.dataset.view === "room" && !document.hidden
+      this.sheet?.open && !this.sheet.hidden && this.sheet.dataset.view === "room" && !document.hidden
   }
 
   actions(retry = false, goal = false, configure = false, stop = false) {

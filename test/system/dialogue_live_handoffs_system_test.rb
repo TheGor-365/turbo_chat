@@ -212,6 +212,18 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
       find("#sd-room-dialogue-automation > summary").click
       assert_selector "#{root} #{close_button}", count: 3
 
+      # Reopening in one task must also cancel Close and refresh once.
+      first("#{root} #{close_button}").click
+      assert_selector "#{dialog}[open]"
+      page.execute_script <<~JS
+        const fold = document.querySelector("#sd-room-dialogue-automation")
+        fold.open = false
+        fold.open = true
+      JS
+      assert_no_selector "#{dialog}[open]", visible: :all
+      assert_selector "#{root} #{close_button}", count: 3
+      assert_equal %w[GET GET GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
+
       first("#{root} #{close_button}").click
       find("#{dialog} [data-confirm-accept]").click
       within root do
@@ -223,7 +235,7 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
           assert_no_selector "button"
         end
       end
-      assert_equal %w[GET GET PATCH], page.evaluate_script("window.closeRequests.map(r => r.method)")
+      assert_equal %w[GET GET GET PATCH], page.evaluate_script("window.closeRequests.map(r => r.method)")
 
       within find("#{root} li", text: "Payment or refund") do
         find(close_button).click
@@ -237,7 +249,7 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
         end
         assert_selector close_button, count: 1
       end
-      assert_equal %w[GET GET PATCH PATCH GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
+      assert_equal %w[GET GET GET PATCH PATCH GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
 
       find("#{root} #{close_button}").click
       find("#{dialog} [data-confirm-accept]").click
@@ -249,7 +261,7 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
         assert_no_selector close_button
         assert_no_selector "button.sd-dialogue-live-handoffs__ack"
       end
-      assert_equal %w[GET GET PATCH PATCH GET PATCH GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
+      assert_equal %w[GET GET GET PATCH PATCH GET PATCH GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
       requests = page.evaluate_script("window.closeRequests.filter(r => r.method === 'PATCH')")
       assert_equal %w[pending acknowledged pending], requests.map { |r| JSON.parse(r.fetch("body")).fetch("handoff").fetch("expected_status") }
       requests.zip([21, 22, 23]).each do |request, id|

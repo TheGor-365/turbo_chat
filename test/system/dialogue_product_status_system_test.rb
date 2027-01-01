@@ -43,6 +43,19 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
       find("#sd-confirm-dialog[open] [data-confirm-cancel]").click
       assert_no_selector "#sd-confirm-dialog[open]", visible: :all
       assert_equal ["GET peer"], page.evaluate_script("window.pilotReads")
+
+      # An immediate reopen must discard the previous confirmation even
+      # when the browser coalesces both transitions into one toggle event.
+      find(button).click
+      assert_selector "#sd-confirm-dialog[open]"
+      page.execute_script <<~JS
+        const fold = document.querySelector("#sd-room-dialogue-automation")
+        fold.open = false
+        fold.open = true
+      JS
+      assert_no_selector "#sd-confirm-dialog[open]", visible: :all
+      assert_selector "#{button}:enabled"
+      assert_equal ["GET peer", "GET peer"], page.evaluate_script("window.pilotReads")
     end
   end
 

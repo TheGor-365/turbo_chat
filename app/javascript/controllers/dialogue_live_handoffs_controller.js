@@ -1,3 +1,4 @@
+import { observeDialoguePanel } from "../lib/dialogue_panel_observer"
 import { Controller } from "@hotwired/stimulus"
 import { projectList, projectAcknowledgement, projectClosure } from "../lib/dialogue_live_handoff_contract.mjs"
 import { requestConfirmation } from "../lib/confirmation_dialog"
@@ -19,24 +20,16 @@ export default class extends Controller {
       if (!this.active()) this.clear()
       else if (!this.loaded && !this.operation) this.load()
     }
-    this.close = () => this.clear()
     this.cache = () => { this.cached = true; this.clear() }
-    this.fold?.addEventListener("toggle", this.sync)
-    this.sheet?.addEventListener("close", this.close)
     document.addEventListener("visibilitychange", this.sync)
     document.addEventListener("turbo:before-cache", this.cache)
-    this.observer = new MutationObserver(this.sync)
-    if (this.sheet) this.observer.observe(this.sheet, {
-      attributes: true, attributeFilter: ["open", "hidden", "data-view"]
-    })
+    this.observer = observeDialoguePanel(this)
     this.clear()
     this.sync()
   }
 
   disconnect() {
     this.cached = true
-    this.fold?.removeEventListener("toggle", this.sync)
-    this.sheet?.removeEventListener("close", this.close)
     document.removeEventListener("visibilitychange", this.sync)
     document.removeEventListener("turbo:before-cache", this.cache)
     this.observer?.disconnect()
