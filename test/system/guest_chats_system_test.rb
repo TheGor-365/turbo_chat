@@ -11,9 +11,24 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
     visit guest_link_path
     address = find("#guest-url").value
     Capybara.using_session(:guest_chat) do
-      visit address
+      page.current_window.resize_to(390, 844)
+      visit "#{address}?ui_locale=ru"
+      assert_text "Ответит сотрудник"
+      assert_button "Позвать сотрудника"
+      assert page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")
+      if ENV["PILOT_REVIEW_FRAMES"] == "1"
+        directory = Rails.root.join("tmp", "pilot-review")
+        FileUtils.mkdir_p(directory)
+        page.driver.browser.save_screenshot(directory.join("guest-start-ru.png").to_s)
+      end
+      click_button "Позвать сотрудника"
+      assert_selector "ol li", text: "Хочу поговорить с сотрудником."
+      assert_no_button "Позвать сотрудника"
+      page.refresh
+      assert_selector "ol li", count: 1
+      assert_no_button "Позвать сотрудника"
       fill_in "body", with: "Do you offer local delivery?"
-      find("button[aria-label='Send']").click
+      find("button[aria-label='Отправить']").click
       assert_selector "ol li", text: "Do you offer local delivery?"
     end
     room = GuestVisit.find_by!(operator: owner).room
@@ -21,6 +36,7 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
     visit room_path(room, ui_locale: :en)
     assert_selector ".sd-guest-access", text: "Guest access active"
     assert_selector "#messages-container", text: "Do you offer local delivery?"
+    assert_selector "#messages-container", text: "Хочу поговорить с сотрудником."
     assert_selector "#chat-text"
     assert page.evaluate_script("document.querySelector('.sd-guest-access').scrollWidth <= innerWidth")
     directory = Rails.root.join("tmp", "pilot-review")
@@ -62,10 +78,12 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
     address = find("#guest-url").value
     Capybara.using_session(:guest_chat) do
       page.current_window.resize_to(390, 844)
-      visit address
+      visit "#{address}?ui_locale=en"
       assert_text "A person will reply"
+      assert_button "Request a person"
       assert_no_selector "#messages-container"
       fill_in "body", with: "Can I collect my order on Saturday?"
+      assert_no_button "Request a person"
       writes = []
       record = lambda do |*args|
         data = args.last

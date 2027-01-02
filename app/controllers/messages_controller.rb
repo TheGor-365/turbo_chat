@@ -9,6 +9,9 @@ class MessagesController < ApplicationController
     @room = Room.find(params[:room_id])
     return head :forbidden unless @room.accessible_to?(current_user)
 
+    guest = GuestVisit.find_by(room: @room) if GuestVisit.available? && @room.direct_message?
+    return head :forbidden if guest && params.dig(:message, :send_variant).present?
+
     upload_error = AttachmentUploadGuard.error_for(params.dig(:message, :attachments))
     if upload_error
       return respond_to do |format|
@@ -62,7 +65,6 @@ class MessagesController < ApplicationController
     end
     @message.user = current_user
 
-    guest = GuestVisit.find_by(room: @room) if GuestVisit.available? && @room.direct_message?
     saved = if guest
       guest.with_lock do
         return head :forbidden unless guest.operator_id == current_user.id && guest.active?

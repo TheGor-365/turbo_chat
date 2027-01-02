@@ -21,6 +21,15 @@
     min-height:44px;min-width:44px;border-radius:var(--sd-radius-control);
     background:var(--sd-surface-2);border:1px solid var(--sd-border);
     padding:8px;color:var(--sd-text);font-size:14px;}
+  .sd-guest-contact {
+    display:flex;align-items:center;gap:12px;padding:10px 12px;
+    background:var(--sd-surface-2);border-radius:var(--sd-radius-panel);
+    svg {color:var(--sd-accent);flex:none;}
+    strong {font-size:14px;line-height:1.4;font-weight:650;}
+    p {font-size:13px;}
+  }
+  .sd-guest-request button {border-color:var(--sd-accent);}
+  &:has(.sd-guest-compose textarea:not(:placeholder-shown)) .sd-guest-request {display:none;}
   .sd-guest-compose button,section button {background:var(--sd-accent);color:var(--sd-surface);}
   :is(button,a):hover {border-color:var(--sd-focus);}
   :focus-visible {outline:2px solid var(--sd-focus);outline-offset:2px;}

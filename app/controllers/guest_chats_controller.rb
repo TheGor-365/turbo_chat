@@ -17,7 +17,8 @@ class GuestChatsController < ApplicationController
   end
 
   def create
-    body = params[:body]
+    request_person = params[:contact] == "person"
+    body = request_person ? t("guest.request_text") : params[:body]
     return head :unprocessable_entity unless body.is_a?(String) && body.present? &&
       body.length <= GuestVisit::MAX_TEXT
 
@@ -25,6 +26,9 @@ class GuestChatsController < ApplicationController
       visit = @visit || GuestVisit.open_for!(@operator, @digest)
       visit.with_lock do
         visit.verify!
+        # One opening request per conversation, even from concurrent tabs.
+        next if request_person && visit.room.messages.exists?
+
         visit.room.messages.create!(user: visit.visitor, body: body.strip,
           ai_assisted: false, origin: "manual")
       end

@@ -42,6 +42,31 @@ class GuestChatsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the human shortcut is a single manual opener without AI permissions or charges" do
+    owner = users(:one)
+    browser = open_session
+    path = address(owner)
+    key = enter(browser, path)
+    assert_no_difference ["AiDialogueConsentEvent.count", "AiUsageReservation.count",
+      "AiRoomContextConsent.count"] do
+      assert_difference ["GuestVisit.count", "Message.count"], 1 do
+        2.times do
+          browser.post path, params: {contact: "person", visit_key: key, body: "Ignored",
+            ai_assisted: true, send_variant: "ai"}
+          assert_equal 303, browser.response.status
+        end
+      end
+      visit = GuestVisit.find_by!(key_digest: key)
+      assert_equal [[visit.visitor_id, I18n.t("guest.request_text"), false, "manual"]],
+        visit.room.messages.pluck(:user_id, :body, :ai_assisted, :origin)
+      sign_in owner
+      assert_no_difference "Message.count" do
+        post room_messages_path(visit.room), params: {message: {send_variant: "ai", body: "Answer"}}
+        assert_response :forbidden
+      end
+    end
+  end
+
   def address(operator)
     guest_chat_path(link: operator.signed_id(purpose: :guest_chat, expires_in: 7.days))
   end

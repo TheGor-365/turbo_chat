@@ -5,9 +5,9 @@
 <% writing_resolution = AiWorkspace::WritingPreferenceResolver.for(user: current_user, room: @single_room) %>
 <% writing_room_label = writing_room_peer&.chat_label || (@single_room.direct_message? ? t("ui.conversation.direct_conversation") : @single_room.name) %>
 <% personal_ai_enabled = AiWorkspace::PersonalEnablement.read(actor: current_user).enabled %>
-<% pilot_access = !Rails.env.production? || AiWorkspace::ProductionPilot.allowed?(actor: current_user) %>
+<% pilot_access = !@guest_visit && (!Rails.env.production? || AiWorkspace::ProductionPilot.allowed?(actor: current_user)) %>
 <% manual_ai_available = pilot_access && personal_ai_enabled && AiWorkspace::ManualDraftGeneration.enabled? %>
-<% contextual_ai_available = personal_ai_enabled && AiWorkspace::ContextReplyGeneration.enabled? && @single_room.is_private? %>
+<% contextual_ai_available = !@guest_visit && personal_ai_enabled && AiWorkspace::ContextReplyGeneration.enabled? && @single_room.is_private? %>
 <% context_tasks_available = AiWorkspace::ContextTaskGeneration.enabled? && contextual_ai_available %>
 <% ai_style_icons = {
   "polish_clarity" => "sparkles", "professional_client_reply" => "mail",

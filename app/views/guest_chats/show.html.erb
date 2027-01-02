@@ -7,7 +7,13 @@
     <% end %>
   <% end %>
 </header>
-<p><%= sd_icon("lock", size: 16) %> <%= t("guest.notice") %></p>
+<div class="sd-guest-contact">
+  <%= sd_icon("user", size: 20) %>
+  <div>
+    <strong><%= t("guest.responder") %></strong>
+    <p><%= t("guest.notice") %></p>
+  </div>
+</div>
 <ol role="log" aria-label="<%= t("guest.history") %>" data-expired="<%= t("guest.expired") %>"
     data-offline="<%= t("guest.offline") %>" data-own="<%= t("guest.you") %>" data-peer="<%= @operator.chat_label %>">
   <% @lines.each do |own, body| %>
@@ -15,6 +21,14 @@
   <% end %>
 </ol>
 <p role="status"></p>
+<% unless @visit %>
+  <%= form_with url: guest_chat_path(link: @link), class: "sd-guest-request", local: true do %>
+    <%= hidden_field_tag :visit_key, @digest, id: nil %>
+    <button type="submit" name="contact" value="person">
+      <%= sd_icon("messages", size: 18) %><%= t("guest.request_person") %>
+    </button>
+  <% end %>
+<% end %>
 <%= form_with url: guest_chat_path(link: @link), class: "sd-guest-compose", local: true do %>
   <%= hidden_field_tag :visit_key, @digest, id: nil %>
   <%= text_area_tag :body, nil, required: true, rows: 2, maxlength: GuestVisit::MAX_TEXT, autocomplete: "off",

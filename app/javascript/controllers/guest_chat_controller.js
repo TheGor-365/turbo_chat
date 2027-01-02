@@ -43,6 +43,7 @@ export default class extends Controller {
       if ([401, 403, 404, 410].includes(response.status)) {
         this.disconnect()
         this.log.replaceChildren()
+        this.element.querySelector(".sd-guest-contact")?.remove()
         this.element.querySelectorAll("form").forEach(form => form.remove())
         status.textContent = this.log.dataset.expired
         return
