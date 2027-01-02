@@ -11,7 +11,13 @@ class RoomsController < ApplicationController
   SWITCHER_PAGE_SIZE = 50
 
   def guest_access
-    render json: {active: operator_visit.active?}
+    visit = operator_visit
+    return render json: {active: false} unless visit.active?
+
+    choice = GuestAssistantChoice.new(visit).read
+    result = {active: true}
+    result[:assistant] = choice.slice(:state, :revision) unless choice[:state] == "off"
+    render json: result
   rescue ActiveRecord::RecordNotFound
     head :not_found
   end

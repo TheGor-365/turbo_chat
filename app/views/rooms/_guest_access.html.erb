@@ -1,13 +1,24 @@
 <% active = visit.active? %>
 <div class="sd-guest-access" data-controller="guest-access"
      data-url="<%= room_guest_access_path(visit.room_id) %>"
+     data-labels="<%= t("guest.operator").to_json %>"
      data-warning="<%= t("guest.revoke_warning") %>"
      data-ended="<%= t("guest.ended") %>" data-offline="<%= t("guest.offline") %>"
      data-failed="<%= t("guest.failed") %>">
   <%= sd_icon("lock", size: 16) %>
-  <span role="status" tabindex="-1"><%= t(active ? "guest.active" : "guest.ended") %></span>
+  <div role="status" tabindex="-1">
+    <%= t(active ? "guest.active" : "guest.ended") %>
+    <% if active %>
+      <% choice = GuestAssistantChoice.new(visit).read %>
+      <small><%= t("guest.operator.#{choice[:state]}").sub("{revision}", choice[:revision].to_s) %></small>
+    <% end %>
+  </div>
   <% if active %>
-    <button type="button" data-action="guest-access#revoke" disabled>
+    <button type="button" data-action="guest-access#settings" data-settings
+            title="<%= t("guest.operator.settings") %>" aria-label="<%= t("guest.operator.settings") %>" disabled>
+      <%= sd_icon("settings", size: 18) %>
+    </button>
+    <button type="button" data-action="guest-access#revoke" data-end disabled>
       <%= sd_icon("log-out", size: 17) %><%= t("guest.revoke") %>
     </button>
   <% end %>

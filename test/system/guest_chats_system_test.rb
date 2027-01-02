@@ -4,6 +4,73 @@ require "warden/test/helpers"
 class GuestChatsSystemTest < ApplicationSystemTestCase
   include Warden::Test::Helpers
 
+  test "guest reviews a version and the operator sees approval and withdrawal without reloading" do
+    Warden.test_mode!
+    owner = users(:one)
+    login_as owner, scope: :user
+    visit guest_link_path
+    address = find("#guest-url").value
+    directory = Rails.root.join("tmp", "pilot-review")
+    FileUtils.mkdir_p(directory) if ENV["PILOT_REVIEW_FRAMES"] == "1"
+    Capybara.using_session(:guest_review) do
+      page.current_window.resize_to(390, 844)
+      visit "#{address}?ui_locale=ru"
+      click_button "Позвать сотрудника"
+      click_button "ИИ-помощник"
+      find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_text "История разрешена"
+    end
+    room = GuestVisit.find_by!(operator: owner).room
+    page.current_window.resize_to(390, 844)
+    visit room_path(room, ui_locale: :en)
+    assert_selector ".sd-guest-access", text: "History allowed"
+    fill_in "chat-text", with: "I will check today's opening hours."
+
+    # Use the same reviewed local preset as the controller contract.
+    AiRoomContextConsent.create!(room: room, user: owner).grant!
+    RoomAiInstructionRevision.create!(room: room, editor: owner, revision_number: 1,
+      content: "Private owner instructions. Answer only opening hours and hand off pricing.")
+    store = AiWorkspace::DialoguePolicyStore.new
+    args = {actor: owner, room: room, expected_revision: 0, preset: "clarify_and_handoff_v1",
+      locale: "en", goal_source: "room_instructions", use_instruction: true,
+      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+        windows: (1..7).map { |day| [day, 0, 1440] })}
+    review = store.review_product_preset!(**args)
+    store.apply_product_preset!(**args, review_token: review.fetch(:review_token), confirmed: true)
+    assert_selector ".sd-guest-access", text: "Awaiting consent", wait: 15
+    Capybara.using_session(:guest_review) do
+      assert_button "Разрешить", wait: 15
+      click_button "Разрешить"
+      assert_selector "#sd-confirm-dialog[open]", text: "версии 1"
+      assert_no_text "Private owner instructions"
+      if ENV["PILOT_REVIEW_FRAMES"] == "1"
+        page.driver.browser.save_screenshot(directory.join("guest-terms-ru.png").to_s)
+      end
+      find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_text "Согласие сохранено"
+      page.refresh
+      assert_text "Согласие сохранено"
+    end
+    assert_selector ".sd-guest-access", text: "Suggestions allowed · v1", wait: 15
+    if ENV["PILOT_REVIEW_FRAMES"] == "1"
+      page.driver.browser.save_screenshot(directory.join("guest-operator-approved.png").to_s)
+    end
+    Capybara.using_session(:guest_review) do
+      click_button "Отозвать"
+      find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_button "ИИ-помощник"
+    end
+    assert_selector ".sd-guest-access", text: "AI off", wait: 15
+    assert_field "chat-text", with: "I will check today's opening hours."
+    find(".sd-guest-access [data-settings]").click
+    assert_selector "#sd-room-dialogue-automation[open] > summary"
+    assert_equal "I will check today's opening hours.", find("#chat-text", visible: :all).value
+  ensure
+    Warden.test_reset!
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "operator can cancel then end a guest session while retaining history" do
     Warden.test_mode!
     owner = users(:one)

@@ -36,3 +36,10 @@ en:
       "withdraw_terms": "Turn off the assistant and withdraw history access? Your chat with staff will remain."
       "changed": "Terms changed. Review them again."
       "failed": "Could not confirm your choice. Check the status."
+    operator:
+      "off": "AI off"
+      "waiting": "History allowed"
+      "review": "Awaiting consent · v{revision}"
+      "approved": "Suggestions allowed · v{revision}"
+      "settings": "Assistant settings"
+      "unavailable": "Settings unavailable"

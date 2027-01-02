@@ -56,7 +56,10 @@
   background:var(--sd-surface-2);border-radius:var(--sd-radius-control);
   font-size:13px;font-weight:600;line-height:1.35;
   svg {flex:none;}
-  span {flex:1;overflow-wrap:anywhere;}
+  [role="status"] {flex:1;min-width:0;overflow-wrap:anywhere;padding-block:5px;}
+  small {display:block;color:var(--sd-muted);font-size:12px;font-weight:400;}
+  button[data-settings] {color:var(--sd-accent);}
+  button[data-end] {padding-inline:4px;}
   button {
     display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;
     background:transparent;border:0;color:var(--sd-danger);

@@ -36,3 +36,10 @@ es:
       "withdraw_terms": "¿Desactivar el asistente y retirar el acceso al historial? Se conservará el chat con el personal."
       "changed": "Las condiciones cambiaron. Revísalas de nuevo."
       "failed": "No se pudo confirmar tu elección. Comprueba el estado."
+    operator:
+      "off": "IA desactivada"
+      "waiting": "Historial permitido"
+      "review": "Falta permiso · v{revision}"
+      "approved": "Sugerencias permitidas · v{revision}"
+      "settings": "Ajustes del asistente"
+      "unavailable": "Ajustes no disponibles"

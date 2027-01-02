@@ -3,10 +3,13 @@ import { requestConfirmation } from "../lib/confirmation_dialog"
 
 export default class extends Controller {
   connect() {
-    this.button = this.element.querySelector("button")
+    this.button = this.element.querySelector("[data-end]")
     if (!this.button) return
     this.status = this.element.querySelector("[role=status]")
-    this.activeLabel = this.status.textContent
+    this.activeLabel = this.status.firstChild.textContent.trim()
+    this.labels = JSON.parse(this.element.dataset.labels)
+    this.settingsButton = this.element.querySelector("[data-settings]")
+    this.settingsButton.disabled = false
     this.button.disabled = false
     this.check = () => {
       if (!document.hidden && !this.button.disabled && !this.pending) this.sync("GET")
@@ -20,6 +23,22 @@ export default class extends Controller {
     if (this.check) document.removeEventListener("visibilitychange", this.check)
     this.pending?.abort()
     this.pending = null
+  }
+
+  settings(event) {
+    const room = this.element.parentElement
+    const dock = room.querySelector('[data-controller~="ai-draft"]')
+    const fold = room.querySelector("#sd-room-dialogue-automation")
+    const draft = dock && this.application.getControllerForElementAndIdentifier(dock, "ai-draft")
+    if (!draft || !fold) {
+      this.status.textContent = this.labels.unavailable
+      return
+    }
+    draft.openComposerRoom(event)
+    fold.open = true
+    const summary = fold.querySelector("summary")
+    summary.focus({preventScroll: true})
+    summary.scrollIntoView({block: "start"})
   }
 
   async revoke() {
@@ -47,10 +66,17 @@ export default class extends Controller {
         this.disconnect()
         this.status.textContent = data.ended
         this.element.parentElement.querySelector(".sd-guest-reply").hidden = true
+        this.settingsButton.remove()
         this.button.remove()
         if (method === "DELETE") this.status.focus()
       } else if (result?.active === true) {
-        if (this.status.textContent !== this.activeLabel) this.status.textContent = this.activeLabel
+        const state = result.assistant?.state || "off"
+        const text = this.labels[state].replace("{revision}", result.assistant?.revision || "")
+        if (this.status.querySelector("small")?.textContent !== text) {
+          const note = document.createElement("small")
+          note.textContent = text
+          this.status.replaceChildren(this.activeLabel, note)
+        }
       } else throw new Error("Status unavailable")
     } catch (_) {
       if (!current.signal.aborted) this.status.textContent = method === "DELETE" ? data.failed : data.offline
