@@ -24,10 +24,17 @@ class AiRoomContextConsent < ApplicationRecord
     update!(granted_at: nil, revoked_at: Time.current)
   end
 
+  # An expired guest session cannot keep a room eligible, even if no browser
+  # was still open to close it. Ordinary rooms retain their usual grants.
+  def self.active_for_room(room)
+    visit = GuestVisit.find_by(room_id: room.id) if GuestVisit.table_exists?
+    return none if visit && !visit.active?
+    where(room_id: room.id, revoked_at: nil).where.not(granted_at: nil)
+  end
+
   def self.enabled_for?(room:, user:)
     return false unless room && user && room.is_private? && room.accessible_to?(user)
-    where(room_id: room.id, user_id: user.id, revoked_at: nil)
-      .where.not(granted_at: nil).exists?
+    active_for_room(room).exists?(user_id: user.id)
   end
 
   private

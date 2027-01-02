@@ -11,6 +11,11 @@ class GuestVisit < ApplicationRecord
     (Rails.env.development? || Rails.env.test?) && !PilotCohortAccess.new.configured?
   end
 
+  # Guest permissions are for local review only, even in development with live keys.
+  def self.guest_room?(room)
+    room.is_a?(Room) && room.persisted? && table_exists? && exists?(room_id: room.id)
+  end
+
   def self.open_for!(operator, digest)
     # Serialize first messages from two tabs without creating orphan identities.
     operator.with_lock do
@@ -40,6 +45,7 @@ class GuestVisit < ApplicationRecord
   def revoke!
     with_lock do
       verify!
+      GuestAssistantChoice.new(self).withdraw!
       update!(revoked_at: Time.current)
     end
   end

@@ -12,11 +12,13 @@ class GuestChatsController < ApplicationController
 
   def show
     @lines = @visit ? @visit.transcript : []
+    @choice = GuestAssistantChoice.new(@visit).read if @visit
     return unless request.format.json?
-    render json: {lines: @lines}
+    render json: {lines: @lines, choice: @choice}
   end
 
   def create
+    return change_assistant if params.key?(:assistant)
     request_person = params[:contact] == "person"
     body = request_person ? t("guest.request_text") : params[:body]
     return head :unprocessable_entity unless body.is_a?(String) && body.present? &&
@@ -44,6 +46,16 @@ class GuestChatsController < ApplicationController
   end
 
   private
+
+  def change_assistant
+    return unavailable unless @visit
+    return head :unprocessable_entity unless params[:confirmed] == "1"
+    choice = GuestAssistantChoice.new(@visit).decide!(params[:assistant], params[:version])
+    render json: {choice: choice}
+  rescue GuestAssistantChoice::Conflict, AiWorkspace::Errors::ConsentRequired,
+    AiWorkspace::Errors::InvalidSelection, AiWorkspace::Errors::Unauthorized
+    head :conflict
+  end
 
   def unavailable
     render plain: "", status: :not_found

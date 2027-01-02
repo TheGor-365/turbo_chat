@@ -8,11 +8,32 @@
   <% end %>
 </header>
 <div class="sd-guest-contact">
+  <% if @choice %>
+    <div class="sd-guest-assistant" data-choice="<%= @choice.to_json %>"
+         data-labels="<%= t("guest.assistant").to_json %>">
+      <div class="sd-guest-summary">
+        <%= sd_icon("user", size: 20) %>
+        <div>
+          <strong><%= t("guest.responder") %></strong>
+          <p data-summary aria-live="polite"></p>
+        </div>
+      </div>
+      <div class="sd-guest-actions">
+        <button type="button" data-action="guest-chat#choose" data-grant hidden>
+          <%= sd_icon("sparkles", size: 17) %><span></span>
+        </button>
+        <button type="button" data-action="guest-chat#choose" data-withdraw hidden>
+          <%= sd_icon("slash", size: 17) %><%= t("guest.assistant.withdraw") %>
+        </button>
+      </div>
+    </div>
+  <% else %>
   <%= sd_icon("user", size: 20) %>
   <div>
     <strong><%= t("guest.responder") %></strong>
     <p><%= t("guest.notice") %></p>
   </div>
+  <% end %>
 </div>
 <ol role="log" aria-label="<%= t("guest.history") %>" data-expired="<%= t("guest.expired") %>"
     data-offline="<%= t("guest.offline") %>" data-own="<%= t("guest.you") %>" data-peer="<%= @operator.chat_label %>">

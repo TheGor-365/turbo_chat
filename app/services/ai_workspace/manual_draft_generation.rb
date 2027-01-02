@@ -29,6 +29,7 @@ module AiWorkspace
     def call(actor:, room:, draft_text:, preset_id:, request_id:, confirmed:, target_locale: nil,
       writing_language: nil, writing_tone: nil, context_snapshot: nil, prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "AI generation is disabled." unless self.class.enabled?
+      raise Errors::Unauthorized if GuestVisit.guest_room?(room)
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       raise Errors::ConsentRequired, "Confirm this single external request." unless confirmed == "1"

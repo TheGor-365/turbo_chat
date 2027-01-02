@@ -28,6 +28,22 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
       assert_selector "ol li", count: 1
       assert_no_button "Позвать сотрудника"
       fill_in "body", with: "Do you offer local delivery?"
+      click_button "ИИ-помощник"
+      assert_selector "#sd-confirm-dialog[open]", text: "включая предыдущие"
+      find("#sd-confirm-dialog[open]").send_keys(:escape)
+      assert_no_selector "#sd-confirm-dialog[open]"
+      assert_button "ИИ-помощник"
+      click_button "ИИ-помощник"
+      find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_text "История разрешена"
+      assert_field "body", with: "Do you offer local delivery?"
+      if ENV["PILOT_REVIEW_FRAMES"] == "1"
+        page.driver.browser.save_screenshot(directory.join("guest-assistant-ru.png").to_s)
+      end
+      click_button "Отозвать"
+      find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+      assert_button "ИИ-помощник"
+      assert_field "body", with: "Do you offer local delivery?"
       find("button[aria-label='Отправить']").click
       assert_selector "ol li", text: "Do you offer local delivery?"
     end

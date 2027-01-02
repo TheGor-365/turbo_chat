@@ -39,8 +39,7 @@ module AiWorkspace
       # Only current authors who explicitly granted use of their historical
       # messages are included. Room ownership and other members' grants never
       # imply permission to transmit a withheld author's content.
-      granted = AiRoomContextConsent.where(room_id: room.id, user_id: members,
-        revoked_at: nil).where.not(granted_at: nil).pluck(:user_id).uniq.sort
+      granted = AiRoomContextConsent.active_for_room(room).where(user_id: members).pluck(:user_id).uniq.sort
 
       Selection.new(allowed_author_ids: granted.freeze,
         withheld_author_ids: (members - granted).freeze,

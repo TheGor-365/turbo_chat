@@ -36,6 +36,7 @@ module AiWorkspace
       source_token: nil, selected_ids: nil, include_room_instructions: nil,
       prepared_review_token: nil)
       raise Errors::ProviderUnavailable, "Context tasks unavailable." unless self.class.enabled?
+      raise Errors::Unauthorized if GuestVisit.guest_room?(room)
       # Legacy paid actions remain development-only, unlike Draft/Answer pilot.
       raise Errors::ProviderUnavailable unless Rails.env.development? || Rails.env.test?
       durable = @ledger.is_a?(PostgresUsageLedger)

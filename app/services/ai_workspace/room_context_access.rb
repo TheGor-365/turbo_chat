@@ -24,8 +24,7 @@ module AiWorkspace
         raise Errors::ConsentRequired, "Room membership is not eligible."
       end
       # Validate all member records are present, not just the requesting actor.
-      granted_ids = AiRoomContextConsent.where(room_id: room.id, user_id: members,
-        revoked_at: nil).where.not(granted_at: nil).pluck(:user_id).uniq
+      granted_ids = AiRoomContextConsent.active_for_room(room).where(user_id: members).pluck(:user_id).uniq
       Status.new(enabled: granted_ids.include?(actor.id),
         ready: (members - granted_ids).empty?,
         members: members.size, granted: granted_ids.size).freeze

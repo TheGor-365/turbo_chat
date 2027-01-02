@@ -44,6 +44,7 @@ module AiWorkspace
       confirmed:, draft_text: "", source_token: nil, selected_ids: nil, reply_target_id: nil,
       writing_overrides: nil, prepared_review_token: nil, knowledge_ids: nil)
       raise Errors::ProviderUnavailable, "AI Answer is disabled." unless self.class.enabled?
+      raise Errors::Unauthorized if GuestVisit.guest_room?(room)
       ProductionPilot.authorize!(actor: actor)
       raise Errors::Unauthorized, "Durable budget required." if Rails.env.production? && !@ledger.is_a?(PostgresUsageLedger)
       personal_revision = PersonalEnablement.authorize!(actor: actor).revision

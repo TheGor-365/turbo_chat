@@ -28,6 +28,17 @@
     strong {font-size:14px;line-height:1.4;font-weight:650;}
     p {font-size:13px;}
   }
+  .sd-guest-assistant {
+    width:100%;min-width:0;
+    .sd-guest-summary,.sd-guest-actions {display:flex;align-items:center;gap:8px;}
+    .sd-guest-actions {margin-top:6px;overflow-x:auto;padding:3px;scrollbar-width:thin;}
+    button {flex:none;white-space:nowrap;font-weight:600;border-color:var(--sd-border);}
+    button[hidden] {display:none;}
+    button:disabled {opacity:.6;}
+    [data-grant] {color:var(--sd-accent);border-color:currentColor;}
+    [data-withdraw] {color:var(--sd-danger);}
+    button svg {color:inherit;}
+  }
   .sd-guest-request button {border-color:var(--sd-accent);}
   &:has(.sd-guest-compose textarea:not(:placeholder-shown)) .sd-guest-request {display:none;}
   .sd-guest-compose button,section button {background:var(--sd-accent);color:var(--sd-surface);}

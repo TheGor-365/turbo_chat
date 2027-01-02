@@ -1,4 +1,5 @@
 require "test_helper"
+require "minitest/mock"
 
 class GuestChatsControllerTest < ActionDispatch::IntegrationTest
   include Devise::Test::IntegrationHelpers
@@ -64,6 +65,70 @@ class GuestChatsControllerTest < ActionDispatch::IntegrationTest
         post room_messages_path(visit.room), params: {message: {send_variant: "ai", body: "Answer"}}
         assert_response :forbidden
       end
+    end
+  end
+
+  test "guest approval binds to the published setup and withdrawal closes both grants" do
+    owner = users(:one)
+    path = address(owner)
+    browser = open_session
+    key = enter(browser, path)
+    browser.post path, params: {visit_key: key, body: "When do you open?"}
+    visit = GuestVisit.find_by!(key_digest: key)
+    room = visit.room
+    read = lambda do
+      browser.get path + ".json", headers: {"X-Visit-Key" => key}
+      browser.response.parsed_body.fetch("choice")
+    end
+    change = lambda do |action, state, expected = 200|
+      browser.post path, params: {visit_key: key, assistant: action, confirmed: "1",
+        version: state.fetch("version"), user_id: owner.id, granted: true}
+      assert_equal expected, browser.response.status
+    end
+    assert_no_difference ["AiUsageReservation.count", "Message.count"] do
+      initial = read.call
+      assert_equal "off", initial["state"]
+      change.call("approve", initial, 409)
+      change.call("context", initial)
+      assert_equal "waiting", read.call["state"]
+      assert_not AiRoomContextConsent.enabled_for?(room: room, user: owner)
+      assert AiRoomContextConsent.enabled_for?(room: room, user: visit.visitor)
+      AiWorkspace::AnswerGeneration.stub(:enabled?, true) do
+        assert_raises(AiWorkspace::Errors::Unauthorized) do
+          AiWorkspace::AnswerGeneration.new.call(actor: owner, room: room, request_id: SecureRandom.uuid,
+            expected_goal_revision: 1, confirmed: true)
+        end
+      end
+      AiRoomContextConsent.create!(room: room, user: owner).grant!
+      RoomAiInstructionRevision.create!(room: room, editor: owner, revision_number: 1,
+        content: "Private owner instructions. Answer only opening hours and hand off pricing.")
+      store = AiWorkspace::DialoguePolicyStore.new
+      args = {actor: owner, room: room, expected_revision: 0, preset: "clarify_and_handoff_v1",
+        locale: "en", goal_source: "room_instructions", use_instruction: true,
+        max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
+        schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
+          windows: (1..7).map { |day| [day, 0, 1440] })}
+      review = store.review_product_preset!(**args)
+      store.apply_product_preset!(**args, review_token: review.fetch(:review_token), confirmed: true)
+      terms = read.call
+      assert_equal "review", terms["state"]
+      assert_not_includes terms.to_json, "Private owner"
+      change.call("approve", terms)
+      approved = read.call
+      assert_equal "approved", approved["state"]
+      change.call("approve", terms, 409)
+      change.call("withdraw", approved)
+      assert_equal "off", read.call["state"]
+      change.call("context", initial, 409)
+      assert_equal [true, false], AiDialogueConsentEvent.where(user: visit.visitor).order(:id).pluck(:granted)
+      assert_not AiRoomContextConsent.enabled_for?(room: room, user: visit.visitor)
+      assert AiRoomContextConsent.enabled_for?(room: room, user: owner)
+      change.call("context", read.call)
+      travel 3.hours do
+        assert_not AiRoomContextConsent.enabled_for?(room: room, user: visit.visitor)
+      end
+      visit.revoke!
+      assert AiRoomContextConsent.find_by!(room: room, user: visit.visitor).revoked_at
     end
   end
 
