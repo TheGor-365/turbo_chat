@@ -26,18 +26,55 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
     assert_selector ".sd-guest-access", text: "History allowed"
     fill_in "chat-text", with: "I will check today's opening hours."
 
-    # Use the same reviewed local preset as the controller contract.
-    AiRoomContextConsent.create!(room: room, user: owner).grant!
-    RoomAiInstructionRevision.create!(room: room, editor: owner, revision_number: 1,
-      content: "Private owner instructions. Answer only opening hours and hand off pricing.")
-    store = AiWorkspace::DialoguePolicyStore.new
-    args = {actor: owner, room: room, expected_revision: 0, preset: "clarify_and_handoff_v1",
-      locale: "en", goal_source: "room_instructions", use_instruction: true,
-      max_spend_ticks: 1_000_000_000, max_turns: 2, max_duration_seconds: 300,
-      schedule: AiWorkspace::DialogueSchedule.new(timezone: "Etc/UTC",
-        windows: (1..7).map { |day| [day, 0, 1440] })}
-    review = store.review_product_preset!(**args)
-    store.apply_product_preset!(**args, review_token: review.fetch(:review_token), confirmed: true)
+    question = "When does the shop open?"
+    answer = "The shop opens at 10 on weekdays."
+    before = [AiUsageReservation.count, AiDialogueSimulation.count, room.messages.count]
+    settings = ".sd-guest-access [data-settings]"
+    action = ->(key) { find("button[data-dialogue-product-status-target='#{key}']:enabled").click }
+    accept = -> { find("#sd-confirm-dialog[open] [data-confirm-accept]").click }
+
+    find(settings).click
+    toggle = "#ai-room-settings [data-ai-draft-target='smartReplyToggle']"
+    find("#{toggle}[aria-checked='false']:enabled").click
+    assert_selector "#{toggle}[aria-checked='true']"
+    find(".sd-business-goal:not([inert]) summary").send_keys(:space)
+    find("#sd-business-description").set("Private owner instructions. Local shop.")
+    find("[data-task='hours']").click
+    find("[data-compose-goal]").click
+    click_button "Save version"
+    assert_selector ".sd-room-ai-instructions__status", text: "Version saved for room members", wait: 10
+    click_button "Close writing settings"
+    assert_field "chat-text", with: "I will check today's opening hours."
+
+    find(settings).click
+    action.call("configure")
+    find("[data-option='faq_link']").click
+    find("#sd-option-faq_link [data-check='faq']").click
+    within("#sd-ai-knowledge-panel") do
+      find("[data-ai-knowledge-manager-target='faq']:enabled").click
+      find("[data-ai-knowledge-manager-target='question']").set(question)
+      find("[data-ai-knowledge-manager-target='text']").set(answer)
+      find("[data-ai-knowledge-manager-target='save']:enabled").click
+      entry = find("[data-knowledge-id]", text: answer)
+      entry.find("button[aria-label='Share knowledge']:enabled").click
+    end
+    accept.call
+    assert_selector "#sd-ai-knowledge-panel [data-knowledge-id] [data-state='shared']"
+    visit room_path(room, ui_locale: :en)
+    fill_in "chat-text", with: "I will check today's opening hours."
+    find(settings).click
+    action.call("configure")
+    find("[data-option='limits']").click
+    find("[data-weekdays]").click
+    find("[data-dialogue-product-status-target='budget']").set("0.10")
+    find("[data-dialogue-product-status-target='turns']").set("2")
+    find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
+    action.call("review")
+    assert_selector "[data-meter][data-state='complete'] strong", text: "100%", count: 2
+    action.call("apply")
+    accept.call
+    assert_selector "[data-automation-mode='suggest']", text: "Suggest"
+    click_button "Close writing settings"
     assert_selector ".sd-guest-access", text: "Awaiting consent", wait: 15
     Capybara.using_session(:guest_review) do
       assert_button "Разрешить", wait: 15
@@ -56,6 +93,21 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
     if ENV["PILOT_REVIEW_FRAMES"] == "1"
       page.driver.browser.save_screenshot(directory.join("guest-operator-approved.png").to_s)
     end
+    find(settings).click
+    action.call("configure")
+    action.call("review")
+    trial = find("[data-faq-trial]")
+    trial.set("Can you guarantee delivery?")
+    assert_selector "[data-faq-result]", text: "No exact answer. Hand off to an operator."
+    trial.set(question)
+    result = find("[data-faq-result]", text: answer)
+    if ENV["PILOT_REVIEW_FRAMES"] == "1"
+      page.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", result)
+      page.driver.browser.save_screenshot(directory.join("guest-owner-faq.png").to_s)
+    end
+    click_button "Close writing settings"
+    assert_equal before, [AiUsageReservation.count, AiDialogueSimulation.count, room.messages.count]
+    assert_equal 1, room.ai_instruction_revisions.count
     Capybara.using_session(:guest_review) do
       click_button "Отозвать"
       find("#sd-confirm-dialog[open] [data-confirm-accept]").click
