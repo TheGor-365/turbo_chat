@@ -752,10 +752,11 @@ export default class extends Controller {
       list.append(item)
     }
     this.faqEntries = entries
-    const note = rows.some(row => row.answer !== null) ? c.faq_exact : c.faq_empty
+    // A conflict needs correction, not another shared answer. Keep the trial
+    // available after the last source disappears so the owner can verify handoff.
+    const note = rows.length ? c.faq_exact : c.faq_empty
     this.faqTarget.querySelector("[data-faq-note]").textContent =
       rows.some(row => row.answer === null) ? note + " " + c.faq_duplicate : note
-    this.faqTarget.querySelector("label").hidden = !rows.length
     this.faqTarget.hidden = false
   }
 
@@ -825,7 +826,11 @@ export default class extends Controller {
     if (this.active() && this.proof) {
       const first = this.faqTarget.querySelector("summary")
       if (first) first.focus()
-      else this.applyTarget.focus()
+      else {
+        const note = this.faqTarget.querySelector("[data-faq-note]")
+        note.tabIndex = -1
+        note.focus()
+      }
     }
   }
 

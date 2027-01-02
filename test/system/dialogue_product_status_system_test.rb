@@ -1103,6 +1103,52 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     end
     find("#sd-confirm-dialog[open] [data-confirm-accept]").click
     assert_selector "#sd-ai-knowledge-panel [data-knowledge-id] [data-state='shared']"
+    price = AiKnowledgeAsset.find_by!(room_id: @room.id, owner_id: @owner.id)
+    query = "How much is the evening class?"
+    preview_price = lambda do
+      visit room_path(@room, ui_locale: :en)
+      find(".sd-g1-workspace-launch").click
+      find("#sd-mobile-workspace [data-workspace-tab='room']").click
+      find("#sd-room-dialogue-automation > summary").click
+      product_action("configure", "Configure or edit automation")
+      find("[data-option='limits']").click
+      find("[data-weekdays]").click
+      find("[data-dialogue-product-status-target='budget']").set("0.10")
+      find("[data-dialogue-product-status-target='timezone']").set("Etc/UTC")
+      product_action("review", "Review exact settings")
+      find("[data-faq-trial]").set(query)
+    end
+
+    preview_price.call
+    assert_selector "[data-faq-result]", text: "Evening class — 25.00 USD"
+    assert_selector "[data-faq-result]", text: "K#{price.id}"
+    assert_no_text "25.50 USD"
+    # Exercise the same invalidation signal as a change in another tab.
+    page.execute_script("document.dispatchEvent(new CustomEvent('ai-room-context:updated'))")
+    assert_no_selector "[data-faq-result]", text: "25.00 USD", visible: :all
+    assert_empty find("[data-faq-trial]", visible: :all).value
+    assert_no_selector "[data-dialogue-product-status-target='apply']"
+
+    assets = AiWorkspace::KnowledgeAssets.new
+    conflict = assets.create!(room: @room, actor: @owner, text: "FAQ/1\nQ: #{query}\nA: Evening class — 40.00 USD")
+    assets.share!(room: @room, actor: @owner, id: conflict.id, expected_revision: conflict.lock_version, confirmed: true)
+    preview_price.call
+    assert_selector "[data-faq-result]", text: "Duplicate question. An operator is needed."
+    [price, conflict].each { |item| assert_selector "[data-faq-result]", text: "K#{item.id}" }
+    assert_no_selector "[data-faq-note]", text: "Share your own FAQ"
+    assert_no_selector "[data-dialogue-product-status-target='faq']", text: /(?:25|40)\.00 USD/, visible: :all
+    assert_selector "[data-meter='context'][data-state='blocked']"
+    pilot_frame("price-conflict-en", "faq")
+
+    [price, conflict].each do |item|
+      assets.revoke!(room: @room, actor: @owner, id: item.id, expected_revision: item.reload.lock_version)
+    end
+    preview_price.call
+    assert_selector "[data-faq-result]", text: "No exact answer. Hand off to an operator."
+    assert_no_selector "[data-faq-list] summary", visible: :all
+    assert_no_selector "[data-dialogue-product-status-target='faq']", text: /(?:25|40)\.00 USD|K\d+/, visible: :all
+    assert_selector "[data-meter='context'][data-state='blocked']"
+    pilot_frame("price-withdrawn-en", "faq")
     assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialoguePolicyRevision.count, @room.messages.count]
   ensure
     page.current_window.resize_to(1400, 1000)
