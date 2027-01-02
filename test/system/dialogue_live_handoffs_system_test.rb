@@ -209,8 +209,23 @@ class DialogueLiveHandoffsSystemTest < ApplicationSystemTestCase
       assert_no_selector "#{dialog}[open]", visible: :all
       assert_no_selector "#{root} li", visible: :all
       assert_equal ["GET"], page.evaluate_script("window.closeRequests.map(r => r.method)")
+      # The observer clears rows synchronously with cancellation. The enclosing
+      # details can still be shrinking and moving the summary under the pointer.
+      # Settle this ordinary click only. The immediate reopen below stays unguarded.
+      page.evaluate_async_script <<~JS
+        const done = arguments[0]
+        const fold = document.querySelector("#sd-room-dialogue-automation")
+        requestAnimationFrame(async () => {
+          await Promise.allSettled(fold.getAnimations({subtree: true})
+            .filter(a => a.effect?.getComputedTiming().endTime < Infinity).map(a => a.finished))
+          requestAnimationFrame(() => done(true))
+        })
+      JS
+      assert_selector "#sd-room-dialogue-automation:not([open])"
       find("#sd-room-dialogue-automation > summary").click
+      assert_selector "#sd-room-dialogue-automation[open]"
       assert_selector "#{root} #{close_button}", count: 3
+      assert_equal %w[GET GET], page.evaluate_script("window.closeRequests.map(r => r.method)")
 
       # Reopening in one task must also cancel Close and refresh once.
       first("#{root} #{close_button}").click
