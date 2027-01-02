@@ -12,6 +12,9 @@ class GuestChatsControllerTest < ActionDispatch::IntegrationTest
     visit = GuestVisit.find_by!(key_digest: key)
     url = room_guest_access_path(visit.room)
     sign_in other
+    # The background status read skips session commits. Establish a browser session first.
+    get rooms_path
+    assert_response :success
     get url
     assert_response :not_found
     delete url
@@ -19,6 +22,9 @@ class GuestChatsControllerTest < ActionDispatch::IntegrationTest
     assert_nil visit.reload.revoked_at
     sign_out other
     sign_in owner
+    # The background status read skips session commits. Establish a browser session first.
+    get rooms_path
+    assert_response :success
     get url
     assert_equal({"active" => true}, response.parsed_body)
     delete url
