@@ -160,3 +160,6 @@ application.register("dialogue-live-handoffs", DialogueLiveHandoffsController)
 
 import DialogueLiveReceiptsController from "./dialogue_live_receipts_controller"
 application.register("dialogue-live-receipts", DialogueLiveReceiptsController)
+
+import GuestChatController from "./guest_chat_controller"
+application.register("guest-chat", GuestChatController)

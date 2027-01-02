@@ -461,12 +461,12 @@ jobs:
           # A second migrate must be a no-op, without mutating historical data.
           bin/rails db:migrate
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
-          # D1 additive period rollback on an empty synthetic entitlement table.
-          bin/rails db:rollback STEP=1
+          # Roll back empty guest visits and D1 together to the previous live-reply boundary.
+          bin/rails db:rollback STEP=2
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_paid_period_down
           bin/rails db:migrate
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_up
-          bin/rails db:rollback STEP=1
+          bin/rails db:rollback STEP=2
           bundle exec ruby script/r1_full_upgrade_drill.rb verify_paid_period_down
           # Roundtrip the distinct live output binding before the Send decision.
           bin/rails db:rollback STEP=1

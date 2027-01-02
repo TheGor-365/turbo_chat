@@ -1,5 +1,9 @@
 Rails.application.routes.draw do
   root 'pages#home'
+  get "guest-link", to: "guest_chats#link", as: :guest_link
+  get "g/:link", to: "guest_chats#show", as: :guest_chat
+  post "g/:link", to: "guest_chats#create"
+  delete "g/:link", to: "guest_chats#destroy"
   get "privacy-policy", to: "pages#privacy", as: :privacy_policy
   # Railway internal HTTP health probe only. User-facing routes remain HTTPS.
   get "/up", to: "rails/health#show", as: :rails_health_check

@@ -1,0 +1,23 @@
+<header>
+  <%= sd_icon("messages") %><h1><%= @operator.chat_label %></h1>
+  <% if @visit %>
+    <%= form_with url: guest_chat_path(link: @link), method: :delete, data: {action: "submit->guest-chat#leave", warning: t("guest.warning")} do |f| %>
+      <%= hidden_field_tag :visit_key, @digest, id: nil %>
+      <button type="submit"><%= sd_icon("log-out") %><%= t("guest.leave") %></button>
+    <% end %>
+  <% end %>
+</header>
+<p><%= sd_icon("lock", size: 16) %> <%= t("guest.notice") %></p>
+<ol role="log" aria-label="<%= t("guest.history") %>" data-expired="<%= t("guest.expired") %>"
+    data-offline="<%= t("guest.offline") %>" data-own="<%= t("guest.you") %>" data-peer="<%= @operator.chat_label %>">
+  <% @lines.each do |own, body| %>
+    <li data-own="<%= own %>"><span class="sd-visually-hidden"><%= own ? t("guest.you") : @operator.chat_label %></span><span><%= body %></span></li>
+  <% end %>
+</ol>
+<p role="status"></p>
+<%= form_with url: guest_chat_path(link: @link), class: "sd-guest-compose", local: true do %>
+  <%= hidden_field_tag :visit_key, @digest, id: nil %>
+  <%= text_area_tag :body, nil, required: true, rows: 2, maxlength: GuestVisit::MAX_TEXT, autocomplete: "off",
+      placeholder: t("guest.question"), aria: {label: t("guest.question")} %>
+  <button type="submit" aria-label="<%= t("guest.send") %>"><%= sd_icon("send") %></button>
+<% end %>

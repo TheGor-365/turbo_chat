@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_30_190000) do
+ActiveRecord::Schema[8.1].define(version: 2027_01_02_120000) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
 
@@ -540,6 +540,21 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_190000) do
     t.check_constraint "last_read_message_id >= 0", name: "conversation_read_states_nonnegative_cursor"
   end
 
+  create_table "guest_visits", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.datetime "expires_at", null: false
+    t.string "key_digest", limit: 64, null: false
+    t.bigint "operator_id", null: false
+    t.datetime "revoked_at"
+    t.bigint "room_id", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "visitor_id", null: false
+    t.index ["key_digest"], name: "index_guest_visits_on_key_digest", unique: true
+    t.index ["operator_id"], name: "index_guest_visits_on_operator_id"
+    t.index ["room_id"], name: "index_guest_visits_on_room_id", unique: true
+    t.index ["visitor_id"], name: "index_guest_visits_on_visitor_id", unique: true
+  end
+
   create_table "joinables", force: :cascade do |t|
     t.bigint "user_id", null: false
     t.bigint "room_id", null: false
@@ -729,6 +744,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_30_190000) do
   add_foreign_key "conversation_notification_preferences", "users", on_delete: :cascade
   add_foreign_key "conversation_read_states", "rooms", on_delete: :cascade
   add_foreign_key "conversation_read_states", "users", on_delete: :cascade
+  add_foreign_key "guest_visits", "rooms"
+  add_foreign_key "guest_visits", "users", column: "operator_id"
+  add_foreign_key "guest_visits", "users", column: "visitor_id"
   add_foreign_key "joinables", "rooms"
   add_foreign_key "joinables", "users"
   add_foreign_key "message_reactions", "messages", on_delete: :cascade

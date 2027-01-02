@@ -27,6 +27,11 @@
           <span><%= t("ui.inbox.create") %></span>
           <%= sd_icon("chevron-down", size: 16) %>
         </summary>
+        <% if GuestVisit.available? %>
+          <%= link_to guest_link_path, class: "sd-home-button sd-home-button--quiet", data: {turbo: false} do %>
+            <%= sd_icon("briefcase", size: 18) %> <%= t("guest.link") %>
+          <% end %>
+        <% end %>
         <div class="sd-home-create-forms">
           <section aria-label="<%= t("ui.room_discovery.create_public") %>">
             <h2><%= sd_icon("globe", size: 17) %> <%= t("ui.room_discovery.create_public") %></h2>

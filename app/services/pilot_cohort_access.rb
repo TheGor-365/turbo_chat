@@ -51,6 +51,7 @@ class PilotCohortAccess
   end
 
   def people(relation, actor:)
+    relation = relation.registered
     return relation unless configured?
     return relation.none unless valid? && actor&.persisted?
 
@@ -102,7 +103,7 @@ class PilotCohortAccess
   end
 
   def group_candidates(relation, actor:, room:)
-    return relation unless configured?
+    return relation.registered unless configured?
     return relation.none unless private_groups(Room.private_groups, actor: actor).exists?(room.id)
 
     people(relation, actor: actor)

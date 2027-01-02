@@ -1,0 +1,15 @@
+en:
+  guest:
+    link: "Guest chat link"
+    valid: "Test link · 7 days · open in a signed-out browser"
+    copy: "Copy link"
+    copied: "Copied"
+    notice: "A person will reply. AI is off. Private access for 2 hours."
+    question: "Ask the operator"
+    send: "Send"
+    leave: "End"
+    warning: "End access on this device? The operator keeps the conversation."
+    expired: "Access ended. Reopen the link to start again."
+    offline: "Reconnecting…"
+    history: "Private conversation"
+    you: "You"

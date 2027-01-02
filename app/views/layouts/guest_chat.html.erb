@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="<%= I18n.locale %>" data-controller="theme" data-theme="dark">
+  <head>
+    <title>Turbo Chat</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+    <meta name="turbo-cache-control" content="no-cache">
+    <%= csrf_meta_tags %>
+    <%= csp_meta_tag %>
+    <%= stylesheet_link_tag "application" %>
+    <%= javascript_include_tag "application", defer: true %>
+  </head>
+  <body class="sd-app" data-turbo="false">
+    <main class="sd-guest" data-controller="guest-chat"><%= yield %></main>
+    <%= render "layouts/confirmation_dialog" %>
+  </body>
+</html>

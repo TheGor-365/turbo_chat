@@ -2,6 +2,21 @@ class User < ApplicationRecord
 
   devise :database_authenticatable, :registerable, :recoverable, :rememberable, :validatable
 
+  GUEST_SUFFIX = "@guest.invalid"
+  scope :registered, -> { where.not("users.email LIKE ?", "%#{GUEST_SUFFIX}") }
+
+  def guest_identity?
+    email.to_s.downcase.end_with?(GUEST_SUFFIX)
+  end
+
+  def active_for_authentication?
+    !guest_identity? && super
+  end
+
+  def send_reset_password_instructions
+    super unless guest_identity?
+  end
+
   scope :all_except, ->(user) { where.not(id: user) }
 
   has_many :messages

@@ -1,0 +1,11 @@
+<header><%= link_to root_path, aria: {label: t("ui.nav.conversations")} do %><%= sd_icon("arrow-left") %><% end %>
+  <h1><%= t("guest.link") %></h1>
+</header>
+<section>
+  <p><%= sd_icon("briefcase") %> <%= current_user.chat_label %></p>
+  <label for="guest-url"><%= t("guest.valid") %></label>
+  <input id="guest-url" readonly value="<%= @address %>">
+  <button type="button" data-action="guest-chat#copy" data-done="<%= t("guest.copied") %>">
+    <%= sd_icon("paperclip") %><span aria-live="polite"><%= t("guest.copy") %></span>
+  </button>
+</section>

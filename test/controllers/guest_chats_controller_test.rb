@@ -1,0 +1,77 @@
+require "test_helper"
+
+class GuestChatsControllerTest < ActionDispatch::IntegrationTest
+  def address(operator)
+    guest_chat_path(link: operator.signed_id(purpose: :guest_chat, expires_in: 7.days))
+  end
+
+  def enter(browser, path)
+    browser.get path
+    assert_equal 200, browser.response.status
+    Nokogiri::HTML(browser.response.body).at_css("textarea[name=body]").parent.at_css("input[name=visit_key]")["value"]
+  end
+
+  test "company and browser binding, exact pair and irreversible end of visitor access" do
+    a, b = users(:one), users(:two)
+    first, second = address(a), address(b)
+    left, right = open_session, open_session
+    key = enter(left, first)
+    other = enter(right, first)
+    different = enter(left, second)
+    assert_no_difference ["AiUsageReservation.count", "AiDialogueConsentEvent.count"] do
+      [[left, first, key, "Morning delivery?"], [right, first, other, "Is pickup allowed?"],
+        [left, second, different, "Can I move my class?"]].each do |browser, url, token, question|
+        browser.post url, params: {visit_key: token, body: question, room_id: 1, user_id: a.id, ai_assisted: true}
+        assert_equal 303, browser.response.status
+      end
+    end
+    visits = GuestVisit.where(key_digest: [key, other, different])
+    assert_equal 3, visits.distinct.count(:room_id)
+    visit = visits.find_by!(key_digest: key)
+    assert_equal a.id, visit.operator_id
+    assert_not visit.room.accessible_to?(b)
+    assert_not visit.visitor.active_for_authentication?
+    assert_not PilotCohortAccess.new.people(User.all, actor: b).exists?(visit.visitor_id)
+    assert_equal [visit.visitor_id, "manual"], visit.room.messages.pick(:user_id, :origin)
+    right.get first + ".json", headers: {"X-Visit-Key" => key}
+    assert_equal 404, right.response.status
+    left.get second + ".json", headers: {"X-Visit-Key" => key}
+    assert_equal 404, left.response.status
+    left.get first + ".json", headers: {"X-Visit-Key" => key}
+    assert_equal [[true, "Morning delivery?"]], left.response.parsed_body.fetch("lines")
+    old = left.cookies["guest_chat_#{a.id}"]
+    assert old.present?
+    left.delete first, params: {visit_key: key}
+    assert_equal 303, left.response.status
+    assert visit.reload.revoked_at
+    left.cookies["guest_chat_#{a.id}"] = old
+    left.get first + ".json", headers: {"X-Visit-Key" => key}
+    assert_equal 404, left.response.status
+    assert_no_difference "Message.count" do
+      left.post first, params: {visit_key: key, body: "Replay"}
+      assert_equal 404, left.response.status
+    end
+    visit = visits.find_by!(key_digest: other)
+    visit.room.participants.find_by!(user: a).destroy!
+    right.get first + ".json", headers: {"X-Visit-Key" => other}
+    assert_equal 404, right.response.status
+    travel 3.hours do
+      left.get second + ".json", headers: {"X-Visit-Key" => different}
+      assert_equal 404, left.response.status
+    end
+  end
+
+  test "invalid input and throttled requests cannot provision rooms" do
+    path = address(users(:one))
+    browser = open_session
+    key = enter(browser, path)
+    assert_no_difference ["User.count", "Room.count", "Message.count"] do
+      12.times do
+        browser.post path, params: {visit_key: key, body: "x" * 1001}
+        assert_equal 422, browser.response.status
+      end
+      browser.post path, params: {visit_key: key, body: "One more"}
+      assert_equal 429, browser.response.status
+    end
+  end
+end

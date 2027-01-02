@@ -1,0 +1,15 @@
+es:
+  guest:
+    link: "Enlace para clientes"
+    valid: "Enlace de prueba · 7 días · abrir sin iniciar sesión"
+    copy: "Copiar enlace"
+    copied: "Copiado"
+    notice: "Responde una persona. IA desactivada. Acceso privado por 2 horas."
+    question: "Pregunta al operador"
+    send: "Enviar"
+    leave: "Salir"
+    warning: "¿Finalizar el acceso en este dispositivo? El operador conserva la conversación."
+    expired: "Acceso finalizado. Abre el enlace de nuevo."
+    offline: "Reconectando…"
+    history: "Chat privado"
+    you: "Tú"
