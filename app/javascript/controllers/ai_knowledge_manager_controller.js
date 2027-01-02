@@ -6,6 +6,7 @@ import { requestConfirmation } from "../lib/confirmation_dialog"
 // can validate selected IDs/versions; never generate or Send from here.
 export default class extends Controller {
   static targets = ["toggle", "panel", "status", "add", "refresh", "editor",
+    "prices", "sheet", "priceFile", "priceRows", "priceStatus",
     "faq", "questionGroup", "question", "hint", "editorLabel", "text", "save", "cancel", "list", "more", "selectionStatus", "apply", "clear"]
   static values = { url: String, copy: Object }
 
@@ -73,6 +74,7 @@ export default class extends Controller {
   }
 
   reset(preserve) {
+    this.clearPrices()
     clearApplyFeedback(this.applyTarget)
     this.confirmAbort?.abort()
     if (preserve) this.remember()
@@ -124,6 +126,78 @@ export default class extends Controller {
     if (this.busy || this.pending) return
     this.pending = { id: null, revision: null, text: "" }
     this.showEditor(true)
+  }
+
+  showPrices(open) {
+    this.sheetTarget.dataset.open = String(open)
+    this.sheetTarget.firstElementChild.inert = !open
+    this.pricesTarget.setAttribute("aria-expanded", String(open))
+  }
+
+  clearPrices() {
+    this.priceRead = null
+    if (this.pending) delete this.pending.priceRow
+    this.priceFileTarget.value = ""
+    this.priceRowsTarget.replaceChildren()
+    this.priceStatusTarget.textContent = ""
+    this.showPrices(false)
+  }
+
+  togglePrices() {
+    if (this.busy || this.pending) return
+    this.showPrices(this.sheetTarget.dataset.open !== "true")
+  }
+
+  choosePrices() {
+    if (this.opened && !this.busy && !this.pending) this.priceFileTarget.click()
+  }
+
+  async readPrices() {
+    const file = this.priceFileTarget.files[0]
+    this.priceFileTarget.value = ""
+    if (!file || !this.opened || this.pending || this.busy) return
+    this.priceRowsTarget.replaceChildren()
+    this.priceStatusTarget.textContent = this.copyValue.loading
+    const read = this.priceRead = Symbol()
+    try {
+      if (!file.size || file.size > 65536) throw new Error("size")
+      const source = new TextDecoder("utf-8", {fatal: true}).decode(await file.arrayBuffer())
+      if (read !== this.priceRead || !this.opened) return
+      const lines = source.split(/\r\n?|\n/)
+      if (lines.at(-1) === "") lines.pop()
+      if (!lines.length || lines.length > 100) throw new Error("rows")
+      // A deliberately narrow dialect. Never infer currency, round a price,
+      // interpret a formula or split quoted data into plausible-looking facts.
+      const delimiter = lines[0].includes("\t") ? "\t" : ";"
+      const rows = lines.map(line => line.split(delimiter).map(cell => cell.trim().normalize("NFC")))
+      const keys = rows.map(([name]) => name.toLowerCase().replace(/\s+/gu, " "))
+      const currencies = new Set(Intl.supportedValuesOf("currency"))
+      const list = document.createDocumentFragment()
+      rows.forEach(([name, amount, unit, ...extra], i) => {
+        const button = document.createElement("button")
+        button.type = "button"
+        const duplicate = keys.indexOf(keys[i]) !== keys.lastIndexOf(keys[i])
+        if (!name || name.length > 160 || /^[-+=@]/u.test(name) || /["\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) ||
+            extra.length || !/^(0|[1-9]\d{0,11})([.,]\d{1,2})?$/u.test(amount) ||
+            !currencies.has(unit) || duplicate) {
+          button.disabled = true
+          button.textContent = "#" + (i + 1) + " · " + (duplicate ? this.copyValue.priceDuplicate : this.copyValue.priceInvalid)
+        } else {
+          const text = name + " — " + amount + " " + unit
+          button.textContent = "#" + (i + 1) + " · " + text
+          button.addEventListener("click", () => {
+            if (!this.opened || this.pending || this.busy || read !== this.priceRead) return
+            this.pending = {faq: true, question: this.copyValue.priceQuestion.replace("{item}", () => name), text, priceRow: button}
+            this.showEditor(true)
+          })
+        }
+        list.append(button)
+      })
+      this.priceRowsTarget.replaceChildren(list)
+      this.priceStatusTarget.textContent = this.copyValue.priceReview
+    } catch (_) {
+      if (read === this.priceRead) this.priceStatusTarget.textContent = this.copyValue.priceError
+    }
   }
 
   newFaq() {
@@ -298,6 +372,9 @@ export default class extends Controller {
     this.listTarget.setAttribute("aria-busy", String(this.busy))
     this.addTarget.disabled = this.busy || Boolean(this.pending)
     this.faqTarget.disabled = this.addTarget.disabled
+    this.pricesTarget.disabled = this.addTarget.disabled
+    if (this.pending) this.showPrices(false)
+    this.sheetTarget.inert = this.busy || Boolean(this.pending)
     this.questionTarget.disabled = this.busy
     this.refreshTarget.disabled = this.busy
     this.textTarget.disabled = this.busy
@@ -574,7 +651,12 @@ export default class extends Controller {
       })
       if (serial !== this.serial || !this.opened) return
       if (!res.ok) throw new Error("stale")
-      if (saving) { this.pending = null; this.showEditor() }
+      if (saving) {
+        this.pending?.priceRow?.remove()
+        if (!this.priceRowsTarget.childElementCount) this.priceStatusTarget.textContent = ""
+        this.pending = null
+        this.showEditor()
+      }
       // An acknowledged mutation of an applied asset invalidates the whole
       // reviewed K set, not just one row. Never silently apply a subset or
       // replace a reviewed revision. Controllers clear before counters sync.

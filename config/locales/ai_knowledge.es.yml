@@ -1,6 +1,14 @@
 es:
   ui:
     ai_knowledge:
+      prices: "Importar precios"
+      priceFormat: "CSV o TSV UTF-8 sin encabezado · hasta 100 filas, 64 KB. Ejemplo: Reparación;25,50;EUR"
+      choosePrices: "Elegir archivo"
+      priceReview: "Elige una fila y revisa la respuesta. Guarda en privado y comparte por separado."
+      priceError: "Comprueba el tamaño, las filas y la codificación UTF-8."
+      priceInvalid: "Revisa el artículo, el precio y la moneda"
+      priceDuplicate: "Artículo repetido"
+      priceQuestion: "¿Cuánto cuesta {item}?"
       addFaq: "Añadir FAQ"
       question: "Pregunta"
       answer: "Respuesta"

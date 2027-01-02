@@ -979,3 +979,29 @@
 .sd-app #sd-ai-context-studio .sd-ai-context-saved__entry .sd-ai-context-saved__actions .sd-icon {
   flex:none;width:20px;height:20px;
 }
+
+.sd-app .sd-price-sheet[data-open="true"] > .sd-ai-context-studio__reveal {
+  grid-template-rows:1fr;opacity:1;transform:none;
+}
+.sd-app .sd-price-sheet .sd-ai-context-studio__reveal-inner {padding-inline:0;gap:var(--sd-space-2);}
+.sd-app .sd-price-sheet :is(p,.sd-price-rows):empty {display:none;}
+.sd-app .sd-price-rows {
+  display:grid;gap:var(--sd-space-1);max-height:26vh;overflow:auto;overscroll-behavior:contain;
+}
+.sd-app .sd-price-rows button {
+  min-height:var(--sd-hit,44px);text-align:start;overflow-wrap:anywhere;white-space:normal;
+  padding:var(--sd-space-2);color:var(--sd-text);background:var(--sd-soft-hover);
+  border:1px solid var(--sd-border);border-radius:var(--sd-space-2);cursor:pointer;
+  transition:border-color var(--sd-duration-fast) ease;
+}
+.sd-app .sd-price-rows button:is(:hover,:focus-visible) {border-color:var(--sd-focus);}
+.sd-app .sd-price-rows button:focus-visible {outline:2px solid var(--sd-focus);outline-offset:-2px;}
+.sd-app .sd-price-rows button:disabled {color:var(--sd-danger);cursor:default;}
+@media (max-width:600px) {
+  .sd-app #sd-ai-context-studio .sd-ai-knowledge .sd-ai-knowledge__toolbar > button {
+    flex:1 0 56px;min-width:56px;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .sd-app .sd-price-rows button {transition:none;}
+}

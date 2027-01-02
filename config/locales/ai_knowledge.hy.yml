@@ -1,6 +1,14 @@
 hy:
   ui:
     ai_knowledge:
+      prices: "Ներմուծել գնացուցակ"
+      priceFormat: "CSV կամ TSV՝ UTF-8, առանց վերնագրի · մինչև 100 տող, 64 ԿԲ։ Օրինակ՝ Նորոգում;2500;AMD"
+      choosePrices: "Ընտրել ֆայլ"
+      priceReview: "Ընտրեք տողը և ստուգեք պատասխանը։ Պահպանումը մասնավոր է։ Կիսվեք առանձին։"
+      priceError: "Ստուգեք չափը, տողերի քանակը և UTF-8 կոդավորումը։"
+      priceInvalid: "Ստուգեք անվանումը, գինը և արժույթը"
+      priceDuplicate: "Կրկնվող անվանում"
+      priceQuestion: "Որքա՞ն արժե {item}։"
       addFaq: "Ավելացնել ՀՏՀ"
       question: "Հարց"
       answer: "Պատասխան"

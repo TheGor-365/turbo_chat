@@ -1073,6 +1073,36 @@ class DialogueProductStatusSystemTest < ApplicationSystemTestCase
     assert_selector "#sd-option-operator[inert]", visible: :all
     find("#sd-option-faq_link [data-check='faq']").click
     assert_selector "dialog[open] [aria-controls='sd-ai-knowledge-panel'][aria-expanded='true']"
+    # No private or conflicting price may silently become a shared FAQ.
+    within("#sd-ai-knowledge-panel") do
+      find("[data-ai-knowledge-manager-target='prices']:enabled").click
+      input = "[data-ai-knowledge-manager-target='priceFile']"
+      Tempfile.create(["prices", ".csv"]) do |file|
+        file.write("Evening class;25.50;USD\r\nGroup;10;USD\nGROUP;15;USD\nBooks;1,000;USD\nTrial;5;???\n")
+        file.flush
+        find(input, visible: :all).set(file.path)
+        assert_selector ".sd-price-rows button:disabled", count: 4
+        assert_selector ".sd-price-rows button:enabled", count: 1
+      end
+      assert_no_selector "[data-knowledge-id]"
+      row = find(".sd-price-rows button:enabled", text: "Evening class — 25.50 USD")
+      page.execute_script("arguments[0].scrollIntoView({block:'center',behavior:'instant'})", row)
+      pilot_frame("price-import-en", nil)
+      row.click
+      question = find("[data-ai-knowledge-manager-target='question']")
+      assert_equal "How much does Evening class cost?", question.value
+      question.set("How much is the evening class?")
+      answer = find("[data-ai-knowledge-manager-target='text']")
+      assert_equal "Evening class — 25.50 USD", answer.value
+      answer.set("Evening class — 25.00 USD")
+      find("[data-ai-knowledge-manager-target='save']:enabled").click
+      entry = find("[data-knowledge-id]", text: "Evening class — 25.00 USD")
+      assert_selector "[data-knowledge-id] [data-state='private']"
+      assert_no_text "Group;10"
+      entry.find("button[aria-label='Share knowledge']:enabled").click
+    end
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector "#sd-ai-knowledge-panel [data-knowledge-id] [data-state='shared']"
     assert_equal before, [AiDialogueConsentEvent.count, AiUsageReservation.count, AiDialoguePolicyRevision.count, @room.messages.count]
   ensure
     page.current_window.resize_to(1400, 1000)

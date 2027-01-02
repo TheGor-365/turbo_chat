@@ -1,6 +1,14 @@
 ru:
   ui:
     ai_knowledge:
+      prices: "Импорт прайса"
+      priceFormat: "CSV или TSV в UTF-8 без заголовка · до 100 строк, 64 КБ. Пример: Ремонт;2500;RUB"
+      choosePrices: "Выбрать файл"
+      priceReview: "Выберите строку и проверьте FAQ. Сохранение приватное. Доступ открывается отдельно."
+      priceError: "Проверьте размер, число строк и кодировку UTF-8."
+      priceInvalid: "Проверьте название, цену и валюту"
+      priceDuplicate: "Повтор названия"
+      priceQuestion: "Сколько стоит {item}?"
       addFaq: "Добавить FAQ"
       question: "Вопрос"
       answer: "Ответ"

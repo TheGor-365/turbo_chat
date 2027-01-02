@@ -26,8 +26,28 @@
                 aria-label="<%= t("ui.ai_knowledge.add") %>" data-action="click->ai-knowledge-manager#newAsset"><%= sd_icon("plus", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.add") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.add") %></span></button>
         <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="faq"
                 aria-label="<%= t("ui.ai_knowledge.addFaq") %>" data-action="click->ai-knowledge-manager#newFaq"><%= sd_icon("messages", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.addFaq") %></span><span class="sd-mobile-action-caption" aria-hidden="true">FAQ</span></button>
+        <button type="button" class="sd-ai-knowledge__new" data-ai-knowledge-manager-target="prices"
+                aria-controls="sd-price-review" aria-expanded="false" aria-label="<%= t("ui.ai_knowledge.prices") %>"
+                data-action="click->ai-knowledge-manager#togglePrices">
+          <%= sd_icon("file-text", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.prices") %></span><span class="sd-mobile-action-caption" aria-hidden="true">CSV</span>
+        </button>
         <button type="button" class="sd-ai-knowledge__quiet" data-ai-knowledge-manager-target="refresh"
                 aria-label="<%= t("ui.ai_knowledge.refresh") %>" data-action="click->ai-knowledge-manager#refresh"><%= sd_icon("refresh-cw", size: 16) %><span class="sd-mobile-action-full"><%= t("ui.ai_knowledge.refresh") %></span><span class="sd-mobile-action-caption" aria-hidden="true"><%= t("ui.mobile_actions.refresh") %></span></button>
+      </div>
+      <div class="sd-price-sheet" data-ai-knowledge-manager-target="sheet">
+        <div id="sd-price-review" class="sd-ai-context-studio__reveal" inert>
+          <div class="sd-ai-context-studio__reveal-inner">
+            <p id="sd-price-format" class="sd-ai-context-studio__hint"><%= sd_icon("info", size: 16) %> <%= t("ui.ai_knowledge.priceFormat") %></p>
+            <button type="button" class="sd-ai-context-studio__accordion-toggle" aria-describedby="sd-price-format"
+                    data-action="click->ai-knowledge-manager#choosePrices">
+              <span><%= sd_icon("file-text", size: 17) %> <%= t("ui.ai_knowledge.choosePrices") %></span>
+            </button>
+            <input type="file" hidden accept=".csv,.tsv" autocomplete="off"
+                   data-ai-knowledge-manager-target="priceFile" data-action="change->ai-knowledge-manager#readPrices">
+            <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="priceStatus" role="status"></p>
+            <div class="sd-price-rows" data-ai-knowledge-manager-target="priceRows"></div>
+          </div>
+        </div>
       </div>
       <div class="sd-ai-knowledge__selection">
         <p class="sd-ai-context-studio__hint" data-ai-knowledge-manager-target="selectionStatus"

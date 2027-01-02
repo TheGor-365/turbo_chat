@@ -1,6 +1,14 @@
 en:
   ui:
     ai_knowledge:
+      prices: "Import prices"
+      priceFormat: "UTF-8 CSV or TSV · no header · up to 100 lines, 64 KB. Example: Repair;25.50;USD"
+      choosePrices: "Choose file"
+      priceReview: "Select a row to edit. Save privately, then share separately."
+      priceError: "Check file size, line count and UTF-8 encoding."
+      priceInvalid: "Check item, price and currency"
+      priceDuplicate: "Repeated item"
+      priceQuestion: "How much does {item} cost?"
       addFaq: "Add FAQ"
       question: "Question"
       answer: "Answer"
