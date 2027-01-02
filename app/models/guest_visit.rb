@@ -26,12 +26,22 @@ class GuestVisit < ApplicationRecord
     end
   end
 
-  def verify!
-    valid = self.class.available? && !revoked_at && expires_at.future? &&
+  def active?
+    self.class.available? && !revoked_at && expires_at.future? &&
       visitor.guest_identity? && !operator.guest_identity? && room.direct_message? &&
       room.participants.order(:user_id).pluck(:user_id) == [operator_id, visitor_id].sort &&
       room.accessible_to?(visitor) && room.accessible_to?(operator)
-    raise ActiveRecord::RecordNotFound unless valid
+  end
+
+  def verify!
+    raise ActiveRecord::RecordNotFound unless active?
+  end
+
+  def revoke!
+    with_lock do
+      verify!
+      update!(revoked_at: Time.current)
+    end
   end
 
   def transcript

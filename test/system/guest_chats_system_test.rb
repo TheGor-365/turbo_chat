@@ -4,6 +4,56 @@ require "warden/test/helpers"
 class GuestChatsSystemTest < ApplicationSystemTestCase
   include Warden::Test::Helpers
 
+  test "operator can cancel then end a guest session while retaining history" do
+    Warden.test_mode!
+    owner = users(:one)
+    login_as owner, scope: :user
+    visit guest_link_path
+    address = find("#guest-url").value
+    Capybara.using_session(:guest_chat) do
+      visit address
+      fill_in "body", with: "Do you offer local delivery?"
+      find("button[aria-label='Send']").click
+      assert_selector "ol li", text: "Do you offer local delivery?"
+    end
+    room = GuestVisit.find_by!(operator: owner).room
+    page.current_window.resize_to(390, 844)
+    visit room_path(room, ui_locale: :en)
+    assert_selector ".sd-guest-access", text: "Guest access active"
+    assert_selector "#messages-container", text: "Do you offer local delivery?"
+    assert_selector "#chat-text"
+    assert page.evaluate_script("document.querySelector('.sd-guest-access').scrollWidth <= innerWidth")
+    directory = Rails.root.join("tmp", "pilot-review")
+    if ENV["PILOT_REVIEW_FRAMES"] == "1"
+      FileUtils.mkdir_p(directory)
+      page.driver.browser.save_screenshot(directory.join("operator-active.png").to_s)
+    end
+    click_button "End access"
+    assert_selector "#sd-confirm-dialog[open]"
+    find("#sd-confirm-dialog[open]").send_keys(:escape)
+    assert_no_selector "#sd-confirm-dialog[open]"
+    assert_nil GuestVisit.find_by!(room: room).revoked_at
+    click_button "End access"
+    find("#sd-confirm-dialog[open] [data-confirm-accept]").click
+    assert_selector ".sd-guest-access", text: "Guest access ended"
+    assert_no_selector "#chat-text"
+    Capybara.using_session(:guest_chat) do
+      assert_no_selector "textarea", wait: 12
+      assert_no_selector "ol li"
+    end
+    page.refresh
+    assert_selector ".sd-guest-access", text: "Guest access ended"
+    assert_selector "#messages-container", text: "Do you offer local delivery?"
+    assert_no_button "End access"
+    assert_no_selector "#chat-text"
+    if ENV["PILOT_REVIEW_FRAMES"] == "1"
+      page.driver.browser.save_screenshot(directory.join("operator-ended.png").to_s)
+    end
+  ensure
+    Warden.test_reset!
+    page.current_window.resize_to(1400, 1000)
+  end
+
   test "mobile visitor asks without login and sees the operator's manual reply" do
     Warden.test_mode!
     owner = users(:one)
@@ -47,6 +97,7 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
       assert_selector "textarea"
     end
     assert GuestVisit.find_by!(room: room).revoked_at
+    assert_selector ".sd-guest-access", text: "Guest access ended", wait: 12
   ensure
     Warden.test_reset!
   end

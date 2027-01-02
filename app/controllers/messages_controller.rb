@@ -62,7 +62,17 @@ class MessagesController < ApplicationController
     end
     @message.user = current_user
 
-    if @message.save
+    guest = GuestVisit.find_by(room: @room) if GuestVisit.available? && @room.direct_message?
+    saved = if guest
+      guest.with_lock do
+        return head :forbidden unless guest.operator_id == current_user.id && guest.active?
+        @message.save
+      end
+    else
+      @message.save
+    end
+
+    if saved
       respond_to do |format|
         format.html { redirect_to room_path(@room) }
         format.turbo_stream { head :ok }

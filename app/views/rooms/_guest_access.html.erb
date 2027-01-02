@@ -1,0 +1,14 @@
+<% active = visit.active? %>
+<div class="sd-guest-access" data-controller="guest-access"
+     data-url="<%= room_guest_access_path(visit.room_id) %>"
+     data-warning="<%= t("guest.revoke_warning") %>"
+     data-ended="<%= t("guest.ended") %>" data-offline="<%= t("guest.offline") %>"
+     data-failed="<%= t("guest.failed") %>">
+  <%= sd_icon("lock", size: 16) %>
+  <span role="status" tabindex="-1"><%= t(active ? "guest.active" : "guest.ended") %></span>
+  <% if active %>
+    <button type="button" data-action="guest-access#revoke" disabled>
+      <%= sd_icon("log-out", size: 17) %><%= t("guest.revoke") %>
+    </button>
+  <% end %>
+</div>

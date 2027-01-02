@@ -1,5 +1,7 @@
 Rails.application.routes.draw do
   root 'pages#home'
+  get "rooms/:id/guest-access", to: "rooms#guest_access", as: :room_guest_access
+  delete "rooms/:id/guest-access", to: "rooms#revoke_guest_access"
   get "guest-link", to: "guest_chats#link", as: :guest_link
   get "g/:link", to: "guest_chats#show", as: :guest_chat
   post "g/:link", to: "guest_chats#create"

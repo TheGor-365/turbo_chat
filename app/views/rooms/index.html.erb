@@ -264,7 +264,7 @@
               <%= render "rooms/private_group_details", room: @single_room %>
             <% else %>
               <div class="sd-conversation-meta">
-                <% if @single_room.direct_message? && peer %>
+                <% if @single_room.direct_message? && peer && !@guest_visit %>
                   <%= render "rooms/ai_member_indicator", user_id: peer.id %>
                   <span class="sd-peer-ai-compact" aria-hidden="true"
                         title="<%= t("ui.personal_ai_enablement.description") %>">
@@ -365,6 +365,9 @@
             </div>
           </div>
         </header>
+        <% if @guest_visit %>
+          <%= render "rooms/guest_access", visit: @guest_visit %>
+        <% end %>
         <% if flash[:private_group_leave_error].present? %>
           <p class="sd-private-group-error" role="alert"><%= flash[:private_group_leave_error] %></p>
         <% end %>
@@ -397,7 +400,13 @@
                data-typing-indicator-target="status"
                role="status" aria-live="polite" hidden></div>
         <% end %>
-        <%= render 'layouts/new_message_form' %>
+        <% if @guest_visit %>
+          <div class="sd-guest-reply" <%= "hidden" unless @guest_visit.active? %>>
+            <%= render 'layouts/new_message_form' %>
+          </div>
+        <% else %>
+          <%= render 'layouts/new_message_form' %>
+        <% end %>
       </div>
     <% else %>
       <section id="empty-conversation" class="px-4 py-5" aria-labelledby="empty-conversation-title">

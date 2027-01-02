@@ -34,10 +34,7 @@ class GuestChatsController < ApplicationController
 
   def destroy
     return unavailable unless @visit
-    @visit.with_lock do
-      @visit.verify!
-      @visit.update!(revoked_at: Time.current)
-    end
+    @visit.revoke!
     cookies.delete(@cookie, path: "/")
     redirect_to guest_chat_path(link: @link), status: :see_other
   end

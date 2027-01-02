@@ -2,13 +2,26 @@ class RoomsController < ApplicationController
   include RoomsHelper
   # Background probes must never reinstall an old CookieStore response over
   # a concurrent logout/login in another tab, including on Warden failure.
-  prepend_before_action :skip_composer_context_session_commit, only: :composer_draft_context
+  prepend_before_action :skip_composer_context_session_commit, only: %i[composer_draft_context guest_access]
   before_action :authenticate_user!
   before_action :limit_room_changes, only: [:create, :join, :leave]
   before_action :limit_searches, only: :search
   before_action :limit_room_switcher, only: :switcher
 
   SWITCHER_PAGE_SIZE = 50
+
+  def guest_access
+    render json: {active: operator_visit.active?}
+  rescue ActiveRecord::RecordNotFound
+    head :not_found
+  end
+
+  def revoke_guest_access
+    operator_visit.revoke!
+    render json: {active: false}
+  rescue ActiveRecord::RecordNotFound
+    head :not_found
+  end
 
   def index
     load_sidebar
@@ -96,6 +109,9 @@ class RoomsController < ApplicationController
     return head :forbidden unless @single_room.accessible_to?(current_user)
     response.headers["Cache-Control"] = "private, no-store"
 
+    if GuestVisit.available? && @single_room.direct_message?
+      @guest_visit = GuestVisit.find_by(operator: current_user, room: @single_room)
+    end
     @message = Message.new
 
     # Search links open a bounded history window containing the exact hit.
@@ -210,6 +226,13 @@ class RoomsController < ApplicationController
   end
 
   private
+
+  def operator_visit
+    raise ActiveRecord::RecordNotFound unless GuestVisit.available?
+    visit = GuestVisit.find_by!(operator: current_user, room_id: params[:id])
+    raise ActiveRecord::RecordNotFound unless visit.room.accessible_to?(current_user)
+    visit
+  end
 
   def skip_composer_context_session_commit
     request.session_options[:skip] = true

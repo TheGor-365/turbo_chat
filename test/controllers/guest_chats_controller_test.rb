@@ -1,6 +1,41 @@
 require "test_helper"
 
 class GuestChatsControllerTest < ActionDispatch::IntegrationTest
+  include Devise::Test::IntegrationHelpers
+
+  test "only the operator can end guest access and stale tabs cannot write" do
+    owner, other = users(:one), users(:two)
+    path = address(owner)
+    browser = open_session
+    key = enter(browser, path)
+    browser.post path, params: {visit_key: key, body: "Is pickup available?"}
+    visit = GuestVisit.find_by!(key_digest: key)
+    url = room_guest_access_path(visit.room)
+    sign_in other
+    get url
+    assert_response :not_found
+    delete url
+    assert_response :not_found
+    assert_nil visit.reload.revoked_at
+    sign_out other
+    sign_in owner
+    get url
+    assert_equal({"active" => true}, response.parsed_body)
+    delete url
+    assert_equal({"active" => false}, response.parsed_body)
+    ended = visit.reload.revoked_at
+    assert ended
+    delete url
+    assert_response :not_found
+    assert_equal ended, visit.reload.revoked_at
+    assert_no_difference "Message.count" do
+      browser.post path, params: {visit_key: key, body: "Late question"}
+      assert_equal 404, browser.response.status
+      post room_messages_path(visit.room), params: {message: {body: "Late answer"}}
+      assert_response :forbidden
+    end
+  end
+
   def address(operator)
     guest_chat_path(link: operator.signed_id(purpose: :guest_chat, expires_in: 7.days))
   end
