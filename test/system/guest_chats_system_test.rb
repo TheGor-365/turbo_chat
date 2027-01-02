@@ -16,13 +16,23 @@ class GuestChatsSystemTest < ApplicationSystemTestCase
       assert_text "A person will reply"
       assert_no_selector "#messages-container"
       fill_in "body", with: "Can I collect my order on Saturday?"
-      find("button[aria-label='Send']").click
-      assert_selector "ol li", text: "Can I collect my order on Saturday?"
+      writes = []
+      record = lambda do |*args|
+        data = args.last
+        writes << [data[:action], data[:status], data[:exception]&.first] if data[:controller] == "GuestChatsController"
+      end
+      ActiveSupport::Notifications.subscribed(record, "process_action.action_controller") do
+        find("button[aria-label='Send']").click
+        assert has_selector?("ol li", text: "Can I collect my order on Saturday?", wait: 10),
+          "Guest form and redirect: #{writes.inspect}"
+      end
     end
     room = GuestVisit.find_by!(operator: owner).room
     visit room_path(room, ui_locale: :en)
     assert_selector "#messages-container", text: "Can I collect my order on Saturday?"
-    room.messages.create!(user: owner, origin: "manual", body: "Yes, the collection desk opens at 10.")
+    fill_in "chat-text", with: "Yes, the collection desk opens at 10."
+    click_button "Send"
+    assert_selector "#messages-container", text: "the collection desk opens at 10", wait: 10
     Capybara.using_session(:guest_chat) do
       assert_selector "ol li[data-own='false']", text: "the collection desk opens at 10", wait: 12
       assert page.evaluate_script("document.documentElement.scrollWidth <= innerWidth")

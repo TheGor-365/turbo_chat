@@ -50,7 +50,9 @@ class GuestChatsController < ApplicationController
 
   def gate
     response.headers["Cache-Control"] = "private, no-store"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    # Preserve Origin for same-site form CSRF checks without sending the
+    # business URL to any other origin.
+    response.headers["Referrer-Policy"] = "same-origin"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     unavailable unless GuestVisit.available?
   end
